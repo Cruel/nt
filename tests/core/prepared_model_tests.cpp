@@ -39,7 +39,7 @@ TEST_CASE("Prepared models round trip multiple scenes without a default", "[mode
     corrupted.push_back(std::byte{0});
     REQUIRE_FALSE(decode_prepared_model(corrupted));
     corrupted = encoded.value();
-    corrupted[4] = std::byte{2};
+    corrupted[4] = std::byte{1};
     REQUIRE_FALSE(decode_prepared_model(corrupted));
     corrupted = encoded.value();
     // Scene count cannot be allocated from an untrusted count.
@@ -71,6 +71,20 @@ TEST_CASE("Prepared model validation rejects invalid geometry and scene topology
     REQUIRE_FALSE(encode_prepared_model(model));
 }
 
+TEST_CASE("Prepared Model preserves signed rest TRS and rejects inconsistent metadata", "[model]")
+{
+    auto model = triangle_model();
+    model.nodes[0].rest_trs = Transform{.position = {1, 2, 3}, .scale = {2, -3, 4}};
+    model.nodes[0].local = *local_matrix(*model.nodes[0].rest_trs);
+    const auto bytes = encode_prepared_model(model);
+    REQUIRE(bytes);
+    const auto decoded = decode_prepared_model(bytes.value());
+    REQUIRE(decoded);
+    CHECK(decoded.value() == model);
+    model.nodes[0].rest_trs->scale.x = 9;
+    CHECK_FALSE(encode_prepared_model(model));
+}
+
 TEST_CASE("Static Model poses compose world bounds and mirrored winding once", "[model]")
 {
     auto model = triangle_model();
@@ -93,11 +107,11 @@ TEST_CASE("Static Model poses compose world bounds and mirrored winding once", "
     REQUIRE(promoted);
     CHECK(promoted.value().nodes[0].world == stage);
     CHECK(promoted.value().world_bounds == PreparedModelBounds{{8, 0, 0}, {10, 3, 0}});
-    occurrence.local_overrides = {{2, *local_matrix(Transform{.position = {0, 4, 0}})}};
+    occurrence.local_overrides = {{2, {.position = noveltea::Vec3{0, 4, 0}}}};
     const auto overridden = evaluate_static_model_pose(model, bounds, occurrence, stage);
     REQUIRE(overridden);
     CHECK(overridden.value().world_bounds == PreparedModelBounds{{8, 0, 0}, {10, 5, 0}});
-    occurrence.local_overrides = {{0, identity_matrix}};
+    occurrence.local_overrides = {{0, {.position = noveltea::Vec3{}}}};
     CHECK(evaluate_static_model_pose(model, bounds, occurrence, stage).error().code ==
           "model.stage_owned_root_override");
 }
@@ -123,10 +137,10 @@ TEST_CASE("Static Model pose admission rejects cross-scene and overlapping roots
     CHECK(evaluate_static_model_pose(model, bounds, occurrence, identity_matrix).error().code ==
           "model.stage_owned_root_matrix");
     occurrence.stage_owned_root = false;
-    occurrence.local_overrides = {{2, identity_matrix}};
+    occurrence.local_overrides = {{2, {.position = noveltea::Vec3{}}}};
     CHECK(evaluate_static_model_pose(model, bounds, occurrence, identity_matrix).error().code ==
           "model.node_override_matrix");
-    occurrence.local_overrides = {{0, identity_matrix}};
+    occurrence.local_overrides = {{0, {.position = noveltea::Vec3{}}}};
     CHECK(evaluate_static_model_pose(model, bounds, occurrence, identity_matrix).error().code ==
           "model.node_override_outside_roots");
 }

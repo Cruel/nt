@@ -175,6 +175,16 @@ bool valid_hierarchy(const PreparedModel& model)
         if (!valid_utf8(node.name) || !valid_index(node.mesh, model.meshes.size()) ||
             !inverse_affine(node.local))
             return false;
+        if (node.rest_trs) {
+            const auto& rest = *node.rest_trs;
+            const auto matrix = local_matrix(rest);
+            if (!matrix || rest.pivot != Vec3{} || rest.billboard != Billboard::None)
+                return false;
+            for (std::size_t j = 0; j < matrix->size(); ++j)
+                if (std::abs(static_cast<double>((*matrix)[j]) - node.local[j]) >
+                    1e-5 * std::max(1.0, std::abs(static_cast<double>(node.local[j]))))
+                    return false;
+        }
         for (const auto child : node.children) {
             if (child >= model.nodes.size() || parents[child] != absent)
                 return false;
@@ -439,6 +449,13 @@ DiagnosticResult<std::vector<std::byte>> encode_prepared_model(const PreparedMod
     for (const auto& node : model.nodes) {
         writer.string(node.name);
         writer.numbers(node.local);
+        writer.word(node.rest_trs.has_value());
+        if (node.rest_trs) {
+            const auto& rest = *node.rest_trs;
+            writer.numbers(std::array{rest.position.x, rest.position.y, rest.position.z,
+                                      rest.rotation.x, rest.rotation.y, rest.rotation.z,
+                                      rest.rotation.w, rest.scale.x, rest.scale.y, rest.scale.z});
+        }
         writer.optional(node.mesh);
         writer.words(node.children);
     }
@@ -510,11 +527,17 @@ DiagnosticResult<PreparedModel> decode_prepared_model(std::span<const std::byte>
         if (!reader.ok)
             break;
     }
-    const auto nodes = reader.count(76);
+    const auto nodes = reader.count(80);
     for (std::size_t i = 0; i < nodes && reader.ok; ++i) {
         auto& node = model.nodes.emplace_back();
         node.name = reader.string();
         reader.numbers(node.local);
+        if (reader.boolean()) {
+            node.rest_trs = Transform{
+                .position = {reader.number(), reader.number(), reader.number()},
+                .rotation = {reader.number(), reader.number(), reader.number(), reader.number()},
+                .scale = {reader.number(), reader.number(), reader.number()}};
+        }
         node.mesh = reader.optional();
         node.children = reader.words();
         if (!reader.ok)

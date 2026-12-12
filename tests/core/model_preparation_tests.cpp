@@ -228,14 +228,21 @@ TEST_CASE("Host static Model overrides retain authored signed TRS axes", "[model
     auto occurrence = lower();
     REQUIRE(occurrence);
     REQUIRE(occurrence.value().local_overrides.size() == 1);
-    CHECK(occurrence.value().local_overrides[0].local ==
+    const auto pose = [&] {
+        const auto& model = prepared.value().model;
+        return evaluate_static_model_pose(model, prepared_model_geometry_bounds(model),
+                                          occurrence.value(), identity_matrix);
+    };
+    REQUIRE(pose());
+    CHECK(pose().value().nodes[0].world ==
           *local_matrix(Transform{.position = {1, 2, 3}, .scale = {1, 2, 3}}));
     overrides[0].additive = true;
     overrides[0].transform = {.position = noveltea::Vec3{5, 0, 0},
                               .scale = noveltea::Vec3{1, 2, 1}};
     occurrence = lower();
     REQUIRE(occurrence);
-    CHECK(occurrence.value().local_overrides[0].local ==
+    REQUIRE(pose());
+    CHECK(pose().value().nodes[0].world ==
           *local_matrix(Transform{.position = {6, 2, 3}, .scale = {2, -6, 4}}));
     overrides[0].transform.pivot = noveltea::Vec3{};
     CHECK(lower().error().code == "model.node_overrides_invalid");

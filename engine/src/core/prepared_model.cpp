@@ -120,7 +120,10 @@ DiagnosticResult<PreparedModelStaticPose>
 evaluate_model_pose(const PreparedModel& model,
                     std::span<const std::optional<PreparedModelBounds>> mesh_bounds,
                     const PreparedModelStaticOccurrence& occurrence, const Mat4& stage_world,
-                    std::span<const TransformOverride> node_poses)
+                    std::span<const TransformOverride> clip_poses,
+                    const std::map<std::uint32_t, ModelNodeOverride>& desired,
+                    const std::map<std::uint32_t, TransformOverride>& motion_replace,
+                    const std::map<std::uint32_t, TransformOverride>& motion_additive)
 {
     using Output = DiagnosticResult<PreparedModelStaticPose>;
     const auto fail = [](std::string code, std::string message) {
@@ -128,7 +131,7 @@ evaluate_model_pose(const PreparedModel& model,
     };
     if (occurrence.scene >= model.scenes.size() || mesh_bounds.size() != model.meshes.size() ||
         !inverse_affine(stage_world) ||
-        (!node_poses.empty() && node_poses.size() != model.nodes.size()))
+        (!clip_poses.empty() && clip_poses.size() != model.nodes.size()))
         return fail("model.pose_invalid",
                     "Invalid Model scene, geometry bounds or Stage transform.");
     const auto& scene = model.scenes[occurrence.scene];
@@ -160,15 +163,20 @@ evaluate_model_pose(const PreparedModel& model,
         return fail("model.stage_owned_root_matrix",
                     "Stage-owned Model requires one decomposable root.");
 
-    std::map<std::uint32_t, Mat4> overrides;
+    const auto valid_channels = [](const TransformOverride& value) {
+        return !value.pivot && !value.billboard && evaluate_transform({}, value, {}, {});
+    };
+    std::map<std::uint32_t, ModelNodeOverride> overrides;
     for (const auto& entry : occurrence.local_overrides) {
-        if (!scene_nodes.contains(entry.node) || !overrides.emplace(entry.node, entry.local).second)
+        if (!scene_nodes.contains(entry.node) ||
+            !overrides.emplace(entry.node, ModelNodeOverride{entry.transform, entry.additive})
+                 .second)
             return fail("model.node_overrides_invalid",
                         "Invalid or duplicate Model Node override.");
         if (occurrence.stage_owned_root && entry.node == roots.front())
             return fail("model.stage_owned_root_override", "Cannot override a stage-owned root.");
         if (!decompose_model_rest_matrix(model.nodes[entry.node].local) ||
-            !decompose_model_rest_matrix(entry.local))
+            !valid_channels(entry.transform))
             return fail("model.node_override_matrix", "Model Node override requires valid TRS.");
     }
 
@@ -190,33 +198,50 @@ evaluate_model_pose(const PreparedModel& model,
         if (current.depth > model_limits::hierarchy_depth)
             return fail("model.pose_invalid", "Model hierarchy exceeds the depth limit.");
         const auto& node = model.nodes[current.node];
-        const auto override = overrides.find(current.node);
-        Mat4 local = occurrence.stage_owned_root && current.depth == 1 ? identity_matrix
-                     : override != overrides.end()                     ? override->second
-                                                                       : node.local;
-        if (!node_poses.empty()) {
-            const auto& sampled = node_poses[current.node];
-            if (sampled.position || sampled.rotation || sampled.scale) {
-                if (occurrence.stage_owned_root && current.depth == 1)
-                    return fail("model.stage_owned_root_override",
-                                "Cannot animate or override a stage-owned root.");
-                if (sampled.pivot || sampled.billboard || !evaluate_transform({}, sampled, {}, {}))
-                    return fail("model.pose_invalid", "Invalid Model Node pose sample.");
-                auto base = decompose_model_rest_matrix(local);
-                if (!base)
-                    return fail("model.locked_node",
-                                "Cannot apply TRS channels to a sheared Model Node.");
-                if (sampled.position)
-                    base->position = *sampled.position;
-                if (sampled.rotation)
-                    base->rotation = *sampled.rotation;
-                if (sampled.scale)
-                    base->scale = *sampled.scale;
-                const auto recomposed = local_matrix(*base);
-                if (!recomposed)
-                    return fail("model.pose_invalid", "Invalid recomposed Model Node matrix.");
-                local = *recomposed;
-            }
+        const auto authored = overrides.find(current.node);
+        const auto wanted = desired.find(current.node);
+        const auto replace = motion_replace.find(current.node);
+        const auto additive = motion_additive.find(current.node);
+        const auto clips = clip_poses.empty() ? TransformOverride{} : clip_poses[current.node];
+        const bool locked = occurrence.stage_owned_root && current.depth == 1;
+        Mat4 local = locked ? identity_matrix : node.local;
+        if (clips != TransformOverride{} || authored != overrides.end() ||
+            wanted != desired.end() || replace != motion_replace.end() ||
+            additive != motion_additive.end()) {
+            if (locked)
+                return fail("model.stage_owned_root_override",
+                            "Cannot animate or override a stage-owned root.");
+            const auto rest =
+                node.rest_trs ? node.rest_trs : decompose_model_rest_matrix(node.local);
+            if (!rest)
+                return fail("model.locked_node",
+                            "Cannot apply TRS channels to a sheared Model Node.");
+            if (!valid_channels(clips))
+                return fail("model.pose_invalid", "Invalid Model Clip pose sample.");
+            auto evaluated = evaluate_transform(*rest, clips, {}, {});
+            const auto apply = [&](const ModelNodeOverride& entry) {
+                if (!evaluated || !valid_channels(entry.transform))
+                    return false;
+                evaluated =
+                    entry.additive
+                        ? evaluate_transform(evaluated->local, {}, {}, {}, entry.transform, {})
+                        : evaluate_transform(evaluated->local, entry.transform, {}, {});
+                return evaluated.has_value();
+            };
+            if (authored != overrides.end() && !apply(authored->second))
+                return fail("model.pose_invalid", "Invalid authored Model Node override.");
+            if (wanted != desired.end() && !apply(wanted->second))
+                return fail("model.pose_invalid", "Invalid desired Model Node override.");
+            const auto replacement =
+                replace == motion_replace.end() ? TransformOverride{} : replace->second;
+            const auto delta =
+                additive == motion_additive.end() ? TransformOverride{} : additive->second;
+            if (!evaluated || !valid_channels(replacement) || !valid_channels(delta))
+                return fail("model.pose_invalid", "Invalid Model Node Motion Track sample.");
+            evaluated = evaluate_transform(evaluated->local, {}, replacement, {}, delta, {});
+            if (!evaluated)
+                return fail("model.pose_invalid", "Invalid recomposed Model Node matrix.");
+            local = evaluated->world;
         }
         const auto world = multiply(current.parent, local);
         if (!inverse_affine(world))
@@ -238,6 +263,19 @@ evaluate_model_pose(const PreparedModel& model,
         if (!visited.contains(entry.first))
             return fail("model.node_override_outside_roots",
                         "Model Node override is outside the selected subtrees.");
+    for (const auto& [node, _] : desired)
+        if (!visited.contains(node))
+            return fail("model.node_override_outside_roots",
+                        "Desired Model Node override is outside the selected subtrees.");
+    for (const auto* layer : {&motion_replace, &motion_additive})
+        for (const auto& [node, _] : *layer)
+            if (!visited.contains(node))
+                return fail("model.motion_target_invalid",
+                            "Model Node Motion Track targets outside the selected subtrees.");
+    for (std::uint32_t node = 0; node < clip_poses.size(); ++node)
+        if (clip_poses[node] != TransformOverride{} && !visited.contains(node))
+            return fail("model.clip_target_invalid",
+                        "Model Clip targets outside the selected subtrees.");
     return Output::success(std::move(pose));
 }
 

@@ -158,24 +158,36 @@ std::optional<Model> decode_model(Decoder& decoder, const Json& value, const std
             for (std::size_t i = 0; i < overrides->size(); ++i) {
                 const auto& item = (*overrides)[i];
                 const auto entry = pointer_index(p, i);
-                if (!decoder.object(item, entry, {"node", "local"}))
+                if (!decoder.object(item, entry,
+                                    {"node", "position", "rotation", "scale", "additive"}))
                     continue;
                 const auto* node = decoder.member(item, "node", entry);
-                const auto* local = decoder.member(item, "local", entry);
-                if (!node || !local)
+                if (!node)
                     continue;
                 const auto index =
                     decoder.unsigned_integer<std::uint32_t>(*node, pointer_child(entry, "node"));
-                const auto lp = pointer_child(entry, "local");
-                if (!local->is_array() || local->size() != 16) {
-                    decoder.error(k_code_type, "Expected a 16-component Model matrix.", lp);
-                    continue;
+                TransformOverride transform;
+                if (const auto* position = field(item, "position"))
+                    transform.position =
+                        vector3(decoder, *position, pointer_child(entry, "position"));
+                if (const auto* rotation = field(item, "rotation")) {
+                    const auto rp = pointer_child(entry, "rotation");
+                    if (!rotation->is_array() || rotation->size() != 4) {
+                        decoder.error(k_code_type, "Expected a Model quaternion.", rp);
+                        continue;
+                    }
+                    transform.rotation =
+                        Quaternion{number(decoder, (*rotation)[0], pointer_index(rp, 0)),
+                                   number(decoder, (*rotation)[1], pointer_index(rp, 1)),
+                                   number(decoder, (*rotation)[2], pointer_index(rp, 2)),
+                                   number(decoder, (*rotation)[3], pointer_index(rp, 3))};
                 }
-                Mat4 matrix{};
-                for (std::size_t j = 0; j < matrix.size(); ++j)
-                    matrix[j] = number(decoder, (*local)[j], pointer_index(lp, j));
+                if (const auto* scale = field(item, "scale"))
+                    transform.scale = vector3(decoder, *scale, pointer_child(entry, "scale"));
                 if (index)
-                    result.occurrence.local_overrides.push_back({*index, matrix});
+                    result.occurrence.local_overrides.push_back(
+                        {*index, transform,
+                         boolean_field(decoder, item, entry, "additive", false)});
             }
     }
     if (const auto* textures = field(value, "textures")) {

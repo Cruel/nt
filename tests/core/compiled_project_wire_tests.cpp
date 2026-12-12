@@ -904,7 +904,7 @@ TEST_CASE("Compiled Model attachments validate references and declare only reach
         {"id":"prop","model":{"asset":{"kind":"asset","id":"model-prop"},"scene":1,
           "roots":[2],"rootTransformMode":"stage-owned","ozzClipCount":0,
           "structureHash":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-          "nodeOverrides":[{"node":3,"local":[1,0,0,0,0,1,0,0,0,0,1,0,4,5,6,1]}],
+          "nodeOverrides":[{"node":3,"position":[4,5,6]}],
           "textures":[{"slot":0,"image":{"kind":"asset","id":"model-image"}}]},
          "inputRegion":{"shape":"box","minimum":[0,0,0],"maximum":[1,1,1]}},
         {"id":"cam","camera":{"projection":"perspective-3d"}}
@@ -929,7 +929,7 @@ TEST_CASE("Compiled Model attachments validate references and declare only reach
     CHECK(model.occurrence.scene == 1);
     CHECK(model.occurrence.roots == std::vector<std::uint32_t>{2});
     CHECK(model.occurrence.stage_owned_root);
-    CHECK(model.occurrence.local_overrides[0].local[12] == 4);
+    CHECK(model.occurrence.local_overrides[0].transform.position == noveltea::Vec3{4, 5, 6});
     CHECK(model.excluded_clips.empty());
     auto& raw = document["stages"][0]["nodes"][0];
     SECTION("An unmounted static subtree requires every evaluator in its Asset")
@@ -970,6 +970,13 @@ TEST_CASE("Compiled Model attachments validate references and declare only reach
         const auto rejected = decode_compiled_project(document);
         REQUIRE_FALSE(rejected);
         CHECK(has_code(rejected.error(), "model.stage_owned_root_override"));
+    }
+    SECTION("Reject retired matrix override shape")
+    {
+        raw["model"]["nodeOverrides"][0].erase("position");
+        raw["model"]["nodeOverrides"][0]["local"] = {1, 0, 0, 0, 0, 1, 0, 0,
+                                                     0, 0, 1, 0, 4, 5, 6, 1};
+        CHECK_FALSE(decode_compiled_project(document));
     }
     SECTION("Duplicate roots")
     {

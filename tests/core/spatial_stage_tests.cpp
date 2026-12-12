@@ -445,6 +445,53 @@ TEST_CASE("Initial Model clips seed each mount independently and never reseed st
     CHECK(occurrences.snapshot().model_playback.at(right).find_clip(0));
 }
 
+TEST_CASE("Model Node channels compose before hierarchy and bounds", "[model-motion]")
+{
+    PreparedModel model;
+    model.scenes = {{"world", {0}}};
+    model.nodes.resize(2);
+    model.nodes[0].children = {1};
+    model.nodes[0].local[12] = 10;
+    model.nodes[1].mesh = 0;
+    model.nodes[1].rest_trs = Transform{.position = {1, 2, 3}, .scale = {2, -3, 4}};
+    model.nodes[1].local = *local_matrix(*model.nodes[1].rest_trs);
+    model.meshes.resize(1);
+    const std::vector<std::optional<PreparedModelBounds>> bounds{
+        PreparedModelBounds{{0, 0, 0}, {1, 1, 1}}};
+    PreparedModelStaticOccurrence occurrence{.scene = 0};
+    occurrence.local_overrides = {{1, {.position = Vec3{5, 6, 7}}}};
+    std::vector<TransformOverride> clip(2);
+    clip[1].position = Vec3{99, 99, 99};
+    clip[1].scale = Vec3{3, -4, 5};
+    const std::map<std::uint32_t, ModelNodeOverride> desired{
+        {1, {{.position = Vec3{1, 2, 3}}, true}}};
+    const std::map<std::uint32_t, TransformOverride> replace{{1, {.position = Vec3{8, 9, 10}}}};
+    const std::map<std::uint32_t, TransformOverride> additive{
+        {1, {.position = Vec3{2, 0, 0}, .scale = Vec3{2, 1, 1}}}};
+    const auto stage = *local_matrix(Transform{.position = {100, 0, 0}});
+    auto pose = evaluate_model_pose(model, bounds, occurrence, stage, clip, desired);
+    REQUIRE(pose);
+    CHECK(transform_point(pose.value().nodes[1].world, {}) == Vec3{116, 8, 10});
+    pose = evaluate_model_pose(model, bounds, occurrence, stage, clip, desired, replace, additive);
+    REQUIRE(pose);
+    CHECK(transform_point(pose.value().nodes[1].world, {}) == Vec3{120, 9, 10});
+    CHECK(pose.value().world_bounds == PreparedModelBounds{{120, 5, 10}, {126, 9, 15}});
+    CHECK(pose.value().nodes[1].mirrored);
+
+    occurrence.stage_owned_root = true;
+    CHECK(evaluate_model_pose(model, bounds, occurrence, stage, {}, {},
+                              {{0, {.position = Vec3{1, 0, 0}}}})
+              .error()
+              .code == "model.stage_owned_root_override");
+    occurrence.stage_owned_root = false;
+    occurrence.local_overrides.clear();
+    model.nodes[1].rest_trs.reset();
+    model.nodes[1].local = identity_matrix;
+    model.nodes[1].local[4] = .5f;
+    CHECK(evaluate_model_pose(model, bounds, occurrence, stage, {}, {}, replace).error().code ==
+          "model.locked_node");
+}
+
 TEST_CASE("World output evaluates camera, billboards, draw order and occluded ray hits",
           "[spatial]")
 {

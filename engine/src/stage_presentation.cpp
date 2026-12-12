@@ -440,19 +440,21 @@ StagePresentationBackend::prepare(std::shared_ptr<const core::StageSnapshot> sna
                         return Result::failure(std::move(resource).error());
                     const auto& asset = resource.value().geometry.asset();
                     core::ModelClipPose samples;
+                    std::map<std::uint32_t, core::ModelNodeOverride> desired;
                     if (const auto playback = candidate->snapshot->model_playback.find(node.key);
                         playback != candidate->snapshot->model_playback.end()) {
-                        auto sampled = playback->second.sample(
+                        auto sampled = playback->second.sample_clips(
                             asset.model, core::default_model_clip_evaluator());
                         if (!sampled)
                             return failure<std::shared_ptr<RealizedStageFrame>>(
                                 "model.pose_invalid",
                                 "Model playback pose could not be evaluated.");
                         samples = std::move(*sampled);
+                        desired = playback->second.overrides();
                     }
                     auto pose =
                         core::evaluate_model_pose(asset.model, asset.mesh_bounds, model->occurrence,
-                                                  core::identity_matrix, samples);
+                                                  core::identity_matrix, samples, desired);
                     if (!pose)
                         return Result::failure({pose.error()});
                     auto parts = std::make_shared<std::vector<core::WorldModelPrimitive>>();

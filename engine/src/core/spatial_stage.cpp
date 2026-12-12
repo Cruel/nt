@@ -1229,8 +1229,11 @@ Result<void, Diagnostics> validate_stage_node(const StageNode& node,
             }
             std::set<std::uint32_t> overridden;
             for (const auto& entry : selection.local_overrides) {
-                if (!overridden.insert(entry.node).second ||
-                    !decompose_model_rest_matrix(entry.local))
+                if (!overridden.insert(entry.node).second || entry.transform.pivot ||
+                    entry.transform.billboard || !valid_stage_transform_override(entry.transform) ||
+                    (model->playback_catalog &&
+                     (entry.node >= model->playback_catalog->writable.size() ||
+                      !model->playback_catalog->writable[entry.node])))
                     return fail<void>("model.node_overrides_invalid",
                                       "Invalid resolved Model Node override.");
                 if (selection.stage_owned_root && selection.roots &&

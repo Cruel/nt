@@ -112,4 +112,44 @@ TEST_CASE("Model playback reconstruction preserves phase, ownership and entry se
     excluded.excluded.insert(0);
     CHECK_FALSE(restored.value().validate(excluded));
 }
+
+TEST_CASE("Reconstructed Model clips preserve the authoritative sparse channel sample",
+          "[model-motion]")
+{
+    ModelPlaybackCatalog catalog{{{2, {{0, ModelProperty::Translation}}}}, {}, {true}};
+    PreparedModel model;
+    model.nodes.resize(1);
+    model.nodes[0].rest_trs = Transform{.scale = {2, -3, 4}};
+    model.nodes[0].local = *local_matrix(*model.nodes[0].rest_trs);
+    model.scenes = {{"world", {0}}};
+    model.clips.resize(1);
+    PreparedModelStaticOccurrence occurrence{.scene = 0};
+    occurrence.local_overrides = {{0, {.position = noveltea::Vec3{1, 0, 0}}, true}};
+    const ModelClipEvaluator evaluator = [](auto, auto, float time) {
+        // Rest-fill channels from the evaluator must not become clip writers.
+        return ModelClipPose{
+            {.position = noveltea::Vec3{time, 0, 0}, .scale = noveltea::Vec3{1, 1, 1}}};
+    };
+    ModelPlayback playback;
+    REQUIRE(playback.play(catalog, {0}));
+    REQUIRE(playback.advance(.5, 0));
+    REQUIRE(playback.override_node(catalog, 0, {.scale = noveltea::Vec3{2, 1, 1}}, true));
+    const auto sample = [&](const ModelPlayback& state) {
+        const auto clips = state.sample_clips(model, evaluator);
+        REQUIRE(clips);
+        CHECK_FALSE(clips->front().scale);
+        const auto pose =
+            evaluate_model_pose(model, {}, occurrence, identity_matrix, *clips, state.overrides());
+        REQUIRE(pose);
+        return pose.value().nodes.front().world;
+    };
+    const auto live = sample(playback);
+    auto restored = ModelPlayback::restore(playback.save_snapshot());
+    REQUIRE(restored);
+    CHECK(sample(restored.value()) == live);
+    CHECK(live == *local_matrix(Transform{.position = {1.5f, 0, 0}, .scale = {4, -3, 4}}));
+    playback.skip();
+    REQUIRE(restored.value().advance(1.5, 0));
+    CHECK(sample(restored.value()) == sample(playback));
+}
 } // namespace

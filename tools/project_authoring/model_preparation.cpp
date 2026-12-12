@@ -735,6 +735,8 @@ void prepare_hierarchy(const cgltf_data& data, ModelPreparation& output)
                 .scale = {node.scale[0], node.scale[1], node.scale[2]}};
             require(local_matrix(*metadata.rest_transform).has_value(),
                     "Model node TRS is non-finite or degenerate.");
+            prepared.rest_trs = metadata.rest_transform;
+            prepared.local = *local_matrix(*prepared.rest_trs);
         }
         metadata.decomposable = metadata.rest_transform.has_value();
         if (node.mesh) {
@@ -1168,7 +1170,7 @@ core::DiagnosticResult<core::PreparedModelStaticOccurrence> lower_static_model_o
         if (!evaluated)
             return Output::failure(
                 {"model.node_override_matrix", "Model Node override produces invalid TRS."});
-        result.local_overrides.push_back({node, evaluated->world});
+        result.local_overrides.push_back({node, authored.transform, authored.additive});
     }
     return Output::success(std::move(result));
 }

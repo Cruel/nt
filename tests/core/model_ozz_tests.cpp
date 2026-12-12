@@ -132,14 +132,17 @@ TEST_CASE("Disjoint Ozz writers preserve each other and respect occurrence locks
     REQUIRE(playback.play(catalog.value(), {0}));
     REQUIRE(playback.play(catalog.value(), {1}));
     REQUIRE(playback.advance(.5, 0));
-    auto pose = playback.sample(model, sample_model_clip);
+    auto pose = playback.sample_clips(model, sample_model_clip);
     REQUIRE(pose);
     CHECK(std::abs(pose->front().scale->x - 1.5) < .001);
     CHECK(std::abs(pose->front().position->x - .5) < .001);
     TransformOverride desired{.position = noveltea::Vec3{3, 2, 1}};
     REQUIRE(playback.override_node(catalog.value(), 0, desired));
     CHECK_FALSE(playback.override_node(catalog.value(), 1, desired));
-    CHECK(playback.sample(model, sample_model_clip)->front().position == desired.position);
+    const auto composed =
+        evaluate_model_pose(model, {}, occurrence, identity_matrix, *pose, playback.overrides());
+    REQUIRE(composed);
+    CHECK(transform_point(composed.value().nodes.front().world, {}) == *desired.position);
     occurrence.stage_owned_root = true;
     auto locked = model_playback_catalog(model, occurrence, {});
     REQUIRE(locked);

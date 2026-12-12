@@ -24,24 +24,6 @@ double phase(const ModelClipEntry& entry, double seconds)
     return offset == period || offset == 0 ? 0 : offset;
 }
 
-Quaternion multiply_unit_quaternion(Quaternion a, Quaternion b)
-{
-    Quaternion q{
-        a.w * b.x + a.x * b.w + a.y * b.z - a.z * b.y,
-        a.w * b.y - a.x * b.z + a.y * b.w + a.z * b.x,
-        a.w * b.z + a.x * b.y - a.y * b.x + a.z * b.w,
-        a.w * b.w - a.x * b.x - a.y * b.y - a.z * b.z,
-    };
-    const double norm =
-        std::sqrt(double(q.x) * q.x + double(q.y) * q.y + double(q.z) * q.z + double(q.w) * q.w);
-    if (norm > 0.0) {
-        q.x = static_cast<float>(q.x / norm);
-        q.y = static_cast<float>(q.y / norm);
-        q.z = static_cast<float>(q.z / norm);
-        q.w = static_cast<float>(q.w / norm);
-    }
-    return q;
-}
 } // namespace
 
 DiagnosticResult<ModelEntryId> ModelPlayback::play(const ModelPlaybackCatalog& catalog,
@@ -239,8 +221,8 @@ DiagnosticResult<void> ModelPlayback::validate(const ModelPlaybackCatalog& catal
     return Result::success();
 }
 
-std::optional<ModelClipPose> ModelPlayback::sample(const PreparedModel& model,
-                                                   const ModelClipEvaluator& evaluate) const
+std::optional<ModelClipPose> ModelPlayback::sample_clips(const PreparedModel& model,
+                                                         const ModelClipEvaluator& evaluate) const
 {
     ModelClipPose pose(model.nodes.size());
     for (const auto& [id, entry] : m_entries) {
@@ -271,37 +253,6 @@ std::optional<ModelClipPose> ModelPlayback::sample(const PreparedModel& model,
                     return {};
                 out.scale = value.scale;
                 break;
-            }
-        }
-    }
-    for (const auto& [node, entry] : m_overrides) {
-        if (node >= pose.size())
-            return {};
-        const auto& value = entry.transform;
-        if (!entry.additive) {
-            if (value.position)
-                pose[node].position = value.position;
-            if (value.rotation)
-                pose[node].rotation = value.rotation;
-            if (value.scale)
-                pose[node].scale = value.scale;
-        } else {
-            const auto rest = decompose_model_rest_matrix(model.nodes[node].local);
-            if (!rest)
-                return {};
-            if (value.position) {
-                const auto base = pose[node].position.value_or(rest->position);
-                pose[node].position = Vec3{base.x + value.position->x, base.y + value.position->y,
-                                           base.z + value.position->z};
-            }
-            if (value.rotation) {
-                const auto base = pose[node].rotation.value_or(rest->rotation);
-                pose[node].rotation = multiply_unit_quaternion(base, *value.rotation);
-            }
-            if (value.scale) {
-                const auto base = pose[node].scale.value_or(rest->scale);
-                pose[node].scale =
-                    Vec3{base.x * value.scale->x, base.y * value.scale->y, base.z * value.scale->z};
             }
         }
     }

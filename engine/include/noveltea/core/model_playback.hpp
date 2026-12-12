@@ -52,12 +52,6 @@ struct ModelClipRequest {
     bool operator==(const ModelClipRequest&) const = default;
 };
 
-struct ModelNodeOverride {
-    TransformOverride transform;
-    bool additive = false;
-    bool operator==(const ModelNodeOverride&) const = default;
-};
-
 using ModelEntryId = SessionSequence<struct ModelEntryTag>;
 struct ModelClipEntry {
     ModelClipRequest request;
@@ -96,8 +90,8 @@ public:
     bool skip();
     [[nodiscard]] bool override_node(const ModelPlaybackCatalog& catalog, std::uint32_t node,
                                      TransformOverride value, bool additive = false);
-    [[nodiscard]] std::optional<ModelClipPose> sample(const PreparedModel& model,
-                                                      const ModelClipEvaluator& evaluate) const;
+    [[nodiscard]] std::optional<ModelClipPose>
+    sample_clips(const PreparedModel& model, const ModelClipEvaluator& evaluate) const;
     [[nodiscard]] std::optional<double> time(ModelEntryId id) const;
     [[nodiscard]] std::optional<ModelEntryId> find_clip(std::uint32_t clip) const noexcept;
     [[nodiscard]] const auto& entries() const { return m_entries; }

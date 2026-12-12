@@ -6,6 +6,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <map>
 #include <optional>
 #include <span>
 #include <string>
@@ -106,6 +107,9 @@ struct PreparedModelNode {
     Mat4 local = identity_matrix;
     std::optional<std::uint32_t> mesh;
     std::vector<std::uint32_t> children;
+    // glTF TRS-authored nodes retain their signed axes; matrix-authored nodes
+    // are decomposed only when a channel write requires it.
+    std::optional<Transform> rest_trs = std::nullopt;
     bool operator==(const PreparedModelNode&) const = default;
 };
 
@@ -134,11 +138,17 @@ prepared_model_mesh_bounds(const PreparedModelMesh& mesh);
 // X scale; glTF-authored TRS retains its original signed axes on the host.
 [[nodiscard]] std::optional<Transform> decompose_model_rest_matrix(const Mat4& matrix);
 
-// The host resolves authored names and sparse TRS overrides before lowering a
-// static occurrence. The runtime consumes only indices and local matrices.
+struct ModelNodeOverride {
+    TransformOverride transform;
+    bool additive = false;
+    bool operator==(const ModelNodeOverride&) const = default;
+};
+
+// Preserve the authored channel mask and blend until pose evaluation.
 struct PreparedModelLocalOverride {
     std::uint32_t node;
-    Mat4 local;
+    TransformOverride transform;
+    bool additive = false;
     bool operator==(const PreparedModelLocalOverride&) const = default;
 };
 
@@ -174,13 +184,17 @@ transform_model_bounds(const PreparedModelBounds& bounds, const Mat4& world);
 
 // Evaluates selected subtrees in parent-before-child order. Selected roots are
 // relative to stage_world; import lowering owns any omitted ancestor transform.
-// Optional node_poses applies sparse per-node TRS channels over rest/authored local transforms.
+// Clip masks, authored/desired overrides and replace/additive motion compose
+// before hierarchy evaluation. No disposable visual writes enter this pose.
 // The input model has already passed the strict Prepared Model decoder.
 [[nodiscard]] DiagnosticResult<PreparedModelStaticPose>
 evaluate_model_pose(const PreparedModel& model,
                     std::span<const std::optional<PreparedModelBounds>> mesh_bounds,
                     const PreparedModelStaticOccurrence& occurrence, const Mat4& stage_world,
-                    std::span<const TransformOverride> node_poses);
+                    std::span<const TransformOverride> clip_poses,
+                    const std::map<std::uint32_t, ModelNodeOverride>& desired = {},
+                    const std::map<std::uint32_t, TransformOverride>& motion_replace = {},
+                    const std::map<std::uint32_t, TransformOverride>& motion_additive = {});
 
 [[nodiscard]] DiagnosticResult<PreparedModelStaticPose> evaluate_static_model_pose(
     const PreparedModel& model, std::span<const std::optional<PreparedModelBounds>> mesh_bounds,

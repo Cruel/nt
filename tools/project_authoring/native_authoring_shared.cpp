@@ -1909,8 +1909,17 @@ static std::string model_structure_hash(const authoring::ModelPreparation& prepa
                    {"defaultScene", prepared.model.default_scene.value_or(UINT32_MAX)}};
     for (const auto& scene : prepared.model.scenes)
         structure["scenes"].push_back(Json::array({scene.name, scene.roots}));
-    for (const auto& node : prepared.model.nodes)
-        structure["nodes"].push_back(Json::array({node.name, node.local, node.children}));
+    for (const auto& node : prepared.model.nodes) {
+        auto entry = Json::array({node.name, node.local, node.children});
+        if (node.rest_trs) {
+            const auto& rest = *node.rest_trs;
+            entry.push_back(
+                Json::array({rest.position.x, rest.position.y, rest.position.z, rest.rotation.x,
+                             rest.rotation.y, rest.rotation.z, rest.rotation.w, rest.scale.x,
+                             rest.scale.y, rest.scale.z}));
+        }
+        structure["nodes"].push_back(std::move(entry));
+    }
     for (const auto& clip : prepared.clips) {
         Json channels = Json::array();
         for (const auto& channel : clip.channels)
@@ -2033,7 +2042,19 @@ pinned_model_attachment_lowerer(const Json& project, const std::filesystem::path
         for (const auto& entry : occurrence.local_overrides) {
             if (!result.contains("nodeOverrides"))
                 result["nodeOverrides"] = Json::array();
-            result["nodeOverrides"].push_back({{"node", entry.node}, {"local", entry.local}});
+            Json wire{{"node", entry.node}};
+            const auto& transform = entry.transform;
+            if (transform.position)
+                wire["position"] = {transform.position->x, transform.position->y,
+                                    transform.position->z};
+            if (transform.rotation)
+                wire["rotation"] = {transform.rotation->x, transform.rotation->y,
+                                    transform.rotation->z, transform.rotation->w};
+            if (transform.scale)
+                wire["scale"] = {transform.scale->x, transform.scale->y, transform.scale->z};
+            if (entry.additive)
+                wire["additive"] = true;
+            result["nodeOverrides"].push_back(std::move(wire));
         }
         std::map<std::uint32_t, Json> images;
         for (const auto node : resolved.value().subtrees.nodes)

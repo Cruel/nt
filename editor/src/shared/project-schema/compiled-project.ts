@@ -2992,24 +2992,6 @@ const spatialInputRegionSchema = strict({
     .optional(),
 });
 const modelIndex = z.number().int().min(0).max(4294967295);
-const modelMatrix = z.tuple([
-  finiteNumber,
-  finiteNumber,
-  finiteNumber,
-  finiteNumber,
-  finiteNumber,
-  finiteNumber,
-  finiteNumber,
-  finiteNumber,
-  finiteNumber,
-  finiteNumber,
-  finiteNumber,
-  finiteNumber,
-  finiteNumber,
-  finiteNumber,
-  finiteNumber,
-  finiteNumber,
-]);
 const modelPlaybackCatalogSchema = strict({
   nodeCount: modelIndex.min(1).max(512),
   writableNodes: z.array(modelIndex.max(511)).max(512),
@@ -3045,7 +3027,15 @@ const modelWireSchema = strict({
   roots: z.array(modelIndex).min(1).max(512).optional(),
   rootTransformMode: z.enum(['model-owned', 'stage-owned']).optional(),
   nodeOverrides: z
-    .array(strict({ node: modelIndex, local: modelMatrix }))
+    .array(
+      strict({
+        node: modelIndex,
+        position: spatialVec3Schema.optional(),
+        rotation: z.tuple([finiteNumber, finiteNumber, finiteNumber, finiteNumber]).optional(),
+        scale: spatialVec3Schema.optional(),
+        additive: z.boolean().optional(),
+      }),
+    )
     .max(512)
     .optional(),
   textures: z
