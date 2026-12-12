@@ -225,10 +225,10 @@ void certify(const std::filesystem::path& source)
 
     const auto locale_path = fixture.root / "i18n/assets/fr.yaml";
     auto locale_source = bytes(locale_path);
-    const auto variant_position = locale_source.find("id: locale-pattern");
+    const auto variant_position = locale_source.find("asset: locale-pattern");
     require(variant_position != std::string::npos, "Locale fixture variant exists");
-    locale_source.replace(variant_position, std::string("id: locale-pattern").size(),
-                          "id: pilot-voice-audio");
+    locale_source.replace(variant_position, std::string("asset: locale-pattern").size(),
+                          "asset: pilot-voice-audio");
     {
         std::ofstream output(locale_path, std::ios::binary | std::ios::trunc);
         output << locale_source;

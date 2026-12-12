@@ -51,26 +51,40 @@ it('requires consistent Asset-wide Model metadata in every compiled placement', 
 });
 
 it('invalidates the Save Contract when a Model structural fingerprint changes', () => {
-  const wire = (structureHash: string) => parseCompiledProjectWire({
-    ...minimalGolden,
-    resources: {
-      ...minimalGolden.resources,
-      assets: [
-        { id: 'prop', kind: 'model', aliases: [], path: 'assets/.prepared-models/prop/model.ntpm' },
+  const wire = (structureHash: string) =>
+    parseCompiledProjectWire({
+      ...minimalGolden,
+      resources: {
+        ...minimalGolden.resources,
+        assets: [
+          {
+            id: 'prop',
+            kind: 'model',
+            aliases: [],
+            path: 'assets/.prepared-models/prop/model.ntpm',
+          },
+        ],
+      },
+      stages: [
+        {
+          id: 'world',
+          space: 'world-3d',
+          nodes: [
+            {
+              id: 'door',
+              model: {
+                asset: { kind: 'asset', id: 'prop' },
+                scene: 0,
+                structureHash,
+                ozzClipCount: 1,
+              },
+            },
+            { id: 'camera', camera: { projection: 'perspective-3d' } },
+          ],
+        },
       ],
-    },
-    stages: [{
-      id: 'world',
-      space: 'world-3d',
-      nodes: [
-        { id: 'door', model: {
-          asset: { kind: 'asset', id: 'prop' }, scene: 0, structureHash, ozzClipCount: 1,
-        } },
-        { id: 'camera', camera: { projection: 'perspective-3d' } },
-      ],
-    }],
-    roomStageMounts: { start: [] },
-  });
+      roomStageMounts: { start: [] },
+    });
   // Paired native wire assertions live in compiled_project_parity.py.
   expect(computeCompiledProjectSaveContract(wire('a'.repeat(64)))).toBe(
     'sc2:1812777a8439b9a87e2f974adf69cae4',

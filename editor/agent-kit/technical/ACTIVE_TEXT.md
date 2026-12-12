@@ -38,11 +38,11 @@ move font configuration to `typography.yaml` rather than adding legacy aliases.
 do not write `[/icon]`. Optional attributes are whitespace-separated, in any order:
 `[icon=coin scale=1.25 align=baseline tint=current]`.
 
-| Attribute | Valid values | Default |
-| --- | --- | --- |
-| `scale` | Finite number from 0.25 to 4.0 | 1 |
-| `align` | `center`, `baseline`, `bottom` | `center` |
-| `tint` | `none`, `current`, or RGB/RGBA hex (3, 6, or 8 digits) | `none` |
+| Attribute | Valid values                                           | Default  |
+| --------- | ------------------------------------------------------ | -------- |
+| `scale`   | Finite number from 0.25 to 4.0                         | 1        |
+| `align`   | `center`, `baseline`, `bottom`                         | `center` |
+| `tint`    | `none`, `current`, or RGB/RGBA hex (3, 6, or 8 digits) | `none`   |
 
 Use the Image Asset's ID, not a filesystem path. Duplicate or unknown attributes, missing
 Assets and non-Image Assets are invalid. Icons are allowed in static Stage Text and Text

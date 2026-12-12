@@ -3,6 +3,7 @@ import { cp, copyFile, mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/p
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vite-plus/test';
+import { parseDocument } from 'yaml';
 import { NativeAuthoringSessionBridge } from '../../main/services/native-authoring-session-bridge';
 import { NativeAuthoringWorkingProject } from '../../main/services/native-authoring-working-project';
 import { createInitialCommandBusState, executeCommand } from '../commands/command-bus';
@@ -559,6 +560,12 @@ describe.skipIf(!addon)('native Node-API addon through real Electron-compatible 
         await mkdir(path.dirname(path.join(root, file)), { recursive: true });
         await copyFile(path.join(fixture, file), path.join(root, file));
       }
+      // This fixture deliberately copies only a Room and a Map, not the Lab's
+      // Interactable Definitions or the Rooms that own its Instances.
+      const projectPath = path.join(root, 'project.yaml');
+      const project = parseDocument(await readFile(projectPath, 'utf8'));
+      project.set('interactableInstances', {});
+      await writeFile(projectPath, project.toString());
       // Native localization admission (#491) requires both canonical source
       // directories, including when the fixture has no locale/asset overrides.
       await mkdir(path.join(root, 'i18n/locales'), { recursive: true });
@@ -632,7 +639,7 @@ describe.skipIf(!addon)('native Node-API addon through real Electron-compatible 
         { op: 'replace' as const, path: roomLabel, value: 'Lifecycle Round Trip' },
       ];
       const edited = await working.applyAction(forward, inverse);
-      expect(edited).toMatchObject({
+      expect(edited, JSON.stringify(edited.projectDiagnostics?.slice(0, 5))).toMatchObject({
         accepted: true,
         affectedRecords: ['maps/world', 'project', owner],
         baseWorkingRevision: 0,

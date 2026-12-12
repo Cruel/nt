@@ -11,7 +11,7 @@ interface SpatialNodeFeatures {
   inputRegion?: { shape: string };
   inputRegions?: { shape: string }[];
   mesh?: unknown;
-  model?: { ozzClipCount?: number } | unknown;
+  model?: unknown;
 }
 
 export function spatialRequiredFeatures(
