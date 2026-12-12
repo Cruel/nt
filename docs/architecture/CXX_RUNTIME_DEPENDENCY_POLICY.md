@@ -209,6 +209,19 @@ host-only exception boundary to reject invalid YAML/edit batches. Linux CTest an
 TypeScript Room fixture tests certify the slice; Windows/macOS CI and final packaging gates
 remain requirements before authoritative cutover.
 
+### Host model source preparation (#778)
+
+`noveltea_model_preparation` uses cgltf 1.15 (MIT), pinned to the v1.15 source archive with SHA-256
+`84e352092e5cd6aab7f66de62ddb66beb5e6f18d412ca9d12950d7a55bfef25a`.
+Only the single C implementation translation unit is compiled; there are no transitive C++ objects
+or additional archives. Its private include path and implementation are reachable only from the
+native project-authoring host target, not from any production module. The parent directory rejects
+cross-compilation; Editor WASM, Web and Android players consume the backend-neutral Prepared Model
+codec instead. Native players have no link edge to the host target. The parser reports errors via
+`cgltf_result` and releases its allocation arena on every completed parse; the host wrapper owns
+bounded source/dependency reads and returns diagnostics. The host wrapper uses the ordinary host
+exception/RTTI policy; no parser code or header enters runtime compilation.
+
 ## Admission gate
 
 ### Header-only XXH3 content fingerprints (#571)

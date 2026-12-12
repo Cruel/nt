@@ -1,0 +1,95 @@
+#pragma once
+
+#include "noveltea/core/result.hpp"
+
+#include <cstdint>
+#include <optional>
+#include <span>
+#include <string>
+#include <string_view>
+#include <variant>
+#include <vector>
+
+namespace noveltea::core {
+
+// Occurrence is zero-based within the matching name group, never a glTF array index.
+struct ModelNameSelector {
+    std::string name;
+    std::optional<std::uint32_t> occurrence;
+};
+
+struct ModelNodeSelector {
+    ModelNameSelector scene;
+    std::vector<ModelNameSelector> path;
+};
+
+struct ModelClipSelector {
+    ModelNameSelector clip;
+};
+
+struct ModelTextureSelector {
+    ModelNameSelector material;
+};
+
+using ModelBindingSelector =
+    std::variant<ModelNodeSelector, ModelClipSelector, ModelTextureSelector>;
+
+struct ModelBinding {
+    std::string key;
+    ModelBindingSelector selector;
+    std::optional<std::string> source_revision;
+};
+
+struct ModelNamedNode {
+    std::string name;
+    std::vector<std::uint32_t> children;
+};
+
+struct ModelNamedScene {
+    std::string name;
+    std::vector<std::uint32_t> roots;
+};
+
+// Populated from structurally validated model metadata, independent of the source parser.
+struct ModelBindingSource {
+    std::string source_revision;
+    std::vector<ModelNamedScene> scenes;
+    std::vector<ModelNamedNode> nodes;
+    std::vector<std::string> clips;
+    // One entry per material, including materials without a base-color texture.
+    std::vector<std::string> materials;
+};
+
+enum class ModelBindingKind {
+    Node,
+    Clip,
+    Texture
+};
+enum class ModelBindingError {
+    StaleRevision,
+    Missing,
+    Ambiguous,
+    InvalidOccurrence,
+    InvalidKey,
+    WrongKind,
+    WrongScene
+};
+
+struct ResolvedModelBinding {
+    ModelBindingKind kind;
+    std::uint32_t index;
+    std::optional<std::uint32_t> scene;
+};
+
+using ModelBindingResult = Result<ResolvedModelBinding, ModelBindingError>;
+
+[[nodiscard]] ModelBindingResult resolve_model_binding(const ModelBindingSource& source,
+                                                       const ModelBinding& binding);
+[[nodiscard]] Result<void, ModelBindingError>
+validate_model_bindings(const ModelBindingSource& source, std::span<const ModelBinding> bindings);
+[[nodiscard]] ModelBindingResult resolve_model_name(const ModelBindingSource& source,
+                                                    std::span<const ModelBinding> bindings,
+                                                    ModelBindingKind kind, std::uint32_t scene,
+                                                    std::string_view key_or_name);
+
+} // namespace noveltea::core

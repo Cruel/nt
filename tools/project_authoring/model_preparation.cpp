@@ -1,0 +1,962 @@
+#include "model_preparation.hpp"
+
+#include <noveltea/core/player_bootstrap.hpp>
+#include <noveltea/core/prepared_model_codec.hpp>
+#include <noveltea/core/utf8_validation.hpp>
+
+#include <cgltf.h>
+
+#include <algorithm>
+#include <cctype>
+#include <cmath>
+#include <cstdlib>
+#include <fstream>
+#include <functional>
+#include <map>
+#include <memory>
+#include <set>
+#include <stdexcept>
+
+namespace noveltea::authoring {
+namespace {
+using namespace core;
+namespace fs = std::filesystem;
+
+struct Failure {
+    Diagnostic diagnostic;
+};
+
+[[noreturn]] void reject(std::string code, std::string message)
+{
+    throw Failure{{std::move(code), std::move(message)}};
+}
+
+void require(bool condition, std::string_view message)
+{
+    if (!condition)
+        reject("model.invalid_source", std::string(message));
+}
+
+void budget(bool condition, std::string_view message)
+{
+    if (!condition)
+        reject("model.budget_exceeded", std::string(message));
+}
+
+std::string name(const char* value) { return value ? value : ""; }
+
+std::string path_text(const fs::path& path)
+{
+    const auto value = path.generic_u8string();
+    return {value.begin(), value.end()};
+}
+
+std::string hash(std::span<const std::byte> bytes) { return "sha256:" + sha256_hex(bytes); }
+
+bool contained(const fs::path& boundary, const fs::path& file)
+{
+    const auto relative = file.lexically_relative(boundary);
+    return !relative.empty() && !relative.is_absolute() && *relative.begin() != "..";
+}
+
+std::vector<std::byte> read_file(const fs::path& path, const fs::path& boundary,
+                                 std::size_t& remaining)
+{
+    require(fs::is_regular_file(path) && contained(boundary, fs::canonical(path)),
+            "Model dependency must be a regular file within the source boundary.");
+    const auto relative = path.lexically_normal().lexically_relative(boundary);
+    require(!relative.empty() && !relative.is_absolute() && *relative.begin() != "..",
+            "Model dependency path escapes the source boundary.");
+    auto current = boundary;
+    for (const auto& segment : relative) {
+        current /= segment;
+        require(!fs::is_symlink(fs::symlink_status(current)),
+                "Model source and dependency paths must not traverse symbolic links.");
+    }
+    const auto size = fs::file_size(path);
+    budget(size <= remaining, "Model source payload exceeds 64 MiB.");
+    const auto before = fs::last_write_time(path);
+    std::vector<std::byte> bytes(static_cast<std::size_t>(size));
+    std::ifstream input(path, std::ios::binary);
+    require(input &&
+                input.read(reinterpret_cast<char*>(bytes.data()),
+                           static_cast<std::streamsize>(bytes.size())) &&
+                input.peek() == std::char_traits<char>::eof() &&
+                fs::last_write_time(path) == before,
+            "Model source or dependency could not be read consistently.");
+    remaining -= bytes.size();
+    return bytes;
+}
+
+int hex(char c)
+{
+    if (c >= '0' && c <= '9')
+        return c - '0';
+    if (c >= 'a' && c <= 'f')
+        return c - 'a' + 10;
+    if (c >= 'A' && c <= 'F')
+        return c - 'A' + 10;
+    return -1;
+}
+
+std::string local_uri(std::string_view uri)
+{
+    std::string decoded;
+    for (std::size_t i = 0; i < uri.size(); ++i) {
+        if (uri[i] == '%') {
+            require(i + 2 < uri.size() && hex(uri[i + 1]) >= 0 && hex(uri[i + 2]) >= 0,
+                    "Invalid percent-encoded model dependency URI.");
+            decoded.push_back(static_cast<char>(hex(uri[i + 1]) * 16 + hex(uri[i + 2])));
+            i += 2;
+        } else {
+            decoded.push_back(uri[i]);
+        }
+    }
+    require(!decoded.empty() && valid_utf8(decoded) &&
+                decoded.find_first_of("\\:?#") == std::string::npos &&
+                std::none_of(decoded.begin(), decoded.end(),
+                             [](unsigned char c) { return c < 32 || c == 127; }),
+            "Remote or non-portable model dependency URI.");
+    for (std::size_t start = 0; start <= decoded.size();) {
+        const auto end = decoded.find('/', start);
+        const auto part = std::string_view(decoded).substr(start, end - start);
+        require(!part.empty() && part != "." && part != "..",
+                "Model dependency URI contains path traversal or an absolute path.");
+        if (end == std::string::npos)
+            break;
+        start = end + 1;
+    }
+    return decoded;
+}
+
+std::vector<std::byte> data_uri(std::string_view uri, std::size_t limit)
+{
+    constexpr std::string_view alphabet =
+        "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    const auto comma = uri.find(',');
+    require(comma != std::string_view::npos && uri.substr(0, comma).ends_with(";base64"),
+            "Only base64 data URIs are supported in models.");
+    const auto encoded = uri.substr(comma + 1);
+    require(encoded.size() % 4 == 0, "Malformed base64 model data URI.");
+    const auto padding = encoded.ends_with("==") ? 2u : encoded.ends_with("=") ? 1u : 0u;
+    const auto size = encoded.size() / 4 * 3 - padding;
+    budget(size <= limit, "Decoded model data URI exceeds its byte budget.");
+    std::vector<std::byte> result;
+    result.reserve(size);
+    for (std::size_t i = 0; i < encoded.size(); i += 4) {
+        unsigned bits = 0;
+        for (std::size_t j = 0; j < 4; ++j) {
+            const auto c = encoded[i + j];
+            const auto index = alphabet.find(c);
+            const bool padded = i + j >= encoded.size() - padding;
+            require(padded ? c == '=' : index != std::string_view::npos,
+                    "Malformed base64 model data URI.");
+            bits = (bits << 6) | (padded ? 0u : static_cast<unsigned>(index));
+        }
+        for (unsigned shift : {16u, 8u, 0u})
+            if (result.size() < size)
+                result.push_back(static_cast<std::byte>((bits >> shift) & 0xffu));
+    }
+    return result;
+}
+
+struct ParseMemory {
+    std::size_t used = 0;
+    struct alignas(std::max_align_t) Header {
+        std::size_t size;
+    };
+    static void* allocate(void* user, cgltf_size size)
+    {
+        auto& self = *static_cast<ParseMemory*>(user);
+        constexpr std::size_t limit = 256 * 1024 * 1024;
+        if (size > limit - self.used || size > limit - sizeof(Header))
+            return nullptr;
+        auto* header = static_cast<Header*>(std::malloc(sizeof(Header) + size));
+        if (!header)
+            return nullptr;
+        header->size = size;
+        self.used += size;
+        return header + 1;
+    }
+    static void release(void* user, void* pointer)
+    {
+        if (!pointer)
+            return;
+        auto& self = *static_cast<ParseMemory*>(user);
+        auto* header = static_cast<Header*>(pointer) - 1;
+        self.used -= header->size;
+        std::free(header);
+    }
+};
+
+struct SourceReader {
+    fs::path directory;
+    fs::path boundary;
+    bool glb;
+    std::size_t remaining;
+    std::map<std::string, ModelSourceDependency> dependencies;
+
+    ModelSourceDependency& dependency(std::string_view uri)
+    {
+        require(!glb, "External URIs are forbidden inside GLB sources.");
+        auto relative = local_uri(uri);
+        if (const auto found = dependencies.find(relative); found != dependencies.end())
+            return found->second;
+        const auto path = directory / fs::path(std::u8string(relative.begin(), relative.end()));
+        auto bytes = read_file(path, boundary, remaining);
+        auto digest = hash(bytes);
+        return dependencies
+            .emplace(relative,
+                     ModelSourceDependency{relative, std::move(digest), std::move(bytes), {}})
+            .first->second;
+    }
+};
+
+std::uint32_t index_of(const auto* base, const auto* pointer)
+{
+    return static_cast<std::uint32_t>(pointer - base);
+}
+
+template<class Range> bool finite(const Range& values)
+{
+    return std::all_of(std::begin(values), std::end(values),
+                       [](float value) { return std::isfinite(value); });
+}
+
+std::span<const std::byte> view_bytes(const cgltf_buffer_view& view)
+{
+    return {static_cast<const std::byte*>(view.buffer->data) + view.offset, view.size};
+}
+
+bool range_fits(std::size_t size, std::size_t offset, std::size_t count, std::size_t stride,
+                std::size_t element)
+{
+    return offset <= size && count > 0 && stride >= element && element > 0 &&
+           element <= size - offset && count - 1 <= (size - offset - element) / stride;
+}
+
+bool aligned(const cgltf_buffer_view& view, std::size_t offset, std::size_t component)
+{
+    return component && view.offset % component == 0 && offset % component == 0;
+}
+
+std::uint32_t unsigned_at(std::span<const std::byte> bytes, std::size_t offset,
+                          std::size_t component)
+{
+    std::uint32_t result = 0;
+    for (std::size_t i = 0; i < component; ++i)
+        result |= std::to_integer<std::uint32_t>(bytes[offset + i]) << (8 * i);
+    return result;
+}
+
+void validate_accessors(const cgltf_data& data)
+{
+    for (std::size_t i = 0; i < data.buffer_views_count; ++i) {
+        const auto& view = data.buffer_views[i];
+        require(!view.has_meshopt_compression, "EXT_meshopt_compression is unsupported.");
+        require(view.buffer && view.buffer->data && view.offset <= view.buffer->size &&
+                    view.size <= view.buffer->size - view.offset,
+                "Model buffer view exceeds its buffer.");
+    }
+    for (std::size_t i = 0; i < data.accessors_count; ++i) {
+        const auto& accessor = data.accessors[i];
+        const auto component = cgltf_component_size(accessor.component_type);
+        const auto element = cgltf_calc_size(accessor.type, accessor.component_type);
+        require(component && element && accessor.count, "Invalid model accessor type or count.");
+        if (accessor.buffer_view) {
+            require(aligned(*accessor.buffer_view, accessor.offset, component) &&
+                        accessor.stride % component == 0 &&
+                        range_fits(accessor.buffer_view->size, accessor.offset, accessor.count,
+                                   accessor.stride, element),
+                    "Model accessor exceeds its buffer view or is misaligned.");
+        } else {
+            require(accessor.offset == 0, "Accessor without a buffer view has a byte offset.");
+        }
+        if (accessor.is_sparse) {
+            const auto& sparse = accessor.sparse;
+            const auto index_size = cgltf_component_size(sparse.indices_component_type);
+            require(
+                sparse.indices_buffer_view && sparse.values_buffer_view &&
+                    (sparse.indices_component_type == cgltf_component_type_r_8u ||
+                     sparse.indices_component_type == cgltf_component_type_r_16u ||
+                     sparse.indices_component_type == cgltf_component_type_r_32u) &&
+                    sparse.count <= accessor.count &&
+                    aligned(*sparse.indices_buffer_view, sparse.indices_byte_offset, index_size) &&
+                    aligned(*sparse.values_buffer_view, sparse.values_byte_offset, component) &&
+                    range_fits(sparse.indices_buffer_view->size, sparse.indices_byte_offset,
+                               sparse.count, index_size, index_size) &&
+                    range_fits(sparse.values_buffer_view->size, sparse.values_byte_offset,
+                               sparse.count, element, element),
+                "Invalid sparse model accessor range.");
+            const auto indices = view_bytes(*sparse.indices_buffer_view);
+            std::uint32_t previous = 0;
+            for (std::size_t j = 0; j < sparse.count; ++j) {
+                const auto index =
+                    unsigned_at(indices, sparse.indices_byte_offset + j * index_size, index_size);
+                require(index < accessor.count && (j == 0 || index > previous),
+                        "Sparse model accessor indices must be increasing and in range.");
+                previous = index;
+            }
+        }
+    }
+}
+
+std::vector<float> floats(const cgltf_accessor& accessor, std::size_t components)
+{
+    require(cgltf_num_components(accessor.type) == components,
+            "Model accessor has an unexpected component count.");
+    auto base = accessor;
+    base.is_sparse = false;
+    std::vector<float> result(accessor.count * components);
+    require(cgltf_accessor_unpack_floats(&base, result.data(), result.size()) == result.size(),
+            "Cannot unpack model accessor.");
+    if (accessor.is_sparse) {
+        const auto& sparse = accessor.sparse;
+        auto values = base;
+        values.count = sparse.count;
+        values.buffer_view = sparse.values_buffer_view;
+        values.offset = sparse.values_byte_offset;
+        values.stride = cgltf_calc_size(accessor.type, accessor.component_type);
+        std::vector<float> replacements(sparse.count * components);
+        require(cgltf_accessor_unpack_floats(&values, replacements.data(), replacements.size()) ==
+                    replacements.size(),
+                "Cannot unpack sparse model accessor.");
+        const auto indices = view_bytes(*sparse.indices_buffer_view);
+        const auto index_size = cgltf_component_size(sparse.indices_component_type);
+        for (std::size_t i = 0; i < sparse.count; ++i) {
+            const auto index =
+                unsigned_at(indices, sparse.indices_byte_offset + i * index_size, index_size);
+            std::copy_n(replacements.data() + i * components, components,
+                        result.data() + index * components);
+        }
+    }
+    require(finite(result), "Non-finite model accessor values.");
+    return result;
+}
+
+std::vector<std::uint32_t> unpack_indices(const cgltf_accessor* accessor, std::size_t count)
+{
+    std::vector<std::uint32_t> result(count);
+    if (!accessor) {
+        for (std::uint32_t i = 0; i < count; ++i)
+            result[i] = i;
+        return result;
+    }
+    const auto component = cgltf_component_size(accessor->component_type);
+    require(accessor->type == cgltf_type_scalar &&
+                (accessor->component_type == cgltf_component_type_r_8u ||
+                 accessor->component_type == cgltf_component_type_r_16u ||
+                 accessor->component_type == cgltf_component_type_r_32u) &&
+                !accessor->normalized && accessor->stride == component,
+            "Invalid model index accessor.");
+    if (accessor->buffer_view) {
+        const auto bytes = view_bytes(*accessor->buffer_view);
+        for (std::size_t i = 0; i < count; ++i)
+            result[i] = unsigned_at(bytes, accessor->offset + i * component, component);
+    }
+    if (accessor->is_sparse) {
+        const auto& sparse = accessor->sparse;
+        const auto indices = view_bytes(*sparse.indices_buffer_view);
+        const auto values = view_bytes(*sparse.values_buffer_view);
+        const auto index_size = cgltf_component_size(sparse.indices_component_type);
+        for (std::size_t i = 0; i < sparse.count; ++i) {
+            const auto index =
+                unsigned_at(indices, sparse.indices_byte_offset + i * index_size, index_size);
+            result[index] =
+                unsigned_at(values, sparse.values_byte_offset + i * component, component);
+        }
+    }
+    return result;
+}
+
+void warn(ModelPreparation& prepared, std::string code, std::string message)
+{
+    prepared.diagnostics.push_back({std::move(code), std::move(message), ErrorSeverity::Warning});
+}
+
+void prepare_geometry(const cgltf_data& data, ModelPreparation& output)
+{
+    std::size_t total_vertices = 0, total_indices = 0;
+    for (std::size_t m = 0; m < data.meshes_count; ++m) {
+        const auto& mesh = data.meshes[m];
+        require(mesh.primitives_count && !mesh.weights_count, "Invalid mesh or morph targets.");
+        PreparedModelMesh prepared_mesh;
+        for (std::size_t p = 0; p < mesh.primitives_count; ++p) {
+            const auto& primitive = mesh.primitives[p];
+            require(!primitive.has_draco_mesh_compression && !primitive.targets_count,
+                    "Draco compression and morph targets are unsupported.");
+            require(primitive.type == cgltf_primitive_type_triangles ||
+                        primitive.type == cgltf_primitive_type_triangle_strip ||
+                        primitive.type == cgltf_primitive_type_triangle_fan,
+                    "Only triangle mesh primitives are supported.");
+            const cgltf_accessor* positions = nullptr;
+            const cgltf_accessor* normals = nullptr;
+            const cgltf_accessor* uvs = nullptr;
+            const cgltf_accessor* colors = nullptr;
+            for (std::size_t a = 0; a < primitive.attributes_count; ++a) {
+                const auto& attribute = primitive.attributes[a];
+                require(attribute.data, "Missing model vertex accessor.");
+                const cgltf_accessor** destination = nullptr;
+                switch (attribute.type) {
+                case cgltf_attribute_type_position:
+                    destination = &positions;
+                    break;
+                case cgltf_attribute_type_normal:
+                    destination = &normals;
+                    break;
+                case cgltf_attribute_type_texcoord:
+                    if (attribute.index == 0)
+                        destination = &uvs;
+                    break;
+                case cgltf_attribute_type_color:
+                    if (attribute.index == 0)
+                        destination = &colors;
+                    break;
+                case cgltf_attribute_type_joints:
+                case cgltf_attribute_type_weights:
+                    reject("model.unsupported_skin", "Skinning attributes are unsupported.");
+                default:
+                    break;
+                }
+                if (destination) {
+                    require(!*destination, "Duplicate model vertex attribute.");
+                    *destination = attribute.data;
+                } else {
+                    warn(output, "model.ignored_attribute", "Unused vertex attribute ignored.");
+                }
+            }
+            require(positions && positions->type == cgltf_type_vec3 &&
+                        positions->component_type == cgltf_component_type_r_32f,
+                    "Model POSITION must be a float VEC3 accessor.");
+            const auto count = positions->count;
+            budget(count <= model_limits::primitive_vertices &&
+                       count <= model_limits::vertices - total_vertices,
+                   "Model vertex budget exceeded.");
+            total_vertices += count;
+            const auto input_count = primitive.indices ? primitive.indices->count : count;
+            require(input_count >= 3, "Triangle primitive has fewer than three indices.");
+            const bool triangles = primitive.type == cgltf_primitive_type_triangles;
+            require(!triangles || input_count % 3 == 0,
+                    "Triangle index count is not divisible by 3.");
+            budget(triangles ? input_count <= model_limits::indices - total_indices
+                             : input_count - 2 <= (model_limits::indices - total_indices) / 3,
+                   "Model index budget exceeded.");
+            const auto indices = unpack_indices(primitive.indices, input_count);
+            require(std::all_of(indices.begin(), indices.end(),
+                                [&](auto index) { return index < count; }),
+                    "Model index exceeds vertex count.");
+            PreparedModelPrimitive prepared;
+            if (primitive.material)
+                prepared.material = index_of(data.materials, primitive.material);
+            prepared.vertices.resize(count);
+            const auto apply = [&](const cgltf_accessor* accessor, std::size_t components,
+                                   auto member) {
+                if (!accessor)
+                    return;
+                require(accessor->count == count, "Mismatched vertex attribute counts.");
+                const auto values = floats(*accessor, components);
+                for (std::size_t i = 0; i < count; ++i)
+                    std::copy_n(values.data() + i * components, components,
+                                (prepared.vertices[i].*member).begin());
+            };
+            apply(positions, 3, &PreparedModelVertex::position);
+            apply(normals, 3, &PreparedModelVertex::normal);
+            apply(uvs, 2, &PreparedModelVertex::uv);
+            if (colors) {
+                const auto components = cgltf_num_components(colors->type);
+                require(components == 3 || components == 4, "COLOR_0 must be VEC3 or VEC4.");
+                apply(colors, components, &PreparedModelVertex::color);
+            }
+            if (triangles) {
+                prepared.indices = indices;
+            } else {
+                prepared.indices.reserve((input_count - 2) * 3);
+                for (std::size_t i = 2; i < input_count; ++i) {
+                    if (primitive.type == cgltf_primitive_type_triangle_fan)
+                        prepared.indices.insert(prepared.indices.end(),
+                                                {indices[0], indices[i - 1], indices[i]});
+                    else if (i % 2 == 0)
+                        prepared.indices.insert(prepared.indices.end(),
+                                                {indices[i - 2], indices[i - 1], indices[i]});
+                    else
+                        prepared.indices.insert(prepared.indices.end(),
+                                                {indices[i - 1], indices[i - 2], indices[i]});
+                }
+            }
+            total_indices += prepared.indices.size();
+            prepared_mesh.primitives.push_back(std::move(prepared));
+        }
+        output.model.meshes.push_back(std::move(prepared_mesh));
+    }
+}
+
+ModelWrap wrap(cgltf_wrap_mode mode)
+{
+    switch (mode) {
+    case cgltf_wrap_mode_repeat:
+        return ModelWrap::Repeat;
+    case cgltf_wrap_mode_clamp_to_edge:
+        return ModelWrap::ClampToEdge;
+    case cgltf_wrap_mode_mirrored_repeat:
+        return ModelWrap::MirroredRepeat;
+    }
+    reject("model.invalid_sampler", "Invalid glTF sampler wrap mode.");
+}
+
+void set_sampler(PreparedModelTextureSlot& slot, const cgltf_sampler& sampler)
+{
+    slot.wrap_u = wrap(sampler.wrap_s);
+    slot.wrap_v = wrap(sampler.wrap_t);
+    switch (sampler.mag_filter) {
+    case cgltf_filter_type_nearest:
+        slot.mag_filter = ModelFilter::Nearest;
+        break;
+    case cgltf_filter_type_undefined:
+    case cgltf_filter_type_linear:
+        slot.mag_filter = ModelFilter::Linear;
+        break;
+    default:
+        reject("model.invalid_sampler", "Invalid glTF magnification filter.");
+    }
+    switch (sampler.min_filter) {
+    case cgltf_filter_type_nearest:
+        slot.min_filter = ModelFilter::Nearest;
+        slot.mip_filter = ModelMipFilter::None;
+        break;
+    case cgltf_filter_type_linear:
+        slot.mip_filter = ModelMipFilter::None;
+        break;
+    case cgltf_filter_type_nearest_mipmap_nearest:
+        slot.min_filter = ModelFilter::Nearest;
+        slot.mip_filter = ModelMipFilter::Nearest;
+        break;
+    case cgltf_filter_type_linear_mipmap_nearest:
+        slot.mip_filter = ModelMipFilter::Nearest;
+        break;
+    case cgltf_filter_type_nearest_mipmap_linear:
+        slot.min_filter = ModelFilter::Nearest;
+        break;
+    case cgltf_filter_type_undefined:
+    case cgltf_filter_type_linear_mipmap_linear:
+        break;
+    default:
+        reject("model.invalid_sampler", "Invalid glTF minification filter.");
+    }
+}
+
+std::pair<std::string, bool> image_format(std::span<const std::byte> bytes)
+{
+    const auto byte = [&](std::size_t index) { return std::to_integer<unsigned>(bytes[index]); };
+    const auto tag = [&](std::size_t offset, std::string_view value) {
+        return offset <= bytes.size() && value.size() <= bytes.size() - offset &&
+               std::equal(value.begin(), value.end(), bytes.begin() + offset,
+                          [](char a, std::byte b) {
+                              return static_cast<unsigned char>(a) == std::to_integer<unsigned>(b);
+                          });
+    };
+    if (bytes.size() >= 33 && byte(0) == 137 && tag(1, "PNG\r\n\x1a\n") && tag(12, "IHDR")) {
+        bool alpha = byte(25) == 4 || byte(25) == 6;
+        std::size_t offset = 8;
+        bool ended = false;
+        while (bytes.size() - offset >= 12) {
+            const auto length = (byte(offset) << 24) | (byte(offset + 1) << 16) |
+                                (byte(offset + 2) << 8) | byte(offset + 3);
+            require(length <= bytes.size() - offset - 12, "Truncated PNG model image.");
+            alpha = alpha || tag(offset + 4, "tRNS");
+            ended = tag(offset + 4, "IEND");
+            offset += 12 + length;
+            if (ended)
+                break;
+        }
+        require(ended && offset == bytes.size(), "Invalid PNG model image.");
+        return {"image/png", alpha};
+    }
+    require(bytes.size() >= 4 && byte(0) == 255 && byte(1) == 216 &&
+                byte(bytes.size() - 2) == 255 && byte(bytes.size() - 1) == 217,
+            "Model image must be PNG or JPEG.");
+    return {"image/jpeg", false};
+}
+
+void prepare_images(const cgltf_data& data, SourceReader& reader, ModelPreparation& output)
+{
+    std::size_t image_budget = model_limits::source_bytes;
+    for (std::uint32_t i = 0; i < data.images_count; ++i) {
+        const auto& image = data.images[i];
+        ModelImageMetadata metadata;
+        metadata.name = name(image.name);
+        std::vector<std::byte> bytes;
+        require(bool(image.uri) != bool(image.buffer_view), "Model image must have one source.");
+        if (image.uri) {
+            const std::string_view uri(image.uri);
+            if (uri.starts_with("data:")) {
+                bytes = data_uri(uri, image_budget);
+            } else {
+                auto& dependency = reader.dependency(uri);
+                budget(dependency.bytes.size() <= image_budget,
+                       "Model image byte budget exceeded.");
+                metadata.dependency = dependency.relative_path;
+                dependency.images.push_back(i);
+                bytes = dependency.bytes;
+            }
+        } else {
+            const auto view = view_bytes(*image.buffer_view);
+            budget(view.size() <= image_budget, "Model image byte budget exceeded.");
+            bytes.assign(view.begin(), view.end());
+        }
+        image_budget -= bytes.size();
+        auto [mime, alpha] = image_format(bytes);
+        require(!image.mime_type || mime == image.mime_type, "Model image MIME type mismatch.");
+        metadata.has_alpha = alpha;
+        output.images.push_back(std::move(metadata));
+        output.model.images.push_back({std::move(mime), std::move(bytes)});
+    }
+}
+
+void prepare_materials(const cgltf_data& data, ModelPreparation& output)
+{
+    std::size_t slots = 0;
+    for (std::size_t i = 0; i < data.materials_count; ++i) {
+        const auto& material = data.materials[i];
+        PreparedModelMaterial prepared;
+        prepared.name = name(material.name);
+        std::copy_n(material.pbr_metallic_roughness.base_color_factor, 4,
+                    prepared.base_color.begin());
+        require(material.alpha_mode < cgltf_alpha_mode_max_enum, "Invalid model alpha mode.");
+        prepared.alpha_mode = static_cast<ModelAlphaMode>(material.alpha_mode);
+        prepared.alpha_cutoff = material.alpha_cutoff;
+        prepared.double_sided = material.double_sided != 0;
+        if (!material.unlit)
+            warn(output, "model.unlit_fallback", "PBR material is rendered using unlit fallback.");
+        const auto& texture = material.pbr_metallic_roughness.base_color_texture;
+        if (texture.texture) {
+            budget(++slots <= model_limits::texture_slots, "Model texture slot budget exceeded.");
+            require(texture.texture->image, "Model texture has no supported source image.");
+            require((texture.has_transform && texture.transform.has_texcoord
+                         ? texture.transform.texcoord
+                         : texture.texcoord) == 0,
+                    "Model base-color textures require TEXCOORD_0.");
+            PreparedModelTextureSlot slot{};
+            slot.image = index_of(data.images, texture.texture->image);
+            if (texture.texture->sampler)
+                set_sampler(slot, *texture.texture->sampler);
+            if (texture.has_transform) {
+                std::copy_n(texture.transform.offset, 2, slot.offset.begin());
+                std::copy_n(texture.transform.scale, 2, slot.scale.begin());
+                slot.rotation = texture.transform.rotation;
+            }
+            prepared.base_color_texture = slot;
+        }
+        output.binding_source.materials.push_back(prepared.name);
+        output.model.materials.push_back(std::move(prepared));
+    }
+}
+
+bool decomposable(const Mat4& matrix)
+{
+    const auto dot = [&](std::size_t a, std::size_t b) {
+        double result = 0;
+        for (std::size_t i = 0; i < 3; ++i)
+            result += static_cast<double>(matrix[a * 4 + i]) * matrix[b * 4 + i];
+        return result;
+    };
+    for (std::size_t a = 0; a < 3; ++a)
+        for (std::size_t b = a + 1; b < 3; ++b)
+            if (std::abs(dot(a, b)) > 1e-5 * std::sqrt(dot(a, a) * dot(b, b)))
+                return false;
+    return true;
+}
+
+void prepare_hierarchy(const cgltf_data& data, ModelPreparation& output)
+{
+    require(data.scenes_count, "Model must contain at least one glTF scene.");
+    std::vector<std::optional<PreparedModelBounds>> bounds;
+    bounds.reserve(output.model.meshes.size());
+    for (const auto& mesh : output.model.meshes)
+        bounds.push_back(prepared_model_mesh_bounds(mesh));
+    if (data.scene)
+        output.model.default_scene = index_of(data.scenes, data.scene);
+    for (std::size_t i = 0; i < data.nodes_count; ++i) {
+        const auto& node = data.nodes[i];
+        require(!node.skin && !node.weights_count && !node.has_mesh_gpu_instancing,
+                "Skinning, morph weights and GPU instancing are unsupported.");
+        const auto* ancestor = &node;
+        std::size_t depth = 0;
+        while (ancestor) {
+            budget(++depth <= model_limits::hierarchy_depth,
+                   "Model hierarchy is cyclic or exceeds depth 64.");
+            ancestor = ancestor->parent;
+        }
+        PreparedModelNode prepared;
+        prepared.name = name(node.name);
+        require(!(node.has_matrix && (node.has_translation || node.has_rotation || node.has_scale)),
+                "Model node cannot contain both matrix and TRS transforms.");
+        if (node.has_rotation) {
+            double norm = 0;
+            for (const auto component : node.rotation)
+                norm += static_cast<double>(component) * component;
+            require(std::isfinite(norm) && std::abs(norm - 1) <= 1e-3,
+                    "Model node rotation must be a finite unit quaternion.");
+        }
+        cgltf_node_transform_local(&node, prepared.local.data());
+        require(inverse_affine(prepared.local).has_value(),
+                "Model node transform is non-finite or degenerate.");
+        ModelNodeMetadata metadata;
+        metadata.decomposable = decomposable(prepared.local);
+        if (node.mesh) {
+            prepared.mesh = index_of(data.meshes, node.mesh);
+            metadata.local_bounds = bounds[*prepared.mesh];
+        }
+        if (node.camera)
+            metadata.camera = index_of(data.cameras, node.camera);
+        for (std::size_t j = 0; j < node.children_count; ++j)
+            prepared.children.push_back(index_of(data.nodes, node.children[j]));
+        output.binding_source.nodes.push_back({prepared.name, prepared.children});
+        output.model.nodes.push_back(std::move(prepared));
+        output.nodes.push_back(metadata);
+    }
+    for (std::size_t i = 0; i < data.scenes_count; ++i) {
+        const auto& scene = data.scenes[i];
+        PreparedModelScene prepared;
+        prepared.name = name(scene.name);
+        std::set<std::uint32_t> visited;
+        std::vector<const cgltf_node*> pending;
+        for (std::size_t j = 0; j < scene.nodes_count; ++j) {
+            require(!scene.nodes[j]->parent, "Model scene root has a parent.");
+            prepared.roots.push_back(index_of(data.nodes, scene.nodes[j]));
+            pending.push_back(scene.nodes[j]);
+        }
+        while (!pending.empty()) {
+            const auto* node = pending.back();
+            pending.pop_back();
+            require(visited.insert(index_of(data.nodes, node)).second,
+                    "Model scene repeats a node or contains a cycle.");
+            budget(visited.size() <= model_limits::scene_nodes, "Model scene exceeds 512 nodes.");
+            for (std::size_t j = 0; j < node->children_count; ++j)
+                pending.push_back(node->children[j]);
+        }
+        output.binding_source.scenes.push_back({prepared.name, prepared.roots});
+        output.model.scenes.push_back(std::move(prepared));
+    }
+}
+
+void prepare_clips(const cgltf_data& data, ModelPreparation& output)
+{
+    budget(data.animations_count <= model_limits::clips, "Model clip budget exceeded.");
+    for (std::size_t i = 0; i < data.animations_count; ++i) {
+        const auto& animation = data.animations[i];
+        ModelClipMetadata clip;
+        clip.name = name(animation.name);
+        clip.scene_roots.resize(data.scenes_count);
+        std::set<std::pair<std::uint32_t, ModelChannelPath>> written;
+        for (std::size_t j = 0; j < animation.channels_count; ++j) {
+            const auto& channel = animation.channels[j];
+            require(channel.target_node && channel.sampler && channel.sampler->input &&
+                        channel.sampler->output,
+                    "Model animation channel has a missing target or sampler.");
+            ModelClipChannel prepared{};
+            prepared.node = index_of(data.nodes, channel.target_node);
+            require(output.nodes[prepared.node].decomposable,
+                    "TRS animation targets a sheared model node.");
+            std::size_t components = 3;
+            switch (channel.target_path) {
+            case cgltf_animation_path_type_translation:
+                prepared.path = ModelChannelPath::Translation;
+                break;
+            case cgltf_animation_path_type_rotation:
+                prepared.path = ModelChannelPath::Rotation;
+                components = 4;
+                break;
+            case cgltf_animation_path_type_scale:
+                prepared.path = ModelChannelPath::Scale;
+                break;
+            default:
+                reject("model.unsupported_channel", "Unsupported model animation channel.");
+            }
+            require(written.emplace(prepared.node, prepared.path).second,
+                    "Model clip writes the same node channel more than once.");
+            const auto& sampler = *channel.sampler;
+            std::size_t multiplier = 1;
+            switch (sampler.interpolation) {
+            case cgltf_interpolation_type_step:
+                prepared.interpolation = ModelInterpolation::Step;
+                break;
+            case cgltf_interpolation_type_linear:
+                prepared.interpolation = ModelInterpolation::Linear;
+                break;
+            case cgltf_interpolation_type_cubic_spline:
+                prepared.interpolation = ModelInterpolation::CubicSpline;
+                multiplier = 3;
+                break;
+            default:
+                reject("model.invalid_clip", "Invalid model clip interpolation.");
+            }
+            budget(sampler.input->count <= model_limits::channel_keys,
+                   "Model clip channel exceeds 16,384 keys.");
+            require(sampler.input->component_type == cgltf_component_type_r_32f &&
+                        sampler.output->component_type == cgltf_component_type_r_32f &&
+                        sampler.output->count == sampler.input->count * multiplier,
+                    "Invalid model clip sampler accessors.");
+            prepared.times = floats(*sampler.input, 1);
+            prepared.values = floats(*sampler.output, components);
+            require(!prepared.times.empty() && prepared.times.front() >= 0 &&
+                        std::adjacent_find(prepared.times.begin(), prepared.times.end(),
+                                           std::greater_equal<float>{}) == prepared.times.end(),
+                    "Model clip keyframe times must be nonnegative and strictly increasing.");
+            clip.duration = std::max(clip.duration, prepared.times.back());
+            const auto* root = channel.target_node;
+            while (root->parent)
+                root = root->parent;
+            const auto root_index = index_of(data.nodes, root);
+            for (std::size_t scene = 0; scene < output.model.scenes.size(); ++scene) {
+                const auto& roots = output.model.scenes[scene].roots;
+                auto& coupled = clip.scene_roots[scene];
+                if (std::find(roots.begin(), roots.end(), root_index) != roots.end() &&
+                    std::find(coupled.begin(), coupled.end(), root_index) == coupled.end())
+                    coupled.push_back(root_index);
+            }
+            clip.channels.push_back(std::move(prepared));
+        }
+        require(!clip.channels.empty(), "Model clip has no channels.");
+        output.binding_source.clips.push_back(clip.name);
+        output.clips.push_back(std::move(clip));
+    }
+}
+
+void prepare_cameras(const cgltf_data& data, ModelPreparation& output)
+{
+    for (std::size_t i = 0; i < data.cameras_count; ++i) {
+        const auto& camera = data.cameras[i];
+        ModelCameraMetadata result;
+        result.name = name(camera.name);
+        result.perspective = camera.type == cgltf_camera_type_perspective;
+        if (result.perspective) {
+            const auto& p = camera.data.perspective;
+            result.yfov = p.yfov;
+            result.znear = p.znear;
+            if (p.has_zfar)
+                result.zfar = p.zfar;
+            if (p.has_aspect_ratio)
+                result.aspect_ratio = p.aspect_ratio;
+            require(
+                std::isfinite(p.yfov) && p.yfov > 0 && p.yfov < 3.141592654f && p.znear > 0 &&
+                    (!p.has_aspect_ratio || (std::isfinite(p.aspect_ratio) && p.aspect_ratio > 0)),
+                "Invalid perspective model camera.");
+        } else {
+            require(camera.type == cgltf_camera_type_orthographic, "Invalid model camera type.");
+            const auto& o = camera.data.orthographic;
+            result.xmag = o.xmag;
+            result.ymag = o.ymag;
+            result.znear = o.znear;
+            result.zfar = o.zfar;
+            require(std::isfinite(o.xmag) && std::isfinite(o.ymag) && o.xmag > 0 && o.ymag > 0 &&
+                        o.znear >= 0,
+                    "Invalid orthographic model camera.");
+        }
+        require(std::isfinite(result.znear) &&
+                    (!result.zfar || (std::isfinite(*result.zfar) && *result.zfar > result.znear)),
+                "Invalid model camera depth range.");
+        output.cameras.push_back(std::move(result));
+    }
+}
+
+ModelPreparation prepare(const fs::path& source, const fs::path& boundary)
+{
+    auto extension = source.extension().string();
+    std::transform(extension.begin(), extension.end(), extension.begin(),
+                   [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    require(extension == ".gltf" || extension == ".glb", "Model source must be .gltf or .glb.");
+    const bool glb = extension == ".glb";
+    const auto absolute = fs::absolute(source).lexically_normal();
+    SourceReader reader{
+        absolute.parent_path(), fs::canonical(boundary), glb, model_limits::source_bytes, {}};
+    const auto root = read_file(absolute, reader.boundary, reader.remaining);
+    ModelPreparation output;
+    output.source_hash = hash(root);
+    ParseMemory memory;
+    cgltf_options options{};
+    options.type = glb ? cgltf_file_type_glb : cgltf_file_type_gltf;
+    options.memory = {ParseMemory::allocate, ParseMemory::release, &memory};
+    cgltf_data* raw = nullptr;
+    const auto parsed = cgltf_parse(&options, root.data(), root.size(), &raw);
+    require(parsed == cgltf_result_success && raw, "Malformed or over-budget glTF source.");
+    std::unique_ptr<cgltf_data, decltype(&cgltf_free)> data(raw, cgltf_free);
+    require(data->asset.version && std::string_view(data->asset.version) == "2.0",
+            "Only glTF 2.0 sources are supported.");
+    require(data->skins_count == 0, "Model skins are unsupported.");
+    const auto supported = [](std::string_view extension_name) {
+        return extension_name == "KHR_materials_unlit" || extension_name == "KHR_texture_transform";
+    };
+    for (std::size_t i = 0; i < data->extensions_required_count; ++i)
+        require(supported(data->extensions_required[i]), "Unsupported required glTF extension.");
+    for (std::size_t i = 0; i < data->extensions_used_count; ++i) {
+        const std::string_view used(data->extensions_used[i]);
+        require(used != "KHR_draco_mesh_compression" && used != "EXT_meshopt_compression",
+                "Compressed model geometry is unsupported.");
+        if (!supported(used))
+            warn(output, "model.ignored_extension",
+                 "Optional extension ignored: " + std::string(used));
+    }
+    std::vector<std::vector<std::byte>> decoded_buffers;
+    std::size_t buffer_budget = model_limits::source_bytes;
+    for (std::size_t i = 0; i < data->buffers_count; ++i) {
+        auto& buffer = data->buffers[i];
+        budget(buffer.size <= buffer_budget, "Model buffer budget exceeded.");
+        buffer_budget -= buffer.size;
+        if (buffer.uri) {
+            const std::string_view uri(buffer.uri);
+            if (uri.starts_with("data:")) {
+                auto bytes = data_uri(uri, buffer.size);
+                require(bytes.size() == buffer.size, "Model buffer data URI size mismatch.");
+                decoded_buffers.push_back(std::move(bytes));
+                buffer.data = decoded_buffers.back().data();
+            } else {
+                auto& dependency = reader.dependency(uri);
+                require(buffer.size <= dependency.bytes.size(),
+                        "Model buffer dependency is truncated.");
+                buffer.data = dependency.bytes.data();
+            }
+        } else {
+            require(glb && i == 0 && data->bin && buffer.size <= data->bin_size,
+                    "Model buffer has no source or exceeds its GLB BIN chunk.");
+            buffer.data = const_cast<void*>(data->bin);
+        }
+    }
+    validate_accessors(*data);
+    prepare_geometry(*data, output);
+    prepare_hierarchy(*data, output);
+    prepare_clips(*data, output);
+    prepare_cameras(*data, output);
+    prepare_images(*data, reader, output);
+    prepare_materials(*data, output);
+    require(cgltf_validate(data.get()) == cgltf_result_success, "Invalid glTF structure.");
+    // The same structural contract is checked at preparation and at the eventual player boundary.
+    if (const auto checked = encode_prepared_model(output.model); !checked)
+        throw Failure{checked.error()};
+    std::string fingerprint = output.source_hash;
+    for (auto& [relative, dependency] : reader.dependencies) {
+        fingerprint +=
+            ":" + std::to_string(relative.size()) + ":" + relative + dependency.content_hash;
+        output.dependencies.push_back(std::move(dependency));
+    }
+    output.binding_source.source_revision = output.dependencies.empty()
+                                                ? output.source_hash
+                                                : hash(std::as_bytes(std::span(fingerprint)));
+    return output;
+}
+} // namespace
+
+core::DiagnosticResult<ModelPreparation> prepare_model_source(const fs::path& source,
+                                                              const fs::path& boundary)
+{
+    using Output = core::DiagnosticResult<ModelPreparation>;
+    try {
+        return Output::success(prepare(source, boundary));
+    } catch (const Failure& failure) {
+        return Output::failure(failure.diagnostic.with_context(path_text(source)));
+    } catch (const std::exception& error) {
+        return Output::failure({"model.source_read_failed", error.what(),
+                                core::ErrorSeverity::Error, path_text(source)});
+    }
+}
+
+} // namespace noveltea::authoring

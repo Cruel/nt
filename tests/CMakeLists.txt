@@ -128,6 +128,7 @@ add_executable(noveltea_domain_tests
     core/composition_contract_tests.cpp
     core/compiled_project_model_tests.cpp
     core/loading_progress_tests.cpp
+    core/model_binding_tests.cpp
     core/result_tests.cpp
     core/runtime_value_tests.cpp
     core/typography_tests.cpp
@@ -162,6 +163,7 @@ if(NOVELTEA_NODE_EXECUTABLE)
 endif()
 
 set(NOVELTEA_CONTENT_TEST_SOURCES
+    core/prepared_model_tests.cpp
     core/compiled_package_tests.cpp
     core/compiled_project_wire_tests.cpp
     core/json_access_tests.cpp
@@ -176,6 +178,9 @@ set(NOVELTEA_CONTENT_TEST_SOURCES
 )
 if(TARGET noveltea_shader_tooling)
     list(APPEND NOVELTEA_CONTENT_TEST_SOURCES render/shader_compiler_tests.cpp)
+endif()
+if(TARGET noveltea_model_preparation)
+    list(APPEND NOVELTEA_CONTENT_TEST_SOURCES core/model_preparation_tests.cpp)
 endif()
 add_executable(noveltea_content_tests ${NOVELTEA_CONTENT_TEST_SOURCES})
 target_include_directories(noveltea_content_tests PRIVATE
@@ -197,6 +202,9 @@ target_link_libraries(noveltea_content_tests PRIVATE
 )
 if(TARGET noveltea_shader_tooling)
     target_link_libraries(noveltea_content_tests PRIVATE noveltea_shader_tooling)
+endif()
+if(TARGET noveltea_model_preparation)
+    target_link_libraries(noveltea_content_tests PRIVATE noveltea_model_preparation)
 endif()
 catch_discover_tests(noveltea_content_tests)
 

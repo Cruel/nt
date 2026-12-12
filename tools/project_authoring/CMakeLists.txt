@@ -136,6 +136,19 @@ target_compile_definitions(noveltea_project_authoring_session PUBLIC
 # The standalone Node authoring addon does not compile or link this target.
 if(TARGET noveltea_content AND TARGET noveltea_runtime)
     find_package(nlohmann_json CONFIG REQUIRED)
+    # Source parsing is a host operation; the prepared codec is the player boundary.
+    noveltea_fetchcontent_declare(noveltea_cgltf
+        URL https://codeload.github.com/jkuhlmann/cgltf/tar.gz/refs/tags/v1.15
+        URL_HASH SHA256=84e352092e5cd6aab7f66de62ddb66beb5e6f18d412ca9d12950d7a55bfef25a
+        DOWNLOAD_EXTRACT_TIMESTAMP TRUE
+        SOURCE_SUBDIR noveltea-no-upstream-build)
+    FetchContent_MakeAvailable(noveltea_cgltf)
+    add_library(noveltea_model_preparation STATIC model_preparation.cpp cgltf_host.c)
+    target_compile_features(noveltea_model_preparation PUBLIC cxx_std_20)
+    target_include_directories(noveltea_model_preparation PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
+    target_include_directories(noveltea_model_preparation SYSTEM PRIVATE "${noveltea_cgltf_SOURCE_DIR}")
+    target_link_libraries(noveltea_model_preparation PUBLIC noveltea_content)
+    noveltea_apply_policy_warnings(noveltea_model_preparation)
     # Semantic lowering lives with the resident native tooling owner, which
     # needs to validate and cache it without a CLI round trip.
     add_library(noveltea_native_project_compiler STATIC

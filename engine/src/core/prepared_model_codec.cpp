@@ -1,0 +1,455 @@
+#include "noveltea/core/prepared_model_codec.hpp"
+#include "noveltea/core/utf8_validation.hpp"
+
+#include <algorithm>
+#include <bit>
+#include <cmath>
+#include <limits>
+#include <string_view>
+
+namespace noveltea::core {
+namespace {
+constexpr std::uint32_t magic = 0x4d50544e; // NTPM in little endian
+constexpr auto absent = std::numeric_limits<std::uint32_t>::max();
+constexpr std::size_t max_artifact_bytes = 256 * 1024 * 1024;
+
+Diagnostic malformed(std::string message) { return {"model.prepared_invalid", std::move(message)}; }
+
+template<class Range> bool finite(const Range& range)
+{
+    return std::all_of(range.begin(), range.end(),
+                       [](float value) { return std::isfinite(value); });
+}
+
+bool valid_index(std::optional<std::uint32_t> index, std::size_t count)
+{
+    return !index || *index < count;
+}
+
+template<class E> bool valid_enum(E value, E last)
+{
+    return static_cast<unsigned>(value) <= static_cast<unsigned>(last);
+}
+
+bool valid_material(const PreparedModelMaterial& material, std::size_t image_count)
+{
+    if (!finite(material.base_color) || !std::isfinite(material.alpha_cutoff) ||
+        !valid_enum(material.alpha_mode, ModelAlphaMode::Blend))
+        return false;
+    if (!material.base_color_texture)
+        return true;
+    const auto& slot = *material.base_color_texture;
+    return slot.image < image_count && valid_enum(slot.wrap_u, ModelWrap::MirroredRepeat) &&
+           valid_enum(slot.wrap_v, ModelWrap::MirroredRepeat) &&
+           valid_enum(slot.min_filter, ModelFilter::Linear) &&
+           valid_enum(slot.mag_filter, ModelFilter::Linear) &&
+           valid_enum(slot.mip_filter, ModelMipFilter::Linear) && finite(slot.offset) &&
+           finite(slot.scale) && std::isfinite(slot.rotation);
+}
+
+// Check the tree without recursion, including nodes outside the selected scenes.
+bool valid_hierarchy(const PreparedModel& model)
+{
+    if (model.scenes.empty() || !valid_index(model.default_scene, model.scenes.size()))
+        return false;
+    std::vector<std::uint32_t> parents(model.nodes.size(), absent);
+    for (std::uint32_t i = 0; i < model.nodes.size(); ++i) {
+        const auto& node = model.nodes[i];
+        if (!valid_utf8(node.name) || !valid_index(node.mesh, model.meshes.size()) ||
+            !inverse_affine(node.local))
+            return false;
+        for (const auto child : node.children) {
+            if (child >= model.nodes.size() || parents[child] != absent)
+                return false;
+            parents[child] = i;
+        }
+    }
+    // Each node's depth is computed once, and parent chains cannot exceed the depth budget.
+    std::vector<std::uint32_t> depths(model.nodes.size());
+    for (std::uint32_t i = 0; i < model.nodes.size(); ++i) {
+        std::array<std::uint32_t, model_limits::hierarchy_depth> chain{};
+        std::size_t length = 0;
+        auto current = i;
+        while (current != absent && depths[current] == 0) {
+            if (length == chain.size())
+                return false;
+            chain[length++] = current;
+            current = parents[current];
+        }
+        auto depth = current == absent ? 0u : depths[current];
+        if (depth + length > model_limits::hierarchy_depth)
+            return false;
+        while (length)
+            depths[chain[--length]] = ++depth;
+    }
+    std::vector<std::uint32_t> subtree_sizes(model.nodes.size(), 1);
+    // Descendants are accumulated before parents; at most 64 passes over the hierarchy.
+    for (auto depth = model_limits::hierarchy_depth; depth > 1; --depth) {
+        for (std::uint32_t i = 0; i < model.nodes.size(); ++i) {
+            if (depths[i] != depth)
+                continue;
+            auto& size = subtree_sizes[parents[i]];
+            size = std::min(model_limits::scene_nodes + 1, size + subtree_sizes[i]);
+        }
+    }
+    for (const auto& scene : model.scenes) {
+        std::uint32_t count = 0;
+        if (!valid_utf8(scene.name) || scene.roots.size() > model_limits::scene_nodes)
+            return false;
+        for (std::size_t i = 0; i < scene.roots.size(); ++i) {
+            const auto root = scene.roots[i];
+            if (root >= model.nodes.size() || parents[root] != absent ||
+                std::find(scene.roots.begin(), scene.roots.begin() + i, root) !=
+                    scene.roots.begin() + i)
+                return false;
+            count += subtree_sizes[root];
+            if (count > model_limits::scene_nodes)
+                return false;
+        }
+    }
+    return true;
+}
+
+bool valid_model(const PreparedModel& model)
+{
+    if (model.nodes.size() >= absent || model.scenes.size() >= absent ||
+        model.meshes.size() >= absent || model.materials.size() >= absent ||
+        model.images.size() >= absent)
+        return false;
+    std::size_t vertices = 0, indices = 0, slots = 0, image_bytes = 0;
+    for (const auto& mesh : model.meshes) {
+        if (mesh.primitives.empty())
+            return false;
+        for (const auto& primitive : mesh.primitives) {
+            if (primitive.vertices.empty() ||
+                primitive.vertices.size() > model_limits::primitive_vertices ||
+                primitive.indices.empty() || primitive.indices.size() % 3 ||
+                primitive.vertices.size() > model_limits::vertices - vertices ||
+                primitive.indices.size() > model_limits::indices - indices ||
+                !valid_index(primitive.material, model.materials.size()))
+                return false;
+            vertices += primitive.vertices.size();
+            indices += primitive.indices.size();
+            for (const auto& vertex : primitive.vertices) {
+                if (!finite(vertex.position) || !finite(vertex.normal) || !finite(vertex.uv) ||
+                    !finite(vertex.color))
+                    return false;
+            }
+            for (const auto index : primitive.indices)
+                if (index >= primitive.vertices.size())
+                    return false;
+        }
+    }
+    for (const auto& material : model.materials) {
+        if (!valid_utf8(material.name) || !valid_material(material, model.images.size()))
+            return false;
+        if (material.base_color_texture && ++slots > model_limits::texture_slots)
+            return false;
+    }
+    for (const auto& image : model.images) {
+        if (image.bytes.empty() || image.bytes.size() > model_limits::source_bytes - image_bytes ||
+            (image.mime_type != "image/png" && image.mime_type != "image/jpeg"))
+            return false;
+        image_bytes += image.bytes.size();
+    }
+    return valid_hierarchy(model);
+}
+
+class Writer {
+public:
+    void word(std::uint32_t value)
+    {
+        if (overflow || bytes.size() > max_artifact_bytes - 4) {
+            overflow = true;
+            return;
+        }
+        for (unsigned shift = 0; shift < 32; shift += 8)
+            bytes.push_back(static_cast<std::byte>((value >> shift) & 0xff));
+    }
+    void number(float value) { word(std::bit_cast<std::uint32_t>(value)); }
+    template<class Range> void numbers(const Range& values)
+    {
+        for (const auto value : values)
+            number(value);
+    }
+    void optional(std::optional<std::uint32_t> value) { word(value.value_or(absent)); }
+    void size(std::size_t value)
+    {
+        if (value >= absent) {
+            overflow = true;
+            return;
+        }
+        word(static_cast<std::uint32_t>(value));
+    }
+    void blob(std::span<const std::byte> value)
+    {
+        size(value.size());
+        if (overflow || value.size() > max_artifact_bytes - bytes.size()) {
+            overflow = true;
+            return;
+        }
+        bytes.insert(bytes.end(), value.begin(), value.end());
+    }
+    void string(std::string_view value) { blob(std::as_bytes(std::span(value))); }
+    void words(const std::vector<std::uint32_t>& values)
+    {
+        size(values.size());
+        for (const auto value : values)
+            word(value);
+    }
+    std::vector<std::byte> bytes;
+    bool overflow = false;
+};
+
+class Reader {
+public:
+    explicit Reader(std::span<const std::byte> bytes) : m_bytes(bytes) {}
+    std::uint32_t word()
+    {
+        if (m_bytes.size() < 4) {
+            ok = false;
+            return 0;
+        }
+        std::uint32_t result = 0;
+        for (unsigned i = 0; i < 4; ++i)
+            result |= std::to_integer<std::uint32_t>(m_bytes[i]) << (i * 8);
+        m_bytes = m_bytes.subspan(4);
+        return result;
+    }
+    float number()
+    {
+        const auto value = std::bit_cast<float>(word());
+        ok = ok && std::isfinite(value);
+        return value;
+    }
+    template<class Range> void numbers(Range& values)
+    {
+        for (auto& value : values)
+            value = number();
+    }
+    std::optional<std::uint32_t> optional()
+    {
+        const auto value = word();
+        return value == absent ? std::nullopt : std::optional{value};
+    }
+    bool boolean()
+    {
+        const auto value = word();
+        ok = ok && value <= 1;
+        return value == 1;
+    }
+    template<class E> E enumeration(E last)
+    {
+        const auto value = word();
+        ok = ok && value <= static_cast<std::uint32_t>(last);
+        return static_cast<E>(value);
+    }
+    std::size_t count(std::size_t minimum_bytes, std::size_t limit = absent)
+    {
+        const auto value = word();
+        if (!ok || value > limit || value > m_bytes.size() / minimum_bytes) {
+            ok = false;
+            return 0;
+        }
+        return value;
+    }
+    std::span<const std::byte> blob(std::size_t limit = max_artifact_bytes)
+    {
+        const auto length = count(1, limit);
+        if (!ok)
+            return {};
+        auto result = m_bytes.first(length);
+        m_bytes = m_bytes.subspan(length);
+        return result;
+    }
+    std::string string()
+    {
+        const auto value = blob();
+        if (value.empty())
+            return {};
+        return {reinterpret_cast<const char*>(value.data()), value.size()};
+    }
+    std::vector<std::uint32_t> words(std::size_t limit = absent)
+    {
+        std::vector<std::uint32_t> values(count(4, limit));
+        for (auto& value : values)
+            value = word();
+        return values;
+    }
+    [[nodiscard]] bool done() const { return ok && m_bytes.empty(); }
+    bool ok = true;
+
+private:
+    std::span<const std::byte> m_bytes;
+};
+} // namespace
+
+DiagnosticResult<std::vector<std::byte>> encode_prepared_model(const PreparedModel& model)
+{
+    using Output = DiagnosticResult<std::vector<std::byte>>;
+    if (!valid_model(model))
+        return Output::failure(malformed("Invalid model structure or resource budget."));
+    Writer writer;
+    writer.word(magic);
+    writer.word(prepared_model_version);
+    writer.optional(model.default_scene);
+    writer.size(model.scenes.size());
+    for (const auto& scene : model.scenes) {
+        writer.string(scene.name);
+        writer.words(scene.roots);
+    }
+    writer.size(model.nodes.size());
+    for (const auto& node : model.nodes) {
+        writer.string(node.name);
+        writer.numbers(node.local);
+        writer.optional(node.mesh);
+        writer.words(node.children);
+    }
+    writer.size(model.meshes.size());
+    for (const auto& mesh : model.meshes) {
+        writer.size(mesh.primitives.size());
+        for (const auto& primitive : mesh.primitives) {
+            writer.optional(primitive.material);
+            writer.size(primitive.vertices.size());
+            for (const auto& vertex : primitive.vertices) {
+                writer.numbers(vertex.position);
+                writer.numbers(vertex.normal);
+                writer.numbers(vertex.uv);
+                writer.numbers(vertex.color);
+            }
+            writer.words(primitive.indices);
+        }
+    }
+    writer.size(model.materials.size());
+    for (const auto& material : model.materials) {
+        writer.string(material.name);
+        writer.numbers(material.base_color);
+        writer.word(static_cast<std::uint32_t>(material.alpha_mode));
+        writer.number(material.alpha_cutoff);
+        writer.word(material.double_sided);
+        writer.word(material.base_color_texture.has_value());
+        if (material.base_color_texture) {
+            const auto& slot = *material.base_color_texture;
+            writer.word(slot.image);
+            writer.word(static_cast<std::uint32_t>(slot.wrap_u));
+            writer.word(static_cast<std::uint32_t>(slot.wrap_v));
+            writer.word(static_cast<std::uint32_t>(slot.min_filter));
+            writer.word(static_cast<std::uint32_t>(slot.mag_filter));
+            writer.word(static_cast<std::uint32_t>(slot.mip_filter));
+            writer.numbers(slot.offset);
+            writer.numbers(slot.scale);
+            writer.number(slot.rotation);
+        }
+    }
+    writer.size(model.images.size());
+    for (const auto& image : model.images) {
+        writer.string(image.mime_type);
+        writer.blob(image.bytes);
+    }
+    if (writer.overflow || writer.bytes.size() > max_artifact_bytes)
+        return Output::failure(malformed("Prepared model exceeds artifact byte budget."));
+    return Output::success(std::move(writer.bytes));
+}
+
+DiagnosticResult<PreparedModel> decode_prepared_model(std::span<const std::byte> bytes)
+{
+    using Output = DiagnosticResult<PreparedModel>;
+    if (bytes.size() > max_artifact_bytes)
+        return Output::failure(malformed("Prepared model exceeds artifact byte budget."));
+    Reader reader(bytes);
+    if (reader.word() != magic || reader.word() != prepared_model_version)
+        return Output::failure(malformed("Invalid prepared model magic or version."));
+    PreparedModel model;
+    model.default_scene = reader.optional();
+    const auto scenes = reader.count(8);
+    for (std::size_t i = 0; i < scenes && reader.ok; ++i) {
+        auto& scene = model.scenes.emplace_back();
+        scene.name = reader.string();
+        scene.roots = reader.words(model_limits::scene_nodes);
+        if (!reader.ok)
+            break;
+    }
+    const auto nodes = reader.count(76);
+    for (std::size_t i = 0; i < nodes && reader.ok; ++i) {
+        auto& node = model.nodes.emplace_back();
+        node.name = reader.string();
+        reader.numbers(node.local);
+        node.mesh = reader.optional();
+        node.children = reader.words();
+        if (!reader.ok)
+            break;
+    }
+    std::size_t remaining_vertices = model_limits::vertices;
+    std::size_t remaining_indices = model_limits::indices;
+    // Every mesh has at least one nonempty primitive.
+    const auto meshes = reader.count(4 + 12 + 48 + 12, model_limits::vertices);
+    for (std::size_t i = 0; i < meshes && reader.ok; ++i) {
+        auto& mesh = model.meshes.emplace_back();
+        const auto primitives = reader.count(12 + 48 + 12, remaining_vertices);
+        for (std::size_t j = 0; j < primitives && reader.ok; ++j) {
+            auto& primitive = mesh.primitives.emplace_back();
+            primitive.material = reader.optional();
+            const auto vertices = reader.count(
+                48, std::min<std::size_t>(remaining_vertices, model_limits::primitive_vertices));
+            remaining_vertices -= vertices;
+            primitive.vertices.resize(vertices);
+            for (auto& vertex : primitive.vertices) {
+                reader.numbers(vertex.position);
+                reader.numbers(vertex.normal);
+                reader.numbers(vertex.uv);
+                reader.numbers(vertex.color);
+            }
+            primitive.indices = reader.words(remaining_indices);
+            remaining_indices -= primitive.indices.size();
+            if (!reader.ok)
+                break;
+        }
+        if (!reader.ok)
+            break;
+    }
+    const auto materials = reader.count(36);
+    std::size_t slots = 0;
+    for (std::size_t i = 0; i < materials && reader.ok; ++i) {
+        auto& material = model.materials.emplace_back();
+        material.name = reader.string();
+        reader.numbers(material.base_color);
+        material.alpha_mode = reader.enumeration(ModelAlphaMode::Blend);
+        material.alpha_cutoff = reader.number();
+        material.double_sided = reader.boolean();
+        if (reader.boolean()) {
+            if (++slots > model_limits::texture_slots) {
+                reader.ok = false;
+                break;
+            }
+            PreparedModelTextureSlot slot{};
+            slot.image = reader.word();
+            slot.wrap_u = reader.enumeration(ModelWrap::MirroredRepeat);
+            slot.wrap_v = reader.enumeration(ModelWrap::MirroredRepeat);
+            slot.min_filter = reader.enumeration(ModelFilter::Linear);
+            slot.mag_filter = reader.enumeration(ModelFilter::Linear);
+            slot.mip_filter = reader.enumeration(ModelMipFilter::Linear);
+            reader.numbers(slot.offset);
+            reader.numbers(slot.scale);
+            slot.rotation = reader.number();
+            material.base_color_texture = slot;
+        }
+        if (!reader.ok)
+            break;
+    }
+    std::size_t remaining_images = model_limits::source_bytes;
+    const auto images = reader.count(9);
+    for (std::size_t i = 0; i < images && reader.ok; ++i) {
+        auto& image = model.images.emplace_back();
+        image.mime_type = reader.string();
+        const auto data = reader.blob(remaining_images);
+        remaining_images -= data.size();
+        image.bytes.assign(data.begin(), data.end());
+        if (!reader.ok)
+            break;
+    }
+    if (!reader.done() || !valid_model(model))
+        return Output::failure(malformed("Malformed, truncated or over-budget prepared model."));
+    return Output::success(std::move(model));
+}
+
+} // namespace noveltea::core

@@ -40,6 +40,8 @@ set(NOVELTEA_MODULE_FILES_noveltea_domain
     engine/include/noveltea/core/message_realization.hpp
     engine/include/noveltea/core/motion_policy.hpp
     engine/include/noveltea/core/motion_track.hpp
+    engine/include/noveltea/core/model_binding.hpp
+    engine/include/noveltea/core/prepared_model.hpp
     engine/include/noveltea/core/reactive_driver.hpp
     engine/include/noveltea/core/presentation_contracts.hpp
     engine/include/noveltea/core/presentation_operation_contracts.hpp
@@ -85,6 +87,8 @@ set(NOVELTEA_MODULE_FILES_noveltea_domain
     engine/src/core/feature_contract_graph.cpp
     engine/src/core/message_realization.cpp
     engine/src/core/motion_track.cpp
+    engine/src/core/model_binding.cpp
+    engine/src/core/prepared_model.cpp
     engine/src/core/reactive_driver.cpp
     engine/src/core/property_resolver.cpp
     engine/src/core/player_profile.cpp
@@ -106,6 +110,7 @@ set(NOVELTEA_MODULE_FILES_noveltea_domain
 set(NOVELTEA_MODULE_FILES_noveltea_content
     engine/include/noveltea/core/compiled_package.hpp
     engine/include/noveltea/core/compiled_package_codec.hpp
+    engine/include/noveltea/core/prepared_model_codec.hpp
     engine/include/noveltea/core/compiled_project_codec.hpp
     engine/include/noveltea/core/data_asset_codec.hpp
     engine/src/core/data_asset_codec.cpp
@@ -126,6 +131,7 @@ set(NOVELTEA_MODULE_FILES_noveltea_content
     engine/include/noveltea/render/shader_manifest.hpp
     engine/src/core/compiled_package.cpp
     engine/src/core/compiled_package_codec.cpp
+    engine/src/core/prepared_model_codec.cpp
     engine/src/core/compiled_project_codec/definitions_decoder.cpp
     engine/src/core/compiled_project_codec/dialogue_decoder.cpp
     engine/src/core/compiled_project_codec/interaction_decoder.cpp

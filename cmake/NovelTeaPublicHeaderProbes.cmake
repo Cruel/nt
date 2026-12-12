@@ -76,6 +76,7 @@ function(noveltea_add_public_header_probes)
         noveltea/core/compiled_package.hpp
         noveltea/core/editor_preview_contracts.hpp
         noveltea/core/player_bootstrap.hpp
+        noveltea/core/prepared_model_codec.hpp
         noveltea/render/shader_compiler.hpp
         noveltea/render/shader_manifest.hpp)
     noveltea_add_public_header_probe(noveltea_runtime
