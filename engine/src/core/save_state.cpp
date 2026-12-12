@@ -386,6 +386,7 @@ Result<SaveState, Diagnostics> make_save_state(const CompiledProject& project,
         .stage_desired = {},
         .stage_features = {},
         .stage_motion = {},
+        .model_playback = {},
         .stage_composition_inputs = {},
         .motion_selections = {},
         .material_selections = {},
@@ -464,6 +465,19 @@ Result<SaveState, Diagnostics> make_save_state(const CompiledProject& project,
                 return Result<SaveState, Diagnostics>::failure(
                     {Diagnostic{.code = "spatial.duplicate_saved_key",
                                 .message = "Duplicate saved Stage Node motion key"}});
+        }
+    }
+
+    for (const auto& [key, playback] : session.m_model_playback) {
+        auto owner = save_presentation_owner(session, frame_ids, key.mount.owner);
+        if (!owner)
+            return Result<SaveState, Diagnostics>::failure(owner.error());
+        if (*owner.value_if()) {
+            SavedStageNodeKey saved_key{**owner.value_if(), key.mount.slot, key.address};
+            if (!save.model_playback.emplace(std::move(saved_key), playback.save_snapshot()).second)
+                return Result<SaveState, Diagnostics>::failure(
+                    {Diagnostic{.code = "spatial.duplicate_saved_key",
+                                .message = "Duplicate saved Model playback key"}});
         }
     }
 

@@ -779,6 +779,8 @@ core::Diagnostics RuntimeSession::run_kernel(std::vector<runtime::RuntimeEvent>&
         (m_pending_controller_recording || m_pending_operation_publication->composition_cut ||
          m_pending_operation_publication->room_navigation))
         return {};
+    if (fast_forward && m_kernel->state().skip_model_playback())
+        record_structural_mutation();
     auto semantic_wait = m_kernel->resume_scene_semantic_wait_if_ready();
     if (!semantic_wait)
         return semantic_wait.error();
@@ -787,8 +789,20 @@ core::Diagnostics RuntimeSession::run_kernel(std::vector<runtime::RuntimeEvent>&
     auto diagnostics = run_kernel_once(events, observations, fast_forward);
     if (m_kernel->pending_presentation_operation() &&
         (pending_is_untimed_publication(*m_kernel->pending_presentation_operation()) ||
-         pending_is_room_navigation(*m_kernel->pending_presentation_operation())))
+         pending_is_room_navigation(*m_kernel->pending_presentation_operation()))) {
+        // A Model command reached by Semantic Skip may need an untimed Stage
+        // admission cut. Resume the same skip after acceptance, rather than
+        // losing its policy and starting later once clips on an ordinary tick.
+        if (fast_forward && !has_blocking_diagnostic(diagnostics) &&
+            std::holds_alternative<PendingSpatialCutOperation>(
+                *m_kernel->pending_presentation_operation())) {
+            const auto* source = m_kernel->pending_presentation_source_state();
+            if (source &&
+                source->model_playback_state() != m_kernel->state().model_playback_state())
+                m_dialogue_filter_resume = core::RuntimeInputMessage{core::FastForwardInput{}};
+        }
         return diagnostics;
+    }
     if (!has_blocking_diagnostic(diagnostics)) {
         drain_deferred_commands(events, observations, diagnostics);
     } else {
@@ -1374,6 +1388,53 @@ core::Diagnostics RuntimeSession::execute_deferred_command(const DeferredRuntime
                                                             payload.layout);
                 if (!changed)
                     diagnostics = std::move(changed).error();
+            } else if constexpr (std::is_same_v<T, runtime::ApplyModelPlaybackCommand>) {
+                const auto& pending = m_kernel->pending_presentation_operation();
+                if (pending && !std::holds_alternative<PendingSpatialCutOperation>(*pending)) {
+                    diagnostics.push_back(
+                        diagnostic("runtime.presentation_operation_already_pending",
+                                   "Cannot mutate Model playback during an unsettled presentation "
+                                   "operation."));
+                    return;
+                }
+                const auto* node = m_stage_occurrences.resolve(payload.occurrence);
+                if (!node || node->key != payload.key || node->transient) {
+                    diagnostics.push_back(diagnostic("runtime.stale_stage_node",
+                                                     "Model occurrence is no longer mounted."));
+                    return;
+                }
+                const core::Model* model = nullptr;
+                for (const auto& attachment : node->attachments)
+                    if (const auto* candidate = std::get_if<core::Model>(&attachment)) {
+                        if (model) {
+                            diagnostics.push_back(
+                                diagnostic("model.ambiguous_target", "Model target is ambiguous."));
+                            return;
+                        }
+                        model = candidate;
+                    }
+                if (!model) {
+                    diagnostics.push_back(
+                        diagnostic("model.invalid_target", "Stage Node has no Model."));
+                    return;
+                }
+                auto source_state = m_kernel->state();
+                const auto& previous = source_state.model_playback_state();
+                const auto it = previous.find(payload.key);
+                auto next = core::apply_model_playback_command(
+                    *model, it == previous.end() ? nullptr : &it->second, payload.command);
+                if (!next) {
+                    diagnostics = std::move(next).error();
+                    return;
+                }
+                auto changed = m_kernel->state().set_model_playback(m_project, payload.key,
+                                                                    std::move(next).value());
+                if (!changed)
+                    diagnostics = std::move(changed).error();
+                else if (!pending && !m_kernel->room_precommit_active() &&
+                         source_state.model_playback_state() !=
+                             m_kernel->state().model_playback_state())
+                    stage_spatial_cut(std::move(source_state));
             } else if constexpr (std::is_same_v<T, runtime::SetStageNodeTransformCommand>) {
                 const auto* node = m_stage_occurrences.resolve(payload.occurrence);
                 if (!node || node->key != payload.key) {
@@ -1783,6 +1844,19 @@ void RuntimeSession::project_publication(WorkResult& work, runtime::RuntimeDispa
 
     const bool stage_changed =
         stages.candidate && stages.candidate->snapshot() != m_stage_occurrences.snapshot();
+    // Seed authored clips only on a successfully reconciled mount. A stopped
+    // occurrence retains its entry sequence and therefore never reseeds.
+    core::ModelPlaybackState initial_model_playback;
+    if (stages.candidate) {
+        const auto& snapshot = stages.candidate->snapshot();
+        for (const auto& [key, playback] : snapshot.model_playback) {
+            if (m_kernel->state().model_playback_state().contains(key) ||
+                (snapshot.activity && snapshot.activity->mount == key.mount) ||
+                std::holds_alternative<core::ShellPresentationOwner>(key.mount.owner))
+                continue;
+            initial_model_playback.emplace(key, playback);
+        }
+    }
     auto published_stages = m_current_publication ? m_current_publication->stages : nullptr;
     if (source_snapshot && source_snapshot->stages && stages.candidate &&
         *source_snapshot->stages == stages.candidate->snapshot())
@@ -1994,10 +2068,32 @@ void RuntimeSession::project_publication(WorkResult& work, runtime::RuntimeDispa
         // published. Re-prime the exact predecessor before every finite operation.
         if (!operations.empty())
             result.presentation_predecessor = *source_snapshot;
+        for (const auto& [key, playback] : initial_model_playback) {
+            auto seeded = m_kernel->state().set_model_playback(m_project, key, playback);
+            if (!seeded) {
+                core::append_diagnostics(result.diagnostics, std::move(seeded).error());
+                result.disposition = runtime::RuntimeInputDisposition::Failed;
+                m_kernel->rollback_pending_presentation();
+                return;
+            }
+        }
         m_kernel->commit_pending_presentation(awaiting_admission);
         if (!awaiting_admission)
             finish_controller_recording(true);
+    } else if (!initial_model_playback.empty()) {
+        auto seeded_state = m_kernel->state();
+        for (const auto& [key, playback] : initial_model_playback) {
+            auto seeded = seeded_state.set_model_playback(m_project, key, playback);
+            if (!seeded) {
+                core::append_diagnostics(result.diagnostics, std::move(seeded).error());
+                result.disposition = runtime::RuntimeInputDisposition::Failed;
+                return;
+            }
+        }
+        m_kernel->state() = std::move(seeded_state);
     }
+    if (!initial_model_playback.empty())
+        record_structural_mutation();
 
     std::vector<runtime::RuntimeGameplayInstanceSnapshot> gameplay_instances;
     const auto& session_state = m_kernel->state();
@@ -3059,6 +3155,25 @@ RuntimeSession::WorkResult RuntimeSession::apply_input(const core::RuntimeInputM
     if ((m_kernel->state().gameplay_paused() || externally_paused) &&
         is_gameplay_advancement(input)) {
         result.disposition = runtime::RuntimeInputDisposition::Unhandled;
+        // Gameplay remains paused, but a durable ambient Model Clip consumes
+        // the unscaled clock. Do not run the flow executor or gameplay timers.
+        if (const auto* tick = std::get_if<core::AdvanceTimeInput>(&input);
+            tick && !m_kernel->state().model_playback_state().empty()) {
+            const auto ambient = tick->unscaled_elapsed.value_or(tick->elapsed);
+            if (tick->elapsed.count() < 0 || ambient.count() < 0 ||
+                ambient >
+                    std::chrono::microseconds::max() - m_logical_clock.unscaled_presentation_time) {
+                result.diagnostics.push_back(diagnostic("runtime.invalid_elapsed_time",
+                                                        "Invalid Model playback clock advance."));
+                return result;
+            }
+            if (m_kernel->state().advance_model_playback(
+                    0.0, std::chrono::duration<double>(ambient).count())) {
+                m_logical_clock.unscaled_presentation_time += ambient;
+                result.disposition = runtime::RuntimeInputDisposition::Handled;
+                record_structural_mutation();
+            }
+        }
     } else
         std::visit(
             [&](const auto& value) {
@@ -3127,6 +3242,12 @@ RuntimeSession::WorkResult RuntimeSession::apply_input(const core::RuntimeInputM
                     else {
                         m_logical_clock.gameplay_time += value.elapsed;
                         m_logical_clock.unscaled_presentation_time += unscaled;
+                        if (m_kernel->state().advance_model_playback(
+                                m_kernel->state().gameplay_paused()
+                                    ? 0.0
+                                    : std::chrono::duration<double>(value.elapsed).count(),
+                                std::chrono::duration<double>(unscaled).count()))
+                            record_structural_mutation();
                         if (m_logical_stage_motion.active() &&
                             m_logical_clock != m_committed_stage_clock)
                             m_transaction_impacts.record(MutationImpact::ObservationInvalidated);

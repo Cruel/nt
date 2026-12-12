@@ -117,16 +117,18 @@ std::optional<PreparedModelBounds> transform_model_bounds(const PreparedModelBou
 }
 
 DiagnosticResult<PreparedModelStaticPose>
-evaluate_static_model_pose(const PreparedModel& model,
-                           std::span<const std::optional<PreparedModelBounds>> mesh_bounds,
-                           const PreparedModelStaticOccurrence& occurrence, const Mat4& stage_world)
+evaluate_model_pose(const PreparedModel& model,
+                    std::span<const std::optional<PreparedModelBounds>> mesh_bounds,
+                    const PreparedModelStaticOccurrence& occurrence, const Mat4& stage_world,
+                    std::span<const TransformOverride> node_poses)
 {
     using Output = DiagnosticResult<PreparedModelStaticPose>;
     const auto fail = [](std::string code, std::string message) {
         return Output::failure({std::move(code), std::move(message)});
     };
     if (occurrence.scene >= model.scenes.size() || mesh_bounds.size() != model.meshes.size() ||
-        !inverse_affine(stage_world))
+        !inverse_affine(stage_world) ||
+        (!node_poses.empty() && node_poses.size() != model.nodes.size()))
         return fail("model.pose_invalid",
                     "Invalid Model scene, geometry bounds or Stage transform.");
     const auto& scene = model.scenes[occurrence.scene];
@@ -189,9 +191,33 @@ evaluate_static_model_pose(const PreparedModel& model,
             return fail("model.pose_invalid", "Model hierarchy exceeds the depth limit.");
         const auto& node = model.nodes[current.node];
         const auto override = overrides.find(current.node);
-        const Mat4& local = occurrence.stage_owned_root && current.depth == 1 ? identity_matrix
-                            : override != overrides.end()                     ? override->second
-                                                                              : node.local;
+        Mat4 local = occurrence.stage_owned_root && current.depth == 1 ? identity_matrix
+                     : override != overrides.end()                     ? override->second
+                                                                       : node.local;
+        if (!node_poses.empty()) {
+            const auto& sampled = node_poses[current.node];
+            if (sampled.position || sampled.rotation || sampled.scale) {
+                if (occurrence.stage_owned_root && current.depth == 1)
+                    return fail("model.stage_owned_root_override",
+                                "Cannot animate or override a stage-owned root.");
+                if (sampled.pivot || sampled.billboard || !evaluate_transform({}, sampled, {}, {}))
+                    return fail("model.pose_invalid", "Invalid Model Node pose sample.");
+                auto base = decompose_model_rest_matrix(local);
+                if (!base)
+                    return fail("model.locked_node",
+                                "Cannot apply TRS channels to a sheared Model Node.");
+                if (sampled.position)
+                    base->position = *sampled.position;
+                if (sampled.rotation)
+                    base->rotation = *sampled.rotation;
+                if (sampled.scale)
+                    base->scale = *sampled.scale;
+                const auto recomposed = local_matrix(*base);
+                if (!recomposed)
+                    return fail("model.pose_invalid", "Invalid recomposed Model Node matrix.");
+                local = *recomposed;
+            }
+        }
         const auto world = multiply(current.parent, local);
         if (!inverse_affine(world))
             return fail("model.pose_invalid", "Model Node world transform is invalid.");
@@ -213,6 +239,14 @@ evaluate_static_model_pose(const PreparedModel& model,
             return fail("model.node_override_outside_roots",
                         "Model Node override is outside the selected subtrees.");
     return Output::success(std::move(pose));
+}
+
+DiagnosticResult<PreparedModelStaticPose>
+evaluate_static_model_pose(const PreparedModel& model,
+                           std::span<const std::optional<PreparedModelBounds>> mesh_bounds,
+                           const PreparedModelStaticOccurrence& occurrence, const Mat4& stage_world)
+{
+    return evaluate_model_pose(model, mesh_bounds, occurrence, stage_world, {});
 }
 
 } // namespace noveltea::core

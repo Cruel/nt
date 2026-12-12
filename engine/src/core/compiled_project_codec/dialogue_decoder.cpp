@@ -444,6 +444,17 @@ std::optional<DialogueSemanticCue> decode_dialogue_semantic_cue(Decoder& decoder
             return DialogueAudioFilterCue{std::move(*id), *position, std::move(*filter)};
         return std::nullopt;
     }
+    if (*kind == "model-playback") {
+        if (!decoder.object(value, pointer,
+                            {"id", "kind", "position", "owner", "target", "action", "clip",
+                             "loopMode", "clock", "rate", "paused", "replace", "seconds", "node",
+                             "transform", "additive"}))
+            return std::nullopt;
+        auto cmd = decode_model_playback_command(decoder, value, pointer);
+        if (cmd)
+            return DialogueModelPlaybackCue{std::move(*id), *position, std::move(*cmd)};
+        return std::nullopt;
+    }
     if (*kind == "voice" || *kind == "sound-effect") {
         if (*kind == "voice")
             decoder.object(value, pointer,

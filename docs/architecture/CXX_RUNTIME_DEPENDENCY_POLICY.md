@@ -32,10 +32,15 @@ receive the policy directly on their CMake targets.
 
 ## Ozz first-link admission in progress (#780)
 
-**Production linkage is blocked.** The opt-in `NOVELTEA_ENABLE_OZZ_ANIMATION` requires
-`NOVELTEA_ENABLE_MODEL_3D`. It builds isolated admission targets. No player, editor or production
-host compiler advertises or links this evaluator. Keep that boundary until the Android debug build,
-platform evidence and first-link review are complete.
+**Maintainer-approved verification deferral (2026-12-12, #780):** Android admission is to be
+tested by the maintainer on another host. The opt-in `NOVELTEA_ENABLE_OZZ_ANIMATION` requires
+`NOVELTEA_ENABLE_MODEL_3D` and links the actual evaluator and native host conversion implementation
+so that the remaining platform certification can exercise the same code and package capability.
+It defaults to `OFF` until the remaining admission evidence is recorded. This is an explicit
+exception to the first-link ordering, not a claim that Android has passed or release qualification
+is complete. Android verification: from `android/`, build both `./gradlew :app:assembleDebug
+-PnovelteaEnableOzzAnimation=true` and `./gradlew :app:assembleDebug
+-PnovelteaEnableOzzAnimation=false`, recording the native library size delta and C++ policy evidence.
 
 [NovelTeaOzz.cmake](../../cmake/NovelTeaOzz.cmake) pins the MIT-licensed 0.17.0 archive to SHA-256
 `22b4401c77a2be68acb0a8aa2e857f94dbaccfed3ab25e304a1ddea4c546e86b`. The explicit source lists
@@ -60,15 +65,28 @@ outside the representable precision or sampling budget fail preparation.
 Build `noveltea_ozz_size_baseline` and `noveltea_ozz_size_evaluator` from the same preset to
 compare linked debug executables. Both read the same clip section from stdin, accept a node count
 and run structural validation. The evaluator additionally reads and samples the clip. This measures
-the linked runtime adapter and Ozz objects in isolation. Player and package deltas remain pending.
+the linked runtime adapter and Ozz objects in isolation.
 
 Linux Debug probes measured 50,784 → 259,528 bytes on disk (+208,744) and
-25,494 → 150,166 bytes of text (+124,672). Web Debug measured 609,039 → 3,164,765 bytes
-of WASM (+2,555,726) and 191,452 → 196,314 bytes of JavaScript (+4,862).
+25,494 → 150,166 bytes of text (+124,672). Rebuilt Web Debug admission probes
+measured 609,252 → 3,182,121 bytes of WASM (+2,572,869) and
+191,452 → 196,314 bytes of JavaScript (+4,862).
 The Linux evaluator and the Web evaluator under Node both accepted the same native-produced
 one-joint translation clip. Web rejected a truncated copy. When running the generated Web probe
 under Node, use a CommonJS scope and supply a byte-returning `Module.stdin` callback because
 the default terminal input transcodes binary bytes as UTF-8. Android verification is pending.
+
+The Linux Debug enabled player links the evaluator and the 25 runtime sources, with no offline
+builder archive in its link graph. The Web Debug configured link graph has the same runtime
+closure; the Linux Debug disabled configuration has no Ozz object targets. The native and Web
+Ozz compile databases contain the required compiler policy flags for every Ozz object. The
+native bootstrap `[model-ozz]` package witness runs in both configurations, accepting static
+Model requirements and rejecting an animated Model requirement on the disabled bootstrap before
+prepared asset loading. Both complete Linux Debug player configurations linked: OFF to ON
+measured 354,217,136 to 354,438,360 bytes on disk (+221,224) and 76,079,219 to 76,180,676
+bytes of text (+101,457). The Web Debug player linked and its complete `cxx-policy` target
+passed, including public-header probes. Packaged integration verification remains with #786;
+Android builds and native library size evidence remain deferred to the maintainer.
 
 ## Native video dependency admission (#419)
 

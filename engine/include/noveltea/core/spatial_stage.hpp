@@ -3,6 +3,7 @@
 #include "noveltea/core/save_state.hpp"
 #include "noveltea/core/composition_contract.hpp"
 #include "noveltea/core/input_region_mask.hpp"
+#include "noveltea/core/model_playback.hpp"
 #include "noveltea/core/motion_track.hpp"
 #include "noveltea/core/prepared_model.hpp"
 #include "noveltea/core/reactive_driver.hpp"
@@ -118,8 +119,9 @@ struct Mesh {
     bool operator==(const Mesh&) const = default;
 };
 
-// Host-resolved static occurrence. Asset identity remains logical; all model
-// selectors are indices into the pinned Prepared Model, never source names.
+// Host-resolved Model occurrence. Asset identity remains logical; all model
+// selectors are indices into the pinned Prepared Model, with optional host-resolved
+// binding/name maps and playback catalog metadata for headless runtime evaluation.
 struct Model {
     AssetId asset;
     PreparedModelStaticOccurrence occurrence;
@@ -127,8 +129,38 @@ struct Model {
     std::vector<std::uint32_t> excluded_clips;
     std::uint32_t ozz_clip_count = 0;
     std::string structure_hash{};
+    std::optional<ModelPlaybackCatalog> playback_catalog = std::nullopt;
+    std::vector<ModelClipRequest> initial_clips = {};
+    std::map<std::string, std::uint32_t> clip_keys = {};
+    std::map<std::string, std::uint32_t> node_keys = {};
+
+    [[nodiscard]] ModelPlaybackCatalog effective_playback_catalog() const
+    {
+        ModelPlaybackCatalog catalog = playback_catalog.value_or(ModelPlaybackCatalog{});
+        catalog.excluded.clear();
+        for (const auto clip : excluded_clips)
+            catalog.excluded.insert(clip);
+        return catalog;
+    }
+    [[nodiscard]] std::optional<std::uint32_t> resolve_clip(std::string_view key) const
+    {
+        if (const auto found = clip_keys.find(std::string(key)); found != clip_keys.end())
+            return found->second;
+        return std::nullopt;
+    }
+    [[nodiscard]] std::optional<std::uint32_t> resolve_node(std::string_view key) const
+    {
+        if (const auto found = node_keys.find(std::string(key)); found != node_keys.end())
+            return found->second;
+        return std::nullopt;
+    }
     bool operator==(const Model&) const = default;
 };
+
+// All durable playback entrypoints share selector resolution and arbitration.
+[[nodiscard]] Result<ModelPlayback, Diagnostics>
+apply_model_playback_command(const Model& model, const ModelPlayback* previous,
+                             const compiled::ModelPlaybackCommand& command, bool skipping = false);
 
 struct Camera {
     CameraProjection projection;
@@ -653,6 +685,7 @@ struct StageSnapshot {
     // state remains in SessionState, including dormant Room-owned values.
     StageDesiredState desired = {};
     StageMotionState desired_motion = {};
+    ModelPlaybackState model_playback = {};
     std::map<MotionTrackId, MotionTrack> motion_tracks = {};
     // Semantic authoring instructions resolve to mounted addresses at the
     // Room lowering boundary. These aliases are never persisted.
@@ -1120,6 +1153,8 @@ public:
     bind_desired(const StageDesiredState& desired);
     [[nodiscard]] Result<std::vector<StageNodeKey>, Diagnostics>
     bind_desired_motion(const StageMotionState& desired_motion);
+    [[nodiscard]] Result<void, Diagnostics>
+    bind_model_playback(const ModelPlaybackState& model_playback);
     void bind_operation_aliases(std::map<StageNodeKey, StageNodeKey> aliases)
     {
         m_snapshot.operation_aliases = std::move(aliases);

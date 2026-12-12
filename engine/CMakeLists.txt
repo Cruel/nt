@@ -111,6 +111,11 @@ list(REMOVE_ITEM NOVELTEA_ENGINE_FILES
     "${CMAKE_CURRENT_SOURCE_DIR}/src/ui_debug_imgui.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/ui_debug_stub.cpp"
 )
+if(NOVELTEA_ENABLE_OZZ_ANIMATION)
+    list(REMOVE_ITEM NOVELTEA_ENGINE_FILES
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/core/model_ozz_evaluator.cpp"
+    )
+endif()
 add_library(noveltea_engine STATIC ${NOVELTEA_ENGINE_FILES})
 noveltea_configure_internal_module(noveltea_engine)
 if(MSVC)
@@ -484,3 +489,10 @@ endif()
 set_property(SOURCE src/core/player_bootstrap.cpp src/stage_presentation.cpp
     src/render/bgfx/bgfx_geometry_submission.cpp APPEND PROPERTY COMPILE_DEFINITIONS
     NOVELTEA_ENABLE_MODEL_3D=$<BOOL:${NOVELTEA_ENABLE_MODEL_3D}>)
+set_property(SOURCE src/core/player_bootstrap.cpp src/stage_presentation.cpp
+    src/render/bgfx/bgfx_typed_asset_loader.cpp src/core/model_ozz_evaluator.cpp
+    APPEND PROPERTY COMPILE_DEFINITIONS
+    NOVELTEA_ENABLE_OZZ_ANIMATION=$<BOOL:${NOVELTEA_ENABLE_OZZ_ANIMATION}>)
+if(NOVELTEA_ENABLE_OZZ_ANIMATION)
+    target_link_libraries(noveltea_engine PRIVATE noveltea_model_ozz)
+endif()

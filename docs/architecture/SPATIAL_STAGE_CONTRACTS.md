@@ -474,6 +474,13 @@ vector, hexadecimal color, or typed resource values (`kind: resource`, `type`, `
 validates the exact authored mount and its contract, including the admitted resource closure,
 before reconstructing the desired state. Only currently mounted keys enter the candidate Stage
 expansion; dormant owners retain their desired values.
+An optional `modelPlayback` field is present only for a durable clip/override record retaining the entry identity sequence,
+clip policy, phase (including the ping-pong return leg), resolved channel definitions and desired
+Model Node overrides. It must be omitted when no such record exists, preserving model-free saves.
+Inherited Scene and Dialogue invocation aliases resolve to the same physical Stage mount and
+therefore share its durable Model writer set. Semantic Skip retains its policy across an untimed
+Model admission cut; accepted finite `once` clips hold their terminal channels while loops keep
+their existing phase.
 The strict V1 codec rejects retired 5-key rows, unknown keys,
 all-null rows, and former family arrays.
 

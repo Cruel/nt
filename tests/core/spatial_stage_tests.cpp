@@ -406,6 +406,45 @@ TEST_CASE("Model primitives follow the Stage transform without occluding input",
     CHECK(pick_world_output(frame.value(), {50, 50}, [](auto, const auto&, auto) { return 1.f; }));
 }
 
+TEST_CASE("Initial Model clips seed each mount independently and never reseed stopped entries",
+          "[model-ozz][spatial]")
+{
+    SpatialDefinitions source;
+    const auto stage_id = id<StageId>("world");
+    auto camera = node("camera");
+    camera.attachments.emplace_back(Camera{Perspective3D{60, 1, 20}});
+    auto prop = node("prop");
+    Model model{id<AssetId>("prop"), {.scene = 0}, {}, {}};
+    model.ozz_clip_count = 1;
+    model.playback_catalog =
+        ModelPlaybackCatalog{{{2, {{0, ModelProperty::Translation}}}}, {}, {true}};
+    model.initial_clips = {{0, MotionTrackLoop::PingPong}};
+    prop.attachments.emplace_back(model);
+    source.stages.emplace(stage_id, Stage{stage_id,
+                                          StageSpace::World3D,
+                                          {camera, prop},
+                                          {{address({"camera"}), ViewportOutput{}}}});
+    StageOccurrences occurrences;
+    const auto first = mount(shell(), "left", "world");
+    const auto second = mount(shell(), "right", "world");
+    const StageNodeKey left{first.key, address({"prop"})};
+    const StageNodeKey right{second.key, address({"prop"})};
+    REQUIRE(occurrences.recompose(source, {first, second}));
+    REQUIRE(occurrences.bind_model_playback({}));
+    auto playback = occurrences.snapshot().model_playback;
+    REQUIRE(playback.size() == 2);
+    const auto entry = playback.at(left).find_clip(0);
+    REQUIRE(entry);
+    REQUIRE(playback.at(left).advance(3, 0));
+    CHECK(playback.at(left).time(*entry) == 1);
+    CHECK(playback.at(right).time(*entry) == 0);
+    REQUIRE(playback.at(left).stop(*entry));
+    REQUIRE(occurrences.bind_model_playback(playback));
+    CHECK(occurrences.snapshot().model_playback.at(left).empty());
+    CHECK(occurrences.snapshot().model_playback.at(left).last_id() == entry->number());
+    CHECK(occurrences.snapshot().model_playback.at(right).find_clip(0));
+}
+
 TEST_CASE("World output evaluates camera, billboards, draw order and occluded ray hits",
           "[spatial]")
 {
@@ -846,6 +885,7 @@ TEST_CASE("Saved Stage keys remap owners and distinguish direct and nested sibli
         CHECK(record["feature"].is_null());
         CHECK(record["motion"].is_null());
         CHECK(record["compositionInputs"].is_null());
+        CHECK_FALSE(record.contains("modelPlayback"));
         CHECK_FALSE(record.contains("occurrence"));
         CHECK_FALSE(record.contains("worldMatrix"));
     }
@@ -2163,6 +2203,7 @@ TEST_CASE("V1 stageNodes 7-key contract round-trips motion overrides and rejects
         CHECK(row["feature"].is_null());
         CHECK_FALSE(row["motion"].is_null());
         CHECK(row["compositionInputs"].is_null());
+        CHECK_FALSE(row.contains("modelPlayback"));
     }
 
     // Round-trip decode & restore.
@@ -2221,6 +2262,39 @@ TEST_CASE("V1 stageNodes 7-key contract round-trips motion overrides and rejects
     auto all_null = encoded.value();
     all_null["presentation"]["stageNodes"][0]["motion"] = nullptr;
     CHECK_FALSE(decode_save_state_wire(all_null, "all-null-stage-node.json"));
+
+    // Model playback is sparse: model-free saves retain the original seven-key shape.
+    // Exercise the wire independently of the authored catalog, then require the
+    // project-aware decoder to reject this deliberately non-Model target.
+    auto model_wire = encoded.value();
+    auto& model_row = model_wire["presentation"]["stageNodes"][0];
+    model_row["motion"] = nullptr;
+    model_row["modelPlayback"] = {
+        {"lastId", 4},
+        {"entries", nlohmann::json::array(
+                        {{{"id", 4},
+                          {"clip", 0},
+                          {"loopMode", 0},
+                          {"clock", 0},
+                          {"rate", 1.0},
+                          {"paused", true},
+                          {"elapsed", 0.75},
+                          {"duration", 1.0},
+                          {"channels", nlohmann::json::array({{{"node", 0}, {"property", 0}}})}}})},
+        {"overrides", nlohmann::json::array()}};
+    auto model_decoded = decode_save_state_wire(model_wire, "model-playback.json");
+    REQUIRE(model_decoded);
+    REQUIRE(model_decoded.value().model_playback.size() == 1);
+    const auto& saved_playback = model_decoded.value().model_playback.begin()->second;
+    CHECK(saved_playback.last_id == 4);
+    REQUIRE(saved_playback.entries.size() == 1);
+    CHECK(saved_playback.entries.front().elapsed == 0.75);
+    CHECK(saved_playback.entries.front().request.paused);
+    CHECK_FALSE(decode_save_state(project, model_wire, "non-model-target.json"));
+    model_row["modelPlayback"]["entries"][0]["elapsed"] = 2.0;
+    CHECK_FALSE(decode_save_state_wire(model_wire, "invalid-model-phase.json"));
+    model_row["modelPlayback"] = nullptr;
+    CHECK_FALSE(decode_save_state_wire(model_wire, "null-model-playback.json"));
 
     // Reject invalid playbackRate (<= 0 or > 64) and unknown motion mode.
     auto bad_rate = encoded.value();

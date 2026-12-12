@@ -2006,6 +2006,33 @@ const sceneInstructionSchema = z.discriminatedUnion('kind', [
   }),
   strict({
     ...sceneInstructionCommon,
+    kind: z.literal('model-playback'),
+    owner: z.enum(['invocation', 'active-room', 'runtime-session']),
+    target: strict({
+      slotId: id,
+      address: strict({
+        compositionInstances: z.array(z.array(id).min(1).max(128)).max(16),
+        terminal: z.array(id).min(1).max(128),
+      }),
+    }),
+    action: z.enum(['play', 'pause', 'resume', 'seek', 'stop', 'override-node', 'clear-node-override']),
+    clip: z.union([z.string().min(1), z.number().int().min(0).max(127)]).optional(),
+    loopMode: z.enum(['once', 'loop', 'ping-pong']).optional(),
+    clock: z.enum(['gameplay', 'ambient']).optional(),
+    rate: finiteNumber.positive().max(64).optional(),
+    paused: z.boolean().optional(),
+    replace: z.boolean().optional(),
+    seconds: finiteNumber.optional(),
+    node: z.union([z.string().min(1), z.number().int().min(0).max(511)]).optional(),
+    transform: strict({
+      position: z.tuple([finiteNumber, finiteNumber, finiteNumber]).optional(),
+      rotationDeg: z.tuple([finiteNumber, finiteNumber, finiteNumber]).optional(),
+      scale: z.tuple([finiteNumber, finiteNumber, finiteNumber]).optional(),
+    }).optional(),
+    additive: z.boolean().optional(),
+  }),
+  strict({
+    ...sceneInstructionCommon,
     kind: z.literal('set-composition-inputs'),
     owner: z.enum(['invocation', 'active-room']),
     target: strict({
@@ -2246,6 +2273,34 @@ const dialogueSemanticCueSchema = z.discriminatedUnion('kind', [
     compiledAudioFilterTargetSchema,
     true,
   ),
+  strict({
+    id,
+    kind: z.literal('model-playback'),
+    position: dialogueCuePositionSchema,
+    owner: z.enum(['invocation', 'active-room', 'runtime-session']),
+    target: strict({
+      slotId: id,
+      address: strict({
+        compositionInstances: z.array(z.array(id).min(1).max(128)).max(16),
+        terminal: z.array(id).min(1).max(128),
+      }),
+    }),
+    action: z.enum(['play', 'pause', 'resume', 'seek', 'stop', 'override-node', 'clear-node-override']),
+    clip: z.union([z.string().min(1), z.number().int().min(0).max(127)]).optional(),
+    loopMode: z.enum(['once', 'loop', 'ping-pong']).optional(),
+    clock: z.enum(['gameplay', 'ambient']).optional(),
+    rate: finiteNumber.positive().max(64).optional(),
+    paused: z.boolean().optional(),
+    replace: z.boolean().optional(),
+    seconds: finiteNumber.optional(),
+    node: z.union([z.string().min(1), z.number().int().min(0).max(511)]).optional(),
+    transform: strict({
+      position: z.tuple([finiteNumber, finiteNumber, finiteNumber]).optional(),
+      rotationDeg: z.tuple([finiteNumber, finiteNumber, finiteNumber]).optional(),
+      scale: z.tuple([finiteNumber, finiteNumber, finiteNumber]).optional(),
+    }).optional(),
+    additive: z.boolean().optional(),
+  }),
   strict({
     emphasis: z.discriminatedUnion('kind', [
       strict({
@@ -2939,6 +2994,33 @@ const modelMatrix = z.tuple([
   finiteNumber,
   finiteNumber,
 ]);
+const modelPlaybackCatalogSchema = strict({
+  nodeCount: modelIndex.min(1).max(512),
+  writableNodes: z.array(modelIndex.max(511)).max(512),
+  clips: z
+    .array(
+      strict({
+        duration: finiteNumber.positive(),
+        channels: z
+          .array(
+            strict({
+              node: modelIndex.max(511),
+              property: z.enum(['translation', 'rotation', 'scale']),
+            }),
+          )
+          .min(1)
+          .max(1536),
+      }),
+    )
+    .max(128),
+});
+const modelInitialClipWireSchema = strict({
+  clip: modelIndex.max(127),
+  loopMode: z.enum(['once', 'loop', 'ping-pong']).optional(),
+  rate: finiteNumber.positive().max(64).optional(),
+  paused: z.boolean().optional(),
+  clock: z.enum(['gameplay', 'ambient']).optional(),
+});
 const modelWireSchema = strict({
   ozzClipCount: modelIndex.max(128),
   structureHash: z.string().regex(/^[a-f0-9]{64}$/u),
@@ -2955,11 +3037,42 @@ const modelWireSchema = strict({
     .max(64)
     .optional(),
   excludedClips: z.array(modelIndex).max(128).optional(),
+  playbackCatalog: modelPlaybackCatalogSchema.optional(),
+  clips: z.array(modelInitialClipWireSchema).max(128).optional(),
+  clipKeys: z.record(z.string().min(1), modelIndex.max(127)).optional(),
+  nodeKeys: z.record(z.string().min(1), modelIndex.max(511)).optional(),
 }).refine(
-  ({ excludedClips = [], ozzClipCount }) =>
-    new Set(excludedClips).size === excludedClips.length &&
-    excludedClips.every((clip) => clip < ozzClipCount),
-  'Invalid excluded Model clip',
+  ({ excludedClips = [], ozzClipCount, playbackCatalog, clips = [], clipKeys, nodeKeys }) => {
+    const excluded = new Set(excludedClips);
+    if (
+      excluded.size !== excludedClips.length ||
+      excludedClips.some((clip) => clip >= ozzClipCount)
+    )
+      return false;
+    if (playbackCatalog) {
+      if (playbackCatalog.clips.length !== ozzClipCount) return false;
+      const writable = new Set(playbackCatalog.writableNodes);
+      if (
+        writable.size !== playbackCatalog.writableNodes.length ||
+        playbackCatalog.writableNodes.some((node) => node >= playbackCatalog.nodeCount)
+      )
+        return false;
+      for (const clip of playbackCatalog.clips) {
+        const seenChannels = new Set<string>();
+        for (const ch of clip.channels) {
+          const key = `${ch.node}:${ch.property}`;
+          if (ch.node >= playbackCatalog.nodeCount || seenChannels.has(key)) return false;
+          seenChannels.add(key);
+        }
+      }
+    }
+    if (clips.some((entry) => entry.clip >= ozzClipCount || excluded.has(entry.clip))) return false;
+    if (clipKeys && Object.values(clipKeys).some((index) => index >= ozzClipCount)) return false;
+    const nodeLimit = playbackCatalog ? playbackCatalog.nodeCount : 512;
+    if (nodeKeys && Object.values(nodeKeys).some((index) => index >= nodeLimit)) return false;
+    return true;
+  },
+  'Invalid Model playback metadata or excluded clip',
 );
 const stageNodeWireFields = strict({
   id,

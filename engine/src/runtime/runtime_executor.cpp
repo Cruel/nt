@@ -1,4 +1,5 @@
 #include "noveltea/runtime/runtime_executor.hpp"
+#include "model_playback_target.hpp"
 #include "noveltea/core/property_resolver.hpp"
 #include "noveltea/runtime/runtime_profile_progression.hpp"
 
@@ -978,6 +979,8 @@ const core::Stage* find_mounted_stage_for_motion(const core::CompiledProject& pr
         const auto found = spatial->stages.find(desired->stage);
         return found == spatial->stages.end() ? nullptr : &found->second;
     }
+    if (std::holds_alternative<core::SessionPresentationOwner>(owner))
+        return nullptr;
     std::optional<core::RoomId> room_id;
     if (const auto* current = std::get_if<core::CurrentRoomPresentationOwner>(&owner)) {
         room_id = current->room;
@@ -3113,6 +3116,64 @@ core::FlowRunOutcome RuntimeExecutor::run_until_blocked(std::size_t instruction_
                         m_state = source_state;
                         return advanced;
                     }
+                    stage_pending_presentation(PendingSpatialCutOperation{}, source_state,
+                                               source_room);
+                    return core::FlowPresentationBoundaryOutcome{};
+                } else if constexpr (std::is_same_v<T, core::compiled::ModelPlaybackInstruction>) {
+                    const auto& command = value.command;
+                    auto resolved_owner =
+                        resolve_scene_presentation_owner(m_state, *frame, command.owner);
+                    if (!resolved_owner)
+                        return fault(resolved_owner.error());
+                    const auto& owner = *resolved_owner.value_if();
+                    const auto* spatial = m_project.spatial();
+                    const auto mount = resolve_model_playback_mount(m_project, m_state, owner,
+                                                                    command.target.slot);
+                    if (!mount || !spatial)
+                        return fault(execution_error("model.invalid_target",
+                                                     "Model Stage mount is unavailable."));
+                    if (enclosing_isolated_scene(m_project, m_state) &&
+                        std::holds_alternative<core::ContinuousStagePresentationOwner>(
+                            mount->key.owner))
+                        return fault(execution_error(
+                            "execution.scene_continuous_stage_isolated",
+                            "An isolated Scene cannot mutate the Current Room's continuous Stage"));
+                    const auto* leaf = core::find_mounted_stage_node(
+                        *spatial, core::RoomStageMount{mount->key.slot, mount->stage},
+                        command.target.address);
+                    const core::Model* model = nullptr;
+                    if (leaf)
+                        for (const auto& attachment : leaf->attachments)
+                            if (const auto* candidate = std::get_if<core::Model>(&attachment)) {
+                                if (model)
+                                    return fault(execution_error("model.ambiguous_target",
+                                                                 "Model target is ambiguous."));
+                                model = candidate;
+                            }
+                    if (!model)
+                        return fault(
+                            execution_error("model.invalid_target", "Target has no Model."));
+                    const core::StageNodeKey key{mount->key, command.target.address};
+                    const auto& previous = m_state.model_playback_state();
+                    const auto it = previous.find(key);
+                    auto next = core::apply_model_playback_command(
+                        *model, it == previous.end() ? nullptr : &it->second, command,
+                        fast_forward);
+                    if (!next)
+                        return fault(next.error());
+                    const core::SessionState source_state = m_state;
+                    const auto source_room = m_room_presentation;
+                    auto updated =
+                        m_state.set_model_playback(m_project, key, std::move(next).value());
+                    if (!updated)
+                        return fault(updated.error());
+                    if (auto advanced =
+                            commit(frame->scene, step, {sequential, core::SceneStepReady{}})) {
+                        m_state = source_state;
+                        return advanced;
+                    }
+                    if (m_state.model_playback_state() == source_state.model_playback_state())
+                        return std::nullopt;
                     stage_pending_presentation(PendingSpatialCutOperation{}, source_state,
                                                source_room);
                     return core::FlowPresentationBoundaryOutcome{};

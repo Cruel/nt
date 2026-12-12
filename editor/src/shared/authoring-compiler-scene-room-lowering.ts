@@ -850,6 +850,33 @@ function compileSceneStep(
         order: step.order,
         clock: step.clock,
       };
+    case 'model-playback': {
+      return {
+        ...base,
+        kind: 'model-playback',
+        owner: step.owner,
+        target: {
+          slotId: step.target.slotId,
+          address: {
+            compositionInstances: step.target.address.compositionInstances.map((segment) => [
+              ...segment,
+            ]),
+            terminal: [...step.target.address.terminal],
+          },
+        },
+        action: step.action,
+        ...(step.clip !== undefined ? { clip: step.clip } : {}),
+        ...(step.loopMode !== undefined ? { loopMode: step.loopMode } : {}),
+        ...(step.clock !== undefined ? { clock: step.clock } : {}),
+        ...(step.rate !== undefined ? { rate: step.rate } : {}),
+        ...(step.paused !== undefined ? { paused: step.paused } : {}),
+        ...(step.replace !== undefined ? { replace: step.replace } : {}),
+        ...(step.seconds !== undefined ? { seconds: step.seconds } : {}),
+        ...(step.node !== undefined ? { node: step.node } : {}),
+        ...(step.transform !== undefined ? { transform: step.transform } : {}),
+        ...(step.additive !== undefined ? { additive: step.additive } : {}),
+      };
+    }
     case 'set-composition-inputs': {
       const kinds = {
         assets: 'asset',

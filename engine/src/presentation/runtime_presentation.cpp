@@ -2563,6 +2563,11 @@ Result<PresentationLoweringDraft, Diagnostics> PresentationProjector::prepare(
         if (!desired_motion)
             return Result<PresentationLoweringDraft, Diagnostics>::failure(
                 std::move(desired_motion).error());
+        auto model_playback =
+            candidate.value_if()->bind_model_playback(state.model_playback_state());
+        if (!model_playback)
+            return Result<PresentationLoweringDraft, Diagnostics>::failure(
+                std::move(model_playback).error());
         stages->missing_desired = std::move(desired).value();
         stages->missing_desired_motion = std::move(desired_motion).value();
         stages->candidate = std::move(*candidate.value_if());

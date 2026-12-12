@@ -257,6 +257,13 @@ struct SetStageNodeTransformCommand {
     bool operator==(const SetStageNodeTransformCommand&) const = default;
 };
 
+struct ApplyModelPlaybackCommand {
+    core::StageOccurrenceId occurrence;
+    core::StageNodeKey key;
+    core::compiled::ModelPlaybackCommand command;
+    bool operator==(const ApplyModelPlaybackCommand&) const = default;
+};
+
 using DeferredRuntimeCommandPayload = std::variant<
     MoveInteractableCommand, SetInteractableWorldStateCommand, SetCharacterWorldStateCommand,
     NavigateRoomCommand, StartTransientSceneCommand, StartTransientDialogueCommand,
@@ -272,7 +279,7 @@ using DeferredRuntimeCommandPayload = std::variant<
     RemoveDesiredAudioPurposeCommand, UpsertDesiredAudioFilterCommand,
     RemoveDesiredAudioFilterCommand, UpsertMountedLayoutCommand, RemoveMountedLayoutCommand,
     SetReservedLayoutCommand, SetStageNodeTransformCommand, UpsertMountedStageCommand,
-    RemoveMountedStageCommand>;
+    RemoveMountedStageCommand, ApplyModelPlaybackCommand>;
 
 struct DeferredRuntimeCommand {
     RuntimeCommandSequence sequence;
@@ -327,6 +334,7 @@ public:
 
     [[nodiscard]] bool empty() const noexcept { return m_commands.empty(); }
     [[nodiscard]] std::size_t size() const noexcept { return m_commands.size(); }
+    [[nodiscard]] const auto& pending() const noexcept { return m_commands; }
     [[nodiscard]] bool sequence_exhausted() const noexcept { return m_sequence_exhausted; }
     [[nodiscard]] bool has_pending_layout_fade() const noexcept
     {

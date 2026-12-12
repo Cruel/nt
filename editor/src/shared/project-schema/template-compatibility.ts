@@ -11,7 +11,7 @@ interface SpatialNodeFeatures {
   inputRegion?: { shape: string };
   inputRegions?: { shape: string }[];
   mesh?: unknown;
-  model?: unknown;
+  model?: { ozzClipCount?: number } | unknown;
 }
 
 export function spatialRequiredFeatures(
@@ -19,10 +19,20 @@ export function spatialRequiredFeatures(
   compositions: readonly { nodes: readonly SpatialNodeFeatures[] }[],
 ): string[] {
   let spatial = stages.some((stage) => stage.space === 'world-3d');
+  let model = false;
+  let ozz = false;
   const pending = [...stages, ...compositions].flatMap(({ nodes }) => nodes);
   while (pending.length > 0) {
     const node = pending.pop()!;
-    if (node.model) return ['model-3d', 'spatial-3d'];
+    if (node.model) {
+      model = true;
+      spatial = true;
+      const clipCount =
+        typeof node.model === 'object' && node.model !== null && 'ozzClipCount' in node.model
+          ? (node.model as { ozzClipCount?: number }).ozzClipCount
+          : 0;
+      if ((clipCount ?? 0) > 0) ozz = true;
+    }
     const billboard = node.transform?.billboard;
     if (
       node.mesh ||
@@ -34,6 +44,8 @@ export function spatialRequiredFeatures(
       spatial = true;
     for (const child of node.children ?? []) pending.push(child);
   }
+  if (ozz) return ['model-3d', 'model-3d-ozz', 'spatial-3d'];
+  if (model) return ['model-3d', 'spatial-3d'];
   return spatial ? ['spatial-3d'] : [];
 }
 

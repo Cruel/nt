@@ -1,6 +1,6 @@
 #pragma once
 #include "model_preparation.hpp"
-#include "model_ozz.hpp"
+#include <noveltea/core/model_ozz_evaluator.hpp>
 
 namespace noveltea::authoring {
 using ConvertedModelClip = core::Result<std::vector<std::byte>, std::string>;

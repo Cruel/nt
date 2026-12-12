@@ -1,4 +1,8 @@
 #include "native_authoring_shared.hpp"
+#include <noveltea/core/model_playback.hpp>
+#if NOVELTEA_ENABLE_OZZ_ANIMATION
+#include "model_ozz_conversion.hpp"
+#endif
 #include "contracts.hpp"
 #include "native_authoring_messages.hpp"
 #include "native_authoring_resources.hpp"
@@ -1886,6 +1890,13 @@ authoring::ModelPreparation prepare_pinned_model_asset(const Json& data,
     const auto declared = data.value("modelDependencies", std::vector<std::string>{});
     if (dependencies != std::set<std::string>(declared.begin(), declared.end()))
         fail("model.dependencies_changed", "Model dependency topology changed.");
+#if NOVELTEA_ENABLE_OZZ_ANIMATION
+    if (!prepared.value().clips.empty()) {
+        auto converted = convert_model_clips(prepared.value());
+        if (!converted)
+            fail(converted.error().code, converted.error().message);
+    }
+#endif
     return std::move(prepared).value();
 }
 
@@ -2034,6 +2045,122 @@ ModelAttachmentLowerer pinned_model_attachment_lowerer(const Json& project,
             if (!result.contains("textures"))
                 result["textures"] = Json::array();
             result["textures"].push_back({{"slot", slot}, {"image", image}});
+        }
+        const auto node_count = static_cast<std::uint32_t>(record.prepared.model.nodes.size());
+        if (node_count > 0) {
+            ModelPlaybackCatalog catalog;
+            catalog.writable.assign(node_count, false);
+            for (const auto excluded_clip : resolved.value().excluded_clips)
+                catalog.excluded.insert(excluded_clip);
+            std::vector<std::uint32_t> writable_nodes;
+            std::set<std::uint32_t> subtree_nodes(resolved.value().subtrees.nodes.begin(),
+                                                  resolved.value().subtrees.nodes.end());
+            for (const auto node : subtree_nodes) {
+                if (occurrence.stage_owned_root && node == resolved.value().subtrees.roots.front())
+                    continue;
+                if (decompose_model_rest_matrix(record.prepared.model.nodes[node].local)) {
+                    catalog.writable[node] = true;
+                    writable_nodes.push_back(node);
+                }
+            }
+            Json catalog_clips = Json::array();
+            for (const auto& clip : record.prepared.clips) {
+                ModelClipDefinition def{clip.duration, {}};
+                Json channels = Json::array();
+                for (const auto& channel : clip.channels) {
+                    const auto prop =
+                        channel.path == ModelChannelPath::Translation ? ModelProperty::Translation
+                        : channel.path == ModelChannelPath::Rotation  ? ModelProperty::Rotation
+                                                                      : ModelProperty::Scale;
+                    def.channels.insert({channel.node, prop});
+                }
+                for (const auto ch : def.channels) {
+                    const char* prop_name = ch.property == ModelProperty::Translation
+                                                ? "translation"
+                                            : ch.property == ModelProperty::Rotation ? "rotation"
+                                                                                     : "scale";
+                    channels.push_back({{"node", ch.node}, {"property", prop_name}});
+                }
+                catalog_clips.push_back({{"duration", clip.duration}, {"channels", channels}});
+                catalog.clips.push_back(std::move(def));
+            }
+            result["playbackCatalog"] = {{"nodeCount", node_count},
+                                         {"writableNodes", writable_nodes},
+                                         {"clips", std::move(catalog_clips)}};
+            std::map<std::string, std::size_t> clip_name_counts;
+            for (const auto& clip : record.prepared.clips)
+                if (!clip.name.empty())
+                    ++clip_name_counts[clip.name];
+            Json clip_keys = Json::object();
+            for (std::uint32_t i = 0; i < record.prepared.clips.size(); ++i) {
+                const auto& name = record.prepared.clips[i].name;
+                if (!name.empty() && clip_name_counts[name] == 1)
+                    clip_keys[name] = i;
+            }
+            std::map<std::string, std::size_t> node_name_counts;
+            for (const auto node : subtree_nodes) {
+                const auto& name = record.prepared.model.nodes[node].name;
+                if (!name.empty())
+                    ++node_name_counts[name];
+            }
+            Json node_keys = Json::object();
+            for (const auto node : subtree_nodes) {
+                const auto& name = record.prepared.model.nodes[node].name;
+                if (!name.empty() && node_name_counts[name] == 1)
+                    node_keys[name] = node;
+            }
+            for (const auto& binding : record.bindings) {
+                const auto target = resolve_model_binding(record.prepared.binding_source, binding);
+                if (!target)
+                    continue;
+                if (target.value().kind == ModelBindingKind::Clip)
+                    clip_keys[binding.key] = target.value().index;
+                else if (target.value().kind == ModelBindingKind::Node &&
+                         subtree_nodes.contains(target.value().index))
+                    node_keys[binding.key] = target.value().index;
+            }
+            if (!clip_keys.empty())
+                result["clipKeys"] = std::move(clip_keys);
+            if (!node_keys.empty())
+                result["nodeKeys"] = std::move(node_keys);
+            if (authored.contains("clips")) {
+                ModelPlayback probe;
+                Json lowered_clips = Json::array();
+                for (const auto& raw_clip : array(authored, "clips")) {
+                    const auto selector = raw_clip.at("clip").get<std::string>();
+                    const auto resolved_clip =
+                        resolve_model_name(record.prepared.binding_source, record.bindings,
+                                           ModelBindingKind::Clip, occurrence.scene, selector);
+                    if (!resolved_clip) {
+                        const auto diag = model_binding_diagnostic(resolved_clip.error());
+                        fail(diag.code, diag.message);
+                    }
+                    ModelClipRequest req{resolved_clip.value().index};
+                    const auto loop_str = raw_clip.value("loopMode", std::string("once"));
+                    req.loop = loop_str == "loop"        ? MotionTrackLoop::Loop
+                               : loop_str == "ping-pong" ? MotionTrackLoop::PingPong
+                                                         : MotionTrackLoop::Once;
+                    const auto clock_str = raw_clip.value("clock", std::string("gameplay"));
+                    req.clock = clock_str == "ambient" ? ModelClock::Ambient : ModelClock::Gameplay;
+                    req.rate = raw_clip.value("rate", 1.0);
+                    req.paused = raw_clip.value("paused", false);
+                    auto played = probe.play(catalog, req, false);
+                    if (!played)
+                        fail(played.error().code, played.error().message);
+                    Json item{{"clip", req.clip}};
+                    if (loop_str != "once")
+                        item["loopMode"] = loop_str;
+                    if (clock_str != "gameplay")
+                        item["clock"] = clock_str;
+                    if (req.rate != 1.0)
+                        item["rate"] = req.rate;
+                    if (req.paused)
+                        item["paused"] = true;
+                    lowered_clips.push_back(std::move(item));
+                }
+                if (!lowered_clips.empty())
+                    result["clips"] = std::move(lowered_clips);
+            }
         }
         return result;
     };

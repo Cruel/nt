@@ -940,6 +940,23 @@ RuntimeCapabilitySet::mounted_stage(const core::StageMountKey& key) const
 }
 
 core::Result<void, core::Diagnostics>
+RuntimeCapabilitySet::apply_model_playback(core::PresentationOwner owner,
+                                           core::compiled::ModelPlaybackCommand command) const
+{
+    // Disposable/controller-local playback is deliberately owned by the separate
+    // Stage Controller contract, not the gameplay deferred command queue.
+    if (m_profile == RuntimeCapabilityProfile::StageControllerAmbient)
+        return core::Result<void, core::Diagnostics>::failure(
+            {{"model.controller_playback_unavailable",
+              "Use the Stage Controller playback contract."}});
+    return invoke_checked(require_command(RuntimeCapabilityGroup::Presentation, "Model playback"),
+                          [&](RuntimeCommandGateway* gateway) {
+                              return gateway->apply_model_playback(std::move(owner),
+                                                                   std::move(command));
+                          });
+}
+
+core::Result<void, core::Diagnostics>
 RuntimeCapabilitySet::upsert_mounted_layout(core::DesiredMountedLayout value,
                                             std::optional<LayoutFadeRequest> entrance) const
 {

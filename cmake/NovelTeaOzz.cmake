@@ -33,9 +33,10 @@ if(NOT CMAKE_CROSSCOMPILING AND NOT ANDROID AND NOT EMSCRIPTEN)
     target_link_libraries(ozz_offline PUBLIC ozz_animation)
 endif()
 
-# Until first-link admission, only the native witness links this adapter.
-add_library(noveltea_model_ozz STATIC EXCLUDE_FROM_ALL tests/ozz/model_ozz.cpp)
-target_include_directories(noveltea_model_ozz PUBLIC engine/include tests/ozz)
+# Runtime Ozz clip evaluator adapter shared by host conversion and isolated probes.
+add_library(noveltea_model_ozz STATIC EXCLUDE_FROM_ALL engine/src/core/model_ozz_evaluator.cpp)
+target_include_directories(noveltea_model_ozz PUBLIC engine/include)
+target_compile_definitions(noveltea_model_ozz PRIVATE NOVELTEA_ENABLE_OZZ_ANIMATION=1)
 target_link_libraries(noveltea_model_ozz PRIVATE ozz_animation)
 noveltea_apply_runtime_compiler_policy(noveltea_model_ozz)
 

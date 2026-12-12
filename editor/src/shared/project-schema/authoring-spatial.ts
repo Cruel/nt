@@ -164,6 +164,15 @@ const modelNodeOverride = z
     mode: z.enum(['replace', 'additive']).optional(),
   })
   .strict();
+const modelInitialClipSchema = z
+  .object({
+    clip: modelSelector,
+    loopMode: z.enum(['once', 'loop', 'ping-pong']).optional(),
+    rate: positive.max(64).optional(),
+    paused: z.boolean().optional(),
+    clock: z.enum(['gameplay', 'ambient']).optional(),
+  })
+  .strict();
 export const modelAttachmentSchema = z
   .object({
     asset: assetRefSchema,
@@ -173,6 +182,7 @@ export const modelAttachmentSchema = z
     excludedClips: z.array(modelSelector).max(128).optional(),
     textureOverrides: z.record(modelSelector, assetRefSchema).optional(),
     nodeOverrides: z.record(modelSelector, modelNodeOverride).optional(),
+    clips: z.array(modelInitialClipSchema).max(128).optional(),
   })
   .strict();
 const inputTarget = z.discriminatedUnion('kind', [

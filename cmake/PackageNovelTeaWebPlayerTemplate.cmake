@@ -108,9 +108,13 @@ foreach(relative IN LISTS staged_files)
 endforeach()
 
 file(STRINGS "${build}/CMakeCache.txt" model_option REGEX "^NOVELTEA_ENABLE_MODEL_3D:BOOL=ON$")
+file(STRINGS "${build}/CMakeCache.txt" ozz_option REGEX "^NOVELTEA_ENABLE_OZZ_ANIMATION:BOOL=ON$")
 set(model_feature "")
 if(model_option)
   set(model_feature ",\"model-3d\"")
+endif()
+if(ozz_option)
+  string(APPEND model_feature ",\"model-3d-ozz\"")
 endif()
 file(WRITE "${stage}/template.json" "{\"format\":\"noveltea.player-template\",\"formatVersion\":1,\"templateId\":\"${template_id}\",\"buildId\":\"${build_id}\",\"engineVersion\":\"${NOVELTEA_RELEASE_TAG}\",\"platform\":\"web\",\"architecture\":\"wasm32\",\"minimumPlatformVersion\":\"${minimum_platform}\",\"graphicsBackends\":[\"webgl2\"],\"shaderVariants\":[\"essl-300\"],\"compiledProjectFormatVersion\":1,\"playerRuntimeApiVersion\":1,\"compiledFeatures\":[\"lua\",\"rmlui\",\"audio\",\"save\",\"spatial-3d\"${model_feature},\"${threading_feature}\"],\"capabilities\":[\"network.client\",\"external-url\",\"clipboard.read\",\"clipboard.write\",\"gamepad\"],\"buildFlavor\":\"${flavor}\",\"playerVariant\":\"${player_variant}\",\"packageAccessModes\":[\"web-fetch\"],\"files\":[${file_entries}],\"runtimeDependencies\":[${dependency_entries}],\"artifacts\":{\"archive\":\"${archive_name}\",\"symbols\":\"${symbol_name}\",\"sbom\":\"SBOM.cdx.json\",\"notices\":\"licenses/index.json\"},\"provenance\":{\"provider\":\"github-attestation\",\"source\":\"${NOVELTEA_RELEASE_TAG}\"},\"host\":{\"assembly\":\"any\",\"requiresToolchain\":false,\"tools\":[]}}\n")
 

@@ -438,6 +438,32 @@ owner vocabulary for instructions. A Save contains the required `presentation.de
 array, including when empty; the mount sequence is derived from the saved array, not persisted as
 an extra field.
 
+`noveltea.models.command(slot, address, options)` queues durable Model Clip playback or
+Model Node overrides for an already mounted Stage Node. `address.terminal` is an array of
+Stage Node IDs; `address.composition_instances` optionally supplies the nested Composition
+instance paths. Ownership defaults to `current-room` and uses the ordinary presentation owner
+options. Clip and Model Node selectors accept an admitted binding/name or a zero-based resolved
+index. The command returns the ordinary `ok, err` pair and is admitted with the Stage candidate.
+An inherited Scene or Dialogue invocation resolves to the actual mounted foreground Stage;
+invocation aliases do not create independent clip writers for the same physical Model occurrence.
+
+```lua
+local target = { terminal = {'door-model'} }
+assert(noveltea.models.command('world', target, {
+  action = 'play', clip = 'open', loop_mode = 'once', clock = 'gameplay',
+}))
+assert(noveltea.models.command('world', target, {
+  action = 'seek', clip = 'open', seconds = 0.5,
+}))
+```
+
+Actions are `play`, `pause`, `resume`, `seek`, `stop` (omit `clip` to stop all),
+`override-node`, and `clear-node-override`. Play accepts `loop_mode`, `clock`, `rate`,
+`paused`, and `replace`; node overrides use `node`, `transform` (`position`, `rotation_deg`,
+and/or `scale` numeric triples), and optional `additive`. Writes respect excluded clips and
+locked Model Nodes. This is the durable gameplay API; controller-local disposable playback
+uses the separate Stage Controller contract.
+
 Background, scoped actor, prop, environment, custom Layout, and desired-audio calls all use the same
 typed owner model and `RuntimeCommandGateway`. `set_environment` additionally accepts an optional
 image Asset, deterministic `stop_key`, normalized bounds, world plane/order, gameplay or

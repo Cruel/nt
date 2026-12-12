@@ -108,6 +108,36 @@ describe('template compatibility', () => {
       },
     );
     expect(rejected.diagnostics.map(({ code }) => code)).toEqual(['template-feature-mismatch']);
+    const animatedFeatures = spatialRequiredFeatures(
+      [world],
+      [
+        {
+          nodes: [
+            { model: { asset: 'static-prop', ozzClipCount: 0 } },
+            { children: [{ model: { asset: 'door', ozzClipCount: 2 } }] },
+          ],
+        },
+      ],
+    );
+    expect(animatedFeatures).toEqual(['model-3d', 'model-3d-ozz', 'spatial-3d']);
+    const staticOnlyTemplate = evaluateTemplateCompatibility(
+      {
+        ...descriptor,
+        compiledFeatures: [...descriptor.compiledFeatures, 'spatial-3d', 'model-3d'],
+      },
+      {
+        profile,
+        compiledProjectFormatVersion: 1,
+        playerRuntimeApiVersion: 1,
+        shaderVariants: ['glsl-330'],
+        graphicsBackends: [],
+        capabilities: [],
+        requiredFeatures: animatedFeatures,
+      },
+    );
+    expect(staticOnlyTemplate.diagnostics.map(({ code }) => code)).toEqual([
+      'template-feature-mismatch',
+    ]);
   });
 
   it('selects optimized devtools templates independently of release packaging', () => {

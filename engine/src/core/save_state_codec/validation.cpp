@@ -2482,6 +2482,73 @@ Result<void, Diagnostics> validate_save_state_impl(const CompiledProject& projec
                   "value outside the declared contract.");
     }
 
+    for (const auto& [key, saved] : save.model_playback) {
+        const auto* spatial = project.spatial();
+        const StageNode* target = nullptr;
+        if (spatial) {
+            bool explicit_mount = false;
+            for (const auto& mount : save.desired_mounted_stages)
+                if (mount.owner == key.owner && mount.slot == key.slot) {
+                    explicit_mount = true;
+                    target = find_mounted_stage_node(
+                        *spatial, RoomStageMount{key.slot, mount.stage}, key.address);
+                    break;
+                }
+            // An explicit replacement must not fall through to an authored
+            // Room mount with the same slot when its Model target disappeared.
+            if (!explicit_mount) {
+                if (const auto* continuous =
+                        std::get_if<SavedContinuousStagePresentationOwner>(&key.owner))
+                    target = find_mounted_stage_node(
+                        *spatial, RoomStageMount{key.slot, continuous->stage}, key.address);
+                else {
+                    std::optional<RoomId> room;
+                    if (const auto* current =
+                            std::get_if<SavedCurrentRoomPresentationOwner>(&key.owner))
+                        room = current->room;
+                    else if (const auto* persistent =
+                                 std::get_if<SavedRoomPresentationOwner>(&key.owner))
+                        room = persistent->room;
+                    else if (const auto* scene_owner =
+                                 std::get_if<SavedScenePresentationOwner>(&key.owner)) {
+                        // Inherited invocation aliases are not durable physical mounts.
+                        if (const auto* scene = project.find_scene(scene_owner->scene))
+                            if (const auto* staged =
+                                    std::get_if<compiled::StagedRoomSceneStage>(&scene->stage))
+                                room = staged->room;
+                    }
+                    if (room) {
+                        const auto configuration = resolved_room(project, save, *room);
+                        const auto* mounts = room_configuration_mounts(
+                            *spatial, *room, configuration ? &*configuration : nullptr);
+                        if (mounts) {
+                            const auto mount =
+                                std::ranges::find(*mounts, key.slot, &RoomStageMount::slot);
+                            if (mount != mounts->end())
+                                target = find_mounted_stage_node(*spatial, *mount, key.address);
+                        }
+                    }
+                }
+            }
+        }
+        const Model* model = nullptr;
+        if (target)
+            for (const auto& attachment : target->attachments)
+                if (const auto* candidate = std::get_if<Model>(&attachment)) {
+                    if (model) {
+                        model = nullptr;
+                        break;
+                    }
+                    model = candidate;
+                }
+        const auto playback = ModelPlayback::restore(saved);
+        if (!valid_saved_stage_key(project, save, key) || !playback || !model ||
+            !model->playback_catalog ||
+            !playback.value_if()->validate(model->effective_playback_catalog()))
+            error("save_codec.invalid_presentation_record",
+                  "Model playback has a stale owner, target, clip catalog or invalid phase.");
+    }
+
     std::unordered_set<std::string> background_owners;
     for (const auto& background : stage_features<SavedBackgroundOverride>(save.stage_features)) {
         if (!background_owners.insert(saved_owner_key(background.owner)).second)

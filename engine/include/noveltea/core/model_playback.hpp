@@ -1,7 +1,17 @@
 #pragma once
-#include "noveltea/core/motion_track.hpp"
+#include "noveltea/core/motion_loop.hpp"
+#include "noveltea/core/spatial_math.hpp"
 #include "noveltea/core/stage_node_key.hpp"
 #include "noveltea/core/prepared_model.hpp"
+
+#include <cstddef>
+#include <cstdint>
+#include <functional>
+#include <map>
+#include <optional>
+#include <set>
+#include <span>
+#include <vector>
 
 namespace noveltea::core {
 
@@ -26,16 +36,13 @@ struct ModelPlaybackCatalog {
     std::vector<ModelClipDefinition> clips;
     std::set<std::uint32_t> excluded;
     std::vector<bool> writable;
+    bool operator==(const ModelPlaybackCatalog&) const = default;
 };
 
 using ModelClipPose = std::vector<TransformOverride>;
 using ModelClipEvaluator =
     std::function<std::optional<ModelClipPose>(std::span<const std::byte>, std::uint32_t, float)>;
 
-enum class ModelClock {
-    Gameplay,
-    Ambient
-};
 struct ModelClipRequest {
     std::uint32_t clip;
     MotionTrackLoop loop = MotionTrackLoop::Once;
@@ -43,6 +50,12 @@ struct ModelClipRequest {
     double rate = 1;
     bool paused = false;
     bool operator==(const ModelClipRequest&) const = default;
+};
+
+struct ModelNodeOverride {
+    TransformOverride transform;
+    bool additive = false;
+    bool operator==(const ModelNodeOverride&) const = default;
 };
 
 using ModelEntryId = SessionSequence<struct ModelEntryTag>;
@@ -53,6 +66,24 @@ struct ModelClipEntry {
     ModelClipDefinition definition;
     bool operator==(const ModelClipEntry&) const = default;
 };
+
+// Saved entries carry the resolved clip definition so a save is self-contained. The
+// definition is revalidated against the mounted Model's catalog before publication.
+struct SavedModelClipEntry {
+    ModelEntryId id;
+    ModelClipRequest request;
+    double elapsed = 0;
+    ModelClipDefinition definition;
+    bool operator==(const SavedModelClipEntry&) const = default;
+};
+
+struct SavedModelPlayback {
+    std::uint64_t last_id = 0;
+    std::vector<SavedModelClipEntry> entries;
+    std::map<std::uint32_t, ModelNodeOverride> overrides;
+    bool operator==(const SavedModelPlayback&) const = default;
+};
+
 class ModelPlayback {
 public:
     [[nodiscard]] DiagnosticResult<ModelEntryId>
@@ -60,18 +91,27 @@ public:
     [[nodiscard]] bool pause(ModelEntryId id, bool paused);
     [[nodiscard]] bool seek(ModelEntryId id, double seconds);
     [[nodiscard]] bool stop(ModelEntryId id);
+    bool clear_clips() noexcept;
     [[nodiscard]] bool advance(double gameplay, double ambient);
-    void skip();
+    bool skip();
     [[nodiscard]] bool override_node(const ModelPlaybackCatalog& catalog, std::uint32_t node,
-                                     TransformOverride value);
+                                     TransformOverride value, bool additive = false);
     [[nodiscard]] std::optional<ModelClipPose> sample(const PreparedModel& model,
                                                       const ModelClipEvaluator& evaluate) const;
     [[nodiscard]] std::optional<double> time(ModelEntryId id) const;
+    [[nodiscard]] std::optional<ModelEntryId> find_clip(std::uint32_t clip) const noexcept;
     [[nodiscard]] const auto& entries() const { return m_entries; }
+    [[nodiscard]] const auto& overrides() const { return m_overrides; }
+    [[nodiscard]] std::uint64_t last_id() const noexcept { return m_last_id; }
+    [[nodiscard]] bool empty() const noexcept { return m_entries.empty() && m_overrides.empty(); }
+    [[nodiscard]] SavedModelPlayback save_snapshot() const;
+    [[nodiscard]] static DiagnosticResult<ModelPlayback> restore(const SavedModelPlayback& saved);
+    // Fails closed when the mounted Model's clips, exclusions or locks changed since capture.
+    [[nodiscard]] DiagnosticResult<void> validate(const ModelPlaybackCatalog& catalog) const;
     bool operator==(const ModelPlayback&) const = default;
 
 private:
-    std::map<std::uint32_t, TransformOverride> m_overrides;
+    std::map<std::uint32_t, ModelNodeOverride> m_overrides;
     std::uint64_t m_last_id = 0;
     std::map<ModelEntryId, ModelClipEntry> m_entries;
 };

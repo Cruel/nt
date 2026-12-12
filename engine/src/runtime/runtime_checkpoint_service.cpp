@@ -10,6 +10,7 @@
 #include <atomic>
 #include <cstdlib>
 #include <limits>
+#include <set>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -73,6 +74,13 @@ public:
             visit(item);
     }
     template<class K, class V, class C, class A> void visit(const std::map<K, V, C, A>& value)
+    {
+        for (const auto& item : value) {
+            allocation(1, sizeof(item) + 4 * sizeof(void*));
+            visit(item);
+        }
+    }
+    template<class K, class C, class A> void visit(const std::set<K, C, A>& value)
     {
         for (const auto& item : value) {
             allocation(1, sizeof(item) + 4 * sizeof(void*));
@@ -196,16 +204,16 @@ std::size_t snapshot_accounted_bytes(const core::SaveState& state)
     const auto& [metadata, play_time, random_state, next_instance, room_sequence, rooms, characters,
                  interactables, properties, character_state, interactable_state, room_visit,
                  room_visits, line_history, choice_history, text_log, timers, timer_completions,
-                 stage_desired, stage_features, stage_motion, composition_inputs, motions,
-                 materials, parameters, effects, stages, layouts, layout_state, audio,
+                 stage_desired, stage_features, stage_motion, model_playback, composition_inputs,
+                 motions, materials, parameters, effects, stages, layouts, layout_state, audio,
                  audio_filters, text, choice, mode, stack, blocker, detached, provenance] = state;
     account.visit_fields(metadata, play_time, random_state, next_instance, room_sequence, rooms,
                          characters, interactables, properties, character_state, interactable_state,
                          room_visit, room_visits, line_history, choice_history, text_log, timers,
                          timer_completions, stage_desired, stage_features, stage_motion,
-                         composition_inputs, motions, materials, parameters, effects, stages,
-                         layouts, layout_state, audio, audio_filters, text, choice, mode, stack,
-                         blocker, detached, provenance);
+                         model_playback, composition_inputs, motions, materials, parameters,
+                         effects, stages, layouts, layout_state, audio, audio_filters, text, choice,
+                         mode, stack, blocker, detached, provenance);
     return account.bytes();
 }
 

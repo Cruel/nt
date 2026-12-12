@@ -85,6 +85,7 @@ export const sceneStepTypeValues = [
   'postprocess-effect',
   'stage-motion',
   'set-composition-inputs',
+  'model-playback',
   'transition-group',
   'comment',
 ] as const;
@@ -579,6 +580,28 @@ const stageMotionTargetSchema = strict({
     terminal: z.array(entityIdSchema).min(1).max(128),
   }),
 });
+const modelPlaybackTransformSchema = strict({
+  position: z.tuple([z.number().finite(), z.number().finite(), z.number().finite()]).optional(),
+  rotationDeg: z.tuple([z.number().finite(), z.number().finite(), z.number().finite()]).optional(),
+  scale: z.tuple([z.number().finite(), z.number().finite(), z.number().finite()]).optional(),
+});
+const modelPlaybackStepSchema = strict({
+  ...commonRuntimeStep,
+  type: z.literal('model-playback'),
+  owner: z.enum(scenePresentationOwnerValues),
+  target: stageMotionTargetSchema,
+  action: z.enum(['play', 'pause', 'resume', 'seek', 'stop', 'override-node', 'clear-node-override']),
+  clip: z.union([z.string().min(1), z.number().int().min(0).max(127)]).optional(),
+  loopMode: z.enum(['once', 'loop', 'ping-pong']).optional(),
+  clock: z.enum(['gameplay', 'ambient']).optional(),
+  rate: z.number().finite().positive().max(64).optional(),
+  paused: z.boolean().optional(),
+  replace: z.boolean().optional(),
+  seconds: z.number().finite().optional(),
+  node: z.union([z.string().min(1), z.number().int().min(0).max(511)]).optional(),
+  transform: modelPlaybackTransformSchema.optional(),
+  additive: z.boolean().optional(),
+});
 const setCompositionInputsStepSchema = strict({
   ...commonRuntimeStep,
   type: z.literal('set-composition-inputs'),
@@ -705,6 +728,7 @@ export const sceneStepDataSchema = z.discriminatedUnion('type', [
   postprocessEffectStepSchema,
   stageMotionStepSchema,
   setCompositionInputsStepSchema,
+  modelPlaybackStepSchema,
   transitionGroupStepSchema,
   commentStepSchema,
 ]);
@@ -1011,6 +1035,14 @@ function buildDefaultSceneStep(type: SceneStepType, label?: string): SceneStepDa
         set: {},
         clear: [],
         resetAll: true,
+      };
+    case 'model-playback':
+      return {
+        ...common,
+        type,
+        owner: 'active-room',
+        target: { slotId: 'default', address: { compositionInstances: [], terminal: ['node'] } },
+        action: 'stop',
       };
     case 'stage-motion':
       return {

@@ -103,7 +103,8 @@ std::optional<Model> decode_model(Decoder& decoder, const Json& value, const std
 {
     if (!decoder.object(value, path,
                         {"asset", "scene", "roots", "rootTransformMode", "nodeOverrides",
-                         "textures", "excludedClips", "ozzClipCount", "structureHash"}))
+                         "textures", "excludedClips", "ozzClipCount", "structureHash",
+                         "playbackCatalog", "clips", "clipKeys", "nodeKeys"}))
         return std::nullopt;
     auto asset = reference_field<AssetId>(decoder, value, path, "asset", "asset", true);
     const auto* scene_value = decoder.member(value, "scene", path);
@@ -197,6 +198,162 @@ std::optional<Model> decode_model(Decoder& decoder, const Json& value, const std
                                   entry);
             }
     }
+    if (const auto* catalog_value = field(value, "playbackCatalog")) {
+        const auto cp = pointer_child(path, "playbackCatalog");
+        if (decoder.object(*catalog_value, cp, {"nodeCount", "writableNodes", "clips"})) {
+            const auto* count_v = decoder.member(*catalog_value, "nodeCount", cp);
+            const auto* writable_v = decoder.member(*catalog_value, "writableNodes", cp);
+            const auto* clips_v = decoder.member(*catalog_value, "clips", cp);
+            const auto node_count = count_v ? decoder.unsigned_integer<std::uint32_t>(
+                                                  *count_v, pointer_child(cp, "nodeCount"))
+                                            : std::nullopt;
+            if (node_count && (*node_count == 0 || *node_count > model_limits::scene_nodes))
+                decoder.error(k_code_number, "Model playbackCatalog nodeCount out of range.",
+                              pointer_child(cp, "nodeCount"));
+            else if (node_count && writable_v && clips_v) {
+                ModelPlaybackCatalog catalog;
+                catalog.writable.assign(*node_count, false);
+                const auto wp = pointer_child(cp, "writableNodes");
+                if (!writable_v->is_array() || writable_v->size() > *node_count)
+                    decoder.error(k_code_type, "Invalid writableNodes list.", wp);
+                else {
+                    for (std::size_t i = 0; i < writable_v->size(); ++i) {
+                        const auto idx = decoder.unsigned_integer<std::uint32_t>(
+                            (*writable_v)[i], pointer_index(wp, i));
+                        if (!idx)
+                            continue;
+                        if (*idx >= *node_count || catalog.writable[*idx])
+                            decoder.error(k_code_number,
+                                          "Invalid or duplicate writable Model Node index.",
+                                          pointer_index(wp, i));
+                        else
+                            catalog.writable[*idx] = true;
+                    }
+                }
+                const auto clp = pointer_child(cp, "clips");
+                if (!clips_v->is_array() || clips_v->size() != result.ozz_clip_count)
+                    decoder.error(k_code_type,
+                                  "playbackCatalog clips count must match ozzClipCount.", clp);
+                else {
+                    for (std::size_t i = 0; i < clips_v->size(); ++i) {
+                        const auto& item = (*clips_v)[i];
+                        const auto ep = pointer_index(clp, i);
+                        if (!decoder.object(item, ep, {"duration", "channels"}))
+                            continue;
+                        const auto* dur_v = decoder.member(item, "duration", ep);
+                        const auto* ch_v = decoder.member(item, "channels", ep);
+                        const auto dur =
+                            dur_v ? decoder.finite_number(*dur_v, pointer_child(ep, "duration"))
+                                  : std::nullopt;
+                        if (dur && (!std::isfinite(*dur) || *dur <= 0.0 ||
+                                    *dur > std::numeric_limits<float>::max()))
+                            decoder.error(k_code_number, "Invalid Model Clip duration.",
+                                          pointer_child(ep, "duration"));
+                        ModelClipDefinition def{dur.value_or(0.0), {}};
+                        const auto chp = pointer_child(ep, "channels");
+                        if (!ch_v || !ch_v->is_array() || ch_v->empty() ||
+                            ch_v->size() > static_cast<std::size_t>(*node_count) * 3u)
+                            decoder.error(k_code_type, "Invalid Model Clip channels list.", chp);
+                        else {
+                            for (std::size_t j = 0; j < ch_v->size(); ++j) {
+                                const auto& ch = (*ch_v)[j];
+                                const auto cjp = pointer_index(chp, j);
+                                if (!decoder.object(ch, cjp, {"node", "property"}))
+                                    continue;
+                                const auto* n_v = decoder.member(ch, "node", cjp);
+                                const auto* p_v = decoder.member(ch, "property", cjp);
+                                const auto n = n_v ? decoder.unsigned_integer<std::uint32_t>(
+                                                         *n_v, pointer_child(cjp, "node"))
+                                                   : std::nullopt;
+                                const auto prop =
+                                    p_v ? decoder.enumeration<ModelProperty>(
+                                              *p_v, pointer_child(cjp, "property"),
+                                              {{"translation", ModelProperty::Translation},
+                                               {"rotation", ModelProperty::Rotation},
+                                               {"scale", ModelProperty::Scale}})
+                                        : std::nullopt;
+                                if (n && prop) {
+                                    if (*n >= *node_count ||
+                                        !def.channels.insert({*n, *prop}).second)
+                                        decoder.error(k_code_number,
+                                                      "Invalid or duplicate Model Clip channel.",
+                                                      cjp);
+                                }
+                            }
+                        }
+                        catalog.clips.push_back(std::move(def));
+                    }
+                }
+                result.playback_catalog = std::move(catalog);
+            }
+        }
+    }
+    if (const auto* initial = field(value, "clips")) {
+        const auto p = pointer_child(path, "clips");
+        if (!initial->is_array() || initial->size() > model_limits::clips)
+            decoder.error(k_code_type, "Invalid initial Model clips list size.", p);
+        else
+            for (std::size_t i = 0; i < initial->size(); ++i) {
+                const auto& item = (*initial)[i];
+                const auto ep = pointer_index(p, i);
+                if (!decoder.object(item, ep, {"clip", "loopMode", "rate", "paused", "clock"}))
+                    continue;
+                const auto* clip_v = decoder.member(item, "clip", ep);
+                const auto clip = clip_v ? decoder.unsigned_integer<std::uint32_t>(
+                                               *clip_v, pointer_child(ep, "clip"))
+                                         : std::nullopt;
+                if (!clip)
+                    continue;
+                ModelClipRequest req{*clip};
+                if (const auto* loop_v = field(item, "loopMode"))
+                    req.loop = decoder
+                                   .enumeration<MotionTrackLoop>(
+                                       *loop_v, pointer_child(ep, "loopMode"),
+                                       {{"once", MotionTrackLoop::Once},
+                                        {"loop", MotionTrackLoop::Loop},
+                                        {"ping-pong", MotionTrackLoop::PingPong}})
+                                   .value_or(MotionTrackLoop::Once);
+                if (const auto* clock_v = field(item, "clock"))
+                    req.clock = decoder
+                                    .enumeration<ModelClock>(*clock_v, pointer_child(ep, "clock"),
+                                                             {{"gameplay", ModelClock::Gameplay},
+                                                              {"ambient", ModelClock::Ambient}})
+                                    .value_or(ModelClock::Gameplay);
+                if (const auto* rate_v = field(item, "rate")) {
+                    if (auto r = decoder.finite_number(*rate_v, pointer_child(ep, "rate")))
+                        req.rate = *r;
+                }
+                if (const auto* paused_v = field(item, "paused")) {
+                    if (auto b = decoder.boolean(*paused_v, pointer_child(ep, "paused")))
+                        req.paused = *b;
+                }
+                result.initial_clips.push_back(req);
+            }
+    }
+    const auto decode_key_map = [&](const char* key_name, std::map<std::string, std::uint32_t>& out,
+                                    std::uint32_t limit) {
+        if (const auto* map_v = field(value, key_name)) {
+            const auto mp = pointer_child(path, key_name);
+            if (!map_v->is_object())
+                decoder.error(k_code_type, "Expected Model key map object.", mp);
+            else {
+                for (const auto& [k, v] : map_v->items()) {
+                    const auto idx =
+                        decoder.unsigned_integer<std::uint32_t>(v, pointer_child(mp, k));
+                    if (k.empty() || !idx || *idx >= limit)
+                        decoder.error(k_code_number, "Invalid Model key mapping.",
+                                      pointer_child(mp, k));
+                    else
+                        out.emplace(k, *idx);
+                }
+            }
+        }
+    };
+    decode_key_map("clipKeys", result.clip_keys, result.ozz_clip_count);
+    decode_key_map("nodeKeys", result.node_keys,
+                   result.playback_catalog
+                       ? static_cast<std::uint32_t>(result.playback_catalog->writable.size())
+                       : model_limits::scene_nodes);
     return result;
 }
 

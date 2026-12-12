@@ -174,7 +174,14 @@ transform_model_bounds(const PreparedModelBounds& bounds, const Mat4& world);
 
 // Evaluates selected subtrees in parent-before-child order. Selected roots are
 // relative to stage_world; import lowering owns any omitted ancestor transform.
+// Optional node_poses applies sparse per-node TRS channels over rest/authored local transforms.
 // The input model has already passed the strict Prepared Model decoder.
+[[nodiscard]] DiagnosticResult<PreparedModelStaticPose>
+evaluate_model_pose(const PreparedModel& model,
+                    std::span<const std::optional<PreparedModelBounds>> mesh_bounds,
+                    const PreparedModelStaticOccurrence& occurrence, const Mat4& stage_world,
+                    std::span<const TransformOverride> node_poses);
+
 [[nodiscard]] DiagnosticResult<PreparedModelStaticPose> evaluate_static_model_pose(
     const PreparedModel& model, std::span<const std::optional<PreparedModelBounds>> mesh_bounds,
     const PreparedModelStaticOccurrence& occurrence, const Mat4& stage_world);

@@ -50,6 +50,36 @@ it('requires consistent Asset-wide Model metadata in every compiled placement', 
   expect(() => parseCompiledProjectWire(wire({ ...model, structureHash: undefined }))).toThrow();
 });
 
+it('invalidates the Save Contract when a Model structural fingerprint changes', () => {
+  const wire = (structureHash: string) => parseCompiledProjectWire({
+    ...minimalGolden,
+    resources: {
+      ...minimalGolden.resources,
+      assets: [
+        { id: 'prop', kind: 'model', aliases: [], path: 'assets/.prepared-models/prop/model.ntpm' },
+      ],
+    },
+    stages: [{
+      id: 'world',
+      space: 'world-3d',
+      nodes: [
+        { id: 'door', model: {
+          asset: { kind: 'asset', id: 'prop' }, scene: 0, structureHash, ozzClipCount: 1,
+        } },
+        { id: 'camera', camera: { projection: 'perspective-3d' } },
+      ],
+    }],
+    roomStageMounts: { start: [] },
+  });
+  // Paired native wire assertions live in compiled_project_parity.py.
+  expect(computeCompiledProjectSaveContract(wire('a'.repeat(64)))).toBe(
+    'sc2:1812777a8439b9a87e2f974adf69cae4',
+  );
+  expect(computeCompiledProjectSaveContract(wire('b'.repeat(64)))).toBe(
+    'sc2:69b596baece395e8390d078a5a301224',
+  );
+});
+
 it('preserves absent Audio Asset loop metadata and hashes explicit markers', () => {
   const baseline = parseCompiledProjectWire(minimalGolden);
   const audio = { id: 'theme', kind: 'audio', path: 'assets/audio/theme.ogg', aliases: [] };

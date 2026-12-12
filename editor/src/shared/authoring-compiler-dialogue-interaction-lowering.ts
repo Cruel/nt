@@ -194,6 +194,33 @@ function compileDialogueSemanticCue(
       ...compileAudioFilterMutation(cue),
     };
   }
+  if (cue.kind === 'model-playback') {
+    return {
+      ...common,
+      kind: cue.kind,
+      owner: cue.owner,
+      target: {
+        slotId: cue.target.slotId,
+        address: {
+          compositionInstances: cue.target.address.compositionInstances.map((segment) => [
+            ...segment,
+          ]),
+          terminal: [...cue.target.address.terminal],
+        },
+      },
+      action: cue.action,
+      ...(cue.clip !== undefined ? { clip: cue.clip } : {}),
+      ...(cue.loopMode !== undefined ? { loopMode: cue.loopMode } : {}),
+      ...(cue.clock !== undefined ? { clock: cue.clock } : {}),
+      ...(cue.rate !== undefined ? { rate: cue.rate } : {}),
+      ...(cue.paused !== undefined ? { paused: cue.paused } : {}),
+      ...(cue.replace !== undefined ? { replace: cue.replace } : {}),
+      ...(cue.seconds !== undefined ? { seconds: cue.seconds } : {}),
+      ...(cue.node !== undefined ? { node: cue.node } : {}),
+      ...(cue.transform !== undefined ? { transform: cue.transform } : {}),
+      ...(cue.additive !== undefined ? { additive: cue.additive } : {}),
+    };
+  }
   return { ...common, kind: cue.kind, emphasis: cue.emphasis };
 }
 

@@ -1,5 +1,6 @@
 #include "internal.hpp"
 #include "../audio_loop_codec.hpp"
+#include "noveltea/core/prepared_model.hpp"
 #include "noveltea/core/stage_node_key.hpp"
 
 namespace noveltea::core::compiled::wire::detail {
@@ -426,6 +427,223 @@ std::optional<SceneRuntimeWorldOperation> decode_scene_world_operation(Decoder& 
 }
 
 } // namespace
+
+std::optional<ModelPlaybackCommand> decode_model_playback_command(Decoder& decoder,
+                                                                  const nlohmann::json& value,
+                                                                  std::string_view pointer)
+{
+    const auto* owner_value = decoder.member(value, "owner", pointer);
+    const auto* target_value = decoder.member(value, "target", pointer);
+    const auto* action_value = decoder.member(value, "action", pointer);
+    auto owner = owner_value ? decode_scene_presentation_owner(decoder, *owner_value,
+                                                               pointer_child(pointer, "owner"))
+                             : std::nullopt;
+    auto action = action_value
+                      ? decoder.enumeration<ModelPlaybackAction>(
+                            *action_value, pointer_child(pointer, "action"),
+                            {{"play", ModelPlaybackAction::Play},
+                             {"pause", ModelPlaybackAction::Pause},
+                             {"resume", ModelPlaybackAction::Resume},
+                             {"seek", ModelPlaybackAction::Seek},
+                             {"stop", ModelPlaybackAction::Stop},
+                             {"override-node", ModelPlaybackAction::OverrideNode},
+                             {"clear-node-override", ModelPlaybackAction::ClearNodeOverride}})
+                      : std::nullopt;
+    const auto target_path = pointer_child(pointer, "target");
+    std::optional<StageMotionInstructionTarget> target;
+    if (target_value && decoder.object(*target_value, target_path, {"slotId", "address"})) {
+        const auto* slot_value = decoder.member(*target_value, "slotId", target_path);
+        const auto* address_value = decoder.member(*target_value, "address", target_path);
+        auto slot = slot_value ? decoder.id<StageMountSlotId>(*slot_value,
+                                                              pointer_child(target_path, "slotId"))
+                               : std::nullopt;
+        const auto address_path = pointer_child(target_path, "address");
+        if (address_value &&
+            decoder.object(*address_value, address_path, {"compositionInstances", "terminal"})) {
+            const auto* instances_v =
+                decoder.member(*address_value, "compositionInstances", address_path);
+            const auto* terminal_v = decoder.member(*address_value, "terminal", address_path);
+            auto instances =
+                instances_v
+                    ? decoder.array<StageNodePath>(
+                          *instances_v, pointer_child(address_path, "compositionInstances"),
+                          [&](const auto& entry, const auto& entry_path) {
+                              return decoder.array<StageNodeId>(
+                                  entry, entry_path, [&](const auto& seg, const auto& seg_path) {
+                                      return decoder.id<StageNodeId>(seg, seg_path);
+                                  });
+                          })
+                    : std::nullopt;
+            auto terminal = terminal_v ? decoder.array<StageNodeId>(
+                                             *terminal_v, pointer_child(address_path, "terminal"),
+                                             [&](const auto& seg, const auto& seg_path) {
+                                                 return decoder.id<StageNodeId>(seg, seg_path);
+                                             })
+                                       : std::nullopt;
+            if (slot && instances && terminal) {
+                StageNodeAddress addr{std::move(*instances), std::move(*terminal)};
+                if (!valid_stage_node_address(addr))
+                    decoder.error(k_code_type, "Invalid Model playback target address.",
+                                  address_path);
+                else
+                    target = StageMotionInstructionTarget{std::move(*slot), std::move(addr)};
+            }
+        }
+    }
+    if (!owner || !action || !target)
+        return std::nullopt;
+
+    const auto decode_selector = [&](const char* key,
+                                     std::uint32_t max_index) -> std::optional<ModelSelectorValue> {
+        const auto it = value.find(key);
+        if (it == value.end() || it->is_null())
+            return std::nullopt;
+        const auto p = pointer_child(pointer, key);
+        if (it->is_string()) {
+            auto text = decoder.string(*it, p);
+            if (!text || text->empty()) {
+                decoder.error(k_code_type, "Model selector must be a nonempty string.", p);
+                return std::nullopt;
+            }
+            return ModelSelectorValue{std::move(*text)};
+        }
+        auto idx = decoder.unsigned_integer<std::uint32_t>(*it, p);
+        if (!idx || *idx >= max_index) {
+            decoder.error(k_code_number, "Model selector index is out of range.", p);
+            return std::nullopt;
+        }
+        return ModelSelectorValue{*idx};
+    };
+
+    ModelPlaybackCommand cmd{.owner = *owner, .target = std::move(*target), .action = *action};
+    cmd.clip = decode_selector("clip", model_limits::clips);
+    cmd.node = decode_selector("node", model_limits::scene_nodes);
+
+    if (const auto it = value.find("loopMode"); it != value.end() && !it->is_null()) {
+        auto loop =
+            decoder.enumeration<MotionTrackLoop>(*it, pointer_child(pointer, "loopMode"),
+                                                 {{"once", MotionTrackLoop::Once},
+                                                  {"loop", MotionTrackLoop::Loop},
+                                                  {"ping-pong", MotionTrackLoop::PingPong}});
+        if (!loop)
+            return std::nullopt;
+        cmd.loop = *loop;
+    }
+    if (const auto it = value.find("clock"); it != value.end() && !it->is_null()) {
+        auto clock = decoder.enumeration<ModelClock>(
+            *it, pointer_child(pointer, "clock"),
+            {{"gameplay", ModelClock::Gameplay}, {"ambient", ModelClock::Ambient}});
+        if (!clock)
+            return std::nullopt;
+        cmd.clock = *clock;
+    }
+    if (const auto it = value.find("rate"); it != value.end() && !it->is_null()) {
+        auto rate = decoder.finite_number(*it, pointer_child(pointer, "rate"));
+        if (!rate || !std::isfinite(*rate) || *rate <= 0.0 || *rate > 64.0) {
+            decoder.error(k_code_number, "Model playback rate must be in (0, 64].",
+                          pointer_child(pointer, "rate"));
+            return std::nullopt;
+        }
+        cmd.rate = *rate;
+    }
+    if (const auto it = value.find("paused"); it != value.end() && !it->is_null()) {
+        auto b = decoder.boolean(*it, pointer_child(pointer, "paused"));
+        if (!b)
+            return std::nullopt;
+        cmd.paused = *b;
+    }
+    if (const auto it = value.find("replace"); it != value.end() && !it->is_null()) {
+        auto b = decoder.boolean(*it, pointer_child(pointer, "replace"));
+        if (!b)
+            return std::nullopt;
+        cmd.replace = *b;
+    }
+    if (const auto it = value.find("seconds"); it != value.end() && !it->is_null()) {
+        auto s = decoder.finite_number(*it, pointer_child(pointer, "seconds"));
+        if (!s || !std::isfinite(*s)) {
+            decoder.error(k_code_number, "Model seek seconds must be finite.",
+                          pointer_child(pointer, "seconds"));
+            return std::nullopt;
+        }
+        cmd.seconds = *s;
+    }
+    if (const auto it = value.find("additive"); it != value.end() && !it->is_null()) {
+        auto b = decoder.boolean(*it, pointer_child(pointer, "additive"));
+        if (!b)
+            return std::nullopt;
+        cmd.additive = *b;
+    }
+    if (const auto it = value.find("transform"); it != value.end() && !it->is_null()) {
+        const auto tp = pointer_child(pointer, "transform");
+        if (!decoder.object(*it, tp, {"position", "rotationDeg", "scale"}))
+            return std::nullopt;
+        TransformOverride tr;
+        const auto decode_vec3 = [&](const char* key) -> std::optional<Vec3> {
+            const auto f = it->find(key);
+            if (f == it->end() || f->is_null())
+                return std::nullopt;
+            const auto fp = pointer_child(tp, key);
+            if (!f->is_array() || f->size() != 3) {
+                decoder.error(k_code_type, "Expected 3-component vector.", fp);
+                return std::nullopt;
+            }
+            auto x = decoder.finite_number((*f)[0], pointer_index(fp, 0));
+            auto y = decoder.finite_number((*f)[1], pointer_index(fp, 1));
+            auto z = decoder.finite_number((*f)[2], pointer_index(fp, 2));
+            if (!x || !y || !z)
+                return std::nullopt;
+            return Vec3{static_cast<float>(*x), static_cast<float>(*y), static_cast<float>(*z)};
+        };
+        if (it->contains("position"))
+            tr.position = decode_vec3("position");
+        if (it->contains("rotationDeg"))
+            if (auto deg = decode_vec3("rotationDeg"))
+                tr.rotation = euler_yxz_degrees(*deg);
+        if (it->contains("scale"))
+            tr.scale = decode_vec3("scale");
+        if (!valid_stage_transform_override(tr) || tr == TransformOverride{}) {
+            decoder.error(k_code_type, "Invalid Model Node transform override.", tp);
+            return std::nullopt;
+        }
+        cmd.transform = tr;
+    }
+    switch (*action) {
+    case ModelPlaybackAction::Play:
+    case ModelPlaybackAction::Pause:
+    case ModelPlaybackAction::Resume:
+        if (!cmd.clip) {
+            decoder.error(k_code_missing, "Model playback action requires 'clip'.",
+                          std::string(pointer));
+            return std::nullopt;
+        }
+        break;
+    case ModelPlaybackAction::Seek:
+        if (!cmd.clip || !cmd.seconds) {
+            decoder.error(k_code_missing, "Model seek action requires 'clip' and 'seconds'.",
+                          std::string(pointer));
+            return std::nullopt;
+        }
+        break;
+    case ModelPlaybackAction::Stop:
+        break;
+    case ModelPlaybackAction::OverrideNode:
+        if (!cmd.node || !cmd.transform) {
+            decoder.error(k_code_missing,
+                          "Model override-node action requires 'node' and 'transform'.",
+                          std::string(pointer));
+            return std::nullopt;
+        }
+        break;
+    case ModelPlaybackAction::ClearNodeOverride:
+        if (!cmd.node) {
+            decoder.error(k_code_missing, "Model clear-node-override action requires 'node'.",
+                          std::string(pointer));
+            return std::nullopt;
+        }
+        break;
+    }
+    return cmd;
+}
 
 std::optional<SceneInstruction>
 decode_scene_instruction(Decoder& decoder, const nlohmann::json& value, std::string_view pointer)
@@ -1927,6 +2145,15 @@ decode_scene_instruction(Decoder& decoder, const nlohmann::json& value, std::str
                          std::move(*instance), std::move(material), *scope, *order, *clock,
                          std::move(material_parameters), std::move(material_textures)})
                    : std::nullopt;
+    }
+    if (*kind == "model-playback") {
+        SCENE_FIELDS("owner", "target", "action", "clip", "loopMode", "clock", "rate", "paused",
+                     "replace", "seconds", "node", "transform", "additive");
+        auto cmd = decode_model_playback_command(decoder, value, pointer);
+        if (!cmd)
+            return std::nullopt;
+        return SceneInstruction{
+            ModelPlaybackInstruction{std::move(*id), std::move(condition), std::move(*cmd)}};
     }
     if (*kind == "set-composition-inputs") {
         SCENE_FIELDS("owner", "target", "set", "clear", "resetAll");

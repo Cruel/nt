@@ -128,6 +128,7 @@ function cuesFromPresentationEditorView(
       cue.kind === 'voice' ||
       cue.kind === 'sound-effect' ||
       cue.kind === 'audio-filter' ||
+      cue.kind === 'model-playback' ||
       cue.kind === 'camera',
   );
   const oldStage = segment.cues.filter(

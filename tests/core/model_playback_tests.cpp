@@ -71,4 +71,45 @@ TEST_CASE("Model playback is isolated by durable mount and rejects stale handles
     REQUIRE(left.play(catalog, {0}));
     CHECK_FALSE(left.pause(a.value(), true));
 }
+
+TEST_CASE("Model playback reconstruction preserves phase, ownership and entry sequence",
+          "[model-ozz]")
+{
+    const ModelPlaybackCatalog catalog{
+        {{2, {{0, ModelProperty::Translation}}}, {3, {{0, ModelProperty::Scale}}}}, {}, {true}};
+    ModelPlayback playback;
+    auto first = playback.play(catalog, {0, MotionTrackLoop::PingPong, ModelClock::Ambient});
+    auto second = playback.play(catalog, {1});
+    REQUIRE(first);
+    REQUIRE(second);
+    REQUIRE(playback.advance(3, 3));
+    REQUIRE(playback.pause(first.value(), true));
+    TransformOverride desired;
+    desired.scale = noveltea::Vec3{2, 3, 4};
+    REQUIRE(playback.override_node(catalog, 0, desired, true));
+    const auto saved = playback.save_snapshot();
+    auto restored = ModelPlayback::restore(saved);
+    REQUIRE(restored);
+    CHECK(restored.value() == playback);
+    REQUIRE(restored.value().validate(catalog));
+    REQUIRE(restored.value().advance(2, 2));
+    CHECK(restored.value().time(first.value()) == 1);
+    CHECK(restored.value().time(second.value()) == 3);
+    CHECK_FALSE(restored.value().play(catalog, {1}));
+    REQUIRE(restored.value().stop(second.value()));
+    auto next = restored.value().play(catalog, {1});
+    REQUIRE(next);
+    CHECK(next.value().number() > second.value().number());
+
+    auto corrupt = saved;
+    corrupt.entries.front().definition.channels = {
+        {model_limits::scene_nodes, ModelProperty::Translation}};
+    CHECK_FALSE(ModelPlayback::restore(corrupt));
+    corrupt = saved;
+    corrupt.entries.front().elapsed = 4;
+    CHECK_FALSE(ModelPlayback::restore(corrupt));
+    auto excluded = catalog;
+    excluded.excluded.insert(0);
+    CHECK_FALSE(restored.value().validate(excluded));
+}
 } // namespace

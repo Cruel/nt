@@ -3,6 +3,7 @@
 #include "noveltea/core/compiled_project.hpp"
 #include "noveltea/core/composition_contract.hpp"
 #include "noveltea/core/feature_state.hpp"
+#include "noveltea/core/motion_loop.hpp"
 #include "noveltea/core/motion_policy.hpp"
 #include "noveltea/core/spatial_math.hpp"
 
@@ -15,11 +16,6 @@ namespace noveltea::core {
 
 inline constexpr std::int64_t max_motion_time_ms = 86'400'000;
 
-enum class MotionTrackLoop {
-    Once,
-    Loop,
-    PingPong
-};
 enum class MotionBlend {
     Replace,
     Additive

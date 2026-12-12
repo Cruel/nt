@@ -1,4 +1,4 @@
-#include "model_ozz.hpp"
+#include <noveltea/core/model_ozz_evaluator.hpp>
 #include <noveltea/core/prepared_model_codec.hpp>
 #include <cstdio>
 

@@ -1,4 +1,5 @@
 #include "noveltea/stage_presentation.hpp"
+#include "noveltea/core/model_ozz_evaluator.hpp"
 #include "noveltea/core/spatial_region_coverage.hpp"
 #include "noveltea/active_text_layout.hpp"
 #include "stage_realizers.hpp"
@@ -438,8 +439,20 @@ StagePresentationBackend::prepare(std::shared_ptr<const core::StageSnapshot> sna
                     if (!resource)
                         return Result::failure(std::move(resource).error());
                     const auto& asset = resource.value().geometry.asset();
-                    auto pose = core::evaluate_static_model_pose(
-                        asset.model, asset.mesh_bounds, model->occurrence, core::identity_matrix);
+                    core::ModelClipPose samples;
+                    if (const auto playback = candidate->snapshot->model_playback.find(node.key);
+                        playback != candidate->snapshot->model_playback.end()) {
+                        auto sampled = playback->second.sample(
+                            asset.model, core::default_model_clip_evaluator());
+                        if (!sampled)
+                            return failure<std::shared_ptr<RealizedStageFrame>>(
+                                "model.pose_invalid",
+                                "Model playback pose could not be evaluated.");
+                        samples = std::move(*sampled);
+                    }
+                    auto pose =
+                        core::evaluate_model_pose(asset.model, asset.mesh_bounds, model->occurrence,
+                                                  core::identity_matrix, samples);
                     if (!pose)
                         return Result::failure({pose.error()});
                     auto parts = std::make_shared<std::vector<core::WorldModelPrimitive>>();

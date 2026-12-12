@@ -324,6 +324,9 @@ public:
     [[nodiscard]] core::Result<std::optional<core::DesiredMountedStage>, core::Diagnostics>
     mounted_stage(const core::StageMountKey& key) const;
     [[nodiscard]] core::Result<void, core::Diagnostics>
+    apply_model_playback(core::PresentationOwner owner,
+                         core::compiled::ModelPlaybackCommand command);
+    [[nodiscard]] core::Result<void, core::Diagnostics>
     upsert_mounted_layout(core::DesiredMountedLayout value,
                           std::optional<LayoutFadeRequest> entrance = std::nullopt);
     [[nodiscard]] core::Result<void, core::Diagnostics>

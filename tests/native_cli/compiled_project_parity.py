@@ -11,6 +11,7 @@ import copy
 import os
 from pathlib import Path
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
@@ -155,8 +156,110 @@ def verify_speaking_save_contract():
     print("timed-speech-speaking: PASS combined cue timing and speech Save Contract")
 
 
+def verify_model_save_contract():
+    golden = source / "editor/src/renderer/test/fixtures/compiled-project-golden/minimal.json"
+    wire = json.loads(golden.read_text(encoding="utf-8"))
+    baseline = invoke(binary, "--verify-compiled-stdin", stdin=json.dumps(wire))
+    assert baseline["verified"], baseline.get("diagnostics")
+    compare("model-free", "saveContract", "sc2:d10b8a2c1704d33e625412fc2e6cb69a",
+            baseline["saveContract"])
+    wire["resources"]["assets"] = [{"id": "prop", "kind": "model", "aliases": [],
+                                      "path": "assets/.prepared-models/prop/model.ntpm"}]
+    model = {"asset": {"kind": "asset", "id": "prop"}, "scene": 0,
+             "structureHash": "a" * 64, "ozzClipCount": 1}
+    wire["stages"] = [{"id": "world", "space": "world-3d", "nodes": [
+        {"id": "door", "model": model},
+        {"id": "camera", "camera": {"projection": "perspective-3d"}},
+    ]}]
+    wire["roomStageMounts"] = {"start": []}
+    for fingerprint, expected in (("a", "sc2:1812777a8439b9a87e2f974adf69cae4"),
+                                  ("b", "sc2:69b596baece395e8390d078a5a301224")):
+        model["structureHash"] = fingerprint * 64
+        verified = invoke(binary, "--verify-compiled-stdin", stdin=json.dumps(wire))
+        assert verified["verified"], verified.get("diagnostics")
+        compare("model-structure", "saveContract", expected, verified["saveContract"])
+    print("model-structure: PASS pinned native/TypeScript Save Contract projection")
+
+    # Exercise actual pinned-source lowering, not just synthetic compiled metadata.
+    # The authored binding and Stage records remain identical during re-export.
+    with tempfile.TemporaryDirectory(prefix="noveltea-model-save-contract-") as temporary:
+        project = Path(temporary) / "project"
+        shutil.copytree(source / "tests/projects/spatial-reference-a", project,
+                        ignore=shutil.ignore_patterns(".noveltea"))
+        model_path = project / "assets/models/door.glb"
+        model_path.parent.mkdir(parents=True, exist_ok=True)
+        (project / "records/assets/door.yaml").write_text("""id: door
+label: Door
+data:
+  kind: model
+  source: {type: project-file, path: assets/models/door.glb}
+  mimeType: model/gltf-binary
+  extension: .glb
+  imageMetadata: null
+  modelBindings:
+    - {bindingKey: door-node, kind: node, scene: {name: Main}, path: [{name: Door}]}
+    - {bindingKey: door-open, kind: clip, clip: {name: Open}}
+""", encoding="utf-8")
+        (project / "records/stages/model-world.yaml").write_text("""id: model-world
+label: Model World
+data:
+  space: world-3d
+  nodes:
+    - id: camera
+      camera: {projection: perspective-3d}
+    - id: prop
+      model: {asset: door, scene: Main, roots: [door-node]}
+""", encoding="utf-8")
+        edit(project / "records/rooms/hall.yaml", "  stages:\n",
+             "  stages:\n    - {slotId: model, stage: model-world}\n")
+
+        def reexport(rest_x, end_x):
+            payload = struct.pack("<17f", 0, 0, 0, 1, 0, 0, 0, 1, 0,
+                                  0, 1, 0, 0, 0, end_x, 0, 0)
+            gltf = {"asset": {"version": "2.0"}, "scene": 0,
+                    "scenes": [{"name": "Main", "nodes": [0]}],
+                    "nodes": [{"name": "Door", "mesh": 0, "translation": [rest_x, 0, 0]}],
+                    "buffers": [{"byteLength": len(payload)}],
+                    "bufferViews": [{"buffer": 0, "byteLength": 36},
+                                    {"buffer": 0, "byteOffset": 36, "byteLength": 8},
+                                    {"buffer": 0, "byteOffset": 44, "byteLength": 24}],
+                    "accessors": [{"bufferView": 0, "componentType": 5126, "count": 3,
+                                   "type": "VEC3", "min": [0, 0, 0], "max": [1, 1, 0]},
+                                  {"bufferView": 1, "componentType": 5126, "count": 2,
+                                   "type": "SCALAR", "min": [0], "max": [1]},
+                                  {"bufferView": 2, "componentType": 5126, "count": 2,
+                                   "type": "VEC3"}],
+                    "meshes": [{"primitives": [{"attributes": {"POSITION": 0}}]}],
+                    "animations": [{"name": "Open", "samplers": [{"input": 1, "output": 2}],
+                                    "channels": [{"sampler": 0, "target": {
+                                        "node": 0, "path": "translation"}}]}]}
+            header = json.dumps(gltf).encode("utf-8")
+            header += b" " * (-len(header) % 4)
+            chunks = (struct.pack("<II", len(header), 0x4e4f534a) + header
+                      + struct.pack("<II", len(payload), 0x004e4942) + payload)
+            model_path.write_bytes(struct.pack("<III", 0x46546c67, 2, 12 + len(chunks)) + chunks)
+            compiled = invoke(binary, project, "--emit-native-compiled")
+            assert compiled["ok"], compiled.get("diagnostics")
+            wire = compiled["compiledProject"]
+            lowered = next(stage for stage in wire["stages"] if stage["id"] == "model-world")
+            attachment = next(node["model"] for node in lowered["nodes"] if "model" in node)
+            assert attachment["ozzClipCount"] == 1 and attachment["roots"] == [0]
+            verified = invoke(binary, "--verify-compiled-stdin", stdin=json.dumps(wire))
+            assert verified["verified"], verified.get("diagnostics")
+            return attachment["structureHash"], verified["saveContract"]
+
+        original = reexport(0, 1)
+        changed_rest = reexport(0.5, 1)
+        changed_clip = reexport(0, 2)
+        assert len({item[0] for item in (original, changed_rest, changed_clip)}) == 3
+        assert len({item[1] for item in (original, changed_rest, changed_clip)}) == 3
+        assert reexport(0, 1) == original
+    print("model-structure: PASS real glTF re-export invalidates rest/clip Save Contract")
+
+
 def main():
     verify_speaking_save_contract()
+    verify_model_save_contract()
     with tempfile.TemporaryDirectory(prefix="noveltea-compiled-parity-") as temporary:
         root = Path(temporary)
         cases = {}

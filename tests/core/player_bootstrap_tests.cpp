@@ -4,10 +4,13 @@
 #include <noveltea/core/package_export.hpp>
 
 #include <algorithm>
+#include <array>
 #include <chrono>
+#include <cstdint>
 #include <filesystem>
 #include <fstream>
 #include <map>
+#include <optional>
 
 using namespace noveltea::core;
 
@@ -21,20 +24,35 @@ std::filesystem::path temporary_directory()
     return path;
 }
 
-std::vector<std::byte> package_fixture(std::string version, bool spatial = false)
+std::vector<std::byte> package_fixture(std::string version, bool spatial = false,
+                                       std::optional<std::uint32_t> model_clips = std::nullopt)
 {
     std::ifstream fixture(std::filesystem::path(NOVELTEA_SOURCE_DIR) /
                           "editor/src/renderer/test/fixtures/compiled-project-golden/minimal.json");
     REQUIRE(fixture.good());
     auto project = nlohmann::json::parse(fixture, nullptr, false);
     REQUIRE_FALSE(project.is_discarded());
-    if (spatial) {
+    if (spatial || model_clips) {
         project["stages"] = nlohmann::json::parse(
             R"([{"id":"world","space":"world-3d","nodes":[
                  {"id":"camera","camera":{"projection":"perspective-3d"}}
             ]}])");
         project["roomStageMounts"]["start"] =
             nlohmann::json::parse(R"([{"slotId":"world","stage":{"kind":"stage","id":"world"}}])");
+    }
+    if (model_clips) {
+        project["resources"]["assets"].push_back(
+            {{"id", "model-prop"},
+             {"kind", "model"},
+             {"aliases", nlohmann::json::array()},
+             {"path", "assets/.prepared-models/model-prop/model.ntpm"}});
+        project["stages"][0]["nodes"].push_back(
+            {{"id", "prop"},
+             {"model",
+              {{"asset", {{"kind", "asset"}, {"id", "model-prop"}}},
+               {"scene", 0},
+               {"structureHash", std::string(64, 'a')},
+               {"ozzClipCount", *model_clips}}}});
     }
     PackageExportOptions options;
     options.project_name = "Bootstrap Fixture";
@@ -99,6 +117,38 @@ TEST_CASE("Player bootstrap admits Stage requirements only on a compatible build
     const auto supported = player_compiled_features();
     CHECK(std::ranges::find(supported, "spatial-3d") != supported.end());
     CHECK(verify_player_config_and_package_view(config, package, {}, supported).success());
+}
+
+TEST_CASE("Player bootstrap checks asset-wide Model evaluator requirements before asset loading",
+          "[model-ozz]")
+{
+    const std::array<std::string, 2> static_features{"spatial-3d", "model-3d"};
+    const std::array<std::string, 3> animated_features{"spatial-3d", "model-3d", "model-3d-ozz"};
+    const auto static_package = package_fixture("1", true, 0);
+    const auto animated_package = package_fixture("1", true, 1);
+    const auto static_config = player_config_for(static_package);
+    const auto animated_config = player_config_for(animated_package);
+    // The test deliberately omits prepared asset bytes. Bootstrap must decide
+    // compatibility from the package contract, without reading those bytes.
+    CHECK(verify_player_config_and_package_view(static_config, static_package, {}, static_features)
+              .success());
+    const auto rejected = verify_player_config_and_package_view(animated_config, animated_package,
+                                                                {}, static_features);
+    REQUIRE_FALSE(rejected.success());
+    CHECK(has_diagnostic(rejected, PlayerBootstrapError::PackageContent, "model-3d-ozz"));
+    CHECK(rejected.diagnostics.front().path == "/package/required_features");
+    CHECK(verify_player_config_and_package_view(animated_config, animated_package, {},
+                                                animated_features)
+              .success());
+    const auto actual = player_compiled_features();
+    const auto has_models = std::ranges::find(actual, "model-3d") != actual.end();
+    const auto has_ozz = std::ranges::find(actual, "model-3d-ozz") != actual.end();
+    CHECK(has_models == (NOVELTEA_ENABLE_MODEL_3D != 0));
+    CHECK(has_ozz == (NOVELTEA_ENABLE_OZZ_ANIMATION != 0));
+    CHECK(verify_player_config_and_package_view(static_config, static_package, {}, actual)
+              .success() == has_models);
+    CHECK(verify_player_config_and_package_view(animated_config, animated_package, {}, actual)
+              .success() == has_ozz);
 }
 
 TEST_CASE("player bootstrap parses the shared player runtime API version one contract")

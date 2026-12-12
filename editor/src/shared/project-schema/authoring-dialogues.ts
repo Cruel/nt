@@ -254,6 +254,37 @@ const dialogueCameraCueSchema = strict({
   emphasis: dialogueCameraEmphasisSchema,
 });
 
+const dialogueModelPlaybackTransformSchema = strict({
+  position: z.tuple([z.number().finite(), z.number().finite(), z.number().finite()]).optional(),
+  rotationDeg: z.tuple([z.number().finite(), z.number().finite(), z.number().finite()]).optional(),
+  scale: z.tuple([z.number().finite(), z.number().finite(), z.number().finite()]).optional(),
+});
+const dialogueModelPlaybackTargetSchema = strict({
+  slotId: entityIdSchema,
+  address: strict({
+    compositionInstances: z.array(z.array(entityIdSchema).min(1).max(128)).max(16),
+    terminal: z.array(entityIdSchema).min(1).max(128),
+  }),
+});
+const dialogueModelPlaybackCueSchema = strict({
+  id: entityIdSchema,
+  kind: z.literal('model-playback'),
+  position: dialogueCuePositionSchema,
+  owner: z.enum(['invocation', 'active-room', 'runtime-session']),
+  target: dialogueModelPlaybackTargetSchema,
+  action: z.enum(['play', 'pause', 'resume', 'seek', 'stop', 'override-node', 'clear-node-override']),
+  clip: z.union([z.string().min(1), z.number().int().min(0).max(127)]).optional(),
+  loopMode: z.enum(['once', 'loop', 'ping-pong']).optional(),
+  clock: z.enum(['gameplay', 'ambient']).optional(),
+  rate: z.number().finite().positive().max(64).optional(),
+  paused: z.boolean().optional(),
+  replace: z.boolean().optional(),
+  seconds: z.number().finite().optional(),
+  node: z.union([z.string().min(1), z.number().int().min(0).max(511)]).optional(),
+  transform: dialogueModelPlaybackTransformSchema.optional(),
+  additive: z.boolean().optional(),
+});
+
 export const dialogueLineCueSchema = z.discriminatedUnion('kind', [
   dialogueActiveTextCueSchema,
   dialogueInvalidMarkupCueSchema,
@@ -264,6 +295,7 @@ export const dialogueLineCueSchema = z.discriminatedUnion('kind', [
   dialogueVoiceCueSchema,
   dialogueSoundEffectCueSchema,
   dialogueAudioFilterCueSchema,
+  dialogueModelPlaybackCueSchema,
   dialogueCameraCueSchema,
 ]);
 

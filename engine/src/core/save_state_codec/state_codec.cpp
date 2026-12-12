@@ -1323,6 +1323,7 @@ Result<SaveState, Diagnostics> decode_save_state_wire_impl(const nlohmann::json&
                   std::move(saved_presentation->stage_desired),
                   std::move(saved_presentation->stage_features),
                   std::move(saved_presentation->stage_motion),
+                  std::move(saved_presentation->model_playback),
                   std::move(saved_presentation->stage_composition_inputs),
                   std::move(saved_presentation->motion_selections),
                   std::move(saved_presentation->material_selections),

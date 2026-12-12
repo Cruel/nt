@@ -1,4 +1,5 @@
 #include "noveltea/runtime/runtime_command_gateway.hpp"
+#include "model_playback_target.hpp"
 #include "noveltea/core/feature_contract_graph.hpp"
 
 #include "noveltea/core/runtime_diagnostic_context.hpp"
@@ -1830,6 +1831,79 @@ RuntimeCommandGateway::mounted_stage(const core::StageMountKey& key) const
     const auto* found = m_state.mounted_stage(key);
     return core::Result<std::optional<core::DesiredMountedStage>, core::Diagnostics>::success(
         found ? std::optional{*found} : std::nullopt);
+}
+
+core::Result<void, core::Diagnostics>
+RuntimeCommandGateway::apply_model_playback(core::PresentationOwner owner,
+                                            core::compiled::ModelPlaybackCommand command)
+{
+    using Result = core::Result<void, core::Diagnostics>;
+    auto valid = require_gameplay_owner(m_project, m_state, owner);
+    if (!valid)
+        return valid;
+    const auto* spatial = m_project.spatial();
+    if (!m_services || !spatial || !core::valid_stage_node_address(command.target.address))
+        return Result::failure(
+            gateway_error("model.invalid_target", "Model playback target is unavailable."));
+    const auto resolved_mount =
+        resolve_model_playback_mount(m_project, m_state, owner, command.target.slot);
+    if (!resolved_mount)
+        return Result::failure(
+            gateway_error("model.invalid_target", "Model Stage mount is unavailable."));
+    const auto& mount = resolved_mount->key;
+    if (std::holds_alternative<core::ContinuousStagePresentationOwner>(mount.owner))
+        for (const auto& flow : m_state.flow_stack()) {
+            const auto* scene = std::get_if<core::SceneFrame>(&flow);
+            const auto* definition = scene ? m_project.find_scene(scene->scene) : nullptr;
+            if (definition &&
+                !std::holds_alternative<core::compiled::InheritedSceneStage>(definition->stage))
+                return Result::failure(
+                    gateway_error("model.invalid_target",
+                                  "An isolated Scene cannot mutate a continuous Room Stage."));
+        }
+    const core::StageNodeKey key{mount, command.target.address};
+    const auto& snapshot = m_services->controller_stage_snapshot();
+    const core::MountedStageNode* target = nullptr;
+    for (const auto& stage : snapshot.stages)
+        if (stage.key == mount) {
+            const auto node = std::ranges::find(stage.nodes, key, &core::MountedStageNode::key);
+            if (node != stage.nodes.end())
+                target = &*node;
+            break;
+        }
+    if (!target || target->transient || (snapshot.activity && snapshot.activity->mount == mount))
+        return Result::failure(gateway_error("model.invalid_target",
+                                             "Model target must be a mounted durable Stage Node."));
+    const core::Model* model = nullptr;
+    for (const auto& attachment : target->attachments)
+        if (const auto* candidate = std::get_if<core::Model>(&attachment)) {
+            if (model)
+                return Result::failure(
+                    gateway_error("model.ambiguous_target", "Model target is ambiguous."));
+            model = candidate;
+        }
+    if (!model)
+        return Result::failure(gateway_error("model.invalid_target", "Stage Node has no Model."));
+    std::optional<core::ModelPlayback> projected;
+    if (const auto it = m_state.model_playback_state().find(key);
+        it != m_state.model_playback_state().end())
+        projected = it->second;
+    // Validate against earlier queued writes to the same live occurrence, so a
+    // play followed by pause in one Lua callback has the usual ordered semantics.
+    for (const auto& pending : m_commands.pending())
+        if (const auto* playback = std::get_if<ApplyModelPlaybackCommand>(&pending.payload);
+            playback && playback->occurrence == target->occurrence && playback->key == key) {
+            auto next = core::apply_model_playback_command(
+                *model, projected ? &*projected : nullptr, playback->command);
+            if (!next)
+                return Result::failure(next.error());
+            projected = std::move(next).value();
+        }
+    auto next =
+        core::apply_model_playback_command(*model, projected ? &*projected : nullptr, command);
+    if (!next)
+        return Result::failure(next.error());
+    return enqueue(ApplyModelPlaybackCommand{target->occurrence, key, std::move(command)});
 }
 
 core::Result<void, core::Diagnostics>

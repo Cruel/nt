@@ -75,6 +75,8 @@ std::optional<CompositionValue> decode_composition_value(Decoder&, const nlohman
                                                          const std::string&);
 std::optional<AudioFilterMutation> decode_audio_filter_mutation(Decoder&, const nlohmann::json&,
                                                                 std::string_view);
+std::optional<ModelPlaybackCommand> decode_model_playback_command(Decoder&, const nlohmann::json&,
+                                                                  std::string_view);
 
 template<class T> bool assign(std::optional<T>& source, T& destination)
 {

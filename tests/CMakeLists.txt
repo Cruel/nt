@@ -191,6 +191,9 @@ target_compile_definitions(noveltea_content_tests PRIVATE
     NOVELTEA_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
     ${NOVELTEA_NLOHMANN_JSON_COMPILE_DEFINITIONS}
 )
+set_property(SOURCE core/player_bootstrap_tests.cpp APPEND PROPERTY COMPILE_DEFINITIONS
+    NOVELTEA_ENABLE_MODEL_3D=$<BOOL:${NOVELTEA_ENABLE_MODEL_3D}>
+    NOVELTEA_ENABLE_OZZ_ANIMATION=$<BOOL:${NOVELTEA_ENABLE_OZZ_ANIMATION}>)
 target_link_libraries(noveltea_content_tests PRIVATE
     noveltea_content
     noveltea_domain
@@ -272,14 +275,8 @@ target_link_libraries(noveltea_presentation_tests PRIVATE
     Catch2::Catch2WithMain
 )
 if(TARGET ozz_offline AND TARGET noveltea_model_preparation)
-    add_library(noveltea_ozz_conversion STATIC
-        "${CMAKE_SOURCE_DIR}/tools/project_authoring/model_ozz_conversion.cpp")
-    target_include_directories(noveltea_ozz_conversion PUBLIC "${CMAKE_SOURCE_DIR}/tools/project_authoring")
-    target_link_libraries(noveltea_ozz_conversion PUBLIC noveltea_model_ozz PRIVATE ozz_offline)
-    noveltea_apply_runtime_compiler_policy(noveltea_ozz_conversion)
     target_sources(noveltea_presentation_tests PRIVATE core/model_ozz_tests.cpp)
-    target_link_libraries(noveltea_presentation_tests PRIVATE noveltea_ozz_conversion miniz::miniz)
-    target_link_libraries(noveltea_content_tests PRIVATE noveltea_ozz_conversion)
+    target_link_libraries(noveltea_presentation_tests PRIVATE noveltea_model_preparation miniz::miniz)
     target_compile_definitions(noveltea_content_tests PRIVATE NOVELTEA_TEST_OZZ=1)
 endif()
 catch_discover_tests(noveltea_presentation_tests)

@@ -1,4 +1,5 @@
 #include "noveltea/runtime/runtime_session.hpp"
+#include "model_playback_target.hpp"
 
 #include "noveltea/runtime/runtime_executor.hpp"
 
@@ -178,6 +179,77 @@ RuntimeSession::advance_dialogue_reveal(const core::AdvanceDialogueRevealInput& 
                 return {diagnostic("runtime.dialogue_reveal_unavailable",
                                    "Dialogue frame ended while crossing an Audio Filter cue")};
             continue;
+        }
+
+        if (const auto* model_cue = std::get_if<core::compiled::DialogueModelPlaybackCue>(&cue)) {
+            const auto& command = model_cue->command;
+            const auto& state = m_kernel->state();
+            std::optional<core::PresentationOwner> owner;
+            switch (command.owner) {
+            case core::compiled::ScenePresentationOwner::Invocation:
+                owner = core::DialoguePresentationOwner{frame->frame_id, frame->dialogue};
+                break;
+            case core::compiled::ScenePresentationOwner::ActiveRoom:
+                if (auto room = state.current_room_presentation_owner())
+                    owner = *room;
+                break;
+            case core::compiled::ScenePresentationOwner::RuntimeSession:
+                owner = state.session_presentation_owner();
+                break;
+            }
+            if (!owner)
+                return {diagnostic("model.invalid_target", "Model cue owner is unavailable.")};
+            const auto mount =
+                resolve_model_playback_mount(m_project, state, *owner, command.target.slot);
+            if (!mount)
+                return {
+                    diagnostic("model.invalid_target", "Model cue Stage mount is unavailable.")};
+            if (std::holds_alternative<core::ContinuousStagePresentationOwner>(mount->key.owner)) {
+                for (const auto& flow : state.flow_stack()) {
+                    const auto* scene = std::get_if<core::SceneFrame>(&flow);
+                    const auto* definition = scene ? m_project.find_scene(scene->scene) : nullptr;
+                    if (definition && !std::holds_alternative<core::compiled::InheritedSceneStage>(
+                                          definition->stage))
+                        return {
+                            diagnostic("model.invalid_target",
+                                       "An isolated Scene cannot mutate a continuous Room Stage.")};
+                }
+            }
+            const core::StageNodeKey key{mount->key, command.target.address};
+            const auto* target = m_stage_occurrences.resolve(key);
+            const core::Model* model = nullptr;
+            if (target)
+                for (const auto& attachment : target->attachments)
+                    if (const auto* candidate = std::get_if<core::Model>(&attachment)) {
+                        if (model)
+                            return {diagnostic("model.ambiguous_target",
+                                               "Model cue target is ambiguous.")};
+                        model = candidate;
+                    }
+            if (!model)
+                return {diagnostic("model.invalid_target", "Model cue target is not mounted.")};
+            const auto& previous = state.model_playback_state();
+            const auto it = previous.find(key);
+            auto next = core::apply_model_playback_command(
+                *model, it == previous.end() ? nullptr : &it->second, command, input.skipping);
+            if (!next)
+                return std::move(next).error();
+            auto source = state;
+            auto changed =
+                m_kernel->state().set_model_playback(m_project, key, std::move(next).value());
+            if (!changed)
+                return std::move(changed).error();
+            auto advanced = m_kernel->flow().advance_dialogue_reveal(
+                frame->dialogue, frame->position, cue_index + 1,
+                std::max(frame->position.reveal_progress, cue_progress));
+            if (!advanced) {
+                m_kernel->state() = std::move(source);
+                return std::move(advanced).error();
+            }
+            record_structural_mutation();
+            stage_spatial_cut(std::move(source));
+            m_dialogue_filter_resume = core::RuntimeInputMessage{input};
+            return {};
         }
 
         const bool suppress = std::visit(

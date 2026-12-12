@@ -1174,10 +1174,59 @@ Result<void, Diagnostics> validate_stage_node(const StageNode& node,
                 model->textures.size() > model_limits::texture_slots ||
                 model->ozz_clip_count > model_limits::clips ||
                 model->excluded_clips.size() > model->ozz_clip_count ||
+                model->initial_clips.size() > model_limits::clips ||
                 std::ranges::any_of(model->excluded_clips,
                                     [&](auto clip) { return clip >= model->ozz_clip_count; }) ||
                 !unique(model->excluded_clips))
                 return fail<void>("model.selection_invalid", "Invalid resolved Model selection.");
+            if (model->playback_catalog) {
+                const auto& catalog = *model->playback_catalog;
+                if (catalog.writable.empty() ||
+                    catalog.writable.size() > model_limits::scene_nodes ||
+                    catalog.clips.size() != model->ozz_clip_count)
+                    return fail<void>("model.selection_invalid",
+                                      "Invalid Model playback catalog dimensions.");
+                for (const auto& clip : catalog.clips) {
+                    if (!std::isfinite(clip.duration) || clip.duration <= 0.0 ||
+                        clip.duration > std::numeric_limits<float>::max() || clip.channels.empty())
+                        return fail<void>("model.selection_invalid",
+                                          "Invalid Model playback catalog clip definition.");
+                    for (const auto channel : clip.channels)
+                        if (channel.node >= catalog.writable.size() ||
+                            channel.property > ModelProperty::Scale)
+                            return fail<void>("model.selection_invalid",
+                                              "Invalid Model playback catalog channel.");
+                }
+            }
+            for (const auto& [name, clip] : model->clip_keys)
+                if (name.empty() || clip >= model->ozz_clip_count)
+                    return fail<void>("model.selection_invalid", "Invalid Model clip key.");
+            for (const auto& [name, node_index] : model->node_keys)
+                if (name.empty() || node_index >= model_limits::scene_nodes ||
+                    (model->playback_catalog &&
+                     node_index >= model->playback_catalog->writable.size()))
+                    return fail<void>("model.selection_invalid", "Invalid Model node key.");
+            if (!model->initial_clips.empty()) {
+                for (const auto& request : model->initial_clips) {
+                    if (request.clip >= model->ozz_clip_count ||
+                        std::ranges::find(model->excluded_clips, request.clip) !=
+                            model->excluded_clips.end() ||
+                        request.loop > MotionTrackLoop::PingPong ||
+                        request.clock > ModelClock::Ambient || !std::isfinite(request.rate) ||
+                        request.rate <= 0.0 || request.rate > 64.0)
+                        return fail<void>("model.initial_clip_invalid",
+                                          "Invalid initial Model Clip entry.");
+                }
+                if (model->playback_catalog) {
+                    const auto catalog = model->effective_playback_catalog();
+                    ModelPlayback probe;
+                    for (const auto& request : model->initial_clips) {
+                        auto played = probe.play(catalog, request, false);
+                        if (!played)
+                            return Result<void, Diagnostics>::failure({played.error()});
+                    }
+                }
+            }
             std::set<std::uint32_t> overridden;
             for (const auto& entry : selection.local_overrides) {
                 if (!overridden.insert(entry.node).second ||
@@ -2092,6 +2141,135 @@ StageOccurrences::bind_desired_motion(const StageMotionState& desired_motion)
     }
     m_snapshot.desired_motion = std::move(mounted);
     return Result<std::vector<StageNodeKey>, Diagnostics>::success(std::move(missing));
+}
+
+Result<ModelPlayback, Diagnostics>
+apply_model_playback_command(const Model& model, const ModelPlayback* previous,
+                             const compiled::ModelPlaybackCommand& command, bool skipping)
+{
+    if (!model.playback_catalog)
+        return fail<ModelPlayback>("model.invalid_target", "Target has no Model playback catalog.");
+    const auto catalog = model.effective_playback_catalog();
+    ModelPlayback next;
+    if (previous) {
+        const auto valid = previous->validate(catalog);
+        if (!valid)
+            return Result<ModelPlayback, Diagnostics>::failure({valid.error()});
+        next = *previous;
+    } else {
+        for (const auto& initial : model.initial_clips) {
+            auto started = next.play(catalog, initial);
+            if (!started)
+                return Result<ModelPlayback, Diagnostics>::failure({started.error()});
+        }
+    }
+    const auto resolve = [&](const std::optional<compiled::ModelSelectorValue>& selector,
+                             bool clip) -> std::optional<std::uint32_t> {
+        if (!selector)
+            return std::nullopt;
+        if (const auto* index = std::get_if<std::uint32_t>(&*selector))
+            return *index;
+        const auto& name = std::get<std::string>(*selector);
+        return clip ? model.resolve_clip(name) : model.resolve_node(name);
+    };
+    const auto clip = resolve(command.clip, true);
+    const auto node = resolve(command.node, false);
+    if (command.clip &&
+        (!clip || *clip >= catalog.clips.size() || catalog.excluded.contains(*clip)))
+        return fail<ModelPlayback>("model.clip_unavailable", "Unknown or excluded Model Clip.");
+    const auto entry = clip ? next.find_clip(*clip) : std::nullopt;
+    using Action = compiled::ModelPlaybackAction;
+    bool accepted = false;
+    switch (command.action) {
+    case Action::Play:
+        if (clip) {
+            auto started = next.play(
+                catalog, {*clip, command.loop, command.clock, command.rate, command.paused},
+                command.replace);
+            if (!started)
+                return Result<ModelPlayback, Diagnostics>::failure({started.error()});
+            accepted = true;
+        }
+        break;
+    case Action::Pause:
+    case Action::Resume:
+        accepted = entry && next.pause(*entry, command.action == Action::Pause);
+        break;
+    case Action::Seek:
+        accepted = entry && command.seconds && next.seek(*entry, *command.seconds);
+        break;
+    case Action::Stop:
+        if (command.clip)
+            accepted = entry && next.stop(*entry);
+        else {
+            next.clear_clips();
+            accepted = true;
+        }
+        break;
+    case Action::OverrideNode:
+        accepted = node && command.transform &&
+                   next.override_node(catalog, *node, *command.transform, command.additive);
+        break;
+    case Action::ClearNodeOverride:
+        accepted = node && next.override_node(catalog, *node, {});
+        break;
+    }
+    if (!accepted)
+        return fail<ModelPlayback>("model.invalid_command",
+                                   "Invalid Model playback command or inactive clip.");
+    if (skipping)
+        next.skip();
+    return Result<ModelPlayback, Diagnostics>::success(std::move(next));
+}
+
+Result<void, Diagnostics>
+StageOccurrences::bind_model_playback(const ModelPlaybackState& model_playback)
+{
+    ModelPlaybackState mounted;
+    for (const auto& [key, playback] : model_playback) {
+        const auto* node = resolve(key);
+        if (!node)
+            continue;
+        const Model* model = nullptr;
+        for (const auto& attachment : node->attachments)
+            if (const auto* candidate = std::get_if<Model>(&attachment)) {
+                if (model)
+                    return fail<void>("model.ambiguous_target",
+                                      "Model playback target is ambiguous.");
+                model = candidate;
+            }
+        if (!model || !model->playback_catalog)
+            return fail<void>("model.invalid_target", "Model playback target has no catalog.");
+        const auto valid = playback.validate(model->effective_playback_catalog());
+        if (!valid)
+            return Result<void, Diagnostics>::failure({valid.error()});
+        mounted.emplace(key, playback);
+    }
+    for (const auto& stage : m_snapshot.stages)
+        for (const auto& node : stage.nodes) {
+            if (mounted.contains(node.key))
+                continue;
+            for (const auto& attachment : node.attachments) {
+                const auto* model = std::get_if<Model>(&attachment);
+                if (!model || model->initial_clips.empty())
+                    continue;
+                if (!model->playback_catalog)
+                    return fail<void>("model.invalid_target",
+                                      "Initial Model clips require a catalog.");
+                const auto catalog = model->effective_playback_catalog();
+                ModelPlayback initial;
+                for (const auto& request : model->initial_clips) {
+                    auto started = initial.play(catalog, request);
+                    if (!started)
+                        return Result<void, Diagnostics>::failure({started.error()});
+                }
+                if (!mounted.emplace(node.key, std::move(initial)).second)
+                    return fail<void>("model.ambiguous_target",
+                                      "Initial Model playback target is ambiguous.");
+            }
+        }
+    m_snapshot.model_playback = std::move(mounted);
+    return Result<void, Diagnostics>::success();
 }
 
 Result<SavedStageDesiredState, Diagnostics>

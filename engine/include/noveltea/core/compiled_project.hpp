@@ -2,7 +2,9 @@
 
 #include "noveltea/core/audio_loop_range.hpp"
 
+#include "noveltea/core/motion_loop.hpp"
 #include "noveltea/core/motion_policy.hpp"
+#include "noveltea/core/spatial_math.hpp"
 #include "noveltea/core/audio_filter_parameters.hpp"
 #include "noveltea/core/composition_value.hpp"
 
@@ -2027,6 +2029,37 @@ struct SetCompositionInputsInstruction {
     std::vector<std::string> clear;
     bool reset_all = false;
 };
+enum class ModelPlaybackAction : std::uint8_t {
+    Play,
+    Pause,
+    Resume,
+    Seek,
+    Stop,
+    OverrideNode,
+    ClearNodeOverride,
+};
+using ModelSelectorValue = std::variant<std::uint32_t, std::string>;
+struct ModelPlaybackCommand {
+    ScenePresentationOwner owner = ScenePresentationOwner::ActiveRoom;
+    StageMotionInstructionTarget target;
+    ModelPlaybackAction action = ModelPlaybackAction::Play;
+    std::optional<ModelSelectorValue> clip = std::nullopt;
+    MotionTrackLoop loop = MotionTrackLoop::Once;
+    ModelClock clock = ModelClock::Gameplay;
+    double rate = 1.0;
+    bool paused = false;
+    bool replace = false;
+    std::optional<double> seconds = std::nullopt;
+    std::optional<ModelSelectorValue> node = std::nullopt;
+    std::optional<TransformOverride> transform = std::nullopt;
+    bool additive = false;
+    bool operator==(const ModelPlaybackCommand&) const = default;
+};
+struct ModelPlaybackInstruction {
+    SceneStepId id;
+    std::optional<Condition> condition;
+    ModelPlaybackCommand command;
+};
 struct TransitionGroupSetBackgroundMutation {
     TransitionGroupChildId id;
     BackgroundPresentation background;
@@ -2115,7 +2148,7 @@ using SceneInstruction =
                  PostprocessEffectInstruction, StageMotionInstruction, TransitionGroupInstruction,
                  SetCompositionInputsInstruction, WaitCompositionSignalInstruction,
                  MountStageInstruction, UnmountStageInstruction, RunStageActivityInstruction,
-                 AudioFilterInstruction>;
+                 AudioFilterInstruction, ModelPlaybackInstruction>;
 struct SceneEventTimeline {
     std::string track_id;
     std::uint64_t start_ms = 0;
@@ -2331,10 +2364,15 @@ struct DialogueAudioFilterCue {
     DialogueCuePosition position;
     AudioFilterMutation filter;
 };
+struct DialogueModelPlaybackCue {
+    DialogueCueId id;
+    DialogueCuePosition position;
+    ModelPlaybackCommand command;
+};
 using DialogueSemanticCue =
     std::variant<DialogueSpeakerExpressionCue, DialogueStageCue, DialogueMediaCue,
                  DialogueGestureCue, DialogueVoiceCue, DialogueSoundEffectCue, DialogueCameraCue,
-                 DialogueAudioFilterCue>;
+                 DialogueAudioFilterCue, DialogueModelPlaybackCue>;
 enum class DialogueWindowPolicy : std::uint8_t {
     Replace,
     Append,

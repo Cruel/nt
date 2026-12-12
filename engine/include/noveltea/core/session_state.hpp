@@ -3,6 +3,7 @@
 #include "noveltea/core/compiled_project.hpp"
 #include "noveltea/core/feature_state.hpp"
 #include "noveltea/core/flow.hpp"
+#include "noveltea/core/model_playback.hpp"
 #include "noveltea/core/property.hpp"
 #include "noveltea/core/presentation_operation_contracts.hpp"
 #include "noveltea/core/result.hpp"
@@ -175,6 +176,7 @@ protected:
     std::optional<RoomVisitInstanceId> m_continuous_reset;
     StageFeatureState m_stage_features;
     StageMotionState m_stage_motion;
+    ModelPlaybackState m_model_playback;
     CompositionDesiredInputs m_stage_composition_inputs;
     std::vector<DesiredMotionSelection> m_motion_selections;
     std::vector<DesiredMaterialSelection> m_material_selections;
@@ -405,6 +407,19 @@ public:
     {
         return m_stage_motion;
     }
+    [[nodiscard]] const ModelPlaybackState& model_playback_state() const noexcept
+    {
+        return m_model_playback;
+    }
+    // Null erases the record; stopped entries retain their identity sequence.
+    // Catalog validation happens against the mounted Model.
+    [[nodiscard]] Result<void, Diagnostics> set_model_playback(const CompiledProject& project,
+                                                               StageNodeKey key,
+                                                               std::optional<ModelPlayback> value);
+    // Returns true when any durable clip time changed. Gameplay and ambient deltas are seconds.
+    bool advance_model_playback(double gameplay_seconds, double ambient_seconds);
+    // Semantic Skip: snaps finite once clips to their terminal pose without touching loops.
+    bool skip_model_playback();
     [[nodiscard]] const CompositionDesiredInputs& stage_composition_inputs() const noexcept
     {
         return m_stage_composition_inputs;

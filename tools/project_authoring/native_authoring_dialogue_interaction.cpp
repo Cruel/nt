@@ -168,6 +168,10 @@ Json semantic_cue(const Json& cue)
             result["duck"] = false;
     } else if (kind == "audio-filter") {
         result.update(lower_audio_filter_fields(cue));
+    } else if (kind == "model-playback") {
+        result.update(
+            fields(cue, {"owner", "target", "action", "clip", "loopMode", "clock", "rate", "paused",
+                         "replace", "seconds", "node", "transform", "additive"}));
     } else if (kind == "camera") {
         result["emphasis"] = cue.at("emphasis");
     } else {

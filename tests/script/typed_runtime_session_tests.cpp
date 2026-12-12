@@ -7430,6 +7430,359 @@ TEST_CASE("runtime Lua Material integers enforce the exact float-backed ABI boun
         "typed-material-integer-range"));
 }
 
+namespace {
+void add_model_playback_stage(nlohmann::json& document)
+{
+    document["resources"]["assets"].push_back(
+        {{"id", "model-prop"},
+         {"kind", "model"},
+         {"path", "assets/.prepared-models/model-prop/model.ntpm"},
+         {"aliases", nlohmann::json::array()}});
+    document["stages"].push_back(nlohmann::json::parse(R"({
+          "id":"model-world","space":"world-3d","nodes":[
+            {"id":"prop","model":{"asset":{"kind":"asset","id":"model-prop"},"scene":0,
+              "ozzClipCount":2,"structureHash":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "excludedClips":[1],"clipKeys":{"open":0,"excluded":1},"nodeKeys":{"door":0},
+              "playbackCatalog":{"nodeCount":1,"writableNodes":[0],"clips":[
+                {"duration":2,"channels":[{"node":0,"property":"translation"}]},
+                {"duration":1,"channels":[{"node":0,"property":"scale"}]}]},
+              "clips":[{"clip":0,"loopMode":"ping-pong","rate":1,"paused":false,"clock":"gameplay"}]}},
+            {"id":"camera","camera":{"projection":"perspective-3d"}}
+          ],"outputs":[{"camera":{"compositionInstances":[],"terminal":["camera"]},"target":{"kind":"viewport"}}]
+        })"));
+}
+
+nlohmann::json model_playback_mounts()
+{
+    return nlohmann::json::parse(R"([
+          {"slotId":"left","stage":{"kind":"stage","id":"model-world"}},
+          {"slotId":"right","stage":{"kind":"stage","id":"model-world"}}
+        ])");
+}
+
+nlohmann::json model_instruction(const char* id, const char* action, const char* slot)
+{
+    return {{"id", id},
+            {"kind", "model-playback"},
+            {"owner", "invocation"},
+            {"action", action},
+            {"clip", "open"},
+            {"target",
+             {{"slotId", slot},
+              {"address",
+               {{"compositionInstances", nlohmann::json::array()}, {"terminal", {"prop"}}}}}}};
+}
+
+const core::ModelPlayback& playback_at(const TypedRuntimeSession& session, std::string_view slot)
+{
+    const auto& playback = session.presentation_state().model_playback_state();
+    const auto found = std::ranges::find_if(
+        playback, [&](const auto& item) { return item.first.mount.slot.text() == slot; });
+    REQUIRE(found != playback.end());
+    return found->second;
+}
+} // namespace
+
+TEST_CASE("runtime Lua Model playback commands share ordered durable arbitration", "[model-ozz]")
+{
+    Fixture fixture("comprehensive.json", {}, [](nlohmann::json& document) {
+        add_model_playback_stage(document);
+        document["sessionStages"] = model_playback_mounts();
+    });
+    auto started = dispatch_settled(*fixture.session, core::StartRuntimeInput{});
+    REQUIRE(started.diagnostics.empty());
+    const auto& initial = fixture.session->presentation_state().model_playback_state();
+    REQUIRE(initial.size() == 2);
+    REQUIRE(execute_session_lua(fixture, R"(
+        local target = {terminal={'prop'}}
+        local function command(action, extras)
+            extras.owner = 'session'; extras.action = action
+            return noveltea.models.command('left', target, extras)
+        end
+        assert(command('seek', {clip='open', seconds=3}))
+        assert(command('pause', {clip='open'}))
+        local ok, err = command('play', {clip='excluded', replace=true})
+        assert(not ok and err ~= nil)
+        assert(command('override-node', {node='door', transform={position={1,2,3}}}))
+    )",
+                                "model-playback-command"));
+    auto flushed =
+        dispatch_settled(*fixture.session, core::AdvanceTimeInput{std::chrono::milliseconds{0}});
+    REQUIRE(flushed.diagnostics.empty());
+    const auto& played = fixture.session->presentation_state().model_playback_state();
+    REQUIRE(played.size() == 2);
+    for (const auto& [key, playback] : played) {
+        const auto entry = playback.find_clip(0);
+        REQUIRE(entry);
+        if (key.mount.slot.text() == "left") {
+            CHECK(playback.time(*entry) == 1);
+            CHECK(playback.entries().at(*entry).request.paused);
+            REQUIRE(playback.overrides().contains(0));
+        } else {
+            CHECK(playback.time(*entry) == 0);
+            CHECK_FALSE(playback.entries().at(*entry).request.paused);
+            CHECK(playback.overrides().empty());
+        }
+    }
+    const auto slot = core::TypedSaveSlotId::manual(1);
+    const auto before = played;
+    REQUIRE(dispatch_settled(*fixture.session, core::SaveRuntimeInput{slot}).diagnostics.empty());
+    commit_load_candidate(fixture, slot);
+    const auto& restored = fixture.session->presentation_state().model_playback_state();
+    REQUIRE(restored.size() == before.size());
+    for (const auto& [key, playback] : restored) {
+        // Save/Load allocates a fresh process-local PresentationSessionId;
+        // logical slot/address and the complete playback record must match.
+        const auto original = std::ranges::find_if(before, [&](const auto& item) {
+            return item.first.mount.slot == key.mount.slot && item.first.address == key.address;
+        });
+        REQUIRE(original != before.end());
+        CHECK(playback.save_snapshot() == original->second.save_snapshot());
+    }
+
+    REQUIRE(execute_session_lua(fixture, R"(
+        local target = {terminal={'prop'}}
+        assert(noveltea.models.command('left', target, {owner='session', action='resume', clip='open'}))
+        assert(noveltea.models.command('right', target, {owner='session', action='play', clip='open',
+            replace=true, clock='ambient', loop_mode='loop'}))
+    )",
+                                "model-clock-setup"));
+    REQUIRE(dispatch_settled(*fixture.session, core::AdvanceTimeInput{}).diagnostics.empty());
+    REQUIRE(execute_session_lua(fixture, "assert(Game.pause())", "model-clock-pause"));
+    REQUIRE(
+        dispatch_settled(*fixture.session, core::AdvanceTimeInput{std::chrono::milliseconds{500},
+                                                                  std::chrono::milliseconds{500}})
+            .diagnostics.empty());
+    for (const auto& [key, playback] :
+         fixture.session->presentation_state().model_playback_state()) {
+        const auto entry = playback.find_clip(0);
+        REQUIRE(entry);
+        CHECK(playback.time(*entry) == (key.mount.slot.text() == "left" ? 1.0 : 0.5));
+    }
+    REQUIRE(execute_session_lua(fixture, "assert(Game.resume())", "model-clock-resume"));
+    REQUIRE(
+        dispatch_settled(*fixture.session, core::AdvanceTimeInput{std::chrono::milliseconds{250}})
+            .diagnostics.empty());
+    for (const auto& [key, playback] :
+         fixture.session->presentation_state().model_playback_state()) {
+        const auto entry = playback.find_clip(0);
+        REQUIRE(entry);
+        CHECK(playback.time(*entry) == 0.75);
+    }
+}
+
+TEST_CASE(
+    "Inherited Scene Model commands arbitrate on the foreground occurrence and restore checkpoints",
+    "[model-ozz]")
+{
+    Fixture fixture("scene-program.json", {}, [](nlohmann::json& document) {
+        add_model_playback_stage(document);
+        auto& mounts = document["roomStageMounts"]["start"];
+        for (const auto& mount : model_playback_mounts())
+            mounts.push_back(mount);
+        auto& opening = document["definitions"]["scenes"][1];
+        auto& child = document["definitions"]["scenes"][0];
+        opening["stage"] = {{"kind", "staged-room"}, {"room", {{"kind", "room"}, {"id", "start"}}}};
+        child["stage"] = {{"kind", "inherited"}};
+        child["terminal"] = {{"kind", "return"}, {"outcome", nullptr}};
+        auto play = model_instruction("play-once", "play", "left");
+        play["loopMode"] = "once";
+        play["replace"] = true;
+        auto seek = model_instruction("seek-left", "seek", "left");
+        seek["seconds"] = 0.25;
+        auto skip_play = play;
+        skip_play["id"] = "skip-play";
+        auto skip_replace = play;
+        skip_replace["id"] = "skip-replace";
+        child["program"]["events"] = scene_events(nlohmann::json::array({seek}));
+        auto text = [](const char* id) {
+            return nlohmann::json{
+                {"id", id},
+                {"kind", "show-text"},
+                {"autosaveSafePoint", true},
+                {"speaker", nullptr},
+                {"text", {{"markup", "plain"}, {"source", {{"kind", "inline"}, {"text", id}}}}},
+                {"wait", "input"}};
+        };
+        opening["program"]["events"] = scene_events(nlohmann::json::array({
+            play,
+            {{"id", "child"},
+             {"kind", "call-scene"},
+             {"autosaveSafePoint", false},
+             {"scene", {{"kind", "scene"}, {"id", "closing"}}},
+             {"inputs", nlohmann::json::array()}},
+            text("first"),
+            {{"id", "delay"}, {"kind", "wait-duration"}, {"durationMs", 1000}, {"skippable", true}},
+            skip_play,
+            skip_replace,
+            {{"id", "barrier"}, {"kind", "wait-input"}, {"skippable", false}},
+            text("second"),
+        }));
+        opening["terminal"] = {{"kind", "complete-game"}};
+        document["flowPrediction"] = nullptr;
+    });
+    const auto check = [](const runtime::RuntimeDispatchResult& result) {
+        for (const auto& diagnostic : result.diagnostics)
+            UNSCOPED_INFO(diagnostic.code + ": " + diagnostic.message);
+        REQUIRE(result.diagnostics.empty());
+    };
+    check(dispatch_settled(*fixture.session, core::StartRuntimeInput{}));
+    const auto settle = [&](std::uint64_t id) {
+        const auto& history = fixture.session->checkpoint_service().rollback_history();
+        for (unsigned tick = 0; tick < 16 && !history.find(id); ++tick)
+            check(dispatch_settled(*fixture.session, core::AdvanceTimeInput{}));
+        REQUIRE(history.find(id));
+    };
+    settle(1);
+    REQUIRE(fixture.session->presentation_state().model_playback_state().size() == 2);
+    const auto& first = playback_at(*fixture.session, "left");
+    REQUIRE(first.find_clip(0));
+    CHECK(first.time(*first.find_clip(0)) == 0.25);
+    CHECK(first.last_id() == 2);
+    const auto saved = first.save_snapshot();
+    const auto slot = core::TypedSaveSlotId::manual(1);
+    check(dispatch_settled(*fixture.session, core::SaveRuntimeInput{slot}));
+    check(dispatch_settled(*fixture.session, core::ContinueInput{}));
+    check(dispatch_settled(*fixture.session, core::FastForwardInput{}));
+    const auto& finished = playback_at(*fixture.session, "left");
+    REQUIRE(finished.find_clip(0));
+    CHECK(finished.time(*finished.find_clip(0)) == 2.0);
+    CHECK(finished.last_id() == 4);
+    const auto& loop = playback_at(*fixture.session, "right");
+    REQUIRE(loop.find_clip(0));
+    CHECK(loop.time(*loop.find_clip(0)) == 0.0);
+    const auto terminal = finished.save_snapshot();
+    check(dispatch_settled(*fixture.session, core::ContinueInput{}));
+    settle(2);
+    const auto* target = fixture.session->rollback_target(core::RollbackInput{1});
+    REQUIRE(target);
+    const auto prepare_staged_room_scripts = [&](ScriptRuntime& runtime) {
+        REQUIRE(runtime.initialize({&fixture.sources}));
+        REQUIRE(runtime.execute("function key_label() return 'Key' end", "model-rollback-fixture"));
+        prepare_project_scripts(runtime, fixture.project);
+    };
+    ScriptRuntime rollback_runtime;
+    prepare_staged_room_scripts(rollback_runtime);
+    RecordingScriptPort rollback_scripts{rollback_runtime};
+    FakePresentationRuntime rollback_presentation;
+    auto rewound = fixture.session->prepare_rollback_candidate(
+        target->id, rollback_scripts, rollback_presentation, fixture.saves);
+    REQUIRE(rewound);
+    check(rewound.value()->publish_initial_state());
+    CHECK(playback_at(*rewound.value(), "left").save_snapshot() == saved);
+    const auto* future = rewound.value()->rollback_target(core::RollforwardInput{1});
+    REQUIRE(future);
+    ScriptRuntime forward_runtime;
+    prepare_staged_room_scripts(forward_runtime);
+    RecordingScriptPort forward_scripts{forward_runtime};
+    FakePresentationRuntime forward_presentation;
+    auto forwarded = rewound.value()->prepare_rollback_candidate(
+        future->id, forward_scripts, forward_presentation, fixture.saves);
+    REQUIRE(forwarded);
+    check(forwarded.value()->publish_initial_state());
+    CHECK(playback_at(*forwarded.value(), "left").save_snapshot() == terminal);
+    check(dispatch_settled(*rewound.value(), core::ReplayPlaybackInput{}));
+    check(dispatch_settled(*rewound.value(), core::ContinueInput{}));
+    check(dispatch_settled(*rewound.value(), core::FastForwardInput{}));
+    CHECK(playback_at(*rewound.value(), "left").save_snapshot() == terminal);
+    CHECK(playback_at(*rewound.value(), "right").time(*loop.find_clip(0)) == 0.0);
+    check(dispatch_settled(*rewound.value(), core::EndPlaybackInput{}));
+    commit_load_candidate(fixture, slot);
+    CHECK(playback_at(*fixture.session, "left").save_snapshot() == saved);
+}
+
+TEST_CASE("Dialogue Model cues share foreground arbitration and atomically cross reveal boundaries",
+          "[model-ozz]")
+{
+    Fixture fixture("scene-program.json", {}, [](nlohmann::json& document) {
+        add_model_playback_stage(document);
+        for (const auto& mount : model_playback_mounts())
+            document["roomStageMounts"]["start"].push_back(mount);
+        auto& opening = document["definitions"]["scenes"][1];
+        opening["stage"] = {{"kind", "staged-room"}, {"room", {{"kind", "room"}, {"id", "start"}}}};
+        opening["program"]["events"] = scene_events(nlohmann::json::array({
+            {{"id", "dialogue"},
+             {"kind", "call-dialogue"},
+             {"autosaveSafePoint", false},
+             {"dialogue", {{"kind", "dialogue"}, {"id", "intro"}}},
+             {"startBlockId", nullptr}},
+            {{"id", "after"}, {"kind", "wait-input"}, {"skippable", false}},
+        }));
+        opening["terminal"] = {{"kind", "complete-game"}};
+        auto dialogue =
+            std::ranges::find_if(document["definitions"]["dialogues"],
+                                 [](const auto& value) { return value["id"] == "intro"; });
+        REQUIRE(dialogue != document["definitions"]["dialogues"].end());
+        (*dialogue)["stageSlots"] = nlohmann::json::array();
+        (*dialogue)["mediaSlots"] = nlohmann::json::array();
+        auto seek = model_instruction("cue-seek", "seek", "left");
+        seek["seconds"] = 1.25;
+        seek["position"] = {{"offset", 1}, {"order", 0}};
+        auto play = model_instruction("cue-play", "play", "right");
+        play["replace"] = true;
+        play["loopMode"] = "once";
+        play["position"] = {{"offset", 3}, {"order", 0}};
+        (*dialogue)["program"] = {
+            {"entryBlockId", "start"},
+            {"edges", nlohmann::json::array()},
+            {"blocks",
+             nlohmann::json::array(
+                 {{{"id", "start"},
+                   {"kind", "sequence"},
+                   {"defaultSpeaker", nullptr},
+                   {"segments",
+                    nlohmann::json::array({{{"id", "line"},
+                                            {"kind", "line"},
+                                            {"autosaveSafePoint", false},
+                                            {"effects", nlohmann::json::array()},
+                                            {"logged", true},
+                                            {"showOnce", false},
+                                            {"speaker", nullptr},
+                                            {"text",
+                                             {{"markup", "plain"},
+                                              {"source", {{"kind", "inline"}, {"text", "ABCDE"}}}}},
+                                            {"cues", nlohmann::json::array({seek, play})}}})}}})}};
+        (*dialogue)["completion"] = {{"kind", "end"}};
+        document["flowPrediction"] = nullptr;
+    });
+    const auto started = dispatch_settled(*fixture.session, core::StartRuntimeInput{});
+    for (const auto& diagnostic : started.diagnostics)
+        UNSCOPED_INFO(diagnostic.code + ": " + diagnostic.message);
+    REQUIRE(started.diagnostics.empty());
+    const auto& view = published_view(started);
+    REQUIRE(view.dialogue);
+    REQUIRE(view.dialogue->segment);
+    auto reveal = core::AdvanceDialogueRevealInput{view.dialogue->frame, view.dialogue->dialogue,
+                                                   *view.dialogue->segment, 0.4, false};
+    REQUIRE(fixture.session->presentation_state().model_playback_state().size() == 2);
+    const auto initial = playback_at(*fixture.session, "left").save_snapshot();
+    fixture.presentation.reject_reconcile = true;
+    auto rejected = fixture.session->dispatch(reveal);
+    CHECK_FALSE(rejected.diagnostics.empty());
+    CHECK(playback_at(*fixture.session, "left").save_snapshot() == initial);
+    fixture.presentation.reject_reconcile = false;
+    auto accepted = fixture.session->dispatch(reveal);
+    for (const auto& diagnostic : accepted.diagnostics)
+        UNSCOPED_INFO(diagnostic.code + ": " + diagnostic.message);
+    REQUIRE(accepted.diagnostics.empty());
+    CHECK(playback_at(*fixture.session, "left")
+              .time(*playback_at(*fixture.session, "left").find_clip(0)) == 1.25);
+    CHECK(playback_at(*fixture.session, "left").last_id() == 1);
+    reveal.progress = 1.0;
+    reveal.skipping = true;
+    auto skipped = fixture.session->dispatch(reveal);
+    for (const auto& diagnostic : skipped.diagnostics)
+        UNSCOPED_INFO(diagnostic.code + ": " + diagnostic.message);
+    REQUIRE(skipped.diagnostics.empty());
+    const auto& right = playback_at(*fixture.session, "right");
+    REQUIRE(right.find_clip(0));
+    CHECK(right.time(*right.find_clip(0)) == 2.0);
+    CHECK(right.last_id() == 2);
+    REQUIRE(fixture.session->dispatch(reveal).diagnostics.empty());
+    CHECK(playback_at(*fixture.session, "right").last_id() == 2);
+    CHECK(fixture.session->presentation_state().model_playback_state().size() == 2);
+}
+
 TEST_CASE("runtime Lua Stage mounts resolve computed targets and preserve typed mount options")
 {
     Fixture fixture("comprehensive.json", {}, [](nlohmann::json& document) {

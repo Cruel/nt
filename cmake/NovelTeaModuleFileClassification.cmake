@@ -38,6 +38,7 @@ set(NOVELTEA_MODULE_FILES_noveltea_domain
     engine/include/noveltea/core/layout_scale_policy.hpp
     engine/include/noveltea/core/loading_progress.hpp
     engine/include/noveltea/core/message_realization.hpp
+    engine/include/noveltea/core/motion_loop.hpp
     engine/include/noveltea/core/motion_policy.hpp
     engine/include/noveltea/core/motion_track.hpp
     engine/include/noveltea/core/model_binding.hpp
@@ -214,6 +215,7 @@ set(NOVELTEA_MODULE_FILES_noveltea_runtime
     engine/src/runtime/runtime_capabilities.cpp
     engine/src/runtime/runtime_checkpoint_service.cpp
     engine/src/runtime/runtime_command_gateway.cpp
+    engine/src/runtime/model_playback_target.hpp
     engine/src/runtime/runtime_executor.cpp
     engine/src/runtime/runtime_executor_dialogue.cpp
     engine/src/runtime/runtime_executor_interaction.cpp
@@ -372,9 +374,11 @@ set(NOVELTEA_MODULE_FILES_noveltea_engine
     engine/src/core/editor_asset_profiler_service.cpp
     engine/src/core/editor_asset_profiler_service.hpp
     engine/src/core/editor_asset_profiler_json.cpp
+    engine/include/noveltea/core/model_ozz_evaluator.hpp
     engine/src/core/editor_asset_profiler_json.hpp
     engine/src/core/editor_playback_expectations.cpp
     engine/src/core/editor_runtime_protocol.cpp
+    engine/src/core/model_ozz_evaluator.cpp
     engine/src/devtools/imgui_bgfx.cpp
     engine/src/devtools/imgui_bgfx.hpp
     engine/src/engine.cpp

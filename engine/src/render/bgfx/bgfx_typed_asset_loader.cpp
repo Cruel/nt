@@ -1317,7 +1317,10 @@ std::uint64_t model_cpu_bytes(const assets::ModelAsset& asset)
         sizeof(asset) + string_bytes(asset.path) + allocated_vector_bytes(model.scenes) +
         allocated_vector_bytes(model.nodes) + allocated_vector_bytes(model.meshes) +
         allocated_vector_bytes(model.materials) + allocated_vector_bytes(model.images) +
-        allocated_vector_bytes(asset.mesh_bounds) + allocated_vector_bytes(asset.buffers);
+        allocated_vector_bytes(model.clips) + allocated_vector_bytes(asset.mesh_bounds) +
+        allocated_vector_bytes(asset.buffers);
+    for (const auto& clip : model.clips)
+        bytes += allocated_vector_bytes(clip);
     for (const auto& scene : model.scenes)
         bytes += string_bytes(scene.name) + allocated_vector_bytes(scene.roots);
     for (const auto& node : model.nodes)
@@ -1450,9 +1453,11 @@ jobs::JobStepOutcome ModelPreparationTask::step(jobs::JobContext& context) noexc
         auto model = core::decode_prepared_model(std::as_bytes(std::span(state.read.bytes())));
         if (!model)
             return {.status = Status::Failed, .diagnostics = {model.error()}};
+#if !NOVELTEA_ENABLE_OZZ_ANIMATION
         if (!model.value().clips.empty())
             return {.status = Status::Failed,
                     .diagnostics = {{"model.evaluator_unavailable", "Player lacks model-3d-ozz."}}};
+#endif
         auto& upload = state.prepared.emplace();
         auto& asset = upload.asset;
         asset.path = state.request.path;

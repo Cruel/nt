@@ -500,6 +500,10 @@ Json scene_step(const Json& project, const NativeMessageProjection& messages,
     } else if (type == "postprocess-effect") {
         result.update(fields(step, {"owner", "action", "instanceId", "scope", "order", "clock"}));
         result.update(material_application(optional(step, "materialApplication")));
+    } else if (type == "model-playback") {
+        result.update(
+            fields(step, {"owner", "target", "action", "clip", "loopMode", "clock", "rate",
+                          "paused", "replace", "seconds", "node", "transform", "additive"}));
     } else if (type == "set-composition-inputs") {
         result.update(fields(step, {"owner", "target", "set", "clear", "resetAll"}));
         if (!result.contains("set"))
