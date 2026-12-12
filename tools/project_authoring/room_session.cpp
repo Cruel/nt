@@ -585,6 +585,17 @@ std::optional<Json> at_pointer(const Json& value, std::string_view pointer)
     }
 }
 
+bool normalized_text_value(const Json& value)
+{
+    if (!value.is_object() || value.size() != 2 || !value.contains("markup") ||
+        !value.contains("source"))
+        return false;
+    const auto& source = value.at("source");
+    return source.is_object() && source.contains("kind") &&
+           (source.at("kind") == "inline" || source.at("kind") == "localized" ||
+            source.at("kind") == "lua-expression");
+}
+
 // A broad editor Replace contains an effective value, including schema defaults
 // that are omitted from authored YAML. Retain the existing source representation
 // of every effectively unchanged field instead of manufacturing those defaults.
@@ -599,6 +610,13 @@ std::optional<Json> preserve_authored_effective_fields(const Json* authored, con
         return authored ? std::optional<Json>(*authored) : std::nullopt;
     if (!effective)
         return replacement;
+    // A TextContent field is one atomic physical value, not a collection of
+    // independently omittable normalized children.
+    if (normalized_text_value(*effective) && normalized_text_value(replacement)) {
+        if (!baseline_authored && baseline_effective && *baseline_effective == replacement)
+            return std::nullopt;
+        return replacement;
+    }
 
     if (effective->is_object() && replacement.is_object()) {
         Json projected = authored && authored->is_object() ? *authored : Json::object();
@@ -803,10 +821,11 @@ void materialize_implicit_parents(Json& working, const Json& effective, const Ro
             throw std::runtime_error("Normalized Add parent is not an implicit container.");
         // The required source discriminator and markup form one YAML value.
         // Creating only shells would leave an omitted default text unencodable.
-        const bool text = normalized->is_object() && normalized->contains("source") &&
-                          normalized->contains("markup");
+        const bool text = normalized_text_value(*normalized);
         RoomPatch create{RoomPatch::Operation::Add, path,
-                         text ? normalized->to_string() : normalized->is_array() ? "[]" : "{}",
+                         text                     ? normalized->to_string()
+                         : normalized->is_array() ? "[]"
+                                                  : "{}",
                          operation.comments};
         apply_patch(working, create);
         resolved.push_back(std::move(create));
@@ -847,10 +866,9 @@ void omit_restored_default_parents(Json& working, const Json& baseline_source,
         ancestors.emplace_back(operation_path.substr(0, end));
         // Text is a single source value. Its required children cannot be
         // omitted separately when undo restores an implicit text default.
-        if (operation_path.substr(end).starts_with("/source/") &&
-            !at_pointer(baseline_source, ancestors.back())) {
+        if (!at_pointer(baseline_source, ancestors.back())) {
             const auto owner = at_pointer(baseline_effective, ancestors.back());
-            if (owner && owner->contains("markup") && owner->contains("source"))
+            if (owner && normalized_text_value(*owner))
                 break;
         }
     }
@@ -8251,7 +8269,8 @@ RoomSessionResult RoomSession::patch(std::uint64_t expected_working_revision,
                                   : validation_contract_;
         // Apply normalized leaf edits and composite replacements in the same
         // coordinate space. Keep unrelated sparse fields absent throughout.
-        const bool edit_text = !is_editor_ && !is_traits_ && !is_typography_ && !is_localization_ &&
+        const bool edit_text =
+            !is_editor_ && !is_traits_ && !is_typography_ && !is_localization_ &&
             std::any_of(operations.begin(), operations.end(), [](const RoomPatch& patch) {
                 return patch.path.find("/source") != std::string::npos ||
                        patch.path.ends_with("/markup") ||
@@ -8428,9 +8447,25 @@ RoomSessionResult RoomSession::patch(std::uint64_t expected_working_revision,
                             "Normalized patch requires unsupported source parent projection.");
                     if (!at_pointer(next, concrete.path))
                         concrete.operation = RoomPatch::Operation::Add;
-                } else if (!original && !is_project_ && !concrete.path.ends_with("/source/text") &&
-                           !concrete.path.ends_with("/markup")) {
-                    if (baseline_effective &&
+                } else if (!original && !is_project_) {
+                    const auto required_text_member = [&] {
+                        if (!edit_text || !baseline_effective)
+                            return false;
+                        for (auto end = concrete.path.find('/', 1); end != std::string::npos;
+                             end = concrete.path.find('/', end + 1)) {
+                            const auto suffix = std::string_view(concrete.path).substr(end);
+                            if (suffix != "/markup" && suffix != "/source" &&
+                                suffix != "/source/kind" && suffix != "/source/text" &&
+                                suffix != "/source/key" && suffix != "/source/source")
+                                continue;
+                            const auto owner =
+                                at_pointer(*baseline_effective, concrete.path.substr(0, end));
+                            if (owner && normalized_text_value(*owner))
+                                return true;
+                        }
+                        return false;
+                    }();
+                    if (!required_text_member && baseline_effective &&
                         at_pointer(*baseline_effective, concrete.path) ==
                             std::optional<Json>{Json::parse(concrete.value_json)}) {
                         concrete.operation = RoomPatch::Operation::Remove;
@@ -8439,20 +8474,21 @@ RoomSessionResult RoomSession::patch(std::uint64_t expected_working_revision,
                 }
             }
             apply_patch(next, concrete);
-            if (!edit_text && !contract.empty() && concrete.operation != RoomPatch::Operation::Remove &&
+            if (!edit_text && !contract.empty() &&
+                concrete.operation != RoomPatch::Operation::Remove &&
                 concrete.value_json.find("\"$ref\"") != std::string::npos) {
-                    const auto projected = Json::parse(
-                        compact_yaml_references(contract, next.to_string(), record_family_));
-                    auto path = concrete.path;
-                    if (path.ends_with("/-")) {
-                        const auto parent = path.substr(0, path.size() - 2);
-                        path = parent + "/" + std::to_string(at_pointer(next, parent)->size() - 1);
-                    }
-                    if (const auto replacement = at_pointer(projected, path)) {
-                        concrete.value_json = replacement->to_string();
-                        jsoncons::jsonpointer::replace(
-                            next, jsoncons::jsonpointer::json_pointer(path), *replacement);
-                    }
+                const auto projected = Json::parse(
+                    compact_yaml_references(contract, next.to_string(), record_family_));
+                auto path = concrete.path;
+                if (path.ends_with("/-")) {
+                    const auto parent = path.substr(0, path.size() - 2);
+                    path = parent + "/" + std::to_string(at_pointer(next, parent)->size() - 1);
+                }
+                if (const auto replacement = at_pointer(projected, path)) {
+                    concrete.value_json = replacement->to_string();
+                    jsoncons::jsonpointer::replace(next, jsoncons::jsonpointer::json_pointer(path),
+                                                   *replacement);
+                }
             }
             if (baseline_effective && !is_project_)
                 omit_restored_default_parents(next, baseline, *baseline_effective, concrete.path);

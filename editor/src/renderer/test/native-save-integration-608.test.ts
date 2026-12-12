@@ -877,8 +877,8 @@ describe.skipIf(!addonPath)('#608 real native Save and recovery integration', ()
       await writeFile(
         source,
         original.replace(
-          'text: Use Continue and the conversation choices. Reopen Feature Lab for check instructions.',
-          'text: Independent disk edit',
+          'description: Use Continue and the conversation choices. Reopen Feature Lab for check instructions.',
+          'description: Independent disk edit',
         ),
       );
       controller = nativeHarness(sessions);

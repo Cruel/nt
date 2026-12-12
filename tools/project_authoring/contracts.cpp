@@ -1294,9 +1294,10 @@ void compact_text(Json& value)
         flat["lua"] = source.at("source");
         if (source.contains("additionalDependencies")) {
             const auto& extra = source.at("additionalDependencies");
-            const bool empty = extra.is_object() && (extra.empty() ||
-                (extra.size() == 1 && extra.contains("targets") && extra.at("targets").is_array() &&
-                 extra.at("targets").empty()));
+            const bool empty =
+                extra.is_object() &&
+                (extra.empty() || (extra.size() == 1 && extra.contains("targets") &&
+                                   extra.at("targets").is_array() && extra.at("targets").empty()));
             if (!empty)
                 flat["additionalDependencies"] = extra;
         }
@@ -1513,7 +1514,8 @@ class SparseSourceProjection {
     {
         if (depth > 128)
             throw std::runtime_error("Sparse source compaction depth exceeded.");
-        if (value.is_null() || (expand_text_only && !contracts_.document.at("textContentNodes").contains(id)))
+        if (value.is_null() ||
+            (expand_text_only && !contracts_.document.at("textContentNodes").contains(id)))
             return;
         if (id == text_id_ || id == stage_text_id_) {
             if (expand_text_only) {
@@ -1531,7 +1533,8 @@ class SparseSourceProjection {
         const auto kind = current.at("type").as<std::string>();
         const auto& children = current.at("children");
         if (kind == "lazy" || kind == "optional" || kind == "nullable" || kind == "default") {
-            rewrite(value, children.at("inner").as<std::string>(), path, depth + 1, expand_text_only);
+            rewrite(value, children.at("inner").as<std::string>(), path, depth + 1,
+                    expand_text_only);
         } else if (kind == "pipe") {
             rewrite(value, children.at("in").as<std::string>(), path, depth + 1, expand_text_only);
         } else if (const auto target = reference_target(id)) {
@@ -1552,18 +1555,21 @@ class SparseSourceProjection {
                 if (child.key() == "$catchall" || !value.contains(child.key()))
                     continue;
                 path.emplace_back(child.key());
-                rewrite(value.at(child.key()), child.value().as<std::string>(), path, depth + 1, expand_text_only);
+                rewrite(value.at(child.key()), child.value().as<std::string>(), path, depth + 1,
+                        expand_text_only);
                 path.pop_back();
             }
         } else if (kind == "array" && value.is_array()) {
             path.emplace_back("*");
             for (auto& member : value.array_range())
-                rewrite(member, children.at("element").as<std::string>(), path, depth + 1, expand_text_only);
+                rewrite(member, children.at("element").as<std::string>(), path, depth + 1,
+                        expand_text_only);
             path.pop_back();
         } else if (kind == "record" && value.is_object()) {
             path.emplace_back("*");
             for (auto& member : value.object_range())
-                rewrite(member.value(), children.at("value").as<std::string>(), path, depth + 1, expand_text_only);
+                rewrite(member.value(), children.at("value").as<std::string>(), path, depth + 1,
+                        expand_text_only);
             path.pop_back();
         }
     }
@@ -1637,7 +1643,8 @@ void expand_yaml_text_fields(Json& source, std::string_view family)
 {
     const auto contract = family == "project.yaml" ? std::string("WorkspaceManifest")
                                                    : record_contracts().at(std::string(family));
-    SparseSourceProjection(shared_contracts(), family, contract, "", true).expand_text_fields(source);
+    SparseSourceProjection(shared_contracts(), family, contract, "", true)
+        .expand_text_fields(source);
 }
 
 std::vector<Diagnostic> validate_profile_lua_references(std::string_view manifest_json,

@@ -160,26 +160,78 @@ void certify(const std::filesystem::path& project)
                 !reopened_source.at("data").contains("kind"),
             "Nested Flow Save does not expand unrelated sparse Record defaults");
     const auto authored_message = [](const RoomSessionResult& result) {
-        return Json::parse(result.snapshot.source_json).at("data").at("lifecycle").at("afterLeave").at(0).at("then").at(0).at("message");
+        return Json::parse(result.snapshot.source_json)
+            .at("data")
+            .at("lifecycle")
+            .at("afterLeave")
+            .at(0)
+            .at("then")
+            .at(0)
+            .at("message");
     };
-    const std::string message = "/data/lifecycle/afterLeave/@after-leave-program/then/@nested-note/message";
+    const std::string message =
+        "/data/lifecycle/afterLeave/@after-leave-program/then/@nested-note/message";
     const auto localized = reopened->patch(
         reopened->snapshot().working_revision,
-        {{RoomPatch::Operation::Replace, message + "/source", R"({"kind":"localized","key":"intro.before"})"},
+        {{RoomPatch::Operation::Replace, message + "/source",
+          R"({"kind":"localized","key":"intro.before"})"},
          {RoomPatch::Operation::Replace, message + "/source/key", R"("intro.after")"}});
     require(localized.accepted && localized.snapshot.valid &&
-                authored_message(localized) ==
-                    Json::parse(R"({"localized":"intro.after"})"),
+                authored_message(localized) == Json::parse(R"({"localized":"intro.after"})"),
             "ID-keyed message edits compact the new source kind and localized key");
     const auto expression = reopened->patch(
         localized.snapshot.working_revision,
-        {{RoomPatch::Operation::Replace, message + "/source", R"({"kind":"lua-expression","source":"return 'before'"})"},
+        {{RoomPatch::Operation::Replace, message + "/source",
+          R"({"kind":"lua-expression","source":"return 'before'"})"},
          {RoomPatch::Operation::Replace, message + "/source/source", R"("return 'after'")"},
          {RoomPatch::Operation::Replace, message + "/markup", R"("active-text")"}});
     require(expression.accepted && expression.snapshot.valid &&
                 authored_message(expression) ==
                     Json::parse(R"({"lua":"return 'after'","markup":"active-text"})"),
             "ID-keyed Lua source and markup edits stay flat");
+}
+
+void certify_implicit_text(const std::filesystem::path& project)
+{
+    Fixture fixture(project);
+    auto authored = read(fixture.source);
+    const auto begin = authored.find("  description:\n");
+    require(begin != std::string::npos, "Expected authored Room description");
+    const auto end = authored.find("  scriptHooks:", begin);
+    require(end != std::string::npos, "Expected description followed by script hooks");
+    authored.erase(begin, end - begin);
+    write(fixture.source, authored);
+    std::string error;
+    auto room = RoomSession::open(fixture.root, "room-lifecycle-start", error);
+    require(room != nullptr && room->snapshot().valid, "Omitted description admits: " + error);
+    const auto baseline = room->snapshot();
+    const auto original = Json::parse(baseline.normalized_json).at("data");
+    auto changed = original;
+    changed["description"]["source"]["text"] = "[b]A new description[/b]";
+    const auto edited = room->patch(
+        baseline.working_revision, {{RoomPatch::Operation::Replace, "/data", changed.to_string()}});
+    require(
+        edited.accepted && edited.snapshot.valid &&
+            Json::parse(edited.snapshot.source_json).at("data").at("description") ==
+                Json::parse(R"({"text":"[b]A new description[/b]","markup":"active-text"})"),
+        "Whole-data replacement materializes complete flat text, not partial normalized fields");
+    const auto undone =
+        room->patch(edited.snapshot.working_revision,
+                    {{RoomPatch::Operation::Replace, "/data", original.to_string()}});
+    require(undone.accepted && undone.snapshot.valid && !undone.snapshot.dirty &&
+                !Json::parse(undone.snapshot.source_json).at("data").contains("description"),
+            "Whole-data inverse restores implicit text omission");
+    const auto localized = room->patch(undone.snapshot.working_revision,
+                                       {{RoomPatch::Operation::Replace, "/data/description/source",
+                                         R"({"kind":"localized","key":"intro.hello"})"}});
+    require(localized.accepted && localized.snapshot.valid,
+            "Implicit text source replacement is valid");
+    const auto restored = room->patch(localized.snapshot.working_revision,
+                                      {{RoomPatch::Operation::Replace, "/data/description/source",
+                                        original.at("description").at("source").to_string()}});
+    require(restored.accepted && restored.snapshot.valid && !restored.snapshot.dirty,
+            "Source-kind inverse restores the complete default rather than deleting its required "
+            "discriminator");
 }
 
 void certify_project_owner(const std::filesystem::path& feature_lab)
@@ -234,6 +286,7 @@ int main(int argc, char** argv)
     try {
         require(argc == 2, "Expected Feature Lab fixture path");
         certify(argv[1]);
+        certify_implicit_text(argv[1]);
         certify_project_owner(argv[1]);
         std::cout << "Native Flow Project-record certification passed.\n";
     } catch (const std::exception& error) {

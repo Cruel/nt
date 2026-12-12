@@ -9,23 +9,29 @@ int main(int argc, char** argv)
     if (argc != 2)
         return 2;
     if (std::string(argv[1]) == "--self-test") {
-        using noveltea::authoring::validate_yaml_source;
         using noveltea::authoring::compact_yaml_references;
+        using noveltea::authoring::validate_yaml_source;
         for (const auto* contract : {"TextContent", "StageTextContent"}) {
             const auto literal = validate_yaml_source(contract, R"("[Draft]")");
             if (!literal.accepted ||
                 compact_yaml_references(contract, literal.effective_json) != R"("[Draft]")" ||
-                !validate_yaml_source(contract, R"({"text":"Bold","markup":"active-text"})").accepted ||
+                !validate_yaml_source(contract, R"({"text":"Bold","markup":"active-text"})")
+                     .accepted ||
                 !validate_yaml_source(contract, R"({"localized":"intro.hello"})").accepted ||
                 validate_yaml_source(contract, R"({"text":"Hello"})").accepted ||
                 validate_yaml_source(contract, R"({"text":"Hello","markup":"plain"})").accepted ||
-                validate_yaml_source(contract, R"({"source":{"kind":"inline","text":"Hello"},"markup":"plain"})").accepted) {
-                std::cerr << contract << " must require canonical flat text: " << noveltea::authoring::validation_result_json(literal) << '\n';
+                validate_yaml_source(
+                    contract, R"({"source":{"kind":"inline","text":"Hello"},"markup":"plain"})")
+                    .accepted) {
+                std::cerr << contract << " must require canonical flat text: "
+                          << noveltea::authoring::validation_result_json(literal) << '\n';
                 return 1;
             }
         }
         const auto lua = validate_yaml_source("TextContent", R"({"lua":"return 'hi'"})");
-        if (!lua.accepted || compact_yaml_references("TextContent", lua.effective_json) != R"({"lua":"return 'hi'"})" ||
+        if (!lua.accepted ||
+            compact_yaml_references("TextContent", lua.effective_json) !=
+                R"({"lua":"return 'hi'"})" ||
             validate_yaml_source("StageTextContent", R"({"lua":"return 'hi'"})").accepted) {
             std::cerr << "Only ordinary TextContent accepts Lua expressions.\n";
             return 1;
