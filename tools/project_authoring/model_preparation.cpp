@@ -686,21 +686,6 @@ void prepare_materials(const cgltf_data& data, ModelPreparation& output)
     }
 }
 
-bool decomposable(const Mat4& matrix)
-{
-    const auto dot = [&](std::size_t a, std::size_t b) {
-        double result = 0;
-        for (std::size_t i = 0; i < 3; ++i)
-            result += static_cast<double>(matrix[a * 4 + i]) * matrix[b * 4 + i];
-        return result;
-    };
-    for (std::size_t a = 0; a < 3; ++a)
-        for (std::size_t b = a + 1; b < 3; ++b)
-            if (std::abs(dot(a, b)) > 1e-5 * std::sqrt(dot(a, a) * dot(b, b)))
-                return false;
-    return true;
-}
-
 void prepare_hierarchy(const cgltf_data& data, ModelPreparation& output)
 {
     require(data.scenes_count, "Model must contain at least one glTF scene.");
@@ -738,7 +723,18 @@ void prepare_hierarchy(const cgltf_data& data, ModelPreparation& output)
         require(inverse_affine(prepared.local).has_value(),
                 "Model node transform is non-finite or degenerate.");
         ModelNodeMetadata metadata;
-        metadata.decomposable = decomposable(prepared.local);
+        if (node.has_matrix) {
+            metadata.rest_transform = decompose_model_rest_matrix(prepared.local);
+        } else {
+            metadata.rest_transform = Transform{
+                .position = {node.translation[0], node.translation[1], node.translation[2]},
+                .rotation = {node.rotation[0], node.rotation[1], node.rotation[2],
+                             node.rotation[3]},
+                .scale = {node.scale[0], node.scale[1], node.scale[2]}};
+            require(local_matrix(*metadata.rest_transform).has_value(),
+                    "Model node TRS is non-finite or degenerate.");
+        }
+        metadata.decomposable = metadata.rest_transform.has_value();
         if (node.mesh) {
             prepared.mesh = index_of(data.meshes, node.mesh);
             metadata.local_bounds = bounds[*prepared.mesh];
@@ -1115,6 +1111,41 @@ resolve_model_occurrence(const ModelPreparation& model,
         if (node >= model.nodes.size() || !model.nodes[node].decomposable)
             return failure("model.node_override_matrix",
                            "A Model Node override targets a non-decomposable rest transform.");
+    }
+    return Output::success(std::move(result));
+}
+
+core::DiagnosticResult<core::PreparedModelStaticOccurrence> lower_static_model_occurrence(
+    const ModelPreparation& model, std::span<const core::ModelBinding> bindings,
+    const ModelOccurrenceSelectors& selectors, std::span<const AuthoredModelNodeOverride> overrides)
+{
+    using Output = core::DiagnosticResult<core::PreparedModelStaticOccurrence>;
+    const auto resolved = resolve_model_occurrence(model, bindings, selectors);
+    if (!resolved)
+        return Output::failure(resolved.error());
+    const auto& occurrence = resolved.value();
+    if (overrides.size() != selectors.node_overrides.size())
+        return Output::failure(
+            {"model.node_overrides_invalid", "Model override values are missing."});
+    PreparedModelStaticOccurrence result{
+        .scene = occurrence.scene,
+        .roots = selectors.roots ? std::optional(occurrence.subtrees.roots) : std::nullopt,
+        .stage_owned_root = occurrence.locked_root.has_value()};
+    for (std::size_t i = 0; i < overrides.size(); ++i) {
+        const auto& authored = overrides[i];
+        const auto node = occurrence.node_overrides[i];
+        if (authored.selector != selectors.node_overrides[i] || authored.transform.pivot ||
+            authored.transform.billboard || !model.nodes[node].rest_transform)
+            return Output::failure(
+                {"model.node_overrides_invalid", "Model Node override must target local TRS."});
+        const auto& rest = *model.nodes[node].rest_transform;
+        const auto evaluated = authored.additive
+                                   ? evaluate_transform(rest, {}, {}, {}, authored.transform, {})
+                                   : evaluate_transform(rest, authored.transform, {}, {});
+        if (!evaluated)
+            return Output::failure(
+                {"model.node_override_matrix", "Model Node override produces invalid TRS."});
+        result.local_overrides.push_back({node, evaluated->world});
     }
     return Output::success(std::move(result));
 }

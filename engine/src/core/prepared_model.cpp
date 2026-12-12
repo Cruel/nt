@@ -1,6 +1,9 @@
 #include "noveltea/core/prepared_model.hpp"
 
 #include <algorithm>
+#include <cmath>
+#include <map>
+#include <set>
 
 namespace noveltea::core {
 
@@ -18,6 +21,196 @@ std::optional<PreparedModelBounds> prepared_model_mesh_bounds(const PreparedMode
         }
     }
     return result;
+}
+
+std::vector<std::optional<PreparedModelBounds>>
+prepared_model_geometry_bounds(const PreparedModel& model)
+{
+    std::vector<std::optional<PreparedModelBounds>> result;
+    result.reserve(model.meshes.size());
+    for (const auto& mesh : model.meshes)
+        result.push_back(prepared_model_mesh_bounds(mesh));
+    return result;
+}
+
+namespace {
+void include_bounds(std::optional<PreparedModelBounds>& total, const PreparedModelBounds& bounds)
+{
+    if (!total) {
+        total = bounds;
+        return;
+    }
+    for (std::size_t axis = 0; axis < 3; ++axis) {
+        total->min[axis] = std::min(total->min[axis], bounds.min[axis]);
+        total->max[axis] = std::max(total->max[axis], bounds.max[axis]);
+    }
+}
+
+double determinant(const Mat4& m)
+{
+    const auto at = [&](std::size_t i) { return static_cast<double>(m[i]); };
+    return at(0) * (at(5) * at(10) - at(9) * at(6)) - at(4) * (at(1) * at(10) - at(9) * at(2)) +
+           at(8) * (at(1) * at(6) - at(5) * at(2));
+}
+
+} // namespace
+
+std::optional<Transform> decompose_model_rest_matrix(const Mat4& matrix)
+{
+    if (!inverse_affine(matrix))
+        return std::nullopt;
+    const auto dot = [&](std::size_t a, std::size_t b) {
+        double result = 0;
+        for (std::size_t i = 0; i < 3; ++i)
+            result += static_cast<double>(matrix[a * 4 + i]) * matrix[b * 4 + i];
+        return result;
+    };
+    for (std::size_t a = 0; a < 3; ++a)
+        for (std::size_t b = a + 1; b < 3; ++b)
+            if (std::abs(dot(a, b)) > 1e-5 * std::sqrt(dot(a, a) * dot(b, b)))
+                return std::nullopt;
+    Vec3 scale{static_cast<float>(std::sqrt(dot(0, 0))), static_cast<float>(std::sqrt(dot(1, 1))),
+               static_cast<float>(std::sqrt(dot(2, 2)))};
+    if (determinant(matrix) < 0)
+        scale.x = -scale.x;
+    auto rotation = matrix;
+    const std::array<float, 3> factors{scale.x, scale.y, scale.z};
+    for (std::size_t c = 0; c < 3; ++c)
+        for (std::size_t r = 0; r < 3; ++r)
+            rotation[c * 4 + r] /= factors[c];
+    auto result = camera_world_pose(rotation);
+    if (!result)
+        return std::nullopt;
+    result->scale = scale;
+    const auto recomposed = local_matrix(*result);
+    if (!recomposed)
+        return std::nullopt;
+    for (std::size_t i = 0; i < matrix.size(); ++i)
+        if (std::abs(static_cast<double>((*recomposed)[i]) - matrix[i]) >
+            1e-5 * std::max(1.0, std::abs(static_cast<double>(matrix[i]))))
+            return std::nullopt;
+    return result;
+}
+
+std::optional<PreparedModelBounds> transform_model_bounds(const PreparedModelBounds& bounds,
+                                                          const Mat4& world)
+{
+    if (!inverse_affine(world))
+        return std::nullopt;
+    for (std::size_t axis = 0; axis < 3; ++axis)
+        if (!std::isfinite(bounds.min[axis]) || !std::isfinite(bounds.max[axis]) ||
+            bounds.min[axis] > bounds.max[axis])
+            return std::nullopt;
+    std::optional<PreparedModelBounds> result;
+    for (unsigned corner = 0; corner < 8; ++corner) {
+        const auto point = transform_point(world, {corner & 1 ? bounds.max[0] : bounds.min[0],
+                                                   corner & 2 ? bounds.max[1] : bounds.min[1],
+                                                   corner & 4 ? bounds.max[2] : bounds.min[2]});
+        if (!std::isfinite(point.x) || !std::isfinite(point.y) || !std::isfinite(point.z))
+            return std::nullopt;
+        const std::array<float, 3> p{point.x, point.y, point.z};
+        include_bounds(result, {p, p});
+    }
+    return result;
+}
+
+DiagnosticResult<PreparedModelStaticPose>
+evaluate_static_model_pose(const PreparedModel& model,
+                           std::span<const std::optional<PreparedModelBounds>> mesh_bounds,
+                           const PreparedModelStaticOccurrence& occurrence, const Mat4& stage_world)
+{
+    using Output = DiagnosticResult<PreparedModelStaticPose>;
+    const auto fail = [](std::string code, std::string message) {
+        return Output::failure({std::move(code), std::move(message)});
+    };
+    if (occurrence.scene >= model.scenes.size() || mesh_bounds.size() != model.meshes.size() ||
+        !inverse_affine(stage_world))
+        return fail("model.pose_invalid",
+                    "Invalid Model scene, geometry bounds or Stage transform.");
+    const auto& scene = model.scenes[occurrence.scene];
+    const auto& roots = occurrence.roots ? *occurrence.roots : scene.roots;
+    if ((occurrence.roots && roots.empty()) || roots.size() > model_limits::scene_nodes)
+        return fail("model.roots_invalid", "Invalid Model root selection.");
+
+    // Establish scene membership even when the occurrence selects only a nested subtree.
+    std::set<std::uint32_t> scene_nodes;
+    auto pending = scene.roots;
+    while (!pending.empty()) {
+        const auto node = pending.back();
+        pending.pop_back();
+        if (node >= model.nodes.size() || !scene_nodes.insert(node).second ||
+            scene_nodes.size() > model_limits::scene_nodes)
+            return fail("model.pose_invalid", "Invalid Model scene hierarchy.");
+        const auto& children = model.nodes[node].children;
+        if (children.size() > model_limits::scene_nodes)
+            return fail("model.pose_invalid", "Invalid Model scene hierarchy.");
+        pending.insert(pending.end(), children.begin(), children.end());
+    }
+    for (const auto root : roots)
+        if (!scene_nodes.contains(root))
+            return fail("model.roots_invalid", "Model root is outside the selected scene.");
+    if (occurrence.stage_owned_root && roots.size() != 1)
+        return fail("model.stage_owned_root_count", "Stage-owned Model requires exactly one root.");
+    if (occurrence.stage_owned_root &&
+        !decompose_model_rest_matrix(model.nodes[roots.front()].local))
+        return fail("model.stage_owned_root_matrix",
+                    "Stage-owned Model requires one decomposable root.");
+
+    std::map<std::uint32_t, Mat4> overrides;
+    for (const auto& entry : occurrence.local_overrides) {
+        if (!scene_nodes.contains(entry.node) || !overrides.emplace(entry.node, entry.local).second)
+            return fail("model.node_overrides_invalid",
+                        "Invalid or duplicate Model Node override.");
+        if (occurrence.stage_owned_root && entry.node == roots.front())
+            return fail("model.stage_owned_root_override", "Cannot override a stage-owned root.");
+        if (!decompose_model_rest_matrix(model.nodes[entry.node].local) ||
+            !decompose_model_rest_matrix(entry.local))
+            return fail("model.node_override_matrix", "Model Node override requires valid TRS.");
+    }
+
+    struct PendingNode {
+        std::uint32_t node;
+        Mat4 parent;
+        std::uint32_t depth;
+    };
+    std::vector<PendingNode> work;
+    for (auto it = roots.rbegin(); it != roots.rend(); ++it)
+        work.push_back({*it, stage_world, 1});
+    std::set<std::uint32_t> visited;
+    PreparedModelStaticPose pose;
+    while (!work.empty()) {
+        const auto current = work.back();
+        work.pop_back();
+        if (!visited.insert(current.node).second)
+            return fail("model.roots_overlap", "Model root selections overlap.");
+        if (current.depth > model_limits::hierarchy_depth)
+            return fail("model.pose_invalid", "Model hierarchy exceeds the depth limit.");
+        const auto& node = model.nodes[current.node];
+        const auto override = overrides.find(current.node);
+        const Mat4& local = occurrence.stage_owned_root && current.depth == 1 ? identity_matrix
+                            : override != overrides.end()                     ? override->second
+                                                                              : node.local;
+        const auto world = multiply(current.parent, local);
+        if (!inverse_affine(world))
+            return fail("model.pose_invalid", "Model Node world transform is invalid.");
+        PreparedModelNodePose sample{current.node, world, {}, determinant(world) < 0};
+        if (node.mesh) {
+            if (*node.mesh >= mesh_bounds.size() || !mesh_bounds[*node.mesh])
+                return fail("model.pose_invalid", "Model Node has no prepared geometry bounds.");
+            sample.world_bounds = transform_model_bounds(*mesh_bounds[*node.mesh], world);
+            if (!sample.world_bounds)
+                return fail("model.pose_invalid", "Model Node world bounds are invalid.");
+            include_bounds(pose.world_bounds, *sample.world_bounds);
+        }
+        pose.nodes.push_back(std::move(sample));
+        for (auto it = node.children.rbegin(); it != node.children.rend(); ++it)
+            work.push_back({*it, world, current.depth + 1});
+    }
+    for (const auto& entry : overrides)
+        if (!visited.contains(entry.first))
+            return fail("model.node_override_outside_roots",
+                        "Model Node override is outside the selected subtrees.");
+    return Output::success(std::move(pose));
 }
 
 } // namespace noveltea::core

@@ -1,11 +1,13 @@
 #pragma once
 
 #include "noveltea/core/spatial_math.hpp"
+#include "noveltea/core/result.hpp"
 
 #include <array>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -126,5 +128,52 @@ struct PreparedModel {
 // Local bounds cover the geometry attached to the node, not its descendants.
 [[nodiscard]] std::optional<PreparedModelBounds>
 prepared_model_mesh_bounds(const PreparedModelMesh& mesh);
+
+// Exact TRS matrices only. Matrix-authored reflections use a canonical negative
+// X scale; glTF-authored TRS retains its original signed axes on the host.
+[[nodiscard]] std::optional<Transform> decompose_model_rest_matrix(const Mat4& matrix);
+
+// The host resolves authored names and sparse TRS overrides before lowering a
+// static occurrence. The runtime consumes only indices and local matrices.
+struct PreparedModelLocalOverride {
+    std::uint32_t node;
+    Mat4 local;
+    bool operator==(const PreparedModelLocalOverride&) const = default;
+};
+
+struct PreparedModelStaticOccurrence {
+    std::uint32_t scene;
+    // Absent selects the scene's original roots.
+    std::optional<std::vector<std::uint32_t>> roots;
+    bool stage_owned_root = false;
+    std::vector<PreparedModelLocalOverride> local_overrides;
+    bool operator==(const PreparedModelStaticOccurrence&) const = default;
+};
+
+struct PreparedModelNodePose {
+    std::uint32_t node;
+    Mat4 world;
+    std::optional<PreparedModelBounds> world_bounds;
+    bool mirrored = false;
+};
+
+struct PreparedModelStaticPose {
+    std::vector<PreparedModelNodePose> nodes;
+    std::optional<PreparedModelBounds> world_bounds;
+};
+
+// Compute once per immutable prepared mesh catalogue, not once per occurrence.
+[[nodiscard]] std::vector<std::optional<PreparedModelBounds>>
+prepared_model_geometry_bounds(const PreparedModel& model);
+
+[[nodiscard]] std::optional<PreparedModelBounds>
+transform_model_bounds(const PreparedModelBounds& bounds, const Mat4& world);
+
+// Evaluates selected subtrees in parent-before-child order. Selected roots are
+// relative to stage_world; import lowering owns any omitted ancestor transform.
+// The input model has already passed the strict Prepared Model decoder.
+[[nodiscard]] DiagnosticResult<PreparedModelStaticPose> evaluate_static_model_pose(
+    const PreparedModel& model, std::span<const std::optional<PreparedModelBounds>> mesh_bounds,
+    const PreparedModelStaticOccurrence& occurrence, const Mat4& stage_world);
 
 } // namespace noveltea::core

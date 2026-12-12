@@ -126,6 +126,40 @@ TEST_CASE("Static Model occurrence admission locks only the promoted root", "[mo
     CHECK(admit().error().code == "model.roots_overlap");
 }
 
+TEST_CASE("Host static Model overrides retain authored signed TRS axes", "[model]")
+{
+    Fixture fixture;
+    auto source = basic();
+    source["nodes"][0]["translation"] = {1, 2, 3};
+    source["nodes"][0]["scale"] = {2, -3, 4};
+    const auto prepared = fixture.prepare(source);
+    REQUIRE(prepared);
+    ModelOccurrenceSelectors selectors;
+    selectors.scene = "One";
+    selectors.node_overrides = {"Root"};
+    std::vector<AuthoredModelNodeOverride> overrides{
+        {"Root", {.scale = noveltea::Vec3{1, 2, 3}}, false}};
+    const auto lower = [&] {
+        return lower_static_model_occurrence(prepared.value(), {}, selectors, overrides);
+    };
+    auto occurrence = lower();
+    REQUIRE(occurrence);
+    REQUIRE(occurrence.value().local_overrides.size() == 1);
+    CHECK(occurrence.value().local_overrides[0].local ==
+          *local_matrix(Transform{.position = {1, 2, 3}, .scale = {1, 2, 3}}));
+    overrides[0].additive = true;
+    overrides[0].transform = {.position = noveltea::Vec3{5, 0, 0},
+                              .scale = noveltea::Vec3{1, 2, 1}};
+    occurrence = lower();
+    REQUIRE(occurrence);
+    CHECK(occurrence.value().local_overrides[0].local ==
+          *local_matrix(Transform{.position = {6, 2, 3}, .scale = {2, -6, 4}}));
+    overrides[0].transform.pivot = noveltea::Vec3{};
+    CHECK(lower().error().code == "model.node_overrides_invalid");
+    overrides[0].transform = {.scale = noveltea::Vec3{1, 0, 1}};
+    CHECK(lower().error().code == "model.node_override_matrix");
+}
+
 TEST_CASE("Host model preparation hashes dependencies and normalizes triangle strips", "[model]")
 {
     Fixture fixture;

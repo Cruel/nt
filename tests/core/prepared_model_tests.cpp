@@ -71,6 +71,81 @@ TEST_CASE("Prepared model validation rejects invalid geometry and scene topology
     REQUIRE_FALSE(encode_prepared_model(model));
 }
 
+TEST_CASE("Static Model poses compose world bounds and mirrored winding once", "[model]")
+{
+    auto model = triangle_model();
+    model.nodes[0].local = *local_matrix(Transform{.position = {3, 0, 0}});
+    model.nodes[0].children = {2};
+    model.nodes.push_back({"child", *local_matrix(Transform{.position = {0, 2, 0}}), 0, {}});
+    const auto bounds = prepared_model_geometry_bounds(model);
+    const auto stage = *local_matrix(Transform{.position = {10, 0, 0}, .scale = {-2, 1, 1}});
+    PreparedModelStaticOccurrence occurrence{.scene = 0};
+    const auto pose = evaluate_static_model_pose(model, bounds, occurrence, stage);
+    REQUIRE(pose);
+    REQUIRE(pose.value().nodes.size() == 2);
+    CHECK(pose.value().nodes[0].node == 0);
+    CHECK(pose.value().nodes[1].node == 2);
+    CHECK(pose.value().nodes[0].mirrored);
+    CHECK(pose.value().nodes[1].mirrored);
+    CHECK(pose.value().world_bounds == PreparedModelBounds{{2, 0, 0}, {4, 3, 0}});
+    occurrence.stage_owned_root = true;
+    const auto promoted = evaluate_static_model_pose(model, bounds, occurrence, stage);
+    REQUIRE(promoted);
+    CHECK(promoted.value().nodes[0].world == stage);
+    CHECK(promoted.value().world_bounds == PreparedModelBounds{{8, 0, 0}, {10, 3, 0}});
+    occurrence.local_overrides = {{2, *local_matrix(Transform{.position = {0, 4, 0}})}};
+    const auto overridden = evaluate_static_model_pose(model, bounds, occurrence, stage);
+    REQUIRE(overridden);
+    CHECK(overridden.value().world_bounds == PreparedModelBounds{{8, 0, 0}, {10, 5, 0}});
+    occurrence.local_overrides = {{0, identity_matrix}};
+    CHECK(evaluate_static_model_pose(model, bounds, occurrence, stage).error().code ==
+          "model.stage_owned_root_override");
+}
+
+TEST_CASE("Static Model pose admission rejects cross-scene and overlapping roots", "[model]")
+{
+    auto model = triangle_model();
+    model.nodes[0].children = {2};
+    model.nodes.push_back({"sheared", identity_matrix, 0, {}});
+    model.nodes[2].local[4] = 0.5f;
+    const auto bounds = prepared_model_geometry_bounds(model);
+    PreparedModelStaticOccurrence occurrence{.scene = 0};
+    REQUIRE(evaluate_static_model_pose(model, bounds, occurrence, identity_matrix));
+    occurrence.roots = std::vector<std::uint32_t>{1};
+    CHECK(evaluate_static_model_pose(model, bounds, occurrence, identity_matrix).error().code ==
+          "model.roots_invalid");
+    occurrence.roots = std::vector<std::uint32_t>{0, 2};
+    CHECK(evaluate_static_model_pose(model, bounds, occurrence, identity_matrix).error().code ==
+          "model.roots_overlap");
+    occurrence.roots = std::vector<std::uint32_t>{2};
+    REQUIRE(evaluate_static_model_pose(model, bounds, occurrence, identity_matrix));
+    occurrence.stage_owned_root = true;
+    CHECK(evaluate_static_model_pose(model, bounds, occurrence, identity_matrix).error().code ==
+          "model.stage_owned_root_matrix");
+    occurrence.stage_owned_root = false;
+    occurrence.local_overrides = {{2, identity_matrix}};
+    CHECK(evaluate_static_model_pose(model, bounds, occurrence, identity_matrix).error().code ==
+          "model.node_override_matrix");
+    occurrence.local_overrides = {{0, identity_matrix}};
+    CHECK(evaluate_static_model_pose(model, bounds, occurrence, identity_matrix).error().code ==
+          "model.node_override_outside_roots");
+}
+
+TEST_CASE("Model matrix decomposition retains reflected matrices and rejects shear", "[model]")
+{
+    const auto original = *local_matrix(Transform{
+        .position = {4, 5, 6}, .rotation = euler_yxz_degrees({20, 40, 60}), .scale = {2, -3, 4}});
+    const auto rest = decompose_model_rest_matrix(original);
+    REQUIRE(rest);
+    const auto recomposed = local_matrix(*rest);
+    REQUIRE(recomposed);
+    for (std::size_t i = 0; i < original.size(); ++i)
+        CHECK(std::abs(original[i] - (*recomposed)[i]) < 1e-5);
+    auto shear = identity_matrix;
+    shear[4] = 0.5f;
+    CHECK_FALSE(decompose_model_rest_matrix(shear));
+}
+
 TEST_CASE("Prepared model image headers reject malformed encoded textures", "[model]")
 {
     constexpr char png[] = "\x89\x50\x4e\x47\x0d\x0a\x1a\x0a\x00\x00\x00\x0d\x49\x48\x44\x52"

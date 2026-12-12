@@ -57,6 +57,7 @@ struct ModelNodeMetadata {
     std::optional<std::uint32_t> camera;
     std::optional<core::PreparedModelBounds> local_bounds;
     bool decomposable = true;
+    std::optional<core::Transform> rest_transform;
 };
 
 struct ModelImageMetadata {
@@ -106,6 +107,20 @@ struct ResolvedModelOccurrence {
 resolve_model_occurrence(const ModelPreparation& model,
                          std::span<const core::ModelBinding> bindings,
                          const ModelOccurrenceSelectors& selectors);
+
+struct AuthoredModelNodeOverride {
+    std::string selector;
+    core::TransformOverride transform;
+    bool additive = false;
+};
+
+// Converts the already-admitted selectors and local TRS overrides into the
+// exact static runtime occurrence. The named values must match the selectors.
+[[nodiscard]] core::DiagnosticResult<core::PreparedModelStaticOccurrence>
+lower_static_model_occurrence(const ModelPreparation& model,
+                              std::span<const core::ModelBinding> bindings,
+                              const ModelOccurrenceSelectors& selectors,
+                              std::span<const AuthoredModelNodeOverride> overrides);
 
 // No project mutation. Source and dependency bytes must stay inside the supplied boundary.
 // An importer can stage the exact consumed dependency bytes without reopening the files.
