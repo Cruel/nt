@@ -71,7 +71,7 @@ nlohmann::json encode_style(const RichTextStyle& style)
 
 nlohmann::json encode_run(const RichTextRun& run)
 {
-    return {
+    nlohmann::json encoded = {
         {"text", run.text},
         {"style", encode_style(run.style)},
         {"beat", static_cast<int>(run.beat)},
@@ -81,6 +81,12 @@ nlohmann::json encode_run(const RichTextRun& run)
         {"new_group", run.new_group},
         {"start_on_new_line", run.start_on_new_line},
     };
+    if (run.icon)
+        encoded["icon"] = {{"asset_id", run.icon->asset_id.text()},
+                           {"scale", run.icon->scale},
+                           {"align", run.icon->align},
+                           {"tint", run.icon->tint}};
+    return encoded;
 }
 
 std::optional<RichTextMaterialValue> decode_material_value(const nlohmann::json& value)
@@ -298,6 +304,33 @@ bool decode_rich_text_document(const nlohmann::json& value, RichTextDocument& ou
             if ((pause != (run.duration_ms > 0)) ||
                 (run.beat != RichTextBeat::None && !run.text.empty()))
                 return false;
+            if (const auto* icon_value = json_access::member(run_value, "icon")) {
+                std::string asset_id;
+                std::string align;
+                std::string tint;
+                float scale = 0.0f;
+                if (!icon_value->is_object() || !read_required(*icon_value, "asset_id", asset_id) ||
+                    !read_required(*icon_value, "scale", scale) ||
+                    !read_required(*icon_value, "align", align) ||
+                    !read_required(*icon_value, "tint", tint) || icon_value->size() != 4 ||
+                    run.text != kRichTextIconPlaceholder || run.beat != RichTextBeat::None ||
+                    !std::isfinite(scale) || scale < 0.25f || scale > 4.0f ||
+                    align.find_first_of(" \t\r\n[]") != std::string::npos ||
+                    tint.find_first_of(" \t\r\n[]") != std::string::npos)
+                    return false;
+                const auto id = AssetId::create(asset_id);
+                if (!id)
+                    return false;
+                const auto parsed = parse_rich_text("[icon=" + asset_id + " align=" + align +
+                                                    " tint=" + tint + "]");
+                if (!parsed.diagnostics.empty() || parsed.runs.size() != 1 ||
+                    !parsed.runs.front().icon)
+                    return false;
+                run.icon = RichTextIcon{.asset_id = id.value(),
+                                        .scale = scale,
+                                        .align = std::move(align),
+                                        .tint = std::move(tint)};
+            }
             document.runs.push_back(std::move(run));
         }
     }

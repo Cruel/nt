@@ -91,10 +91,23 @@ void collect_material_ids(const CompiledProject& project, std::unordered_set<std
 }
 
 void validate_active_text_value(std::string_view value, std::string path,
+                                const CompiledProject& project,
                                 const ShaderMaterialProject& shader_materials,
                                 Diagnostics& diagnostics)
 {
-    auto document = parse_rich_text(value);
+    RichTextParseOptions options;
+    options.validate_reference =
+        [&](std::string_view kind, std::string_view id,
+            const std::vector<RichTextMaterialAttribute>&) -> std::optional<std::string> {
+        if (kind != "icon")
+            return std::nullopt;
+        const auto asset_id = AssetId::create(std::string(id));
+        const auto* asset = asset_id ? project.find_asset(*asset_id.value_if()) : nullptr;
+        if (!asset || asset->kind != compiled::AssetKind::Image)
+            return "Inline icon must reference an Image Asset.";
+        return std::nullopt;
+    };
+    auto document = parse_rich_text(value, options);
     for (const auto& diagnostic : document.diagnostics) {
         if (diagnostic.severity != ErrorSeverity::Error)
             continue;
@@ -126,8 +139,8 @@ void validate_localized_active_text(const CompiledProject& project,
             const std::string entry_path = "/localization/catalogs/" +
                                            std::to_string(catalog_index) + "/entries/" +
                                            std::to_string(entry_index);
-            validate_active_text_value(entry.value, entry_path + "/value", shader_materials,
-                                       diagnostics);
+            validate_active_text_value(entry.value, entry_path + "/value", project,
+                                       shader_materials, diagnostics);
             if (!entry.pattern)
                 continue;
             for (std::size_t node_index = 0; node_index < entry.pattern->nodes.size();
@@ -138,7 +151,7 @@ void validate_localized_active_text(const CompiledProject& project,
                 validate_active_text_value(node.text,
                                            entry_path + "/pattern/nodes/" +
                                                std::to_string(node_index) + "/text",
-                                           shader_materials, diagnostics);
+                                           project, shader_materials, diagnostics);
             }
         }
     }

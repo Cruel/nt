@@ -8,6 +8,18 @@
 using namespace noveltea;
 using namespace noveltea::core;
 
+TEST_CASE("ActiveTextFrame reveals an inline icon as one atomic glyph unit")
+{
+    const auto document = parse_rich_text("A[icon=coin]B");
+    const auto frame = build_active_text_frame(document, {.reveal_progress = 2.0f / 3.0f});
+    CHECK(frame.total_glyphs == 3);
+    CHECK(frame.visible_glyphs == 2);
+    REQUIRE(frame.runs.size() == 2);
+    REQUIRE(frame.runs.back().glyphs.size() == 1);
+    CHECK(frame.runs.back().glyphs.front().text == kRichTextIconPlaceholder);
+    CHECK(frame.runs.back().glyphs.front().glyph_index == 1);
+}
+
 TEST_CASE("ActiveTextFrame reveals UTF-8 glyphs without corrupting codepoint boundaries")
 {
     const auto doc = parse_rich_text("[b]caf\xC3\xA9[/b]");

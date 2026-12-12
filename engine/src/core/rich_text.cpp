@@ -92,6 +92,46 @@ std::string_view take_word(std::string_view& input)
     return word;
 }
 
+std::optional<RichTextIcon> parse_icon(std::string_view operand)
+{
+    const auto id = AssetId::create(std::string(take_word(operand)));
+    if (!id)
+        return std::nullopt;
+    RichTextIcon icon{.asset_id = id.value()};
+    bool scale_seen = false;
+    bool align_seen = false;
+    bool tint_seen = false;
+    while (true) {
+        const auto attribute = take_word(operand);
+        if (attribute.empty())
+            return icon;
+        const auto eq = attribute.find('=');
+        if (eq == std::string_view::npos)
+            return std::nullopt;
+        const auto name = attribute.substr(0, eq);
+        const auto value = attribute.substr(eq + 1);
+        if (name == "scale" && !scale_seen) {
+            const auto scale = number<float>(value);
+            if (!scale || !std::isfinite(*scale) || *scale < 0.25f || *scale > 4.0f)
+                return std::nullopt;
+            icon.scale = *scale;
+            scale_seen = true;
+        } else if (name == "align" && !align_seen) {
+            if (value != "center" && value != "baseline" && value != "bottom")
+                return std::nullopt;
+            icon.align = value;
+            align_seen = true;
+        } else if (name == "tint" && !tint_seen) {
+            if (value != "none" && value != "current" && !color(value))
+                return std::nullopt;
+            icon.tint = value;
+            tint_seen = true;
+        } else {
+            return std::nullopt;
+        }
+    }
+}
+
 std::optional<Span> parse_span(std::string_view tag, std::string& error)
 {
     Span span;
@@ -282,6 +322,22 @@ RichTextDocument parse_rich_text(std::string_view input, const RichTextParseOpti
             }
         } else if (no_wait) {
             invalid(i, "tag after [nw]");
+        } else if (tag.starts_with("icon=")) {
+            auto icon = parse_icon(tag.substr(5));
+            if (!icon) {
+                invalid(i, "invalid icon asset or attributes");
+            } else {
+                if (options.validate_reference)
+                    if (auto reason = options.validate_reference("icon", icon->asset_id.text(), {}))
+                        invalid(i, std::move(*reason));
+                flush();
+                auto run = make_run(std::string(kRichTextIconPlaceholder), stack, options);
+                run.icon = std::move(icon);
+                run.new_group = new_group;
+                document.plain_text += run.text;
+                document.runs.push_back(std::move(run));
+                new_group = false;
+            }
         } else if (tag == "wait" || tag == "fast" || tag == "nw") {
             flush();
             beat(tag == "wait"   ? RichTextBeat::Wait
@@ -349,6 +405,16 @@ RichTextDocument parse_rich_text(std::string_view input, const RichTextParseOpti
 
 std::string strip_rich_text_tags(std::string_view text) { return parse_rich_text(text).plain_text; }
 
+void append_rich_text_icon_assets(std::set<AssetId>& assets, std::string_view text)
+{
+    if (text.find("[icon=") == std::string_view::npos)
+        return;
+    const auto document = parse_rich_text(text);
+    for (const auto& run : document.runs)
+        if (run.icon)
+            assets.insert(run.icon->asset_id);
+}
+
 std::string escape_rich_text_literal(std::string_view text)
 {
     std::string escaped;
@@ -367,7 +433,10 @@ RichTextDocument diff_room_description(std::string_view previous, std::string_vi
     const std::string prev_plain = strip_rich_text_tags(previous);
     auto document = parse_rich_text(current, options);
     const auto& curr_plain = document.plain_text;
-    if (prev_plain.empty() || curr_plain == prev_plain || !document.diagnostics.empty())
+    // The legacy description diff reconstructs plain runs and cannot represent
+    // object identity. Keep the original structured runs when icons are present.
+    if (prev_plain.empty() || curr_plain == prev_plain || !document.diagnostics.empty() ||
+        std::ranges::any_of(document.runs, [](const auto& run) { return run.icon.has_value(); }))
         return document;
 
     std::size_t prefix = 0;
@@ -433,6 +502,14 @@ std::vector<RichTextPage> paginate_rich_text(const RichTextDocument& document,
         const auto& run = document.runs[i];
         if (run.text.empty())
             continue;
+        if (run.icon) {
+            if (count == max_plain_chars)
+                flush();
+            page.plain_text += run.text;
+            page.runs.push_back(run);
+            ++count;
+            continue;
+        }
         std::size_t offset = 0;
         while (offset < run.text.size()) {
             const std::size_t remaining = max_plain_chars - count;

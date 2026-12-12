@@ -994,6 +994,8 @@ Json native_font_coverage_inputs(const NativeDownstreamValidationSource& source,
             options.default_style.font_size = static_cast<unsigned>(style.size);
             const auto rich = core::parse_rich_text(text, options);
             for (const auto& run : rich.runs) {
+                if (run.icon)
+                    continue;
                 if (!run.style.style_id.empty()) {
                     const auto id = core::TextStyleId::create(run.style.style_id);
                     if (!id)

@@ -108,6 +108,48 @@ with tempfile.TemporaryDirectory(prefix='noveltea-agent-native-') as temporary:
     diagnostic = next(d for d in invalid['diagnostics'] if d['code'] == 'rich_text.invalid_tag')
     assert diagnostic['sourceUrl'] == 'project:/i18n/locales/fr.yaml', diagnostic
     assert diagnostic['path'] == f'/localization/translations/fr/{message_id}/text', diagnostic
+    # Inline icons are subject to the same grammar and source-location contract,
+    # including the typed Image reference check across authored locale catalogs.
+    data_record = markup_project / 'records/assets/icon-data.yaml'
+    data_source = markup_project / 'assets/data/icon-data.json'
+    data_source.parent.mkdir(exist_ok=True)
+    data_source.write_text('{}\n')
+    data_record.write_text('''id: icon-data
+label: Non-image icon control
+data:
+  kind: data
+  source: {type: project-file, path: assets/data/icon-data.json}
+  mimeType: application/json
+  extension: .json
+  imageMetadata: null
+''')
+    valid_message = message_source.replace('[f=sys]Sample[/f]', '[icon=white scale=1.5]')
+    message_file.write_text(valid_message)
+    valid_translation = translation.read_text().replace('[f=sys]Sample[/f]', '[icon=red]')
+    translation.write_text(valid_translation)
+    json_cli('--project', str(markup_project), 'validate')
+    for invalid_icon in ('[icon=missing-image]', '[icon=icon-data]',
+                         '[icon=red scale=nan]', '[icon=red][/icon]'):
+        translation.write_text(valid_translation.replace('[icon=red]', invalid_icon))
+        invalid = json_cli('--project', str(markup_project), 'validate', expected=4)
+        diagnostic = next(d for d in invalid['diagnostics'] if d['code'] == 'rich_text.invalid_tag')
+        assert diagnostic['sourceUrl'] == 'project:/i18n/locales/fr.yaml', diagnostic
+        assert diagnostic['path'] == f'/localization/translations/fr/{message_id}/text', diagnostic
+    translation.write_text(valid_translation)
+    message_file.write_text(valid_message.replace('[icon=white scale=1.5]', '[icon=icon-data]'))
+    invalid = json_cli('--project', str(markup_project), 'validate', expected=4)
+    diagnostic = next(d for d in invalid['diagnostics'] if d['code'] == 'rich_text.invalid_tag')
+    assert diagnostic['sourceUrl'] == 'project:/i18n/messages.yaml', diagnostic
+    assert diagnostic['path'] == f'/localization/messages/{message_id}/source', diagnostic
+    message_file.write_text(valid_message)
+    stage.write_text(stage_source + text_node.replace('[f=sys]Sample[/f]', '[icon=red]'))
+    json_cli('--project', str(markup_project), 'validate')
+    for invalid_icon in ('[icon=missing-image]', '[icon=icon-data]'):
+        stage.write_text(stage_source + text_node.replace('[f=sys]Sample[/f]', invalid_icon))
+        invalid = json_cli('--project', str(markup_project), 'validate', expected=4)
+        diagnostic = next(d for d in invalid['diagnostics'] if d['code'] == 'rich_text.invalid_tag')
+        assert diagnostic['sourceUrl'] == 'project:/records/stages/layered.yaml', diagnostic
+        assert diagnostic['path'] == '/stages/layered/data/nodes/@bad-text/text/content/source/text'
     assert (agent / 'concepts').is_dir()
     assert (agent / 'system-layouts/manifest.json').is_file()
     layout = json.loads((agent / 'system-layouts/manifest.json').read_text())

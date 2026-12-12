@@ -4,12 +4,14 @@
 #include <cstdint>
 #include <functional>
 #include <optional>
+#include <set>
 #include <string>
 #include <string_view>
 #include <variant>
 #include <vector>
 
 #include "noveltea/core/diagnostic.hpp"
+#include "noveltea/core/domain_ids.hpp"
 
 namespace noveltea::core {
 
@@ -77,6 +79,16 @@ struct RichTextStyle {
     bool diff = false;
 };
 
+struct RichTextIcon {
+    AssetId asset_id;
+    float scale = 1.0f;
+    std::string align = "center";
+    std::string tint = "none";
+    bool operator==(const RichTextIcon&) const = default;
+};
+
+inline constexpr std::string_view kRichTextIconPlaceholder = "\xef\xbf\xbc";
+
 struct RichTextRun {
     std::string text;
     RichTextStyle style;
@@ -86,6 +98,7 @@ struct RichTextRun {
     bool absolute_speed = false;
     bool new_group = false;
     bool start_on_new_line = false;
+    std::optional<RichTextIcon> icon;
 };
 
 struct RichTextPageBreak {
@@ -127,6 +140,7 @@ struct RichTextTimelineItem {
 
 [[nodiscard]] RichTextDocument parse_rich_text(std::string_view text,
                                                const RichTextParseOptions& options = {});
+void append_rich_text_icon_assets(std::set<AssetId>& assets, std::string_view text);
 [[nodiscard]] std::string strip_rich_text_tags(std::string_view text);
 [[nodiscard]] std::string escape_rich_text_literal(std::string_view text);
 [[nodiscard]] RichTextDocument diff_room_description(std::string_view previous,

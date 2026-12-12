@@ -96,6 +96,28 @@ The parser preserves pacing beats separately from visual formatting, and authore
 are checked at project validation. Plain text and interpolated ActiveText message arguments
 are treated as literal text rather than authored BBCode.
 
+Inline icons use the void tag `[icon=asset-id scale=1 align=center tint=none]`.
+The asset must be an Image Asset; optional scale is finite and between 0.25 and 4,
+alignment is `center`, `baseline`, or `bottom`, and tint is `none`, `current`, or
+a hexadecimal RGB/RGBA color (`#rgb`, `#rrggbb`, `#rrggbbaa`). Each icon is a single
+U+FFFC object-replacement character in parsed text with its own typed run metadata.
+It inherits surrounding text style and pacing, is legal in static ActiveText, and
+counts as one pagination/reveal unit. The tag has no closing form. Icon references
+participate in package retention and locale-aware texture residency; dynamically
+generated Lua references must be included through `additionalDependencies`.
+An unavailable dynamic icon is omitted from mandatory texture requests; the
+asset gate reports a nonblocking, bounded advisory once per missing Asset ID
+and package binding. The presentation bridge delivers these advisories separately
+from publication errors so the host can report them without rejecting a candidate.
+Focused Stage and Text Style preparation pins authored
+icon image sources (including localized realizations) through the same
+authoring dependency graph used for other presentation resources.
+Runtime export projects Message icon dependencies from its flattened included
+locale catalogs (including source fallback), independently of ordinary Asset
+references. Excluded-only icons can be pruned without discarding an icon used
+by another contract; flow-prediction dependencies use the same projected
+catalogs.
+
 Rich text style metadata for bold, italic, underline, strike, font alias, and font size is preserved through `ActiveTextFrame` and `ActiveTextLayout`. Real font faces take precedence over FreeType synthetic embolden/oblique; glyph cache entries distinguish synthetic styles. Underline and strikethrough use continuous quads over the shaped advances, positioned and sized using the resolved face's metrics (including OS/2 strike metrics when available). Plain and styled text can supply OpenType feature tags to HarfBuzz without changing UTF-8 cluster semantics.
 
 Stage Text is authored on a Stage Node as `text`, with `content` (the existing

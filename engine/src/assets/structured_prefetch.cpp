@@ -867,6 +867,10 @@ struct StructuredAssetDependencyIndex::Impl {
                                                diagnostic.message);
                     }
                     for (const auto& run : document.runs) {
+                        if (run.icon)
+                            append_asset(output, run.icon->asset_id,
+                                         core::compiled::AssetKind::Image, diagnostics,
+                                         "mounted Stage Text icon");
                         if (!run.style.material_id.empty()) {
                             const auto id = core::MaterialId::create(run.style.material_id);
                             if (id)
@@ -1344,6 +1348,17 @@ MandatoryAssetDependencyCollector::collect(const MandatoryAssetDependencyContext
                                        diagnostic.message);
             }
             for (const auto& run : document.runs) {
+                if (run.icon) {
+                    // Dynamic Lua may produce an icon which was not packaged. Do not
+                    // block presentation publication on an unavailable optional image.
+                    const auto* asset = impl.find_asset(run.icon->asset_id);
+                    if (asset && asset->kind == core::compiled::AssetKind::Image)
+                        impl.append_asset(current, run.icon->asset_id,
+                                          core::compiled::AssetKind::Image, current_diagnostics,
+                                          "ActiveText icon");
+                    else
+                        result.unavailable_text_icons.insert(run.icon->asset_id);
+                }
                 if (!run.style.font_alias.empty())
                     fonts.insert(run.style.font_alias);
                 else if (const auto* style = config.named_style(run.style.style_id))

@@ -1,5 +1,6 @@
 #include "noveltea/core/compiled_project.hpp"
 #include "noveltea/core/feature_contract_graph.hpp"
+#include "noveltea/core/rich_text.hpp"
 
 #include "compiled_project_validation.hpp"
 
@@ -1098,7 +1099,9 @@ Result<CompiledProject, Diagnostics> CompiledProject::create(compiled::CompiledP
 #undef BUILD_INDEX
 
     std::set<MessageId> active_text_messages;
-    diagnostics = compiled::detail::validate_semantics(input, &active_text_messages);
+    std::set<AssetId> literal_text_icons;
+    diagnostics =
+        compiled::detail::validate_semantics(input, &active_text_messages, &literal_text_icons);
     if (!diagnostics.empty())
         return Result<CompiledProject, Diagnostics>::failure(std::move(diagnostics));
 
@@ -1259,13 +1262,14 @@ Result<CompiledProject, Diagnostics> CompiledProject::create(compiled::CompiledP
             compiled_feature_resources(input.assets, input.animations, input.layouts,
                                        input.material_interfaces, input.typography),
             motion_roots, composition_roots.value(), &asset_kinds, {}, global_resource_roots,
-            input.interactables, input.archetypes, input.scenes);
+            input.interactables, input.archetypes, input.scenes, &input.localization);
         if (!graph)
             return Result<CompiledProject, Diagnostics>::failure(std::move(graph.error()));
         features = std::make_shared<const FeatureContractGraph>(std::move(graph.value()));
     }
     CompiledProject project(std::move(input), std::move(features));
     project.m_active_text_messages = std::move(active_text_messages);
+    project.m_literal_text_icons = std::move(literal_text_icons);
     return Result<CompiledProject, Diagnostics>::success(std::move(project));
 }
 
@@ -1366,6 +1370,22 @@ CompiledProject::find_localization_catalog(std::string_view locale) const noexce
     return found == m_localization.catalogs.end() ? nullptr : &*found;
 }
 
+std::set<AssetId> CompiledProject::active_text_icon_assets() const
+{
+    auto assets = m_literal_text_icons;
+    for (const auto& catalog : m_localization.catalogs)
+        for (const auto& entry : catalog.entries) {
+            if (!is_active_text_message(entry.message_id))
+                continue;
+            append_rich_text_icon_assets(assets, entry.value);
+            if (entry.pattern)
+                for (const auto& node : entry.pattern->nodes)
+                    if (node.kind == compiled::MessagePatternNodeKind::Text)
+                        append_rich_text_icon_assets(assets, node.text);
+        }
+    return assets;
+}
+
 Result<void, Diagnostics>
 CompiledProject::install_runtime_localization_catalog(compiled::LocalizationCatalog catalog)
 {
@@ -1410,6 +1430,31 @@ CompiledProject::install_runtime_localization_catalog(compiled::LocalizationCata
                                  compiled::detail::message_selector_contract(*source_entry))
             return Result<void, Diagnostics>::failure(invalid_model(
                 "Runtime localization catalog Message selector contract does not match source."));
+        if (is_active_text_message(entry.message_id)) {
+            RichTextParseOptions options;
+            options.validate_reference =
+                [&](std::string_view tag, std::string_view id,
+                    const std::vector<RichTextMaterialAttribute>&) -> std::optional<std::string> {
+                if (tag != "icon")
+                    return std::nullopt;
+                const auto typed = AssetId::create(std::string(id));
+                const auto* image = typed ? find_asset(typed.value()) : nullptr;
+                if (!image || image->kind != compiled::AssetKind::Image)
+                    return "Unknown or non-Image icon Asset: " + std::string(id);
+                return std::nullopt;
+            };
+            auto parsed = parse_rich_text(entry.value, options);
+            if (!parsed.diagnostics.empty())
+                return Result<void, Diagnostics>::failure(std::move(parsed.diagnostics));
+            if (entry.pattern)
+                for (const auto& node : entry.pattern->nodes)
+                    if (node.kind == compiled::MessagePatternNodeKind::Text) {
+                        parsed = parse_rich_text(node.text, options);
+                        if (!parsed.diagnostics.empty())
+                            return Result<void, Diagnostics>::failure(
+                                std::move(parsed.diagnostics));
+                    }
+        }
     }
 
     const auto existing = std::ranges::find_if(m_localization.catalogs,

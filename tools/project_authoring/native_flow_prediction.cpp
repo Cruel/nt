@@ -1,5 +1,8 @@
 #include "native_flow_prediction.hpp"
 
+#include "noveltea/core/rich_text.hpp"
+#include "noveltea/core/text_content.hpp"
+
 #include <algorithm>
 #include <deque>
 #include <map>
@@ -150,11 +153,49 @@ Json character_dependency(const Json& character, const Json& options = Json::obj
         result[key] = get(options, key);
     return result;
 }
-Json scene_deps(const Json& instruction)
+using MessageIconIndex = std::map<core::MessageId, std::set<core::AssetId>>;
+
+MessageIconIndex message_icon_index(const Json& wire)
+{
+    MessageIconIndex index;
+    for (const auto& catalog : array(obj(wire, "localization"), "catalogs"))
+        for (const auto& entry : array(catalog, "entries")) {
+            std::set<core::AssetId> assets;
+            core::append_rich_text_icon_assets(assets, str(entry, "value"));
+            for (const auto& node : array(obj(entry, "pattern"), "nodes"))
+                if (str(node, "kind") == "text")
+                    core::append_rich_text_icon_assets(assets, str(node, "text"));
+            if (!assets.empty()) {
+                auto& icons = index[entry.at("messageId").get<core::MessageId>()];
+                icons.insert(assets.begin(), assets.end());
+            }
+        }
+    return index;
+}
+
+void text_icon_deps(Json& result, const MessageIconIndex& index, const Json& text)
+{
+    if (str(text, "markup") != "active-text")
+        return;
+    std::set<core::AssetId> assets;
+    const auto& source = obj(text, "source");
+    if (str(source, "kind") == "inline") {
+        core::append_rich_text_icon_assets(assets, str(source, "text"));
+    } else if (str(source, "kind") == "message") {
+        const auto found = index.find(source.at("id").get<core::MessageId>());
+        if (found != index.end())
+            assets = found->second;
+    }
+    for (const auto& id : assets)
+        result.push_back({{"kind", "asset"}, {"asset", ref("asset", id.text())}});
+}
+Json scene_deps(const Json& instruction, const MessageIconIndex& index)
 {
     Json result = Json::array();
     const auto kind = str(instruction, "kind");
-    if (kind == "set-background") {
+    if (kind == "show-text") {
+        text_icon_deps(result, index, obj(instruction, "text"));
+    } else if (kind == "set-background") {
         background_deps(result, instruction);
     } else if (kind == "actor-cue" && str(instruction, "action") != "hide") {
         result.push_back(character_dependency(instruction.at("character"), instruction));
@@ -472,6 +513,7 @@ StaticTruth static_truth(const Json& condition)
 struct PredictionBuilder {
     const Json& wire;
     const Json& hints;
+    const MessageIconIndex message_icons;
     Json dependency_groups = Json::array();
     Json slices = Json::array();
     std::map<std::string, std::size_t> group_by_key;
@@ -479,7 +521,7 @@ struct PredictionBuilder {
     std::set<std::string> hinted_points;
 
     explicit PredictionBuilder(const Json& value, const Json& authored_hints)
-        : wire(value), hints(authored_hints)
+        : wire(value), hints(authored_hints), message_icons(message_icon_index(value))
     {
         for (const auto& [_, hint] : hints.items())
             if (str(obj(hint, "attachment"), "kind") == "point")
@@ -551,7 +593,7 @@ struct PredictionBuilder {
                 const auto target =
                     Json{{"kind", "scene-step"}, {"scene", scene_ref}, {"stepId", event.at("id")}};
                 const auto& instruction = event.at("instruction");
-                auto dependencies = scene_deps(instruction);
+                auto dependencies = scene_deps(instruction, message_icons);
                 auto program = scene_program(instruction);
                 const auto frontier = scene_frontier(instruction);
                 const bool inert = str(instruction, "kind") == "show-text" &&
@@ -599,6 +641,8 @@ struct PredictionBuilder {
                             Json deps = Json::array();
                             if (cursor == 0 && truthy(speaker))
                                 deps.push_back(character_dependency(speaker));
+                            if (cursor == 0)
+                                text_icon_deps(deps, message_icons, obj(segment, "text"));
                             if (cursor < cues.size()) {
                                 const auto cue_dependencies =
                                     cue_deps(wire, dialogue, block, segment, cues[cursor]);

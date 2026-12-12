@@ -19,6 +19,7 @@
 #include "noveltea/jobs/inline_job_executor.hpp"
 #include "noveltea/presentation/presentation_operation_requests.hpp"
 #include "noveltea/runtime/flow_prediction.hpp"
+#include "noveltea/runtime_presentation_bridge.hpp"
 #include "noveltea/render/material_contract.hpp"
 #include "../support/json_test_utils.hpp"
 
@@ -1981,6 +1982,78 @@ TEST_CASE("Text Style sampler residency and projection resolve the same localize
         find_request<assets::TextureAssetRequest>(collected.requests, [](const auto& request) {
             return request.path == "project:/assets/images/current.png";
         }));
+}
+
+TEST_CASE(
+    "Inline icon residency resolves localized textures and reports missing dynamic icons once",
+    "[assets][structured-prefetch][mandatory-assets][active-text][localization]")
+{
+    auto package = collector_package();
+    PlannerFixture fixture;
+    const auto generation = fixture.manager.source_generation_on_owner();
+    const auto index =
+        assets::StructuredAssetDependencyIndex::build(package, "glsl-330", generation, "fr");
+    const assets::MandatoryAssetDependencyCollector collector(index);
+    core::RuntimePresentationSnapshot snapshot;
+    snapshot.revision = core::PresentationSnapshotRevision::from_number(1);
+    snapshot.text_and_choice.active_text_body = "[icon=image-current][icon=missing][icon=missing]";
+    const auto collected = collector.collect({.current_presentation = &snapshot});
+    REQUIRE(collected.diagnostics.empty());
+    CHECK(collected.unavailable_text_icons == std::set{id<core::AssetId>("missing")});
+    CHECK(find_request<assets::TextureAssetRequest>(collected.requests, [](const auto& request) {
+        return request.path == "project:/assets/images/current-fr.png";
+    }));
+    CHECK_FALSE(
+        find_request<assets::TextureAssetRequest>(collected.requests, [](const auto& request) {
+            return request.path == "project:/assets/images/current.png";
+        }));
+
+    assets::MandatoryAssetGate gate(fixture.manager);
+    REQUIRE(gate.bind_package_on_owner(package, "glsl-330", generation, "fr"));
+    struct EmptyAudioResolver final : RuntimeAudioAssetResolver {
+        std::optional<std::string> resolve(const core::AssetId&,
+                                           core::compiled::AudioPurpose) const override
+        {
+            return std::nullopt;
+        }
+    } resolver;
+    AudioSystem audio;
+    RuntimeAudioAdapter adapter(audio, resolver, fixture.manager);
+    RuntimePresentationBridge bridge(adapter);
+    bridge.bind_mandatory_asset_gate(&gate);
+    std::vector<core::PresentationSnapshotRevision> published;
+    REQUIRE(
+        bridge.bind_snapshot_backend([&](const core::RuntimePresentationSnapshot& candidate,
+                                         const RuntimePresentationBridge::SnapshotAdmission& admit,
+                                         const core::CoordinatedOperationDelivery*) {
+            if (admit) {
+                auto result = admit();
+                if (!result)
+                    return result;
+            }
+            published.push_back(candidate.revision);
+            return core::Result<void, core::Diagnostics>::success();
+        }));
+    REQUIRE(bridge.reconcile_snapshot(snapshot));
+    fixture.run_until_idle();
+    const auto delivery = bridge.flush();
+    CHECK(delivery.diagnostics.empty());
+    REQUIRE(delivery.advisories.size() == 1);
+    CHECK(delivery.advisories.front().code == "assets.active_text_icon_unavailable");
+    CHECK(delivery.advisories.front().severity == core::ErrorSeverity::Warning);
+    CHECK_FALSE(bridge.mandatory_assets_pending());
+    CHECK_FALSE(bridge.mandatory_assets_failed());
+    CHECK(published == std::vector{snapshot.revision});
+    snapshot.revision = core::PresentationSnapshotRevision::from_number(2);
+    REQUIRE(bridge.reconcile_snapshot(snapshot));
+    fixture.run_until_idle();
+    const auto repeated = bridge.flush();
+    CHECK(repeated.diagnostics.empty());
+    CHECK(repeated.advisories.empty());
+    CHECK_FALSE(bridge.mandatory_assets_pending());
+    REQUIRE(published.size() == 2);
+    CHECK(published.back() == snapshot.revision);
+    bridge.bind_mandatory_asset_gate(nullptr);
 }
 
 TEST_CASE("Model textures resolve occurrence and asset bindings before slot sampling", "[model]")

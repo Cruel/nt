@@ -79,12 +79,13 @@ template<class Visitor> void visit_rich_text_references(std::string_view text, V
         if (equals != std::string_view::npos) {
             const auto name = tag.substr(0, equals);
             auto id = tag.substr(equals + 1);
-            if (name == "fx") {
+            if (name == "fx" || name == "icon") {
                 const auto start = id.find_first_not_of(" \t");
                 id = start == std::string_view::npos ? std::string_view{} : id.substr(start);
                 id = id.substr(0, id.find_first_of(" \t"));
             }
-            if (!id.empty() && (name == "fx" || name == "font" || name == "style"))
+            if (!id.empty() &&
+                (name == "fx" || name == "font" || name == "style" || name == "icon"))
                 visit(name, id);
         }
         i = end + 1;
@@ -299,6 +300,7 @@ std::vector<std::string> impact_paths(std::string_view role, std::string_view ta
                                                       "character-expression-visual",
                                                       "interactable-visual",
                                                       "stage-visual",
+                                                      "stage-text-icon",
                                                       "material-texture",
                                                       "layout-rml-source",
                                                       "layout-rcss-source",
@@ -450,7 +452,8 @@ struct Builder {
             selected_role == "interactable-visual" || selected_role == "room-background-material" ||
             selected_role == "room-prop-material" || selected_role == "room-environment-material" ||
             selected_role == "material-base" || selected_role == "room-cast-character" ||
-            selected_role == "stage-text-material" || selected_role == "stage-visual")
+            selected_role == "stage-text-material" || selected_role == "stage-text-icon" ||
+            selected_role == "stage-visual")
             item["facets"].push_back("preview-visual");
         if (selected_role == "system-layout" || selected_role == "room-overlay-layout" ||
             selected_role == "room-placement-layout" || selected_role.starts_with("layout-") ||
@@ -461,7 +464,7 @@ struct Builder {
         if (selected_role == "room-background" || selected_role.starts_with("layout-") ||
             selected_role == "material-texture" || selected_role == "default-font" ||
             selected_role == "font-stack" || selected_role == "stage-text-material" ||
-            selected_role == "stage-visual")
+            selected_role == "stage-text-icon" || selected_role == "stage-visual")
             item["facets"].push_back("resource");
         item["targetImpactPaths"] = Json::array();
         std::vector<std::string> consumed = impact_paths(selected_role, target_path);
@@ -845,6 +848,9 @@ void walk(const Json& value, const std::string& path, const Json& owner, Builder
                     if (tag == "fx")
                         graph.edge(owner, record_key("materials", id), source_path,
                                    "/materials/" + escape_pointer(id), "stage-text-material");
+                    else if (tag == "icon")
+                        graph.edge(owner, record_key("assets", id), source_path,
+                                   "/assets/" + escape_pointer(id), "stage-text-icon");
                     else if (tag == "style")
                         add_style_edge(id, source_path);
                     else if (tag == "font" && id != "sys") {
@@ -3515,30 +3521,49 @@ ProjectSession::prepare_focused_working(std::uint64_t expected_revision, std::st
         // The normalized localization catalog is admitted separately from
         // record contributions. Inline text may acquire translated markup,
         // and named Messages may have no literal markup in the Stage record.
-        // Admit only the Materials of the selected text occurrences and walk
+        // Admit only the Materials and icons of the selected text occurrences and walk
         // their ordinary graph edges before resolving localized Assets.
-        const auto add_text_materials = [&](std::string_view text) {
+        const auto add_text_resources = [&](std::string_view text) {
             visit_rich_text_references(text, [&](std::string_view tag, std::string_view id) {
-                if (tag != "fx")
+                if (tag != "fx" && tag != "icon")
                     return;
-                const auto owner = "materials/" + std::string(id);
-                if (!graph.nodes.contains(record_key("materials", id).to_string())) {
-                    admission_error = "Missing focused text Material: " + std::string(id);
+                const auto family = tag == "fx" ? "materials" : "assets";
+                const auto owner = std::string(family) + "/" + std::string(id);
+                if (!graph.nodes.contains(record_key(family, id).to_string())) {
+                    admission_error = (tag == "fx" ? "Missing focused text Material: "
+                                                   : "Missing focused text icon Asset: ") +
+                                      std::string(id);
                     return;
                 }
                 if (result.owners.insert(owner).second)
                     pending.push_back(owner);
             });
         };
-        const auto add_message_materials = [&](const std::string& message_id) {
+        const auto add_pattern_resources = [&](const auto& self, const Json& pattern) -> void {
+            if (member_string(pattern, "kind") == "text")
+                add_text_resources(member_string(pattern, "text"));
+            else if (pattern.is_object() && pattern.contains("cases") &&
+                     pattern.at("cases").is_object())
+                for (const auto& branch : pattern.at("cases").object_range())
+                    self(self, branch.value());
+        };
+        const auto add_message_resources = [&](const std::string& message_id) {
             const auto& messages = model.at("messages");
-            if (messages.contains(message_id))
-                add_text_materials(member_string(messages.at(message_id), "source"));
+            if (messages.contains(message_id)) {
+                const auto& entry = messages.at(message_id);
+                add_text_resources(member_string(entry, "source"));
+                if (entry.contains("pattern"))
+                    add_pattern_resources(add_pattern_resources, entry.at("pattern"));
+            }
             // The detached document carries the full locale catalog. Keep
             // all translations of this occurrence, not unrelated Messages.
             for (const auto& translation : model.at("translations").object_range())
-                if (translation.value().contains(message_id))
-                    add_text_materials(member_string(translation.value().at(message_id), "text"));
+                if (translation.value().contains(message_id)) {
+                    const auto& entry = translation.value().at(message_id);
+                    add_text_resources(member_string(entry, "text"));
+                    if (entry.contains("pattern"))
+                        add_pattern_resources(add_pattern_resources, entry.at("pattern"));
+                }
         };
         const auto scan = [&](const auto& self, const Json& value,
                               const std::string& path) -> void {
@@ -3549,7 +3574,7 @@ ProjectSession::prepare_focused_working(std::uint64_t expected_revision, std::st
                     const auto kind = member_string(source, "kind");
                     if (kind == "inline") {
                         const auto& tracked = model.at("structuredMessageIds");
-                        add_message_materials(
+                        add_message_resources(
                             tracked.contains(path)
                                 ? tracked.at(path).as<std::string>()
                                 : native_localization_structured_message_id(path));
@@ -3558,7 +3583,7 @@ ProjectSession::prepare_focused_working(std::uint64_t expected_revision, std::st
                         for (const auto& message : model.at("messages").object_range())
                             if (member_string(message.value(), "kind") == "named" &&
                                 member_string(message.value(), "key") == key)
-                                add_message_materials(std::string(message.key()));
+                                add_message_resources(std::string(message.key()));
                     }
                     return;
                 }
@@ -3596,7 +3621,7 @@ ProjectSession::prepare_focused_working(std::uint64_t expected_revision, std::st
                 scan(scan, *record, record_pointer(owner));
         }
         if (text_style)
-            add_text_materials(sample_text);
+            add_text_resources(sample_text);
         if (!admission_error.empty())
             return reject(admission_error);
         for (auto i = first_new_owner; i < pending.size(); ++i)

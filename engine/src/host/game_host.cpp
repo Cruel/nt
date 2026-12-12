@@ -1199,6 +1199,7 @@ std::optional<runtime::RuntimeDispatchResult> GameHost::settle_runtime_replaceme
     } guard{m_dispatch_active, std::exchange(m_dispatch_active, true)};
     auto& pending = *m_pending_runtime_replacement;
     auto flushed = m_runtime_presentation.flush();
+    retain_runtime_diagnostics(HostFrameStage::UpdatePresentation, flushed.advisories);
     auto diagnostics = std::move(flushed.diagnostics);
     if (flushed.operation_publication) {
         const auto& publication = *flushed.operation_publication;
@@ -2377,6 +2378,7 @@ bool GameHost::flush_runtime_presentation(core::Diagnostics* diagnostics)
     }
 
     auto flushed = m_runtime_presentation.flush();
+    retain_runtime_diagnostics(HostFrameStage::UpdatePresentation, flushed.advisories);
     const bool profile_admission_boundary =
         flushed.operation_publication.has_value() || m_pending_runtime_publication.has_value();
     if (flushed.operation_publication) {

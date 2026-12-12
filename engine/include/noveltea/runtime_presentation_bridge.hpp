@@ -44,6 +44,8 @@ struct RuntimePresentationDispatchResult {
     std::vector<RuntimeCharacterPresentationCue> character_presentation_cues;
     std::vector<RuntimeStageMotionMarker> stage_motion_markers;
     core::Diagnostics diagnostics;
+    // Informational diagnostics must not participate in publication failure or rollback.
+    core::Diagnostics advisories = {};
 };
 
 struct RuntimePresentationFastForwardResult {

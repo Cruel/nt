@@ -32,6 +32,27 @@ defaultFontFamily: body
 for the exact declarations. Old `[f=...]`, `[/f]`, and `project.yaml` `settings.text` are invalid;
 move font configuration to `typography.yaml` rather than adding legacy aliases.
 
+### Inline Image icons
+
+`[icon=asset-id]` inserts an Image Asset as one text reveal unit. It is a void tag:
+do not write `[/icon]`. Optional attributes are whitespace-separated, in any order:
+`[icon=coin scale=1.25 align=baseline tint=current]`.
+
+| Attribute | Valid values | Default |
+| --- | --- | --- |
+| `scale` | Finite number from 0.25 to 4.0 | 1 |
+| `align` | `center`, `baseline`, `bottom` | `center` |
+| `tint` | `none`, `current`, or RGB/RGBA hex (3, 6, or 8 digits) | `none` |
+
+Use the Image Asset's ID, not a filesystem path. Duplicate or unknown attributes, missing
+Assets and non-Image Assets are invalid. Icons are allowed in static Stage Text and Text
+Style samples as well as interactive text. Localized Messages may reference different
+Image Assets, and localized Asset mappings select the corresponding physical image.
+For a Lua text expression that constructs icon markup dynamically, declare each possible
+Image Asset in `additionalDependencies.targets` as a record reference to `assets` so it
+is included in runtime packages that exclude unused Assets. Interpolated Message arguments
+remain literal and cannot inject markup.
+
 ## Interactive and pacing markup
 
 | Syntax                             | Effect                                                             |

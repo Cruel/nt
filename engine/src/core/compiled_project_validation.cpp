@@ -80,7 +80,8 @@ public:
 #undef INDEX
     }
 
-    Diagnostics run(std::set<MessageId>* active_text_messages)
+    Diagnostics run(std::set<MessageId>* active_text_messages,
+                    std::set<AssetId>* literal_text_icons)
     {
         validate_localization();
         validate_profiles();
@@ -95,6 +96,8 @@ public:
         if (active_text_messages)
             active_text_messages->insert(m_validated_active_text_messages.begin(),
                                          m_validated_active_text_messages.end());
+        if (literal_text_icons)
+            *literal_text_icons = std::move(m_literal_text_icons);
         return std::move(m_diagnostics);
     }
 
@@ -631,14 +634,19 @@ private:
     }
 
     void validate_active_text(std::string_view value, const std::string& path,
-                              bool static_text = false)
+                              bool static_text = false, bool literal = false)
     {
         RichTextParseOptions options;
         options.static_text = static_text;
         options.validate_reference = [&](std::string_view tag, std::string_view id,
                                          const std::vector<RichTextMaterialAttribute>& attributes)
             -> std::optional<std::string> {
-            if (tag == "style") {
+            if (tag == "icon") {
+                const auto typed = AssetId::create(std::string(id));
+                const auto* image = typed ? asset(typed.value()) : nullptr;
+                if (!image || image->kind != AssetKind::Image)
+                    return "Unknown or non-Image icon Asset: " + std::string(id);
+            } else if (tag == "style") {
                 const auto typed = TextStyleId::create(std::string(id));
                 if (!typed || !m_input.typography.styles.contains(typed.value()))
                     return "Unknown Text Style: " + std::string(id);
@@ -670,6 +678,10 @@ private:
             return std::nullopt;
         };
         const auto document = parse_rich_text(value, options);
+        if (literal)
+            for (const auto& run : document.runs)
+                if (run.icon)
+                    m_literal_text_icons.insert(run.icon->asset_id);
         for (const auto& diagnostic : document.diagnostics)
             error(diagnostic.code, diagnostic.message, path + diagnostic.json_pointer);
     }
@@ -685,7 +697,7 @@ private:
         if (text.markup != TextMarkup::ActiveText)
             return;
         if (const auto* literal = std::get_if<InlineText>(&text.source))
-            validate_active_text(literal->value, path + "/source/value", static_text);
+            validate_active_text(literal->value, path + "/source/value", static_text, true);
         if (!message)
             return;
         const bool first = m_validated_active_text_messages.insert(message->id).second;
@@ -6328,6 +6340,7 @@ private:
     std::unordered_set<MessageId> m_message_ids;
     std::unordered_set<MessageId> m_validated_active_text_messages;
     std::unordered_set<MessageId> m_validated_static_text_messages;
+    std::set<AssetId> m_literal_text_icons;
 #define MAP(member, id_type) std::unordered_map<id_type, std::size_t> m_##member
     MAP(properties, PropertyId);
     MAP(traits, TraitId);
@@ -6378,9 +6391,10 @@ std::vector<std::string> message_selector_contract(const LocalizationEntry& entr
 }
 
 Diagnostics validate_semantics(const CompiledProjectInput& input,
-                               std::set<MessageId>* active_text_messages)
+                               std::set<MessageId>* active_text_messages,
+                               std::set<AssetId>* literal_text_icons)
 {
-    return Validator(input).run(active_text_messages);
+    return Validator(input).run(active_text_messages, literal_text_icons);
 }
 
 } // namespace noveltea::core::compiled::detail

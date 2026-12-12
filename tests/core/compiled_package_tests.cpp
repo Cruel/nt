@@ -559,6 +559,61 @@ TEST_CASE("compiled project distinguishes escaped brackets from unresolved objec
     CHECK(has_code(invalid.error(), "rich_text.invalid_tag"));
 }
 
+TEST_CASE("compiled project validates localized inline icon Image references")
+{
+    auto document = read_json("minimal");
+    document["definitions"]["rooms"][0]["description"]["markup"] = "active-text";
+    auto& assets = document["resources"]["assets"];
+    assets.push_back({{"id", "icon-image"},
+                      {"kind", "image"},
+                      {"path", "assets/images/icon.png"},
+                      {"aliases", nlohmann::json::array()},
+                      {"sampling", "linear"},
+                      {"width", 16},
+                      {"height", 16}});
+    assets.push_back({{"id", "icon-audio"},
+                      {"kind", "audio"},
+                      {"path", "assets/audio/icon.ogg"},
+                      {"aliases", nlohmann::json::array()}});
+    auto& localization = document["localization"];
+    auto locale = localization["locales"][0];
+    locale["locale"] = "fr";
+    locale["nativeName"] = "Français";
+    locale["displayName"] = "French";
+    localization["locales"].push_back(locale);
+    auto catalog = localization["catalogs"][0];
+    catalog["locale"] = "fr";
+    catalog["entries"][0]["value"] = "[icon=icon-image]";
+    localization["catalogs"].push_back(catalog);
+    auto valid = decode_compiled_project(document, "valid-localized-icon.json");
+    REQUIRE(valid);
+    CHECK(valid.value().active_text_icon_assets().contains(AssetId::create("icon-image").value()));
+    auto lazy_document = document;
+    lazy_document["localization"]["catalogs"].erase(1);
+    lazy_document["localization"]["locales"][1]["catalogPath"] = "localization/fr.json";
+    auto lazy = decode_compiled_project(lazy_document, "lazy-localized-icon.json");
+    REQUIRE(lazy);
+    CHECK(lazy.value().active_text_icon_assets().empty());
+    for (const auto* tag : {"[icon=missing]", "[icon=icon-audio]"}) {
+        localization["catalogs"][1]["entries"][0]["value"] = tag;
+        auto invalid = decode_compiled_project(document, "invalid-localized-icon.json");
+        REQUIRE_FALSE(invalid);
+        CHECK(has_code(invalid.error(), "rich_text.invalid_tag"));
+        auto invalid_catalog = decode_localization_catalog_json(localization["catalogs"][1].dump(),
+                                                                "localization/fr.json");
+        REQUIRE(invalid_catalog);
+        auto rejected =
+            lazy.value().install_runtime_localization_catalog(std::move(invalid_catalog).value());
+        REQUIRE_FALSE(rejected);
+        CHECK(has_code(rejected.error(), "rich_text.invalid_tag"));
+        CHECK(lazy.value().find_localization_catalog("fr") == nullptr);
+    }
+    auto valid_catalog = decode_localization_catalog_json(catalog.dump(), "localization/fr.json");
+    REQUIRE(valid_catalog);
+    REQUIRE(lazy.value().install_runtime_localization_catalog(std::move(valid_catalog).value()));
+    CHECK(lazy.value().active_text_icon_assets().contains(AssetId::create("icon-image").value()));
+}
+
 TEST_CASE("compiled package rejects inventory and cross-document reference failures")
 {
     SECTION("checksum mismatch")

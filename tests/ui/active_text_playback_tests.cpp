@@ -5,6 +5,17 @@
 
 using namespace noveltea;
 
+TEST_CASE("Inline icons occupy one playback unit and preserve beat positions")
+{
+    const auto document = core::parse_rich_text("A[icon=coin][wait]B[icon=coin]");
+    REQUIRE(document.diagnostics.empty());
+    const auto plan = make_active_text_pacing_plan(document);
+    REQUIRE(plan.rates.size() == 4);
+    REQUIRE(plan.beats.size() == 1);
+    CHECK(plan.beats[0].glyph_index == 2);
+    CHECK(plan.beats[0].kind == core::RichTextBeat::Wait);
+}
+
 TEST_CASE("Focused text playback advances pages using native wait and lock semantics",
           "[text-preview]")
 {
