@@ -1,6 +1,6 @@
 # Owner-Scoped Audio DSP Filters, Intro-to-Loop Markers, Seeking, and Unified Speech Signals
 
-Status: proposed (Phase 5B audio DSP & speech reactivity; runs alongside Phase 5A ADR `0011` and converges at Phase 5B V2 certification `#776` / Phase 5C Fixture G).
+Status: accepted (2026-12-11, Phase 5B V2 certification #776; certified implementation `71cbab7f7`). See the [certification ledger](../architecture/certifications/spatial-phase5b-certification.md). Follows Phase 5A ADR `0011`; Phase 5C Fixture G remains a separate convergence gate.
 
 ## Decision
 

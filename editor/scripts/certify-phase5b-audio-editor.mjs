@@ -125,7 +125,12 @@ const wait = async (predicate, description) => {
 const edit = async (input, value) => {
   await input.fill(String(value));
   await input.press('Tab');
-  await wait(() => input.inputValue().then((raw) => raw === String(value)), 'edit ' + value);
+  // Durable Stage inputs display their raw draft before the native command
+  // acknowledges it, and stay disabled while that acknowledgement is pending.
+  await wait(
+    async () => (await input.isEnabled()) && (await input.inputValue()) === String(value),
+    'edit ' + value,
+  );
 };
 const undoRedo = async (input, before, after) => {
   await toolbar('undo');

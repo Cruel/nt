@@ -1,7 +1,8 @@
 # Spatial Phase 5B V2 integration certification (#776)
 
-**Status: In progress; not certified.** ADR 0012 remains proposed. This ledger
-records partial evidence, not acceptance of Phase 5B or Reference Fixture G.
+**Status: Accepted 2026-12-11 (V2, #776).** Certified implementation:
+`71cbab7f79d9364a8ac7cfdf2ca4b078fc6b3360`. ADR 0012 is accepted.
+This certification does not accept Phase 5C Reference Fixture G or V3 release qualification.
 
 ## Provenance
 
@@ -41,7 +42,7 @@ the initial-only `start_ms`.
 | Replay across cadences | Passed in the expanded native fixture: live recording at 5 ms, replay at 20 ms, recorded physical EOF completion and byte-identical authoritative save-state encoding. |
 | Skip | Passed: semantic FastForward on an authored text boundary snaps a 1,000 ms Music low-pass ramp; immediate PCM attenuation and the following awaited Voice EOF completion are checked. |
 | Pause clocks | Passed: actual PCM ducking hold/release advances during gameplay pause; retained Stage gameplay position and signal-driven speaking track freeze, unscaled position responds to unpaused Voice, and Always retains its authored animation clock. |
-| Static scrub and CLI render | Passed: combined live mixer/retained Stage static scrub and separate authored CLI two-clock pixel witness. |
+| Static scrub and CLI render | Passed: combined live mixer/retained Stage static scrub and separate authored CLI two-clock and Character speaking-track pixel witness. |
 
 ### Physical checkpoint reconstruction
 
@@ -172,7 +173,11 @@ qualification.
   new owner-qualified expectations. The only diagnostic was the existing
   target-less hotspot informational message. Report: `nt776-lab-current-suite.json`.
   This is a cold runtime-cache Test-suite run, not the separate relocated cold
-  package certification.
+  package certification. The pinned implementation archive was independently
+  validated and run on the commit-identified CLI with pinned FFmpeg. All 44
+  Tests again passed, with zero failed, blocked or error; the runtime-cache
+  status was `miss` and the generation was published. Reports:
+  `nt776-pinned-lab-validate.json`, `nt776-pinned-lab-suite.json`.
 
 ## Other gates
 
@@ -180,12 +185,12 @@ qualification.
 | --- | --- |
 | `pnpm -C editor run check` | Passed after correcting a pre-existing record-ID stringification lint warning in the Phase 5B editor certification script. |
 | Native module-boundary, JSON-boundary and schema-version policy | Passed on revised working tree, including checker self-tests. |
-| Native host and Lua/runtime executables | 223/223 host cases (26,114 assertions; final expanded fixture, Xvfb, `nt776-host-final-xvfb.log`); 263/263 Lua/runtime cases (8,766 assertions). Domain 40/40 (498 assertions), runtime 126/126 (3,353), presentation 275/275 (66,175) also passed. The old speaking animation fixture was reconciled with live Speech Signal sampling and passed its focused rerun. Full post-fix render backend: 138/138 (4,205 assertions). |
+| Native host and Lua/runtime executables | 223/223 host cases (26,533 assertions on the pinned implementation); 263/263 Lua/runtime cases (8,766 assertions). Domain 40/40 (498 assertions), runtime 126/126 (3,353), presentation 275/275 (66,175), render backend 138/138 (4,205). All 1,065 individual registrations of these six suites passed again in the pinned CTest run. |
 | Native CLI | Audio-loop validation CTest passed; configure link-closure guard passed and `ldd` showed no graphics or audio device dependencies. The initially unsealed CLI correctly rejected Test execution; the sealed development rebuild passed all three audio-loop, player-loop and voice-package CTest witnesses. |
-| Editor Vitest | 2,785 passed, 286 skipped, zero failures/unhandled errors (346 passed files, 18 skipped); four-worker run. Conditional native/qualification skips must still be accounted for. |
-| Extended Web/WASM smoke and player/preview build | Threaded Emscripten player and sandbox build passed; extended Chromium smoke passed (browser-device notification Voice plus actual cooperative WASM PCM DSP, ducking and RMS). |
+| Editor Vitest | Full default selection: 2,785 passed, 286 skipped, zero failures/unhandled errors (346 passed files, 18 skipped). Supplemental real-native runs cover 277 previously conditional cases: 3,062 distinct passing cases and nine explicitly accounted conditional skips, no unresolved failures. |
+| Extended Web/WASM smoke and player/preview build | Threaded Emscripten player, sandbox and optimized editor preview builds passed; extended Chromium smoke passed (browser-device notification Voice plus actual cooperative WASM PCM DSP, ducking and RMS). |
 | `cxx-policy` and final formatting | Passed on revised working tree (872 files checked with clang-format 18.1.8). |
-| #653 matched-host parity | Not certified. |
+| #653 matched-host parity | Passed on pinned implementation `71cbab7f7`; unchanged Phase 4 comparator, zero failures. |
 
 The portable smoke exercises active HPF/LPF/reverb, pre-filter Voice RMS and
 ducking attack/hold/release using the same miniaudio backend in a deterministic
@@ -217,6 +222,16 @@ corrected the staged assets. Both player and sandbox linked successfully.
 This is a development build of the #776 working tree on `1d3de6a18`;
 the native fixture and CLI test edits made afterward do not affect the
 Web player/sandbox runtime sources.
+
+The actual optimized threaded editor preview was subsequently configured with
+`cmake --preset web-editor-preview` and built with
+`cmake --build build/web-editor-preview --target noveltea-editor-preview`
+on pinned implementation `71cbab7f7`. Both configure and build passed;
+logs: `nt776-web-preview-config.log`, `nt776-web-preview-build.log`.
+`build/web-editor-preview/apps/editor_preview/index.wasm` SHA-256:
+`bb83e8d5a39337ba6a46325de1f492717ae826525d32b095ad23fd9156dab9ed`.
+Emscripten reported its pthread/memory-growth performance and experimental
+SDL3 port warnings, not build failures.
 
 ### Regression reconciliation (2026-12-11)
 
@@ -272,14 +287,147 @@ see `native-identity.txt`. This is not a clean-commit release identity.
 CLI SHA-256: `71fa9f9401f0a6340b824bff05fa0bbd4dac1bee7634e6f52b0268edf050f10f`.
 Host SHA-256: `f492cd5239c622013af4c6dcb54ffada5b73015e2b85bd44d6cdcbde195894d0`.
 
-## Remaining acceptance and V3 deferrals
+### Pinned implementation and expanded native qualification (2026-12-11)
 
-Complete the joint fixture and all V2 gates on the same final implementation
-revision, record exact artifacts and results, and only then accept ADR 0012
-and record the certified revision in the roadmap. The implementation checkout
-for this work is `master`; the ticket's named certification branch is
-`refactor/spatial-presentation`. No branch promotion is implied by this ledger.
+Implementation revision `71cbab7f79d9364a8ac7cfdf2ca4b078fc6b3360`
+contains the completed six-axis joint witness (1,461 assertions) and all
+audio runtime fixes; the integrated #763 revision is an ancestor. The
+full host executable passed 223 cases and 26,533 assertions under Xvfb
+(`nt776-pinned-host.log`, executable SHA-256
+`470ec753ee72e4ff9dadb6911f8516baf58227ffa35cd5cf12b2c8971c427c74`).
+The clean tracked-source benchmark and native CLI were built with
+`NOVELTEA_NATIVE_CLI_BUILD_IDENTITY=git:71cbab7f79d9364a8ac7cfdf2ca4b078fc6b3360`.
+Benchmark SHA-256 `44bef598afeb2a493e1a4fe1a59f2c75fce377788462f1e9b703b7d20fdd695f`;
+CLI SHA-256 `f87ef250065bfc028773514e4e89c6c6fee8596c4d628fe256685d10098108ad`.
+The policy targets, format check and configure-time CLI dependency guard
+passed on this revision. The clean historical same-host comparison data
+is `build/reports/spatial-phase5a/w5-historical-matched`; the candidate's
+first preparation-only run failed because the pinned FFmpeg was not on
+the tool path, so no timing result is claimed. The corrected invocation
+uses `NOVELTEA_FFMPEG=$PWD/build/cli/linux/tools/ffmpeg/bin/ffmpeg`.
+
+With the corrected pinned media tool, preparation succeeded for the static,
+active and 64-quad motion packages. The clean Debug benchmark ran all six
+profiles on the same host (Xvfb, OpenGL 4.3, GNU 12.2.0, 1280×720, fixed
+1/60 s, 300 measured frames × three trials, no warmup, audio disabled).
+No build or project Test suite overlapped the measurements. The unchanged
+`scripts/spatial-2d-baseline.py` `check_matched_baseline(..., phase4=True)`
+accepted the reports against historical `c1c7a9667812106ca9ae496bea812ad50d6c01b7`.
+All graphics, compiler, fixture and timing provenance checks matched.
+
+| Workload | Historical p50 / p95 (ms) | Candidate p50 / p95 (ms) | Relative change |
+| --- | ---: | ---: | ---: |
+| Static | 59.007 / 93.053 | 60.416 / 94.307 | +2.39% / +1.35% |
+| Active | 59.503 / 94.049 | 60.151 / 94.789 | +1.09% / +0.79% |
+
+Both clean timing workloads meet +5% p50 / +10% p95 limits. Static and
+active diagnostics report zero unchanged structure/batch rebuilds; all
+three workloads have four passes, one color allocation, zero depth
+allocations, zero idle Controller callbacks and transient nodes, with 300
+counter snapshots per trial. Motion merges at least 63 compatible quads.
+`phase4-gates.json` has `passed: true` and an empty failures array. All raw
+reports, package hashes, build provenance and comparator output are retained
+in `build/reports/spatial-phase5b/nt776-candidate-preparation-ffmpeg/` and
+`nt776-matched-benchmark.log`. This qualifies audio-disabled 2D frame parity
+only, separately from the noDevice active/idle DSP measurements.
+
+The actual Electron smoke passed Scene, Dialogue, Stage and Test authoring,
+Undo/Redo, native validation, exact scoped YAML serialization and reopen
+(`nt776-editor-ack-smoke.log`). Its first run attempted Undo before the
+DurableStageInput native acknowledgement (`nt776-editor-pinned-smoke.log`).
+The smoke now waits for the input to be enabled as well as displaying the
+expected value, rather than equating the displayed draft with a committed
+edit. No editor production behavior changed. The broader native-addon
+Vitest selection initially failed `native-editor-candidate-ipc.test.ts`
+without the pinned FFmpeg environment and was interrupted after a Save
+worker remained CPU-bound for over seven minutes. The isolated IPC retry
+with the pinned FFmpeg passed (54.12 seconds), and all 38 Save/recovery cases
+passed in four non-overlapping bounded batches (10 + 10 + 10 + 8).
+The exact pinned Feature Lab archive also validated and passed its full
+Test-suite rerun (44/44, cold runtime cache).
+
+### Pinned native and Editor regression reconciliation
+
+The native CTest inventory selected every registration belonging to
+`noveltea_domain_tests` (40), `noveltea_runtime_tests` (126),
+`noveltea_presentation_tests` (275), `noveltea_script_lua_tests` (263),
+`noveltea_host_tests` (223) and `noveltea_render_backend_tests` (138),
+plus native authoring contracts, public CLI contract, audio-loop validation,
+player loop, Voice package, Stage Activity, and Phase 5B static render.
+
+```sh
+NOVELTEA_FFMPEG="$PWD/build/cli/linux/tools/ffmpeg/bin/ffmpeg" \
+  xvfb-run -a ctest --test-dir build/phase5b-debug \
+  --tests-from-file /tmp/nt776-relevant-ctest.txt --output-on-failure -j 6
+```
+
+**1,072/1,072 registrations passed, zero failures or skips**, in 187.75 s.
+The registration inventory and detailed native output are retained in
+`nt776-relevant-ctest.txt`, `nt776-pinned-native-ctest.log` and
+`nt776-pinned-native-ctest-details.log`. In that run, the idle DSP probe
+rendered 20 seconds of PCM per condition: 56.690 ms dry, 892.761 ms active,
+59.029 ms cleared; active blocks 2,800 per stage, inactive blocks zero.
+These counts prove no inactive filter algorithm execution; the measured
+wall times include non-DSP audio graph traversal and host scheduling.
+The selected registrations are the affected runtime/graphics/CLI regression
+scope, not a claim to have repeated every unrelated platform, media-cache
+mutation or release-package registration from Phase 5A. In particular,
+the full relocated `native_cli_feature_lab_cold` package/interrupt/cache
+matrix was not repeated; the Phase 5B cold authored Test suite and separate
+native Voice package, CLI contract and benchmark package admissions passed.
+
+The CLI static-render witness was subsequently strengthened with a real
+authored Character and mounted Stage cast. Its neutral green face and the
+red reference sprite must both appear; the speaking track would replace
+the face with blue or hide it. Two speech-reactive position drivers and
+Voice/Always speaking modes produce exactly the neutral RGBA buffer at
+125, 750, 0 and 125 ms in `noveltea render room`. The unchanged pinned
+CLI passed the strengthened registered test in 43.51 s
+(`nt776-character-cli-static3.log`). Initial fixture-only failures (wrong
+Character clock spelling and absent cast in standalone Stage preview)
+were corrected; the visible Room cast is the actual Character render path.
+
+Additional Editor parity/preview runs enabled the pinned native addon,
+schema, YAML, Room Map/session and focused-preview certifiers, native CLI
+and FFmpeg: 169/169 tests passed, no skips
+(`nt776-pinned-parity-vitest.log`); native alpha encoding passed 3/3.
+The completed files in the original native-addon run, the isolated IPC
+retry, the four Save/recovery batches, and the parity/alpha runs are
+merged with the full default Vitest selection by test file, counting
+overlapping passes only once. The resulting `nt776-editor-coverage.json`
+accounts for 3,062 distinct passing tests and nine declared skips out of
+3,071, with no unresolved failure. The skips are three platform release
+template qualifications, two transparent-video tracer qualifications
+(native video executable and stress mode), one transparent-video opt-in
+qualification, one renderer graph benchmark, one thumbnail stress run,
+and one user-supplied recovery checkpoint. None is an audio/DSP or
+Phase 5B semantic witness. The final `pnpm -C editor run check` passed
+format, lint (zero warnings), and TypeScript checks
+(`nt776-pinned-editor-check.log`). The Editor smoke synchronization and
+strengthened CLI fixture are test-only changes on top of the pinned
+implementation; they do not affect the measured engine or CLI binaries.
+
+## Final V2 disposition and V3 deferrals
+
+All six joint invariance axes, the relevant assembled native and Editor
+regressions, cold Feature Lab Tests, threaded Web/WASM builds and audio
+smoke, matched rendering parity, inactive DSP execution probe, and policy
+and CLI link-closure gates pass. The final test-only follow-up strengthens
+the static CLI and editor acknowledgement witnesses without changing the
+certified implementation binaries. Direct standards and specification
+review found no outstanding correctness or policy violation: the mixer
+reset remains private to the miniaudio backend, the execution counters are
+cooperative noDevice-only, and the fixed-rate group change does not alter
+voice pitch behavior. The large joint host fixture deliberately retains
+one lifecycle for the interacting invariance axes; the authored Room
+render additionally exercises Character lowering. The scope and skipped
+opt-in qualifications are accounted for above.
+
+The implementation checkout is `master`, the current integration branch
+following the prior spatial branch merge. The original ticket names
+`refactor/spatial-presentation`; no branch promotion is implied by this
+ledger. ADR 0012 and the roadmap record the certified implementation SHA.
 
 Desktop/Web/Android physical audio-device latency/glitch soak matrices and
-release package distribution checks remain deferred to V3. No V2 requirement
-is deferred to V3 by this partial ledger.
+release package distribution checks remain deferred to V3. Reference
+Fixture G remains the separate Phase 5C convergence gate.
