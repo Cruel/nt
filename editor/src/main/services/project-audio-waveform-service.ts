@@ -1,3 +1,4 @@
+import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { promises as fs } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -124,12 +125,112 @@ async function probeAudio(bytes: Buffer, mimeType: string): Promise<AudioDecodeM
   }
 }
 
+// Container duration is only an admission hint. A decoder can ignore an
+// understated duration (e.g. FLAC STREAMINFO) and allocate beyond that hint.
+// Stream the actual PCM through a hard byte ceiling, then hand Web Audio a
+// canonical, exact-length PCM WAV at its own sample rate, not the untrusted
+// encoded container. No partial or truncated waveform is ever admitted.
+async function prepareBoundedWaveform(
+  bytes: Buffer,
+  mimeType: string,
+  sampleRate: number,
+  channels: number,
+  maxBytes: number,
+): Promise<Buffer | null> {
+  const demuxer = demuxers[mimeType];
+  if (!demuxer || !Number.isInteger(sampleRate) || channels > 32) return null;
+  const root = await fs.mkdtemp(path.join(tmpdir(), 'noveltea-waveform-pcm-'));
+  try {
+    const file = path.join(root, 'audio');
+    await fs.writeFile(file, bytes, { mode: 0o600 });
+    const tool = installedMediaTool(resolveNovelTeaCliPath());
+    return await new Promise<Buffer | null>((resolve) => {
+      const child = spawn(
+        tool.executable,
+        [
+          '-nostdin',
+          '-hide_banner',
+          '-loglevel',
+          'error',
+          '-xerror',
+          '-protocol_whitelist',
+          'file,pipe',
+          '-f',
+          demuxer,
+          '-i',
+          file,
+          '-map',
+          '0:a:0',
+          '-vn',
+          '-sn',
+          '-dn',
+          '-ar',
+          String(sampleRate),
+          '-ac',
+          String(channels),
+          '-c:a',
+          'pcm_f32le',
+          '-f',
+          'f32le',
+          'pipe:1',
+        ],
+        { stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true },
+      );
+      const chunks: Buffer[] = [];
+      let size = 0;
+      let failed = false;
+      const fail = () => {
+        failed = true;
+        chunks.length = 0;
+        child.kill('SIGKILL');
+      };
+      const timer = setTimeout(fail, 20_000);
+      child.stdout.on('data', (chunk: Buffer) => {
+        if (failed) return;
+        if (chunk.length > maxBytes - size) {
+          fail();
+          return;
+        }
+        chunks.push(chunk);
+        size += chunk.length;
+      });
+      child.on('error', fail);
+      child.on('close', (code) => {
+        clearTimeout(timer);
+        if (failed || code !== 0 || size === 0 || size % (channels * 4) !== 0) {
+          resolve(null);
+          return;
+        }
+        const header = Buffer.alloc(44);
+        header.write('RIFF', 0);
+        header.writeUInt32LE(size + 36, 4);
+        header.write('WAVEfmt ', 8);
+        header.writeUInt32LE(16, 16);
+        header.writeUInt16LE(3, 20); // IEEE Float32 PCM.
+        header.writeUInt16LE(channels, 22);
+        header.writeUInt32LE(sampleRate, 24);
+        header.writeUInt32LE(sampleRate * channels * 4, 28);
+        header.writeUInt16LE(channels * 4, 32);
+        header.writeUInt16LE(32, 34);
+        header.write('data', 36);
+        header.writeUInt32LE(size, 40);
+        resolve(Buffer.concat([header, ...chunks], size + header.length));
+      });
+    });
+  } catch {
+    return null;
+  } finally {
+    await fs.rm(root, { recursive: true, force: true });
+  }
+}
+
 function failure(code: ProjectOriginalAssetFailureCode): AudioWaveformInspection {
   return { ok: false, code, boundaryCode: projectOriginalAssetBoundaryCode(code) };
 }
 
 // Cache metadata only; every byte delivery reopens and verifies the authorized revision.
 const metadataCache = new Map<string, AudioDecodeMetadata>();
+let preparingWaveform = false;
 
 function metadataKey(resolved: ResolvedOriginalAsset): string {
   return `${resolved.mimeType}:${resolved.contentHash}`;
@@ -184,9 +285,28 @@ export async function readProjectAudioWaveformBytes(
     if (resolved.contentHash !== contentHash) return null;
     const metadata = metadataCache.get(metadataKey(resolved));
     const estimated = metadata && estimateAudioPcmBytes(metadata, sampleRate);
-    if (!estimated || estimated > AUDIO_PCM_BUDGET_BYTES) return null;
-    const bytes = await readVerifiedBytes(resolved);
-    return bytes && sessions.isCurrent(sessionId) ? new Uint8Array(bytes) : null;
+    if (
+      !estimated ||
+      estimated > AUDIO_PCM_BUDGET_BYTES ||
+      !metadata?.channels ||
+      preparingWaveform
+    )
+      return null;
+    preparingWaveform = true;
+    try {
+      const bytes = await readVerifiedBytes(resolved);
+      if (!bytes || !sessions.isCurrent(sessionId)) return null;
+      const waveform = await prepareBoundedWaveform(
+        bytes,
+        resolved.mimeType,
+        sampleRate,
+        metadata.channels,
+        estimated,
+      );
+      return waveform && sessions.isCurrent(sessionId) ? new Uint8Array(waveform) : null;
+    } finally {
+      preparingWaveform = false;
+    }
   } finally {
     await resolved.handle.close().catch(() => undefined);
   }

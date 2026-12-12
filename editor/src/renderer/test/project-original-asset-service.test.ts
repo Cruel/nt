@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -20,6 +21,17 @@ import {
 } from '../../main/services/project-audio-waveform-service';
 import { AUDIO_PCM_BUDGET_BYTES, estimateAudioPcmBytes } from '../../shared/audio-waveform';
 import { createAuthoringProject } from '../../shared/project-schema/authoring-project';
+import { installedMediaTool } from '../../main/services/media-preparation-service';
+import { resolveNovelTeaCliPath } from '../../shared/noveltea-cli-subprocess';
+
+const ffmpeg = (() => {
+  try {
+    const executable = installedMediaTool(resolveNovelTeaCliPath()).executable;
+    return fs.existsSync(executable) ? executable : null;
+  } catch {
+    return null;
+  }
+})();
 
 const roots: string[] = [];
 
@@ -124,23 +136,24 @@ describe('authorized audio waveform inspection and byte delivery', () => {
     }
   });
 
-  it('delivers a real admitted MP3 only at the inspected content revision', async () => {
-    const { root, projectFilePath } = tempProject('mp3');
-    const source = 'assets/images/audio.mp3';
-    const bytes = fs.readFileSync(
-      path.resolve('../tests/projects/feature-lab/assets/audio/notification.mp3'),
-    );
-    fs.writeFileSync(path.join(root, source), bytes);
-    const { sessions, sessionId } = await activate(
-      projectFilePath,
-      projectWithAsset('audio', source, bytes, { kind: 'audio', imageMetadata: null }),
-    );
-    const inspection = await inspectProjectAudioWaveform(sessions, sessionId, 'audio');
-    expect(inspection.ok).toBe(true);
-    if (!inspection.ok) throw new Error('expected original Asset authority');
-    expect(estimateAudioPcmBytes(inspection, 48000)).toBeGreaterThan(0);
-    expect(
-      Buffer.from(
+  it.skipIf(!ffmpeg)(
+    'delivers bounded PCM for a real MP3 only at the inspected revision',
+    async () => {
+      const { root, projectFilePath } = tempProject('mp3');
+      const source = 'assets/images/audio.mp3';
+      const bytes = fs.readFileSync(
+        path.resolve('../tests/projects/feature-lab/assets/audio/notification.mp3'),
+      );
+      fs.writeFileSync(path.join(root, source), bytes);
+      const { sessions, sessionId } = await activate(
+        projectFilePath,
+        projectWithAsset('audio', source, bytes, { kind: 'audio', imageMetadata: null }),
+      );
+      const inspection = await inspectProjectAudioWaveform(sessions, sessionId, 'audio');
+      expect(inspection.ok).toBe(true);
+      if (!inspection.ok) throw new Error('expected original Asset authority');
+      expect(estimateAudioPcmBytes(inspection, 48000)).toBeGreaterThan(0);
+      const waveform = Buffer.from(
         (await readProjectAudioWaveformBytes(
           sessions,
           sessionId,
@@ -148,28 +161,105 @@ describe('authorized audio waveform inspection and byte delivery', () => {
           inspection.contentHash,
           48000,
         ))!,
-      ),
-    ).toEqual(bytes);
-    expect(
-      await readProjectAudioWaveformBytes(
-        sessions,
-        'stale',
-        'audio',
-        inspection.contentHash,
-        48000,
-      ),
-    ).toBeNull();
-    fs.writeFileSync(path.join(root, source), Buffer.concat([bytes, Buffer.from([0])]));
-    expect(
-      await readProjectAudioWaveformBytes(
-        sessions,
-        sessionId,
-        'audio',
-        inspection.contentHash,
-        48000,
-      ),
-    ).toBeNull();
-  });
+      );
+      expect(waveform.toString('ascii', 0, 4)).toBe('RIFF');
+      expect(waveform.toString('ascii', 8, 16)).toBe('WAVEfmt ');
+      expect(waveform.readUInt16LE(20)).toBe(3);
+      expect(waveform.readUInt32LE(24)).toBe(48000);
+      expect(waveform.readUInt32LE(40)).toBe(waveform.length - 44);
+      expect(waveform.length - 44).toBeLessThanOrEqual(estimateAudioPcmBytes(inspection, 48000)!);
+      expect(
+        await readProjectAudioWaveformBytes(
+          sessions,
+          'stale',
+          'audio',
+          inspection.contentHash,
+          48000,
+        ),
+      ).toBeNull();
+      fs.writeFileSync(path.join(root, source), Buffer.concat([bytes, Buffer.from([0])]));
+      expect(
+        await readProjectAudioWaveformBytes(
+          sessions,
+          sessionId,
+          'audio',
+          inspection.contentHash,
+          48000,
+        ),
+      ).toBeNull();
+    },
+  );
+
+  it.skipIf(!ffmpeg)(
+    'refuses understated FLAC before sending any waveform bytes, but admits a valid FLAC',
+    async () => {
+      for (const seconds of [1, 360]) {
+        const { root, projectFilePath } = tempProject('flac-real');
+        const wavPath = path.join(root, 'silence.wav');
+        const dataSize = seconds * 48000 * 2 * 2;
+        const header = Buffer.alloc(44);
+        header.write('RIFF', 0);
+        header.writeUInt32LE(dataSize + 36, 4);
+        header.write('WAVEfmt ', 8);
+        header.writeUInt32LE(16, 16);
+        header.writeUInt16LE(1, 20);
+        header.writeUInt16LE(2, 22);
+        header.writeUInt32LE(48000, 24);
+        header.writeUInt32LE(48000 * 4, 28);
+        header.writeUInt16LE(4, 32);
+        header.writeUInt16LE(16, 34);
+        header.write('data', 36);
+        header.writeUInt32LE(dataSize, 40);
+        fs.writeFileSync(wavPath, header);
+        fs.truncateSync(wavPath, dataSize + header.length);
+        const bytes = execFileSync(ffmpeg!, [
+          '-nostdin',
+          '-hide_banner',
+          '-loglevel',
+          'error',
+          '-f',
+          'wav',
+          '-i',
+          wavPath,
+          '-c:a',
+          'flac',
+          '-f',
+          'flac',
+          'pipe:1',
+        ]);
+        // Both containers declare one second. Chromium will decode the full
+        // 360 seconds of the second file despite its understated STREAMINFO.
+        const extent = bytes.readBigUInt64BE(18);
+        bytes.writeBigUInt64BE((extent & ~0xfffffffffn) | 48000n, 18);
+        const source = 'assets/images/audio.flac';
+        fs.writeFileSync(path.join(root, source), bytes);
+        const { sessions, sessionId } = await activate(
+          projectFilePath,
+          projectWithAsset('audio', source, bytes, { kind: 'audio', imageMetadata: null }),
+        );
+        const inspection = await inspectProjectAudioWaveform(sessions, sessionId, 'audio');
+        if (!inspection.ok) throw new Error('expected authorized FLAC');
+        expect(estimateAudioPcmBytes(inspection, 48000)).toBe(384000);
+        const waveform = await readProjectAudioWaveformBytes(
+          sessions,
+          sessionId,
+          'audio',
+          inspection.contentHash,
+          48000,
+        );
+        if (seconds === 360) {
+          expect(bytes.length).toBeLessThan(128 * 1024);
+          expect(seconds * 48000 * 2 * 4).toBeGreaterThan(AUDIO_PCM_BUDGET_BYTES);
+          expect(waveform).toBeNull();
+        } else {
+          expect(waveform).not.toBeNull();
+          expect(Buffer.from(waveform!).readUInt32LE(40)).toBe(384000);
+          expect(waveform!.length).toBe(384044);
+        }
+      }
+    },
+    20000,
+  );
 
   it('rejects sources beyond the original-asset transport ceiling and non-audio Assets', async () => {
     const { root, projectFilePath } = tempProject('large-audio');

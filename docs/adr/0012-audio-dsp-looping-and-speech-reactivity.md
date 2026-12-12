@@ -127,12 +127,17 @@ six-axis runtime invariance (ADR `0003`):
    - **Electron Waveform Scrubber (Prospective Decoded PCM Budget):** Deliver authorized audio bytes
      via a bounded main-process IPC seam reusing the `project-original-asset` trust boundary
      (keeping `editor/index.html` CSP `connect-src` strict). Compute `estimatedPcmBytes =
-     ceil(durationSeconds * channels * audioContextSampleRate) * 4` from trustworthy container
-     metadata before decode against a **global renderer-wide `128 MiB` Float32 PCM reservation
+     ceil(durationSeconds * audioContextSampleRate) * channels * 4` from container
+     metadata, rounding up whole PCM frames, before decode against a **global renderer-wide `128 MiB` Float32 PCM reservation
      budget** (~5m 50s @ 48 kHz stereo; `maxConcurrentDecodes = 1` globally across open tabs). Refuse
      `decodeAudioData()` whenever `durationSeconds` or `channels` is unknown/unavailable or the
      prospective budget would be exceeded (closing compressed-size loopholes such as an
-     unknown-duration 66 KiB FLAC expanding to 132 MiB PCM). Hold reservations until in-flight
+     unknown-duration 66 KiB FLAC expanding to 132 MiB PCM). A container's reported extent is
+     only a preliminary reservation: the existing private FFmpeg tool must stream complete
+     Float32 output at the requested sample rate and channel count under that byte ceiling.
+     Reject excess, failed or incomplete output before IPC delivery; Web Audio receives only
+     a canonical exact-length PCM WAV, never an unverified compressed container. This also
+     closes the case of a nonzero but understated FLAC sample count. Hold reservations until in-flight
      `decodeAudioData()` promises settle, cache only compact peak arrays in a bounded LRU, and
      release `AudioBuffer`s on settle/Asset switch/tab close. Distinguish two fallback tiers:
      `<= 128 MiB` encoded (`PROJECT_ORIGINAL_ASSET_MAX_BYTES`) falls back to numeric inputs +

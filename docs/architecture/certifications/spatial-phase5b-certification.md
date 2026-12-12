@@ -431,3 +431,42 @@ ledger. ADR 0012 and the roadmap record the certified implementation SHA.
 Desktop/Web/Android physical audio-device latency/glitch soak matrices and
 release package distribution checks remain deferred to V3. Reference
 Fixture G remains the separate Phase 5C convergence gate.
+
+## Parent #768 review corrections
+
+The post-certification review of `13a6c9d2a` identified two Editor-only defects.
+The waveform inspector trusted a nonzero FLAC STREAMINFO sample count as an
+allocation bound; a 66,112-byte file declaring one second actually decoded
+360 seconds (138,240,000 Float32 PCM bytes) in Chromium, exceeding the 128 MiB
+budget before the original post-decode rejection. The corrected main-process
+path uses the existing pinned FFmpeg to stream actual Float32 output under
+the prospective reservation and returns only exact-length canonical PCM WAV
+bytes at the requesting AudioContext's rate. Excess or unverifiable output is
+refused before browser decode, independent of container format. Numeric loop
+editing and authorized original-media playback remain available, with a
+localized refusal notice. The prospective estimate rounds up complete frames.
+No new dependency, project schema, CSP relaxation or native runtime change is
+introduced. The tradeoff is a bounded media preparation pass and PCM transport
+instead of compressed original bytes for waveform audition only.
+
+Audio Filter authoring labels and the Dialogue Add Audio Filter button now use
+the maintained en-US, pt-BR and pseudo translation resources.
+
+Focused V1 review-correction verification on the integrated source:
+
+- Six Editor test files (80 tests) passed with the pinned FFmpeg, including
+  valid FLAC and MP3, an actual generated 360-second FLAC whose header
+  understates its extent, renderer refusal before `decodeAudioData()`,
+  PCM reservation accounting, Scene/Dialogue authoring and locale key parity.
+- `pnpm -C editor run check` and `pnpm -C editor run build` passed, including
+  TypeScript, lint, format, native schema and bundle policy.
+- Real Electron waveform smoke passed: authorized WAV waveform, playback,
+  handle drag, Undo/Redo, Test Loop and tab cleanup.
+- Phase 5B Electron authoring smoke passed against the pinned #776 native CLI
+  and addon: Scene, Dialogue, Stage and Test edits, Undo/Redo, native validation,
+  exact YAML serialization and reopen. The first invocation accidentally
+  selected the older staged default CLI; explicitly setting `NOVELTEA_CLI`
+  to the certified binary resolved its schema mismatch.
+
+These corrections leave the previously certified native binaries and Feature
+Lab behavior unchanged; the V2 native and Web matrix was not repeated.

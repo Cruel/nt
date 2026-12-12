@@ -29,7 +29,8 @@ export function estimateAudioPcmBytes(
     sampleRate <= 0
   )
     return null;
-  const bytes = Math.ceil(durationSeconds * channels * sampleRate) * 4;
+  // Round whole PCM frames up before multiplying by the channel count.
+  const bytes = Math.ceil(durationSeconds * sampleRate) * channels * 4;
   return Number.isSafeInteger(bytes) ? bytes : null;
 }
 

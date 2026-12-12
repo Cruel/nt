@@ -144,6 +144,62 @@ describe('AssetEditor', () => {
     expect(screen.getByLabelText('End (ms)')).toHaveValue('1200');
   });
 
+  it('does not invoke Web Audio when main rejects the verified PCM extent', async () => {
+    const document = project();
+    document.assets.logo!.data = {
+      ...document.assets.logo!.data,
+      kind: 'audio',
+      source: { type: 'project-file', path: 'assets/audio/understated.flac' },
+      imageMetadata: null,
+      audioLoop: { startMs: 100, endMs: 900 },
+    };
+    const decodeAudioData = vi.fn();
+    const close = vi.fn().mockResolvedValue(undefined);
+    vi.stubGlobal(
+      'AudioContext',
+      class {
+        sampleRate = 48000;
+        state = 'running';
+        decodeAudioData = decodeAudioData;
+        close = close;
+      },
+    );
+    vi.mocked(window.noveltea.inspectProjectAudioWaveform).mockResolvedValueOnce({
+      ok: true,
+      url: 'noveltea-asset://source/session/logo',
+      contentHash: `sha256:${'d'.repeat(64)}`,
+      byteSize: 66112,
+      durationSeconds: 1,
+      channels: 2,
+    });
+    const read = vi.mocked(window.noveltea.readProjectAudioWaveformBytes);
+    read.mockResolvedValueOnce(null);
+    admitNativeRendererCommandFixture(document);
+    const view = render(<AssetEditor tab={tab} />);
+    try {
+      expect(
+        await screen.findByText(/audio could not be verified within the reserved memory budget/),
+      ).toBeInTheDocument();
+      expect(read).toHaveBeenCalledWith(
+        expect.any(String),
+        'logo',
+        `sha256:${'d'.repeat(64)}`,
+        48000,
+      );
+      expect(decodeAudioData).not.toHaveBeenCalled();
+      expect(close).toHaveBeenCalled();
+      expect(view.container.querySelector('audio')).toHaveAttribute(
+        'src',
+        'noveltea-asset://source/session/logo',
+      );
+      expect(screen.getByLabelText('Start (ms)')).toHaveValue('100');
+      expect(screen.getByLabelText('End (ms)')).toHaveValue('900');
+    } finally {
+      view.unmount();
+      vi.unstubAllGlobals();
+    }
+  });
+
   it('commits a waveform handle drag once, restores it through Undo/Redo and schedules Test Loop', async () => {
     const document = project();
     document.assets.logo!.data = {

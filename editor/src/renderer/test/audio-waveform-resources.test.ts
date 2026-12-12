@@ -18,7 +18,7 @@ describe('audio waveform admission', () => {
     );
     expect(estimateAudioPcmBytes({ durationSeconds: null, channels: 2 }, 48000)).toBeNull();
     expect(estimateAudioPcmBytes({ durationSeconds: 1, channels: null }, 48000)).toBeNull();
-    expect(estimateAudioPcmBytes({ durationSeconds: 1.00001, channels: 2 }, 44100)).toBe(352804);
+    expect(estimateAudioPcmBytes({ durationSeconds: 1.00001, channels: 2 }, 44100)).toBe(352808);
   });
 
   it('holds a canceled decode until it settles and accounts for live buffers across tabs', () => {

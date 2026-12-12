@@ -1,3 +1,4 @@
+import { useTranslation } from 'react-i18next';
 import { Label } from '@/components/ui/label';
 import { Select, SelectItem } from '@/components/ui/select';
 import { SemanticIdInput, SemanticNumberInput } from './scene-dialogue-fields';
@@ -28,6 +29,7 @@ export function AudioFilterFields({
   onChange,
   onCommit,
 }: Props) {
+  const { t } = useTranslation('workspace');
   const base = { target: value.target, fadeMs: value.fadeMs };
   const selectKind = (kind: Kind, action: 'upsert' | 'remove') => {
     if (action === 'remove') {
@@ -83,33 +85,35 @@ export function AudioFilterFields({
     <div className="space-y-2">
       <div className="grid gap-2 @3xl:grid-cols-2">
         <Label>
-          Action
+          {t('audioFilters.action')}
           <Select
             value={value.action}
             onValueChange={(action) => {
               if (action === 'upsert' || action === 'remove') selectKind(value.filterKind, action);
             }}
           >
-            <SelectItem value="upsert">Set / replace</SelectItem>
-            <SelectItem value="remove">Clear</SelectItem>
+            <SelectItem value="upsert">{t('audioFilters.upsert')}</SelectItem>
+            <SelectItem value="remove">{t('audioFilters.clear')}</SelectItem>
           </Select>
         </Label>
         <Label>
-          Filter
+          {t('audioFilters.filter')}
           <Select
             value={value.filterKind}
             onValueChange={(kind) => {
               if (kind) selectKind(kind, value.action);
             }}
           >
-            <SelectItem value="high-pass">High pass</SelectItem>
-            <SelectItem value="low-pass">Low pass</SelectItem>
-            <SelectItem value="reverb">Reverb</SelectItem>
-            {value.action === 'remove' && <SelectItem value="all">All filters</SelectItem>}
+            <SelectItem value="high-pass">{t('audioFilters.highPass')}</SelectItem>
+            <SelectItem value="low-pass">{t('audioFilters.lowPass')}</SelectItem>
+            <SelectItem value="reverb">{t('audioFilters.reverb')}</SelectItem>
+            {value.action === 'remove' && (
+              <SelectItem value="all">{t('audioFilters.all')}</SelectItem>
+            )}
           </Select>
         </Label>
         <Label>
-          Target
+          {t('audioFilters.target')}
           <Select
             value={target.kind}
             onValueChange={(kind) => {
@@ -117,29 +121,29 @@ export function AudioFilterFields({
               if (kind === 'instance') setTarget({ kind, instanceId: 'background-music' });
             }}
           >
-            <SelectItem value="bus">Audio purpose bus</SelectItem>
-            <SelectItem value="instance">Desired loop instance</SelectItem>
+            <SelectItem value="bus">{t('audioFilters.bus')}</SelectItem>
+            <SelectItem value="instance">{t('audioFilters.instance')}</SelectItem>
           </Select>
         </Label>
         {target.kind === 'bus' ? (
           <Label>
-            Purpose
+            {t('audioFilters.purpose')}
             <Select
               value={target.purpose}
               onValueChange={(purpose) => {
                 if (purpose) setTarget({ kind: 'bus', purpose });
               }}
             >
-              <SelectItem value="music">Music</SelectItem>
-              <SelectItem value="ambience">Ambience</SelectItem>
-              <SelectItem value="voice">Voice</SelectItem>
-              <SelectItem value="sound-effect">Sound effect</SelectItem>
+              <SelectItem value="music">{t('audioFilters.music')}</SelectItem>
+              <SelectItem value="ambience">{t('audioFilters.ambience')}</SelectItem>
+              <SelectItem value="voice">{t('audioFilters.voice')}</SelectItem>
+              <SelectItem value="sound-effect">{t('audioFilters.soundEffect')}</SelectItem>
             </Select>
           </Label>
         ) : (
           <>
             <Label>
-              Instance ID
+              {t('audioFilters.instanceId')}
               <SemanticIdInput
                 collection={collection}
                 recordId={recordId}
@@ -149,7 +153,7 @@ export function AudioFilterFields({
               />
             </Label>
             <Label>
-              Instance owner
+              {t('audioFilters.instanceOwner')}
               <Select
                 value={target.instanceOwner ?? 'default'}
                 onValueChange={(owner) => {
@@ -173,19 +177,19 @@ export function AudioFilterFields({
                     setTarget({ ...common, instanceOwner: owner });
                 }}
               >
-                <SelectItem value="default">Default owner</SelectItem>
-                <SelectItem value="scene">Scene</SelectItem>
-                <SelectItem value="dialogue">Dialogue</SelectItem>
-                <SelectItem value="current-room">Current Room</SelectItem>
-                <SelectItem value="session">Session</SelectItem>
+                <SelectItem value="default">{t('audioFilters.defaultOwner')}</SelectItem>
+                <SelectItem value="scene">{t('audioFilters.scene')}</SelectItem>
+                <SelectItem value="dialogue">{t('audioFilters.dialogue')}</SelectItem>
+                <SelectItem value="current-room">{t('audioFilters.currentRoom')}</SelectItem>
+                <SelectItem value="session">{t('audioFilters.session')}</SelectItem>
                 <SelectItem value="room" disabled={Object.keys(rooms).length === 0}>
-                  Named Room
+                  {t('audioFilters.namedRoom')}
                 </SelectItem>
               </Select>
             </Label>
             {target.instanceOwner === 'room' && (
               <Label>
-                Room
+                {t('audioFilters.room')}
                 <Select
                   value={target.instanceRoom.$ref.id}
                   onValueChange={(id) => {
@@ -204,7 +208,7 @@ export function AudioFilterFields({
           </>
         )}
         {number(
-          'Fade (ms)',
+          t('audioFilters.fadeMs'),
           ['fadeMs'],
           value.fadeMs,
           ...audioFilterBounds.fadeMs,
@@ -214,14 +218,14 @@ export function AudioFilterFields({
         {value.action === 'upsert' && value.filterKind !== 'reverb' && (
           <>
             {number(
-              'Cutoff (Hz)',
+              t('audioFilters.cutoffHz'),
               ['params', 'cutoffHz'],
               value.params.cutoffHz,
               ...audioFilterBounds.cutoffHz,
               (cutoffHz) => onChange({ ...value, params: { ...value.params, cutoffHz } }),
             )}
             <Label>
-              Order
+              {t('audioFilters.order')}
               <Select
                 value={String(value.params.order)}
                 onValueChange={(order) => {
@@ -232,12 +236,16 @@ export function AudioFilterFields({
                     });
                 }}
               >
-                <SelectItem value="2">2 (12 dB/oct)</SelectItem>
-                <SelectItem value="4">4 (24 dB/oct)</SelectItem>
+                <SelectItem value="2">{t('audioFilters.order2')}</SelectItem>
+                <SelectItem value="4">{t('audioFilters.order4')}</SelectItem>
               </Select>
             </Label>
-            {number('Wet', ['params', 'wet'], value.params.wet, ...audioFilterBounds.unit, (wet) =>
-              onChange({ ...value, params: { ...value.params, wet } }),
+            {number(
+              t('audioFilters.wet'),
+              ['params', 'wet'],
+              value.params.wet,
+              ...audioFilterBounds.unit,
+              (wet) => onChange({ ...value, params: { ...value.params, wet } }),
             )}
           </>
         )}
@@ -246,7 +254,7 @@ export function AudioFilterFields({
             {(['roomSize', 'damping', 'wet', 'width'] as const).map((field) => (
               <div key={field}>
                 {number(
-                  field === 'roomSize' ? 'Room size' : field[0]!.toUpperCase() + field.slice(1),
+                  t(`audioFilters.${field}`),
                   ['params', field],
                   value.params[field],
                   ...audioFilterBounds.unit,

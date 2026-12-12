@@ -10,7 +10,15 @@ import {
 import type { AudioLoopRange } from '../../../shared/project-schema/authoring-assets';
 import { audioWaveformResources, calculateAudioPeaks } from './audio-waveform-resources';
 
-type Status = 'loading' | 'ready' | 'unknown' | 'budget' | 'busy' | 'decodeFailed' | 'unavailable';
+type Status =
+  | 'loading'
+  | 'ready'
+  | 'unknown'
+  | 'budget'
+  | 'busy'
+  | 'unverified'
+  | 'decodeFailed'
+  | 'unavailable';
 type Marker = 'startMs' | 'endMs';
 interface LoadedWaveform {
   buffer: AudioBuffer;
@@ -128,7 +136,7 @@ export function AudioLoopEditor({
         );
         if (canceled) return;
         if (!bytes) {
-          setStatus('decodeFailed');
+          setStatus('unverified');
           return;
         }
         const encoded = new ArrayBuffer(bytes.byteLength);

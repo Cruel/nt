@@ -2219,7 +2219,7 @@ export function DialogueEditor({ tab }: WorkbenchEditorProps) {
                             ]);
                           }}
                         >
-                          Add Audio Filter
+                          {t('audioFilters.add')}
                         </Button>
                         <Button
                           size="sm"

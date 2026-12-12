@@ -19,8 +19,13 @@ metadata is still a separate lower-level system.
 
 Audio Asset details edit the optional loop range as one undoable record-field change.
 The waveform preview uses authorized, revision-checked original Asset IPC rather than renderer
-fetch. Container metadata gates Float32 decoding at the actual Web Audio sample rate; all Asset
-tabs share a 128 MiB reservation budget and one in-flight decode. Reservations survive canceled
+fetch. Container metadata supplies a preliminary Float32 reservation at the actual Web Audio
+sample rate; it is not trusted as a decoder output bound. The private media tool streams decoded
+PCM against that reservation, rejects excess output, and delivers only a complete, exact-length
+Float32 WAV for Web Audio. This prevents a malformed compressed or container duration from
+allocating excess renderer PCM; all formats use the same bounded path. Ordinary playback still
+uses the original Asset URL. All Asset tabs share a 128 MiB reservation budget and one in-flight
+decode. Reservations survive canceled
 in-flight work until settlement. Only compact peaks are cached (64 content revisions).
 When decoding is refused, numeric loop editing and ordinary audio playback remain available if
 the original Asset transport permits playback; an unavailable source has numeric editing only.
