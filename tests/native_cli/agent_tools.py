@@ -121,6 +121,7 @@ data:
   source: {type: project-file, path: assets/data/icon-data.json}
   mimeType: application/json
   extension: .json
+  imageMetadata: null
 ''')
     valid_message = message_source.replace('[f=sys]Sample[/f]', '[icon=white scale=1.5]')
     message_file.write_text(valid_message)
