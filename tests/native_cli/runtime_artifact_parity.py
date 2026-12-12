@@ -142,7 +142,8 @@ def check_inline_icon_export():
         shutil.copytree(source / "tests/projects/spatial-reference-a", fixture)
         assets = fixture / "records/assets"
         images = fixture / "assets/images"
-        for asset_id in ("icon-source", "icon-french", "icon-lua", "icon-unused"):
+        for asset_id in ("icon-source", "icon-french", "icon-lua", "icon-unused",
+                         "icon-shared", "icon-shared-fr"):
             (assets / f"{asset_id}.yaml").write_text(
                 (assets / "white.yaml").read_text().replace("white", asset_id))
             shutil.copyfile(images / "white.png", images / f"{asset_id}.png")
@@ -152,7 +153,7 @@ def check_inline_icon_export():
   {message_id}:
     kind: named
     key: test.icon
-    source: "[icon=icon-source]"
+    source: "[icon=icon-source][icon=icon-shared]"
 structuredMessageIds: {{}}
 """)
         with (fixture / "i18n/project.yaml").open("a") as stream:
@@ -164,7 +165,15 @@ structuredMessageIds: {{}}
   origin: human
   review: reviewed
   sourceFingerprint: fnv1a:00000000000000000000000000000000
-  text: "[icon=icon-french]"
+  text: "[icon=icon-french][icon=icon-shared]"
+""")
+        mappings = fixture / "i18n/assets"
+        mappings.mkdir(exist_ok=True)
+        (mappings / "fr.yaml").write_text("""icon-shared:
+  asset: {$ref: {collection: assets, id: icon-shared-fr}}
+  origin: human
+  review: reviewed
+  sourceFingerprint: fnv1a:00000000000000000000000000000000
 """)
         with (fixture / "records/stages/layered.yaml").open("a") as stream:
             stream.write("""    - id: icon-only-label
@@ -208,30 +217,46 @@ data:
         assert "icon-lua" in native["referencedAssetIds"], "Lua dependency was not admitted"
         compiled = invoke([str(binary), "--compile-admitted-stdin"], json.dumps(native["project"]))
         assert "definitions" in compiled, compiled.get("diagnostics", [])
-        for selected in ("en", "fr"):
+        for selected in (["en"], ["fr"], ["en", "fr"]):
             prepared = invoke([str(binary), "--assemble-admitted-stdin"], json.dumps({
                 "project": native["project"], "compiledProject": compiled,
                 "referencedAssetIds": native["referencedAssetIds"],
                 "materialEffectiveInputs": native["materialEffectiveInputs"],
                 "profile": {**native["artifact"]["profile"], "excludeUnusedAssets": True,
-                            "localization": {"locales": [selected], "defaultLocale": selected,
+                            "localization": {"locales": selected, "defaultLocale": selected[0],
                                              "quality": "development"}},
             }))
             assert prepared["status"] == "prepared", prepared.get("diagnostics", [])[:8]
             artifact = prepared["artifact"]
             wire = artifact["compiledProject"]
-            expected = "icon-source" if selected == "en" else "icon-french"
-            excluded = "icon-french" if selected == "en" else "icon-source"
+            expected = ({"icon-source"} if "en" in selected else set()) | (
+                {"icon-french"} if "fr" in selected else set())
+            excluded = {"icon-source", "icon-french"} - expected
             retained = {asset["id"] for asset in wire["resources"]["assets"]}
             payload = {entry["assetId"] for entry in artifact["fileEntries"]}
             predicted = {dep["asset"]["id"] for group in wire["flowPrediction"]["dependencyGroups"]
                          for dep in group if dep["kind"] == "asset"}
             for ids in (retained, payload):
-                assert {expected, "icon-lua"} <= ids, (selected, ids)
-                assert not {excluded, "icon-unused"} & ids, (selected, ids)
-            assert expected in predicted and excluded not in predicted, (selected, predicted)
+                assert expected | {"icon-lua"} <= ids, (selected, ids)
+                assert not (excluded | {"icon-unused"}) & ids, (selected, ids)
+            assert expected <= predicted and not excluded & predicted, (selected, predicted)
+            assert "icon-shared" in retained and "icon-shared" in predicted
+            assert ("icon-shared" in payload) == ("en" in selected), (selected, payload)
+            assert ("icon-shared-fr" in retained) == ("fr" in selected), (selected, retained)
+            assert ("icon-shared-fr" in payload) == ("fr" in selected), (selected, payload)
             verified = invoke([str(binary), "--verify-compiled-stdin"], artifact["gameplayJson"])
             assert verified["verified"], verified.get("diagnostics", [])[:8]
+        # Removing the declaration leaves the constructed icon string opaque
+        # to static inclusion. It must not retain the otherwise unused Asset.
+        scene_path = scenes / "icon-proof.yaml"
+        scene_path.write_text(scene_path.read_text().replace(
+            "targets:\n              - {kind: record, collection: assets, id: icon-lua}",
+            "targets: []"))
+        undeclared = invoke([str(binary), str(fixture), "--emit-native-prepared"])
+        assert undeclared["status"] == "prepared", undeclared.get("diagnostics", [])
+        assert "icon-lua" not in undeclared["referencedAssetIds"]
+        assert "icon-lua" not in {
+            item["id"] for item in undeclared["artifact"]["compiledProject"]["resources"]["assets"]}
 
 
 def check_voice_locale_export(native):

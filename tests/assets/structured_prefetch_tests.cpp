@@ -19,6 +19,7 @@
 #include "noveltea/jobs/inline_job_executor.hpp"
 #include "noveltea/presentation/presentation_operation_requests.hpp"
 #include "noveltea/runtime/flow_prediction.hpp"
+#include "noveltea/runtime_presentation_bridge.hpp"
 #include "noveltea/render/material_contract.hpp"
 #include "../support/json_test_utils.hpp"
 
@@ -2009,17 +2010,50 @@ TEST_CASE(
 
     assets::MandatoryAssetGate gate(fixture.manager);
     REQUIRE(gate.bind_package_on_owner(package, "glsl-330", generation, "fr"));
-    CHECK(gate.begin_on_owner(snapshot).disposition !=
-          assets::MandatoryAssetGateDisposition::Failed);
-    auto advisories = gate.take_text_icon_advisories_on_owner();
-    REQUIRE(advisories.size() == 1);
-    CHECK(advisories.front().code == "assets.active_text_icon_unavailable");
-    CHECK(advisories.front().severity == core::ErrorSeverity::Warning);
-    gate.rollback_candidate_on_owner();
+    struct EmptyAudioResolver final : RuntimeAudioAssetResolver {
+        std::optional<std::string> resolve(const core::AssetId&,
+                                           core::compiled::AudioPurpose) const override
+        {
+            return std::nullopt;
+        }
+    } resolver;
+    AudioSystem audio;
+    RuntimeAudioAdapter adapter(audio, resolver, fixture.manager);
+    RuntimePresentationBridge bridge(adapter);
+    bridge.bind_mandatory_asset_gate(&gate);
+    std::vector<core::PresentationSnapshotRevision> published;
+    REQUIRE(
+        bridge.bind_snapshot_backend([&](const core::RuntimePresentationSnapshot& candidate,
+                                         const RuntimePresentationBridge::SnapshotAdmission& admit,
+                                         const core::CoordinatedOperationDelivery*) {
+            if (admit) {
+                auto result = admit();
+                if (!result)
+                    return result;
+            }
+            published.push_back(candidate.revision);
+            return core::Result<void, core::Diagnostics>::success();
+        }));
+    REQUIRE(bridge.reconcile_snapshot(snapshot));
+    fixture.run_until_idle();
+    const auto delivery = bridge.flush();
+    CHECK(delivery.diagnostics.empty());
+    REQUIRE(delivery.advisories.size() == 1);
+    CHECK(delivery.advisories.front().code == "assets.active_text_icon_unavailable");
+    CHECK(delivery.advisories.front().severity == core::ErrorSeverity::Warning);
+    CHECK_FALSE(bridge.mandatory_assets_pending());
+    CHECK_FALSE(bridge.mandatory_assets_failed());
+    CHECK(published == std::vector{snapshot.revision});
     snapshot.revision = core::PresentationSnapshotRevision::from_number(2);
-    CHECK(gate.begin_on_owner(snapshot).disposition !=
-          assets::MandatoryAssetGateDisposition::Failed);
-    CHECK(gate.take_text_icon_advisories_on_owner().empty());
+    REQUIRE(bridge.reconcile_snapshot(snapshot));
+    fixture.run_until_idle();
+    const auto repeated = bridge.flush();
+    CHECK(repeated.diagnostics.empty());
+    CHECK(repeated.advisories.empty());
+    CHECK_FALSE(bridge.mandatory_assets_pending());
+    REQUIRE(published.size() == 2);
+    CHECK(published.back() == snapshot.revision);
+    bridge.bind_mandatory_asset_gate(nullptr);
 }
 
 TEST_CASE("Model textures resolve occurrence and asset bindings before slot sampling", "[model]")

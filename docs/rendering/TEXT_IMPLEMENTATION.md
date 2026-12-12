@@ -107,7 +107,9 @@ participate in package retention and locale-aware texture residency; dynamically
 generated Lua references must be included through `additionalDependencies`.
 An unavailable dynamic icon is omitted from mandatory texture requests; the
 asset gate reports a nonblocking, bounded advisory once per missing Asset ID
-and package binding. Focused Stage and Text Style preparation pins authored
+and package binding. The presentation bridge delivers these advisories separately
+from publication errors so the host can report them without rejecting a candidate.
+Focused Stage and Text Style preparation pins authored
 icon image sources (including localized realizations) through the same
 authoring dependency graph used for other presentation resources.
 Runtime export projects Message icon dependencies from its flattened included
