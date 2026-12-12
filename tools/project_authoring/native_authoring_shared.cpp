@@ -2,10 +2,15 @@
 #include "contracts.hpp"
 #include "native_authoring_messages.hpp"
 #include "native_authoring_resources.hpp"
+#include "native_compiled_project.hpp"
+#include "model_preparation.hpp"
+#include "source_authority.hpp"
 #include "embedded_material_registry.hpp"
+#include <noveltea/core/player_bootstrap.hpp>
 
 #include <algorithm>
 #include <functional>
+#include <fstream>
 #include <map>
 #include <set>
 #include <stdexcept>
@@ -1800,8 +1805,201 @@ Json lower_typography(const Json& typography)
     return result;
 }
 
+core::ModelBinding decode_authoring_model_binding(const Json& value)
+{
+    using namespace core;
+    const auto selector = [](const Json& raw) {
+        ModelNameSelector result{raw.at("name").get<std::string>(), {}};
+        if (raw.contains("occurrence"))
+            result.occurrence = raw.at("occurrence").get<std::uint32_t>();
+        return result;
+    };
+    ModelBinding result;
+    result.key = value.at("bindingKey").get<std::string>();
+    if (value.contains("sourceRevision"))
+        result.source_revision = value.at("sourceRevision").get<std::string>();
+    if (value.at("kind") == "node") {
+        ModelNodeSelector node{selector(value.at("scene")), {}};
+        for (const auto& part : value.at("path"))
+            node.path.push_back(selector(part));
+        result.selector = std::move(node);
+    } else if (value.at("kind") == "clip") {
+        result.selector = ModelClipSelector{selector(value.at("clip"))};
+    } else {
+        result.selector = ModelTextureSelector{selector(value.at("material"))};
+    }
+    return result;
+}
+
+ModelAttachmentLowerer pinned_model_attachment_lowerer(const Json& project,
+                                                       const std::filesystem::path& root,
+                                                       const Json& revisions)
+{
+    namespace fs = std::filesystem;
+    using namespace core;
+    using namespace authoring;
+    struct PreparedAsset {
+        ModelPreparation prepared;
+        std::vector<ModelBinding> bindings;
+        std::map<std::uint32_t, Json> images;
+    };
+    return [&project, root, &revisions, cache = std::map<std::string, PreparedAsset>{}](
+               const Json& authored, const std::string& path) mutable -> Json {
+        const auto fail = [&](std::string code, std::string message) -> void {
+            throw NativeCompileDiagnostic(path, std::move(code), std::move(message));
+        };
+        const auto asset = reference(authored.at("asset"), "asset");
+        const auto id = asset.at("id").get<std::string>();
+        const auto& assets = object(project, "assets");
+        const auto require_image = [&](const Json& ref) {
+            const auto image = reference(ref, "asset");
+            const auto image_id = image.at("id").get<std::string>();
+            if (!assets.contains(image_id) || assets.at(image_id).at("data").at("kind") != "image")
+                fail("model.texture_asset_kind", "Model texture must reference an Image Asset.");
+            return image;
+        };
+        if (!assets.contains(id) || assets.at(id).at("data").at("kind") != "model")
+            fail("model.asset_kind", "Model must reference a Model Asset.");
+        auto found = cache.find(id);
+        if (found == cache.end()) {
+            const auto& data = assets.at(id).at("data");
+            const auto relative = data.at("source").at("path").get<std::string>();
+            const auto source_path = fs::path(std::u8string(relative.begin(), relative.end()));
+            const auto matches = [&](const std::string& name, std::string_view bytes) {
+                return revisions.contains(name) && revisions.at(name).is_string() &&
+                       source_revision_matches(bytes, revisions.at(name).get<std::string>());
+            };
+            if (!revisions.contains(relative))
+                fail("model.source_revision", "Model source is not pinned: " + relative);
+            auto prepared = prepare_model_source(root / source_path, root);
+            if (!prepared)
+                fail(prepared.error().code, prepared.error().message);
+            // Compare the bytes actually consumed by preparation with the
+            // admitted source authority, not just filesystem timestamps.
+            const auto absolute = fs::canonical(root / source_path);
+            const auto boundary = fs::canonical(root);
+            const auto [end, file] =
+                std::mismatch(boundary.begin(), boundary.end(), absolute.begin(), absolute.end());
+            if (end != boundary.end() || file == absolute.end() || !fs::is_regular_file(absolute))
+                fail("model.source_revision", "Model source escaped its pinned boundary.");
+            const auto size = fs::file_size(absolute);
+            if (size > model_limits::source_bytes)
+                fail("model.source_revision", "Model source exceeds its byte budget.");
+            std::ifstream input(absolute, std::ios::binary);
+            std::string bytes(static_cast<std::size_t>(size), '\0');
+            if (!input.read(bytes.data(), static_cast<std::streamsize>(bytes.size())) ||
+                input.peek() != std::char_traits<char>::eof() || input.bad() ||
+                !matches(relative, bytes) ||
+                "sha256:" + sha256_hex(std::as_bytes(std::span(bytes))) !=
+                    prepared.value().source_hash)
+                fail("model.source_revision", "Model source revision changed: " + relative);
+            std::set<std::string> dependencies;
+            for (const auto& dependency : prepared.value().dependencies) {
+                const auto name = (source_path.parent_path() /
+                                   fs::path(std::u8string(dependency.relative_path.begin(),
+                                                          dependency.relative_path.end())))
+                                      .generic_u8string();
+                const std::string key(name.begin(), name.end());
+                dependencies.insert(key);
+                const std::string_view consumed(
+                    reinterpret_cast<const char*>(dependency.bytes.data()),
+                    dependency.bytes.size());
+                if (!matches(key, consumed))
+                    fail("model.source_revision", "Model dependency revision changed: " + key);
+            }
+            const auto declared = data.value("modelDependencies", std::vector<std::string>{});
+            if (dependencies != std::set<std::string>(declared.begin(), declared.end()))
+                fail("model.dependencies_changed", "Model dependency topology changed.");
+            PreparedAsset record{std::move(prepared.value()), {}, {}};
+            std::set<std::string> keys;
+            for (const auto& raw : array(data, "modelBindings")) {
+                auto binding = decode_authoring_model_binding(raw);
+                if (!keys.insert(binding.key).second)
+                    fail("model.binding_key", "Duplicate Model Binding key.");
+                const auto resolved =
+                    resolve_model_binding(record.prepared.binding_source, binding);
+                if (!resolved) {
+                    const auto diagnostic = model_binding_diagnostic(resolved.error());
+                    fail(diagnostic.code, diagnostic.message);
+                }
+                if (raw.contains("image") &&
+                    !record.images.emplace(resolved.value().index, require_image(raw.at("image")))
+                         .second)
+                    fail("model.texture_binding_conflict", "Duplicate Model texture binding.");
+                record.bindings.push_back(std::move(binding));
+            }
+            found = cache.emplace(id, std::move(record)).first;
+        }
+        const auto& record = found->second;
+        ModelOccurrenceSelectors selectors;
+        if (authored.contains("scene"))
+            selectors.scene = authored.at("scene").get<std::string>();
+        if (authored.contains("roots"))
+            selectors.roots = authored.at("roots").get<std::vector<std::string>>();
+        if (authored.value("rootTransformMode", "model-owned") == "stage-owned")
+            selectors.root_transform_mode = ModelRootTransformMode::StageOwned;
+        selectors.excluded_clips = authored.value("excludedClips", std::vector<std::string>{});
+        std::vector<AuthoredModelNodeOverride> overrides;
+        const auto vec = [](const Json& value) -> Vec3 {
+            return {value[0].get<float>(), value[1].get<float>(), value[2].get<float>()};
+        };
+        for (const auto& [key, value] : object(authored, "nodeOverrides").items()) {
+            selectors.node_overrides.push_back(key);
+            TransformOverride transform;
+            if (value.contains("position"))
+                transform.position = vec(value.at("position"));
+            if (value.contains("rotationDeg"))
+                transform.rotation = euler_yxz_degrees(vec(value.at("rotationDeg")));
+            if (value.contains("scale"))
+                transform.scale = vec(value.at("scale"));
+            overrides.push_back({key, transform, value.value("mode", "replace") == "additive"});
+        }
+        for (const auto& [key, value] : object(authored, "textureOverrides").items()) {
+            (void)value;
+            selectors.texture_overrides.push_back(key);
+        }
+        const auto resolved = resolve_model_occurrence(record.prepared, record.bindings, selectors);
+        if (!resolved)
+            fail(resolved.error().code, resolved.error().message);
+        const auto lowered =
+            lower_static_model_occurrence(record.prepared, record.bindings, selectors, overrides);
+        if (!lowered)
+            fail(lowered.error().code, lowered.error().message);
+        const auto& occurrence = lowered.value();
+        Json result{{"asset", asset}, {"scene", occurrence.scene}};
+        if (occurrence.roots)
+            result["roots"] = *occurrence.roots;
+        if (occurrence.stage_owned_root)
+            result["rootTransformMode"] = "stage-owned";
+        if (!resolved.value().excluded_clips.empty())
+            result["excludedClips"] = resolved.value().excluded_clips;
+        for (const auto& entry : occurrence.local_overrides) {
+            if (!result.contains("nodeOverrides"))
+                result["nodeOverrides"] = Json::array();
+            result["nodeOverrides"].push_back({{"node", entry.node}, {"local", entry.local}});
+        }
+        std::map<std::uint32_t, Json> images;
+        for (const auto node : resolved.value().subtrees.nodes)
+            if (const auto mesh = record.prepared.model.nodes[node].mesh)
+                for (const auto& primitive : record.prepared.model.meshes[*mesh].primitives)
+                    if (primitive.material && record.images.contains(*primitive.material))
+                        images.emplace(*primitive.material, record.images.at(*primitive.material));
+        for (std::size_t i = 0; i < selectors.texture_overrides.size(); ++i)
+            images.insert_or_assign(
+                resolved.value().texture_overrides[i],
+                require_image(authored.at("textureOverrides").at(selectors.texture_overrides[i])));
+        for (const auto& [slot, image] : images) {
+            if (!result.contains("textures"))
+                result["textures"] = Json::array();
+            result["textures"].push_back({{"slot", slot}, {"image", image}});
+        }
+        return result;
+    };
+}
+
 Json lower_spatial_authoring_project(const Json& project, const NativeMessageProjection& messages,
-                                     bool include_archetype_stacks)
+                                     bool include_archetype_stacks,
+                                     const ModelAttachmentLowerer& lower_model)
 {
     const auto lower_composition_value = [](Json& value) {
         value = lower_spatial_composition_value(std::move(value));
@@ -1822,6 +2020,12 @@ Json lower_spatial_authoring_project(const Json& project, const NativeMessagePro
         !object(project, "rooms").empty())
         (void)material_interfaces(project, &reactive_defaults);
     const auto lower_node = [&](const auto& self, Json node, const std::string& path) -> Json {
+        if (node.contains("model")) {
+            if (!lower_model)
+                throw NativeCompileDiagnostic(path + "/model", "model.preparation_required",
+                                              "Model requires pinned physical preparation.");
+            node["model"] = lower_model(node.at("model"), path + "/model");
+        }
         if (node.contains("visual"))
             node["visual"] = visual(node.at("visual"));
         if (node.contains("canvasLayout")) {

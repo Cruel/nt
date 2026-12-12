@@ -532,7 +532,8 @@ void infer_stage_controller_resources(Json& spatial, const Json& scripts,
 }
 
 Json compile_native_compiled_project(const Json& project, const Json* source_revisions,
-                                     const ControllerSourceReader& read_source)
+                                     const ControllerSourceReader& read_source,
+                                     const ModelAttachmentLowerer& lower_model)
 {
     if (!project.contains("entrypoint") || project.at("entrypoint").is_null())
         throw std::runtime_error("at /entrypoint: A Room, Scene, or Dialogue entrypoint is "
@@ -553,7 +554,7 @@ Json compile_native_compiled_project(const Json& project, const Json* source_rev
         wire["typography"] = lower_typography(project.at("typography"));
     wire["schema"] = "noveltea.compiled.project";
     wire["schemaVersion"] = 1;
-    wire.update(lower_spatial_authoring_project(project, messages));
+    wire.update(lower_spatial_authoring_project(project, messages, true, lower_model));
     infer_stage_controller_resources(wire, wire["resources"]["scripts"], read_source,
                                      object(project, "inputActions"));
     validate_closure(wire);

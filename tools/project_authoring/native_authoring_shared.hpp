@@ -1,10 +1,21 @@
 #pragma once
 
 #include <nlohmann/json.hpp>
+#include <noveltea/core/model_binding.hpp>
+#include <filesystem>
+#include <functional>
 #include <string>
 
 namespace noveltea::cli {
 struct NativeMessageProjection;
+using ModelAttachmentLowerer =
+    std::function<nlohmann::json(const nlohmann::json&, const std::string&)>;
+[[nodiscard]] core::ModelBinding decode_authoring_model_binding(const nlohmann::json& value);
+// The returned callable borrows the immutable project and revision map for
+// one compiler invocation. It caches physical preparation by Asset ID.
+[[nodiscard]] ModelAttachmentLowerer
+pinned_model_attachment_lowerer(const nlohmann::json& project, const std::filesystem::path& root,
+                                const nlohmann::json& revisions);
 
 // Shared-definition draft for the staged native compiler. The returned value
 // deliberately has no Compiled Project schema header or runnable programs.
@@ -32,10 +43,9 @@ lower_shared_authoring_project(const nlohmann::json& admitted_project,
 // presentation resources belonging to the queried entities.
 [[nodiscard]] nlohmann::json lower_focused_controller_queries(const nlohmann::json& project);
 [[nodiscard]] nlohmann::json lower_subject_selector(const nlohmann::json& selector);
-[[nodiscard]] nlohmann::json
-lower_spatial_authoring_project(const nlohmann::json& project,
-                                const NativeMessageProjection& messages,
-                                bool include_archetype_stacks = true);
+[[nodiscard]] nlohmann::json lower_spatial_authoring_project(
+    const nlohmann::json& project, const NativeMessageProjection& messages,
+    bool include_archetype_stacks = true, const ModelAttachmentLowerer& lower_model = {});
 [[nodiscard]] nlohmann::json lower_typography(const nlohmann::json& typography);
 [[nodiscard]] nlohmann::json lower_spatial_composition_value(nlohmann::json value);
 // Layout resource contracts without gameplay/message rewriting, for focused

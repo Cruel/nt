@@ -1,4 +1,5 @@
 #pragma once
+#include "native_authoring_shared.hpp"
 
 #include <nlohmann/json.hpp>
 #include <filesystem>
@@ -36,9 +37,8 @@ void infer_stage_controller_resources(
 // Compiles a single already-admitted native Project generation. This does not
 // read a warmed runtime artifact, mutate authoring data, or publish a cache.
 // Callers must pin and recheck source authority around the compilation.
-[[nodiscard]] nlohmann::json
-compile_native_compiled_project(const nlohmann::json& project,
-                                const nlohmann::json* source_revisions = nullptr,
-                                const ControllerSourceReader& read_source = {});
+[[nodiscard]] nlohmann::json compile_native_compiled_project(
+    const nlohmann::json& project, const nlohmann::json* source_revisions = nullptr,
+    const ControllerSourceReader& read_source = {}, const ModelAttachmentLowerer& lower_model = {});
 
 } // namespace noveltea::cli

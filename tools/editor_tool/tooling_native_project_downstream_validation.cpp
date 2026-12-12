@@ -83,7 +83,8 @@ compiled_semantic_source_revisions(const std::map<std::string, std::string>* rev
     if (revisions)
         for (const auto& [path, revision] : *revisions)
             if (revision != "absent" &&
-                (path.ends_with(".lua") || path.ends_with(".rml") || path.ends_with(".rcss")))
+                (path.ends_with(".lua") || path.ends_with(".rml") || path.ends_with(".rcss") ||
+                 path.starts_with("assets/models/")))
                 inputs.emplace(path, revision);
     return inputs;
 }
@@ -1627,8 +1628,10 @@ bool validate_native_downstream(NativeDownstreamValidationCache& state,
                                        {"message", std::move(message)}});
             };
             try {
+                const Json pinned_revisions = revisions;
                 (void)noveltea::cli::compile_native_compiled_project(
-                    *state.complete_project, nullptr, [&](const std::string& path) {
+                    *state.complete_project, nullptr,
+                    [&](const std::string& path) {
                         const auto revision = revisions.find(path);
                         if (revision == revisions.end() || revision->second == "absent" ||
                             (source.working_deletions && source.working_deletions->contains(path)))
@@ -1644,10 +1647,14 @@ bool validate_native_downstream(NativeDownstreamValidationCache& state,
                             }
                         return noveltea::cli::read_pinned_controller_source(root, path,
                                                                             revision->second);
-                    });
+                    },
+                    noveltea::cli::pinned_model_attachment_lowerer(*state.complete_project, root,
+                                                                   pinned_revisions));
             } catch (const noveltea::cli::NativeCompileDiagnostic& error) {
                 const bool markup = error.code.starts_with("rich_text.");
-                add(markup ? error.code : "compiler.spatial.invalid", error.path,
+                add(markup || error.code.starts_with("model.") ? error.code
+                                                               : "compiler.spatial.invalid",
+                    error.path,
                     std::string(error.what()) +
                         (markup ? ". See .noveltea/agent/technical/ACTIVE_TEXT.md "
                                   "(noveltea agent sync)."

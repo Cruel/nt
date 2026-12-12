@@ -769,7 +769,8 @@ RuntimeBuild load_runtime(const std::filesystem::path& root, bool force = false,
         const nlohmann::json source_revisions = admitted.at("sourceRevisions");
         const auto compiled = compile_native_compiled_project(
             admitted.at("project"), &source_revisions,
-            pinned_controller_source_reader(root, source_revisions));
+            pinned_controller_source_reader(root, source_revisions),
+            pinned_model_attachment_lowerer(admitted.at("project"), root, source_revisions));
         auto prepared = prepare_native_runtime_artifact(
             admitted.at("project"), compiled, admitted.at("referencedAssetIds"), profile,
             admitted.at("materialEffectiveInputs"), root_text);
@@ -3576,7 +3577,9 @@ int run(const std::vector<std::string>& argv)
                     const nlohmann::json source_revisions = admitted.at("sourceRevisions");
                     const auto compiled = compile_native_compiled_project(
                         admitted.at("project"), &source_revisions,
-                        pinned_controller_source_reader(selected, source_revisions));
+                        pinned_controller_source_reader(selected, source_revisions),
+                        pinned_model_attachment_lowerer(admitted.at("project"), selected,
+                                                        source_revisions));
                     const auto checked = prepare_native_runtime_artifact(
                         admitted.at("project"), compiled, admitted.at("referencedAssetIds"),
                         native_profile, admitted.at("materialEffectiveInputs"),
@@ -3610,7 +3613,9 @@ int run(const std::vector<std::string>& argv)
                     const nlohmann::json source_revisions = admitted.at("sourceRevisions");
                     const auto compiled = compile_native_compiled_project(
                         admitted.at("project"), &source_revisions,
-                        pinned_controller_source_reader(selected, source_revisions));
+                        pinned_controller_source_reader(selected, source_revisions),
+                        pinned_model_attachment_lowerer(admitted.at("project"), selected,
+                                                        source_revisions));
                     auto prepared = prepare_native_runtime_artifact(
                         admitted.at("project"), compiled, admitted.at("referencedAssetIds"),
                         runtime_profile, admitted.at("materialEffectiveInputs"), root_text);

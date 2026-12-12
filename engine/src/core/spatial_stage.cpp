@@ -1090,6 +1090,8 @@ Result<void, Diagnostics> validate_stage_node(const StageNode& node,
     const Mesh* panel_mesh = nullptr;
     std::size_t mesh_count = 0;
     std::size_t layout_count = 0;
+    std::size_t model_count = 0;
+    bool visual_seen = false;
     bool text_seen = false;
     bool drop_surface_seen = false;
     bool rectangular_regions = true;
@@ -1131,6 +1133,7 @@ Result<void, Diagnostics> validate_stage_node(const StageNode& node,
                 return fail<void>("spatial.invalid_region_highlight",
                                   "Region highlights require planar coverage");
         } else if (const auto* visual = std::get_if<Visual>(&attachment)) {
+            visual_seen = true;
             if (space == StageSpace::World3D && visual->material)
                 return fail<void>("spatial.world_material_unavailable",
                                   "World Visual requires the built-in Material");
@@ -1151,6 +1154,38 @@ Result<void, Diagnostics> validate_stage_node(const StageNode& node,
                 mesh->size.z <= 0)
                 return fail<void>("spatial.invalid_mesh_size",
                                   "Mesh size must be finite and positive");
+        } else if (const auto* model = std::get_if<Model>(&attachment)) {
+            ++model_count;
+            if (canvas)
+                return fail<void>("model.cross_space", "Model requires a 3D World Stage.");
+            const auto& selection = model->occurrence;
+            const auto unique = [](const auto& values) {
+                return std::set(values.begin(), values.end()).size() == values.size();
+            };
+            if (selection.stage_owned_root && !selection.roots)
+                return fail<void>("model.roots_invalid",
+                                  "Stage-owned Model needs a resolved root.");
+            if (selection.roots &&
+                (selection.roots->empty() || selection.roots->size() > model_limits::scene_nodes ||
+                 !unique(*selection.roots) ||
+                 (selection.stage_owned_root && selection.roots->size() != 1)))
+                return fail<void>("model.roots_invalid", "Invalid resolved Model roots.");
+            if (selection.local_overrides.size() > model_limits::scene_nodes ||
+                model->textures.size() > model_limits::texture_slots ||
+                model->excluded_clips.size() > model_limits::clips ||
+                !unique(model->excluded_clips))
+                return fail<void>("model.selection_invalid", "Invalid resolved Model selection.");
+            std::set<std::uint32_t> overridden;
+            for (const auto& entry : selection.local_overrides) {
+                if (!overridden.insert(entry.node).second ||
+                    !decompose_model_rest_matrix(entry.local))
+                    return fail<void>("model.node_overrides_invalid",
+                                      "Invalid resolved Model Node override.");
+                if (selection.stage_owned_root && selection.roots &&
+                    entry.node == selection.roots->front())
+                    return fail<void>("model.stage_owned_root_override",
+                                      "Cannot override a stage-owned Model root.");
+            }
         } else if (const auto* text = std::get_if<StageText>(&attachment)) {
             if (text_seen || !valid_rectangle(text->bounds) ||
                 std::holds_alternative<LuaTextExpression>(text->content.source) ||
@@ -1199,6 +1234,10 @@ Result<void, Diagnostics> validate_stage_node(const StageNode& node,
             ++layout_count;
         }
     }
+    if (model_count && (model_count != 1 || visual_seen || mesh_count || text_seen ||
+                        layout_count || node.canvas_layout || node.flatten))
+        return fail<void>("model.drawable_conflict",
+                          "Model is exclusive with other primary drawables on its Stage Node.");
     if (layout_count && (canvas || layout_count != 1 || mesh_count != 1 ||
                          panel_mesh->primitive != MeshPrimitive::Plane || regions.size() > 1 ||
                          !rectangular_regions))

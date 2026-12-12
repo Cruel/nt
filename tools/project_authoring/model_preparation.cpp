@@ -1127,10 +1127,11 @@ core::DiagnosticResult<core::PreparedModelStaticOccurrence> lower_static_model_o
     if (overrides.size() != selectors.node_overrides.size())
         return Output::failure(
             {"model.node_overrides_invalid", "Model override values are missing."});
-    PreparedModelStaticOccurrence result{
-        .scene = occurrence.scene,
-        .roots = selectors.roots ? std::optional(occurrence.subtrees.roots) : std::nullopt,
-        .stage_owned_root = occurrence.locked_root.has_value()};
+    PreparedModelStaticOccurrence result{.scene = occurrence.scene,
+                                         .roots = selectors.roots || occurrence.locked_root
+                                                      ? std::optional(occurrence.subtrees.roots)
+                                                      : std::nullopt,
+                                         .stage_owned_root = occurrence.locked_root.has_value()};
     for (std::size_t i = 0; i < overrides.size(); ++i) {
         const auto& authored = overrides[i];
         const auto node = occurrence.node_overrides[i];

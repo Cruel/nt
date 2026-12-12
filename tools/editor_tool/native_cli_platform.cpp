@@ -1525,7 +1525,8 @@ PlatformCliResult export_preflight(const std::vector<std::string>& command, cons
         try {
             const auto wire = compile_native_compiled_project(
                 project, nullptr,
-                pinned_controller_source_reader(root, admitted.at("sourceRevisions")));
+                pinned_controller_source_reader(root, admitted.at("sourceRevisions")),
+                pinned_model_attachment_lowerer(project, root, admitted.at("sourceRevisions")));
             auto compiled = noveltea::core::decode_compiled_project(wire, "platform-export");
             if (!compiled)
                 return fail("native.runtime.compiled", "/export/runtime",

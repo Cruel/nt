@@ -1,6 +1,7 @@
 #include "tooling_native_project_model.hpp"
 
 #include "../project_authoring/model_preparation.hpp"
+#include "../project_authoring/native_authoring_shared.hpp"
 
 #include <algorithm>
 #include <set>
@@ -34,33 +35,6 @@ bool valid(const Json& diagnostics)
 {
     return std::none_of(diagnostics.begin(), diagnostics.end(),
                         [](const auto& item) { return item.at("severity") == "error"; });
-}
-
-ModelNameSelector selector(const Json& value)
-{
-    ModelNameSelector result{value.at("name").get<std::string>(), {}};
-    if (value.contains("occurrence"))
-        result.occurrence = value.at("occurrence").get<std::uint32_t>();
-    return result;
-}
-
-ModelBinding binding(const Json& value)
-{
-    ModelBinding result;
-    result.key = value.at("bindingKey").get<std::string>();
-    if (value.contains("sourceRevision"))
-        result.source_revision = value.at("sourceRevision").get<std::string>();
-    if (value.at("kind") == "node") {
-        ModelNodeSelector node{selector(value.at("scene")), {}};
-        for (const auto& part : value.at("path"))
-            node.path.push_back(selector(part));
-        result.selector = std::move(node);
-    } else if (value.at("kind") == "clip") {
-        result.selector = ModelClipSelector{selector(value.at("clip"))};
-    } else {
-        result.selector = ModelTextureSelector{selector(value.at("material"))};
-    }
-    return result;
 }
 
 template<class T> Json nullable(const std::optional<T>& value)
@@ -223,7 +197,7 @@ Json native_project_model_inspection(const fs::path& root, const Json& record)
     std::set<std::string> keys;
     std::set<std::uint32_t> bound_materials;
     for (std::size_t i = 0; i < authored.size(); ++i) {
-        const auto definition = binding(authored[i]);
+        const auto definition = noveltea::cli::decode_authoring_model_binding(authored[i]);
         const auto path = prefix + "/modelBindings/" + std::to_string(i);
         const auto result = resolve_model_binding(model.binding_source, definition);
         auto item = authored[i];

@@ -11,16 +11,18 @@ interface SpatialNodeFeatures {
   inputRegion?: { shape: string };
   inputRegions?: { shape: string }[];
   mesh?: unknown;
+  model?: unknown;
 }
 
 export function spatialRequiredFeatures(
   stages: readonly { space: string; nodes: readonly SpatialNodeFeatures[] }[],
   compositions: readonly { nodes: readonly SpatialNodeFeatures[] }[],
 ): string[] {
-  if (stages.some((stage) => stage.space === 'world-3d')) return ['spatial-3d'];
+  let spatial = stages.some((stage) => stage.space === 'world-3d');
   const pending = [...stages, ...compositions].flatMap(({ nodes }) => nodes);
   while (pending.length > 0) {
     const node = pending.pop()!;
+    if (node.model) return ['model-3d', 'spatial-3d'];
     const billboard = node.transform?.billboard;
     if (
       node.mesh ||
@@ -29,10 +31,10 @@ export function spatialRequiredFeatures(
       node.inputRegion?.shape === 'box' ||
       node.inputRegions?.some((region) => region.shape === 'box')
     )
-      return ['spatial-3d'];
+      spatial = true;
     for (const child of node.children ?? []) pending.push(child);
   }
-  return [];
+  return spatial ? ['spatial-3d'] : [];
 }
 
 export function evaluateTemplateCompatibility(

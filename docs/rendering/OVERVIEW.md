@@ -135,8 +135,12 @@ shared; occurrence evaluation transforms the eight corners of those bounds, deri
 parity from the composed transform, and excludes the promoted root's rest transform when
 Stage-owned. Host preparation retains the authored signed TRS axes for sparse override
 lowering rather than inferring them from the matrix. This is an intermediate static evaluation
-contract, not the authored or compiled wire; Stage admission and render realization are
-tracked by #779 and animated channel composition by #780.
+contract. The authoring compiler resolves the `model` attachment against pinned physical
+preparation and emits numeric scene/root indices, validated local matrices, excluded clip
+indices and the effective linked Image Asset per material slot. The compiled Feature Contract
+requires both `model-3d` and `spatial-3d` for Model attachments. Player capability claims remain
+disabled and candidate realization rejects Models until the GPU realization/staging cutover
+is implemented in #779. Animated channel composition is tracked by #780.
 
 ## Agent Rules
 

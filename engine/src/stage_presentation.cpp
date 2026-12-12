@@ -422,6 +422,13 @@ StagePresentationBackend::prepare(std::shared_ptr<const core::StageSnapshot> sna
     std::multimap<core::MotionTrackId, const RealizedStageFrame::AmbientMotion*> prepared_tracks;
     for (const auto& stage : candidate->snapshot->stages) {
         for (const auto& node : stage.nodes) {
+            // Until Model realization is linked, never publish a frame with
+            // silently omitted geometry (including detached focused preview).
+            if (std::ranges::any_of(node.attachments, [](const auto& attachment) {
+                    return std::holds_alternative<core::Model>(attachment);
+                }))
+                return failure<std::shared_ptr<RealizedStageFrame>>(
+                    "model.realization_unavailable", "Static Model realization is not available.");
             for (std::size_t i = 0; i < node.attachments.size(); ++i) {
                 const auto* text = std::get_if<core::StageText>(&node.attachments[i]);
                 if (!text)

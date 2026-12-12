@@ -139,6 +139,14 @@ void collect_node(Entry& entry, const StageNodeType& node, const Transform& tran
                     if (feature.texture)
                         entry.edges.insert(*feature.texture);
                     material_edges(feature.material);
+                } else if constexpr (std::is_same_v<T, Model>) {
+                    entry.requires_spatial_3d = true;
+                    entry.requires_model_3d = true;
+                    entry.edges.insert(feature.asset);
+                    for (const auto& [slot, image] : feature.textures) {
+                        (void)slot;
+                        entry.edges.insert(image);
+                    }
                 } else if constexpr (std::is_same_v<T, Camera>) {
                     if (!std::holds_alternative<Canvas2D>(feature.projection))
                         entry.requires_spatial_3d = true;
@@ -937,6 +945,8 @@ Result<FeatureContractGraph, Diagnostics> FeatureContractGraph::compile(
                                                         effective.region_highlight_masks.end());
         if (effective.requires_spatial_3d)
             candidate.value().required_features.emplace(spatial_3d_feature);
+        if (effective.requires_model_3d)
+            candidate.value().required_features.emplace(model_3d_feature);
         graph.m_effective_stages.emplace(id, std::move(candidate.value()));
     }
     return Result<FeatureContractGraph, Diagnostics>::success(std::move(graph));
@@ -961,6 +971,8 @@ FeatureContractGraph::closure(std::span<const FeatureDependency> roots) const
             result.resources.insert(*r);
         if (found->second.requires_spatial_3d)
             result.required_features.emplace(spatial_3d_feature);
+        if (found->second.requires_model_3d)
+            result.required_features.emplace(model_3d_feature);
         result.explicit_region_masks.insert(found->second.explicit_region_masks.begin(),
                                             found->second.explicit_region_masks.end());
         result.region_highlight_masks.insert(found->second.region_highlight_masks.begin(),
@@ -1132,6 +1144,8 @@ FeatureContractGraph::mounted_readiness(const StageSnapshot& snapshot) const
                                                  effective.region_highlight_masks.end());
     if (effective.requires_spatial_3d)
         result.value().required_features.emplace(spatial_3d_feature);
+    if (effective.requires_model_3d)
+        result.value().required_features.emplace(model_3d_feature);
     if (!std::ranges::includes(m_declared.required_features, result.value().required_features))
         return graph_error<FeatureClosure>("spatial.unadmitted_feature",
                                            "Mounted candidate requires an undeclared feature");

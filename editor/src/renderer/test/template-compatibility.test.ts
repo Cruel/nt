@@ -86,6 +86,30 @@ describe('template compatibility', () => {
     expect(compatible.compatible).toBe(true);
   });
 
+  it('distinguishes reachable Model attachments from primitive 3D support', () => {
+    const world = { space: 'world-3d', nodes: [{ mesh: { primitive: 'box' } }] };
+    expect(spatialRequiredFeatures([world], [])).toEqual(['spatial-3d']);
+    expect(spatialRequiredFeatures([{ space: 'canvas-2d', nodes: [] }], [])).toEqual([]);
+    const requiredFeatures = spatialRequiredFeatures(
+      [world],
+      [{ nodes: [{ children: [{ model: { asset: 'prop' } }] }] }],
+    );
+    expect(requiredFeatures).toEqual(['model-3d', 'spatial-3d']);
+    const rejected = evaluateTemplateCompatibility(
+      { ...descriptor, compiledFeatures: [...descriptor.compiledFeatures, 'spatial-3d'] },
+      {
+        profile,
+        compiledProjectFormatVersion: 1,
+        playerRuntimeApiVersion: 1,
+        shaderVariants: ['glsl-330'],
+        graphicsBackends: [],
+        capabilities: [],
+        requiredFeatures,
+      },
+    );
+    expect(rejected.diagnostics.map(({ code }) => code)).toEqual(['template-feature-mismatch']);
+  });
+
   it('selects optimized devtools templates independently of release packaging', () => {
     const developerProfile = parsePlatformExportProfile({ ...profile, playerVariant: 'devtools' });
     const standardMismatch = evaluateTemplateCompatibility(descriptor, {

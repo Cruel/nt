@@ -2912,6 +2912,40 @@ const spatialInputRegionSchema = strict({
     ])
     .optional(),
 });
+const modelIndex = z.number().int().min(0).max(4294967295);
+const modelMatrix = z.tuple([
+  finiteNumber,
+  finiteNumber,
+  finiteNumber,
+  finiteNumber,
+  finiteNumber,
+  finiteNumber,
+  finiteNumber,
+  finiteNumber,
+  finiteNumber,
+  finiteNumber,
+  finiteNumber,
+  finiteNumber,
+  finiteNumber,
+  finiteNumber,
+  finiteNumber,
+  finiteNumber,
+]);
+const staticModelWireSchema = strict({
+  asset: assetReferenceSchema,
+  scene: modelIndex,
+  roots: z.array(modelIndex).min(1).max(512).optional(),
+  rootTransformMode: z.enum(['model-owned', 'stage-owned']).optional(),
+  nodeOverrides: z
+    .array(strict({ node: modelIndex, local: modelMatrix }))
+    .max(512)
+    .optional(),
+  textures: z
+    .array(strict({ slot: modelIndex, image: assetReferenceSchema }))
+    .max(64)
+    .optional(),
+  excludedClips: z.array(modelIndex).max(128).optional(),
+});
 const stageNodeWireFields = strict({
   id,
   transform: spatialTransformSchema.optional(),
@@ -2948,6 +2982,7 @@ const stageNodeWireFields = strict({
     materialApplication: spatialMaterialApplicationSchema.optional(),
     transparent: z.boolean().optional(),
   }).optional(),
+  model: staticModelWireSchema.optional(),
   camera: spatialCameraSchema.optional(),
   inputRegion: spatialInputRegionSchema.optional(),
   inputRegions: z.array(spatialInputRegionSchema.extend({ id })).max(128).optional(),

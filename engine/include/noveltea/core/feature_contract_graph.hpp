@@ -30,6 +30,7 @@ compiled_typography_roots(const compiled::Typography& typography);
 collect_scene_motion_track_roots(std::span<const compiled::SceneDefinition> scenes);
 
 inline constexpr std::string_view spatial_3d_feature = "spatial-3d";
+inline constexpr std::string_view model_3d_feature = "model-3d";
 
 struct FeatureClosure {
     std::set<FeatureDependency> reachable;
@@ -104,6 +105,7 @@ private:
     struct Node {
         std::set<FeatureDependency> edges;
         bool requires_spatial_3d = false;
+        bool requires_model_3d = false;
         std::size_t direct_nodes = 0;
         std::map<CompositionId, std::size_t> composition_counts;
         std::set<AssetId> explicit_region_masks;

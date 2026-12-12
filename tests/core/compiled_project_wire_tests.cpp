@@ -876,6 +876,112 @@ TEST_CASE("Explicit Input Region highlight masks have tolerance-independent grap
     CHECK_FALSE(decode_compiled_project(document));
 }
 
+TEST_CASE("Compiled Model attachments validate references and declare only reachable features",
+          "[model]")
+{
+    auto document = fixture("minimal");
+    document["resources"]["assets"].push_back({{"id", "model-prop"},
+                                               {"kind", "model"},
+                                               {"path", "assets/models/prop.glb"},
+                                               {"aliases", nlohmann::json::array()}});
+    document["resources"]["assets"].push_back({{"id", "model-image"},
+                                               {"kind", "image"},
+                                               {"path", "assets/images/prop.png"},
+                                               {"aliases", nlohmann::json::array()},
+                                               {"sampling", "nearest"},
+                                               {"width", 1},
+                                               {"height", 1}});
+    auto unused = decode_compiled_project(document);
+    REQUIRE(unused);
+    CHECK_FALSE(unused.value().required_features().contains("model-3d"));
+    document["stages"] = nlohmann::json::parse(R"([
+      {"id":"world","space":"world-3d","nodes":[
+        {"id":"prop","model":{"asset":{"kind":"asset","id":"model-prop"},"scene":1,
+          "roots":[2],"rootTransformMode":"stage-owned","excludedClips":[0],
+          "nodeOverrides":[{"node":3,"local":[1,0,0,0,0,1,0,0,0,0,1,0,4,5,6,1]}],
+          "textures":[{"slot":0,"image":{"kind":"asset","id":"model-image"}}]},
+         "inputRegion":{"shape":"box","minimum":[0,0,0],"maximum":[1,1,1]}},
+        {"id":"cam","camera":{"projection":"perspective-3d"}}
+      ]}
+    ])");
+    document["roomStageMounts"] = nlohmann::json::parse(R"({
+      "start":[{"slotId":"world","stage":{"kind":"stage","id":"world"}}]
+    })");
+    auto project = decode_compiled_project(document);
+    if (!project)
+        for (const auto& error : project.error())
+            WARN(error.code << ": " << error.message << " at " << error.json_pointer);
+    REQUIRE(project);
+    CHECK(project.value().required_features() == std::set<std::string>{"model-3d", "spatial-3d"});
+    const auto& graph = *project.value().feature_contract();
+    CHECK(graph.missing_compiled_features({"spatial-3d"}) == std::set<std::string>{"model-3d"});
+    CHECK(graph.package_inclusion().resources.contains(AssetId::create("model-prop").value()));
+    CHECK(graph.package_inclusion().resources.contains(AssetId::create("model-image").value()));
+    const auto& node =
+        project.value().spatial()->stages.at(StageId::create("world").value()).nodes[0];
+    const auto& model = std::get<Model>(node.attachments[0]);
+    CHECK(model.occurrence.scene == 1);
+    CHECK(model.occurrence.roots == std::vector<std::uint32_t>{2});
+    CHECK(model.occurrence.stage_owned_root);
+    CHECK(model.occurrence.local_overrides[0].local[12] == 4);
+    CHECK(model.excluded_clips == std::vector<std::uint32_t>{0});
+    auto& raw = document["stages"][0]["nodes"][0];
+    SECTION("Conflicting drawable")
+    {
+        raw["mesh"] = {{"primitive", "box"}};
+        const auto rejected = decode_compiled_project(document);
+        REQUIRE_FALSE(rejected);
+        CHECK(has_code(rejected.error(), "model.drawable_conflict"));
+    }
+    SECTION("Locked root override")
+    {
+        raw["model"]["nodeOverrides"][0]["node"] = 2;
+        const auto rejected = decode_compiled_project(document);
+        REQUIRE_FALSE(rejected);
+        CHECK(has_code(rejected.error(), "model.stage_owned_root_override"));
+    }
+    SECTION("Duplicate roots")
+    {
+        raw["model"]["roots"] = {2, 2};
+        CHECK_FALSE(decode_compiled_project(document));
+    }
+    SECTION("Wrong asset kind")
+    {
+        raw["model"]["asset"]["id"] = "model-image";
+        const auto rejected = decode_compiled_project(document);
+        REQUIRE_FALSE(rejected);
+        CHECK(has_code(rejected.error(), "model.asset_kind"));
+    }
+    SECTION("Wrong texture kind")
+    {
+        raw["model"]["textures"][0]["image"]["id"] = "model-prop";
+        CHECK_FALSE(decode_compiled_project(document));
+    }
+    SECTION("Duplicate texture slots")
+    {
+        raw["model"]["textures"].push_back(raw["model"]["textures"][0]);
+        CHECK_FALSE(decode_compiled_project(document));
+    }
+    SECTION("Negative scene index")
+    {
+        raw["model"]["scene"] = -1;
+        CHECK_FALSE(decode_compiled_project(document));
+    }
+    SECTION("Composition expanded into Canvas")
+    {
+        document["compositions"] = nlohmann::json::array(
+            {{{"id", "model-composition"}, {"nodes", nlohmann::json::array({raw})}}});
+        document["stages"][0]["nodes"] = nlohmann::json::parse(R"([
+          {"id":"instance","composition":{"kind":"composition","id":"model-composition"}},
+          {"id":"cam","camera":{"projection":"perspective-3d"}}
+        ])");
+        REQUIRE(decode_compiled_project(document));
+        document["stages"][0]["space"] = "canvas-2d";
+        document["stages"][0]["nodes"][1]["camera"]["projection"] = "canvas-2d";
+        CHECK_FALSE(decode_compiled_project(document));
+    }
+}
+
 TEST_CASE("Compiled Stage continuity and Room camera selection are validated", "[spatial]")
 {
     auto document = fixture("minimal");

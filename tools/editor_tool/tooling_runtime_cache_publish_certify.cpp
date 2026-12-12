@@ -122,10 +122,11 @@ int main(int argc, char** argv)
             const std::string input{std::istreambuf_iterator<char>(std::cin),
                                     std::istreambuf_iterator<char>()};
             const auto admitted = Json::parse(input);
-            const auto compiled = admitted.contains("admittedProject")
-                ? noveltea::cli::compile_native_compiled_project(
-                      admitted.at("admittedProject"), &admitted.at("sourceRevisions"))
-                : noveltea::cli::compile_native_compiled_project(admitted);
+            const auto compiled =
+                admitted.contains("admittedProject")
+                    ? noveltea::cli::compile_native_compiled_project(
+                          admitted.at("admittedProject"), &admitted.at("sourceRevisions"))
+                    : noveltea::cli::compile_native_compiled_project(admitted);
             std::cout << compiled.dump() << '\n';
             return 0;
         }
@@ -265,9 +266,10 @@ int main(int argc, char** argv)
                 return 0;
             }
             try {
-                const auto wire =
-                    noveltea::cli::compile_native_compiled_project(
-                        source.at("project"), &source.at("sourceRevisions"));
+                const auto wire = noveltea::cli::compile_native_compiled_project(
+                    source.at("project"), &source.at("sourceRevisions"), {},
+                    noveltea::cli::pinned_model_attachment_lowerer(source.at("project"), fixture,
+                                                                   source.at("sourceRevisions")));
                 const auto current = prepare();
                 if (!current.value("ok", false) ||
                     current.at("sourceGeneration") != source.at("sourceGeneration") ||
@@ -321,9 +323,10 @@ int main(int argc, char** argv)
                 return 0;
             }
             try {
-                const auto compiled =
-                    noveltea::cli::compile_native_compiled_project(
-                        source.at("project"), &source.at("sourceRevisions"));
+                const auto compiled = noveltea::cli::compile_native_compiled_project(
+                    source.at("project"), &source.at("sourceRevisions"), {},
+                    noveltea::cli::pinned_model_attachment_lowerer(source.at("project"), fixture,
+                                                                   source.at("sourceRevisions")));
                 auto result = noveltea::cli::prepare_native_runtime_artifact(
                     source.at("project"), compiled, source.at("referencedAssetIds"),
                     source.at("profile"), source.at("materialEffectiveInputs"),
@@ -522,20 +525,22 @@ int main(int argc, char** argv)
         std::filesystem::copy(small_source, root, std::filesystem::copy_options::recursive);
         std::filesystem::remove_all(root / ".noveltea");
         const auto baseline_project_yaml = read(root / "project.yaml");
-        const auto source = invoke(
-            noveltea_tooling_native_project_commands_json,
-            Json{{"action", "runtime-package-preparation"}, {"projectRoot", root.string()}});
+        const auto source =
+            invoke(noveltea_tooling_native_project_commands_json,
+                   Json{{"action", "runtime-package-preparation"}, {"projectRoot", root.string()}});
         require(source.value("ok", false),
                 "Small cache-publish fixture runtime-package-preparation failed.");
         const auto compiled = noveltea::cli::compile_native_compiled_project(
-            source.at("project"), &source.at("sourceRevisions"));
+            source.at("project"), &source.at("sourceRevisions"), {},
+            noveltea::cli::pinned_model_attachment_lowerer(source.at("project"), root,
+                                                           source.at("sourceRevisions")));
         auto prepared = noveltea::cli::prepare_native_runtime_artifact(
             source.at("project"), compiled, source.at("referencedAssetIds"), source.at("profile"),
             source.at("materialEffectiveInputs"), root.string());
         require(prepared.value("status", "") == "prepared",
                 "Small cache-publish fixture artifact preparation failed.");
         prepared = noveltea::cli::prepare_native_runtime_physical(prepared.at("artifact"), source,
-                                                                 root.string());
+                                                                  root.string());
         require(prepared.value("status", "") == "prepared",
                 "Small cache-publish fixture physical preparation failed.");
         write(root / "records/scenes/example.yaml", "id: example\n");
@@ -665,25 +670,35 @@ int main(int argc, char** argv)
         std::map<std::string, std::string> mask_revisions{
             {mask_path, noveltea::authoring::exact_source_revision(raster)}};
         DropMaskInspectionCache mask_cache;
-        require(native_project_drop_mask_diagnostics(mask_project, root, mask_revisions,
-                    &mask_cache).size() == 1, "Opaque black coverage must fail static inspection.");
+        require(
+            native_project_drop_mask_diagnostics(mask_project, root, mask_revisions, &mask_cache)
+                    .size() == 1,
+            "Opaque black coverage must fail static inspection.");
         auto& drop_surface = mask_project["stages"]["stage"]["data"]["nodes"][0]["dropSurface"];
         drop_surface["depthMask"] = {{"image", drop_surface.at("mask")}};
         drop_surface.erase("mask");
-        require(native_project_drop_mask_diagnostics(mask_project, root, mask_revisions,
-                    &mask_cache).empty(), "Uniform black depth must remain valid.");
+        require(
+            native_project_drop_mask_diagnostics(mask_project, root, mask_revisions, &mask_cache)
+                .empty(),
+            "Uniform black depth must remain valid.");
         drop_surface["mask"] = drop_surface.at("depthMask").at("image");
         raster[18] = raster[19] = raster[20] = static_cast<char>(255);
         write(root / mask_path, raster);
         mask_revisions[mask_path] = noveltea::authoring::exact_source_revision(raster);
-        require(native_project_drop_mask_diagnostics(mask_project, root, mask_revisions,
-                    &mask_cache).empty(), "Changed positive coverage must invalidate the mask proof.");
+        require(
+            native_project_drop_mask_diagnostics(mask_project, root, mask_revisions, &mask_cache)
+                .empty(),
+            "Changed positive coverage must invalidate the mask proof.");
         // Use the real compiler Save Contract and save decoder on the same
         // compiled gameplay definition with two different admitted mask rasters.
         auto mask_wire = compiled;
-        mask_wire["resources"]["assets"].push_back(Json{
-            {"id", "certify-drop-mask"}, {"kind", "image"}, {"path", mask_path},
-            {"aliases", Json::array()}, {"sampling", "nearest"}, {"width", 1}, {"height", 1}});
+        mask_wire["resources"]["assets"].push_back(Json{{"id", "certify-drop-mask"},
+                                                        {"kind", "image"},
+                                                        {"path", mask_path},
+                                                        {"aliases", Json::array()},
+                                                        {"sampling", "nearest"},
+                                                        {"width", 1},
+                                                        {"height", 1}});
         mask_wire["stages"].push_back(Json::parse(R"json({
             "id":"certify-drop-stage","space":"canvas-2d","nodes":[
               {"id":"surface","dropSurface":{"kind":"canvas-region",
@@ -694,27 +709,29 @@ int main(int argc, char** argv)
         pinned[mask_path] = mask_revisions.at(mask_path);
         mask_wire["saveContract"] =
             noveltea::cli::compiled_project_save_contract(mask_wire, &pinned);
-        const auto first_project = noveltea::core::decode_compiled_project(
-            mask_wire, "certify-drop-mask-before");
+        const auto first_project =
+            noveltea::core::decode_compiled_project(mask_wire, "certify-drop-mask-before");
         require(static_cast<bool>(first_project), "Drop mask wire must admit before byte change.");
         const auto first_state = noveltea::core::SessionState::create(first_project.value());
         require(static_cast<bool>(first_state), "Could not create mask Save Contract session.");
-        const auto first_save = noveltea::core::make_save_state(first_project.value(), first_state.value());
+        const auto first_save =
+            noveltea::core::make_save_state(first_project.value(), first_state.value());
         require(static_cast<bool>(first_save), "Could not capture mask Save Contract save.");
-        const auto old_save = noveltea::core::encode_save_state(first_project.value(), first_save.value());
+        const auto old_save =
+            noveltea::core::encode_save_state(first_project.value(), first_save.value());
         require(static_cast<bool>(old_save), "Could not encode mask Save Contract save.");
         raster[18] = raster[19] = raster[20] = static_cast<char>(128);
         write(root / mask_path, raster);
         pinned[mask_path] = noveltea::authoring::exact_source_revision(raster);
         mask_wire["saveContract"] =
             noveltea::cli::compiled_project_save_contract(mask_wire, &pinned);
-        const auto second_project = noveltea::core::decode_compiled_project(
-            mask_wire, "certify-drop-mask-after");
+        const auto second_project =
+            noveltea::core::decode_compiled_project(mask_wire, "certify-drop-mask-after");
         require(static_cast<bool>(second_project), "Drop mask wire must admit after byte change.");
         require(first_project.value().save_contract() != second_project.value().save_contract(),
                 "Mask-only source change must produce a different compiler-owned Save Contract.");
         require(!noveltea::core::decode_save_state(second_project.value(), old_save.value(),
-                                                  "certify-drop-old-save"),
+                                                   "certify-drop-old-save"),
                 "Save decoder must reject the previous mask-content contract.");
         std::filesystem::remove(root / mask_path);
         const auto retained =

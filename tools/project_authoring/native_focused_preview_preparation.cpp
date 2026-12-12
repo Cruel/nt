@@ -568,7 +568,9 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
         if (!typed_catalog)
             throw Failure(4, diagnostic_message(typed_catalog.error()));
         // Focused documents mount the effective Room stacks, not archetype templates.
-        auto spatial = lower_spatial_authoring_project(project, messages, false);
+        const auto model_lowerer =
+            pinned_model_attachment_lowerer(project, staging.sources, staging.revisions);
+        auto spatial = lower_spatial_authoring_project(project, messages, false, model_lowerer);
         const auto controller_source_reader =
             pinned_controller_source_reader(staging.sources, staging.revisions);
         infer_stage_controller_resources(spatial, resources.at("scripts"), controller_source_reader,
@@ -596,7 +598,7 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
             }
         } else if (room)
             initial_room_project = compile_native_compiled_project(
-                presentation_project, &staging.revisions, controller_source_reader);
+                presentation_project, &staging.revisions, controller_source_reader, model_lowerer);
         if (animation) {
             const auto& authored = project.at("animations").at(options.id).at("data");
             const auto motion =

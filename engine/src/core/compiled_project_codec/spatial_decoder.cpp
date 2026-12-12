@@ -99,6 +99,94 @@ std::optional<Id> reference_field(Decoder& decoder, const Json& value, const std
                 : std::nullopt;
 }
 
+std::optional<Model> decode_model(Decoder& decoder, const Json& value, const std::string& path)
+{
+    if (!decoder.object(value, path,
+                        {"asset", "scene", "roots", "rootTransformMode", "nodeOverrides",
+                         "textures", "excludedClips"}))
+        return std::nullopt;
+    auto asset = reference_field<AssetId>(decoder, value, path, "asset", "asset", true);
+    const auto* scene_value = decoder.member(value, "scene", path);
+    auto scene = scene_value ? decoder.unsigned_integer<std::uint32_t>(*scene_value,
+                                                                       pointer_child(path, "scene"))
+                             : std::nullopt;
+    if (!asset || !scene)
+        return std::nullopt;
+    Model result{*asset, {*scene, std::nullopt, false, {}}, {}, {}};
+    if (const auto* mode = field(value, "rootTransformMode"))
+        result.occurrence.stage_owned_root =
+            decoder
+                .enumeration<bool>(*mode, pointer_child(path, "rootTransformMode"),
+                                   {{"model-owned", false}, {"stage-owned", true}})
+                .value_or(false);
+    const auto indices = [&](const Json& items, const std::string& p, std::size_t limit) {
+        std::vector<std::uint32_t> decoded;
+        if (!items.is_array() || items.size() > limit) {
+            decoder.error(k_code_type, "Invalid Model index list size.", p);
+            return decoded;
+        }
+        for (std::size_t i = 0; i < items.size(); ++i)
+            if (auto index = decoder.unsigned_integer<std::uint32_t>(items[i], pointer_index(p, i)))
+                decoded.push_back(*index);
+        return decoded;
+    };
+    if (const auto* roots = field(value, "roots"))
+        result.occurrence.roots =
+            indices(*roots, pointer_child(path, "roots"), model_limits::scene_nodes);
+    if (const auto* clips = field(value, "excludedClips"))
+        result.excluded_clips =
+            indices(*clips, pointer_child(path, "excludedClips"), model_limits::clips);
+    if (const auto* overrides = field(value, "nodeOverrides")) {
+        const auto p = pointer_child(path, "nodeOverrides");
+        if (!overrides->is_array() || overrides->size() > model_limits::scene_nodes)
+            decoder.error(k_code_type, "Invalid Model Node override list size.", p);
+        else
+            for (std::size_t i = 0; i < overrides->size(); ++i) {
+                const auto& item = (*overrides)[i];
+                const auto entry = pointer_index(p, i);
+                if (!decoder.object(item, entry, {"node", "local"}))
+                    continue;
+                const auto* node = decoder.member(item, "node", entry);
+                const auto* local = decoder.member(item, "local", entry);
+                if (!node || !local)
+                    continue;
+                const auto index =
+                    decoder.unsigned_integer<std::uint32_t>(*node, pointer_child(entry, "node"));
+                const auto lp = pointer_child(entry, "local");
+                if (!local->is_array() || local->size() != 16) {
+                    decoder.error(k_code_type, "Expected a 16-component Model matrix.", lp);
+                    continue;
+                }
+                Mat4 matrix{};
+                for (std::size_t j = 0; j < matrix.size(); ++j)
+                    matrix[j] = number(decoder, (*local)[j], pointer_index(lp, j));
+                if (index)
+                    result.occurrence.local_overrides.push_back({*index, matrix});
+            }
+    }
+    if (const auto* textures = field(value, "textures")) {
+        const auto p = pointer_child(path, "textures");
+        if (!textures->is_array() || textures->size() > model_limits::texture_slots)
+            decoder.error(k_code_type, "Invalid Model texture list size.", p);
+        else
+            for (std::size_t i = 0; i < textures->size(); ++i) {
+                const auto& item = (*textures)[i];
+                const auto entry = pointer_index(p, i);
+                if (!decoder.object(item, entry, {"slot", "image"}))
+                    continue;
+                const auto* slot = decoder.member(item, "slot", entry);
+                auto image = reference_field<AssetId>(decoder, item, entry, "image", "asset", true);
+                const auto index = slot ? decoder.unsigned_integer<std::uint32_t>(
+                                              *slot, pointer_child(entry, "slot"))
+                                        : std::nullopt;
+                if (index && image && !result.textures.emplace(*index, *image).second)
+                    decoder.error(k_code_duplicate, "Duplicate resolved Model texture slot.",
+                                  entry);
+            }
+    }
+    return result;
+}
+
 // A qualified inline identity is legal only in the compiled Stage catalogue
 // and its owning Room's mount. Ordinary record references remain kebab-case.
 std::optional<StageId> spatial_stage_id(Decoder& decoder, const Json& value,
@@ -850,6 +938,7 @@ std::optional<StageNode> node(Decoder& decoder, const Json& value, const std::st
                          "canvasLayout",
                          "materialApplication",
                          "mesh",
+                         "model",
                          "camera",
                          "inputRegion",
                          "inputRegions",
@@ -1019,6 +1108,9 @@ std::optional<StageNode> node(Decoder& decoder, const Json& value, const std::st
             }
         }
     }
+    if (const auto* item = field(value, "model"))
+        if (auto model = decode_model(decoder, *item, pointer_child(path, "model")))
+            result.attachments.emplace_back(std::move(*model));
     if (const auto* item = field(value, "camera")) {
         if (id->text() == "inherit") {
             decoder.error("spatial.reserved_camera_id",

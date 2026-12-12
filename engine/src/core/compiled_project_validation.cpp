@@ -1238,6 +1238,15 @@ private:
                         if (mesh->texture)
                             image(*mesh->texture, location + "/mesh/texture");
                         material(mesh->material, location + "/mesh/materialApplication");
+                    } else if (const auto* model = std::get_if<Model>(&attachment)) {
+                        const auto* resource = asset(model->asset);
+                        if (!resource || resource->kind != AssetKind::Model)
+                            error("model.asset_kind", "Model must reference a Model Asset.",
+                                  location + "/model/asset");
+                        for (const auto& [slot, texture] : model->textures) {
+                            (void)slot;
+                            image(texture, location + "/model/textures");
+                        }
                     } else if (const auto* region = std::get_if<InputRegion>(&attachment)) {
                         if (region->cursor && region->cursor->kind == CursorTargetKind::Named &&
                             std::ranges::none_of(m_input.settings.cursors.named,

@@ -4,6 +4,7 @@
 #include "noveltea/core/composition_contract.hpp"
 #include "noveltea/core/input_region_mask.hpp"
 #include "noveltea/core/motion_track.hpp"
+#include "noveltea/core/prepared_model.hpp"
 #include "noveltea/core/reactive_driver.hpp"
 #include "noveltea/core/spatial_math.hpp"
 #include "noveltea/core/stage_node_key.hpp"
@@ -114,6 +115,16 @@ struct Mesh {
     bool transparent = false;
     Vec3 size{1, 1, 1};
     bool operator==(const Mesh&) const = default;
+};
+
+// Host-resolved static occurrence. Asset identity remains logical; all model
+// selectors are indices into the pinned Prepared Model, never source names.
+struct Model {
+    AssetId asset;
+    PreparedModelStaticOccurrence occurrence;
+    std::map<std::uint32_t, AssetId> textures;
+    std::vector<std::uint32_t> excluded_clips;
+    bool operator==(const Model&) const = default;
 };
 
 struct Camera {
@@ -309,7 +320,7 @@ struct StageControllerAttachment {
 };
 
 using StageAttachment = std::variant<Visual, Mesh, Camera, InputRegion, LayoutSurface, StageText,
-                                     DropSurface, StageControllerAttachment>;
+                                     DropSurface, StageControllerAttachment, Model>;
 
 struct DropSurfaceClaim {
     StageMountSlotId mount;

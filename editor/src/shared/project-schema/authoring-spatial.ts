@@ -153,6 +153,28 @@ const mesh = z
     transparent: z.boolean().optional(),
   })
   .strict();
+// Binding keys take precedence over direct glTF names; a direct name need not
+// have the syntax of a NovelTea record ID.
+const modelSelector = z.string().min(1);
+const modelNodeOverride = z
+  .object({
+    position: vec3.optional(),
+    rotationDeg: vec3.optional(),
+    scale: vec3.optional(),
+    mode: z.enum(['replace', 'additive']).optional(),
+  })
+  .strict();
+export const modelAttachmentSchema = z
+  .object({
+    asset: assetRefSchema,
+    scene: modelSelector.optional(),
+    roots: z.array(modelSelector).min(1).max(512).optional(),
+    rootTransformMode: z.enum(['model-owned', 'stage-owned']).optional(),
+    excludedClips: z.array(modelSelector).max(128).optional(),
+    textureOverrides: z.record(modelSelector, assetRefSchema).optional(),
+    nodeOverrides: z.record(modelSelector, modelNodeOverride).optional(),
+  })
+  .strict();
 const inputTarget = z.discriminatedUnion('kind', [
   z
     .object({
@@ -439,6 +461,7 @@ const nodeFields = z
       .optional(),
     materialApplication: materialApplicationSchema.optional(),
     mesh: mesh.optional(),
+    model: modelAttachmentSchema.optional(),
     camera: spatialCameraSchema.optional(),
     inputRegion: inputRegion.optional(),
     inputRegions: z.array(stageNamedInputRegionSchema).max(128).optional(),

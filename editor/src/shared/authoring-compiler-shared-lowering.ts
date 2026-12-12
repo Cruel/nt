@@ -496,6 +496,7 @@ export function lowerSpatialAuthoringProject(
       materialApplication,
       flattenMaterialApplication,
       mesh,
+      model,
       inputRegion,
       inputRegions,
       layoutSurface,
@@ -509,6 +510,9 @@ export function lowerSpatialAuthoringProject(
       children,
       ...common
     } = node;
+    // This legacy in-memory certification compiler cannot read pinned physical
+    // glTF metadata. Never emit authored names as resolved runtime indices.
+    if (model) throw new Error('Model attachments require the native physical compiler.');
     return {
       ...common,
       ...(controller

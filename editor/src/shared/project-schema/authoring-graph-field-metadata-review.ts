@@ -282,6 +282,9 @@ const EXPLICIT_FIELD_EFFECTS: readonly [RegExp, AuthoringFieldGraphEffect][] = O
   [/^\/bootstrapModule\//, OWNER],
   [/^\/assets\/\*\/data\/imageMetadata\//, OWNER],
   [/^\/assets\/\*\/data\/audioLoop\//, OWNER],
+  // Model bindings and declared physical dependencies change the owning
+  // Asset's preparation contract and its typed Image reference edges.
+  [/^\/assets\/\*\/data\/(?:modelBindings|modelDependencies)(?:\/|$)/, OWNER],
   [/\/inventor(?:y|ies)\//, OWNER],
   // #116 introduces the canonical project-level declared Interactable Instance registry. Every
   // registry field contributes directly to the runtime world projection; definition records remain
@@ -1894,10 +1897,10 @@ export const EXPECTED_AUTHORING_GRAPH_FIELD_FINGERPRINTS: Readonly<Record<string
   Object.freeze({
     animations: 'bd5627ba',
     archetypes: '20458452',
-    assets: 'e0ad4ebb',
+    assets: '5d218038',
     bootstrapModule: 'd01eb484',
     characters: '3fffb3a5',
-    compositions: '64692d00',
+    compositions: '3350d236',
     dialogues: '15766587',
     entrypoint: 'a61673d4',
     export: 'b86d4c62',
@@ -1915,13 +1918,13 @@ export const EXPECTED_AUTHORING_GRAPH_FIELD_FINGERPRINTS: Readonly<Record<string
     profileProperties: '7610ba84',
     profiles: '1bd1be66',
     project: 'da3be83d',
-    rooms: '4473ca76',
+    rooms: '458bbdd8',
     scenes: '7115e4a1',
     schema: '63fb9bb9',
     scripts: '036db559',
     sessionStages: '664fb502',
     settings: 'e60a1a59',
-    stages: '55e8be41',
+    stages: '9521e387',
     tests: 'e24b04c2',
     traits: '371bbceb',
     typography: '7fd73b83',
