@@ -60,6 +60,7 @@ const witnesses = {
   'render composition': '../../tests/native_cli/focused_render.py',
   'render animation': '../../tests/native_cli/focused_render.py',
   'render layout': '../../tests/native_cli/focused_render.py',
+  'render model': '../../tests/native_cli/model_staging.py',
   'render room': '../../tests/native_cli/focused_render.py',
   'render text-style': '../../tests/native_cli/focused_render.py',
   'daemon status': 'certify-native-cli-owner-lifecycle.mjs',
