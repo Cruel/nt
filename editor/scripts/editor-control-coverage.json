@@ -51,8 +51,8 @@
       "evidence": "src/renderer/test/archetype-editor.test.tsx"
     },
     "assets": {
-      "disposition": "native sampling/tags; explicit file and alias operations; local filters and audio audition; atomic audio loop edits",
-      "evidence": "src/renderer/test/asset-editor.test.tsx"
+      "disposition": "native sampling/tags; explicit file and alias operations; local filters and audio audition; atomic audio loop edits; local Model inspection, scene selection and binding/import drafts; manual-save Model binding edits; atomic auto-commit texture extraction and Stage import",
+      "evidence": "src/renderer/test/asset-editor.test.tsx, src/renderer/test/model-asset-inspector.test.tsx, src/renderer/test/model-stage-import-dialog.test.tsx, src/renderer/test/native-command-store.test.ts"
     },
     "characters": {
       "disposition": "native record fields; semantic inventories and state",
@@ -225,6 +225,19 @@
       "onPointerMove": 1,
       "onPointerUp": 1,
       "onTimeUpdate": 1
+    },
+    "assets/ModelAssetInspector.tsx": {
+      "onCancel": 1,
+      "onChange": 1,
+      "onClick": 8,
+      "onCommit": 1,
+      "onValueChange": 3
+    },
+    "assets/ModelStageImportDialog.tsx": {
+      "onChange": 4,
+      "onClick": 4,
+      "onOpenChange": 1,
+      "onValueChange": 1
     },
     "characters/CharacterEditor.tsx": {
       "onChange": 31,

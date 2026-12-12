@@ -502,7 +502,14 @@ function BindingEditor({
         onChange={(event) => setKey(event.currentTarget.value)}
       />
       <Label>{t('modelInspector.target')}</Label>
-      <Select value={targetId} onValueChange={setTargetId}>
+      <Select
+        value={targetId}
+        onValueChange={setTargetId}
+        items={candidates.map((item) => ({
+          value: item.id,
+          label: `${item.target.kind} · ${item.label}`,
+        }))}
+      >
         <SelectTrigger>
           <SelectValue placeholder={t('modelInspector.selectTarget')} />
         </SelectTrigger>

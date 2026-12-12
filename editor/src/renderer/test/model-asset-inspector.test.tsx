@@ -9,6 +9,7 @@ import { createAuthoringProject } from '../../shared/project-schema/authoring-pr
 import { parseAssetData, type ModelBinding } from '../../shared/project-schema/authoring-assets';
 import { isAuthoringProjectView } from '../../shared/project-schema/authoring-project-view';
 import type { ModelAssetInspection } from '../../shared/model-asset-inspection';
+import type { ImportedAssetMetadata } from '../../shared/asset-import';
 
 // The native WebGL2 witness independently checks the real host; this fixture
 // observes the renderer's requested scene and its CommandBus boundary.
@@ -82,6 +83,64 @@ beforeEach(() => {
 });
 
 describe('Model Asset Inspector', () => {
+  it('discards an extracted texture when the working revision changes before publication', async () => {
+    const project = createAuthoringProject();
+    project.assets.cabinet = {
+      id: 'cabinet',
+      label: 'Cabinet',
+      data: {
+        kind: 'model',
+        source: { type: 'project-file', path: 'assets/models/cabinet.glb' },
+        aliases: [],
+        imageMetadata: null,
+      },
+    };
+    const fixture = admitNativeRendererCommandFixture(project);
+    const session = useProjectStore.getState().projectSessionId!;
+    const revision = useCommandStore.getState().nativeWorkingRevision!;
+    const inspection = vi.fn<typeof window.noveltea.nativeProjectInspectModelAsset>(async () => ({
+      ok: true,
+      diagnostics: [],
+      model: metadata,
+    }));
+    const extracted: ImportedAssetMetadata = {
+      originalPath: 'assets/models/cabinet.glb',
+      originalName: 'grain.png',
+      projectRelativePath: 'assets/images/grain.png',
+      kind: 'image' as const,
+      extension: '.png',
+      mimeType: 'image/png',
+      byteSize: 100,
+      contentHash: sourceRevision,
+      importedAt: '2026-07-19T00:00:00.000Z',
+      imageMetadata: { width: 1, height: 1, hasAlpha: false, orientation: 1 },
+    };
+    const extract = vi.fn<typeof window.noveltea.nativeProjectExtractModelTexture>(async () => {
+      useCommandStore.setState({ nativeWorkingRevision: revision + 1 });
+      return extracted;
+    });
+    const discard = vi.fn<typeof window.noveltea.nativeProjectDiscardModelTexture>(async () => {});
+    for (const [name, value] of [
+      ['nativeProjectInspectModelAsset', inspection],
+      ['nativeProjectExtractModelTexture', extract],
+      ['nativeProjectDiscardModelTexture', discard],
+    ] as const)
+      Object.defineProperty(window.noveltea, name, { configurable: true, value });
+    render(<InspectorFixture />);
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: 'Extract to Image Asset' }));
+    await waitFor(() =>
+      expect(discard).toHaveBeenCalledExactlyOnceWith(session, extracted.projectRelativePath),
+    );
+    expect(extract).toHaveBeenCalledExactlyOnceWith(session, revision, {
+      assetId: 'cabinet',
+      material: 0,
+      sourceRevision,
+    });
+    expect(fixture.patch).not.toHaveBeenCalled();
+    expect(fixture.save).not.toHaveBeenCalled();
+  });
+
   it('edits the existing Image binding when multiple public keys address one texture slot', async () => {
     const project = createAuthoringProject();
     const alias: ModelBinding = {

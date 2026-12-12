@@ -1,5 +1,16 @@
 # #607: Project-wide editor control audit and coverage gate
 
+#784 adds Model Asset inspection refresh, scene/preview selection, binding
+drafts and cancellation, and Stage import dialog choices/review as local (O)
+controls. Binding Apply and Remove are Asset-owned manual-save semantic (S)
+commands, guarded by current Project and Model source revisions. Texture
+extraction publishes staged bytes and both Asset owners in one auto-commit
+workflow (S); failure discards staged bytes. Stage import re-plans before
+publication and commits the Model binding changes and new Stage atomically
+(S), then opens the Stage locally. The Model Asset inspector, Model Stage
+import dialog, binding operations, and native command store tests cover
+the inspection, review, transaction, cancellation and Undo/Redo boundaries.
+
 #774 adds local (O) waveform loading, retry, playback, scrub/playhead and Test Loop
 audition controls to the Audio Asset editor. Numeric and drag drafts are local;
 enable, clear, and valid blur/Enter or pointer-release edits are one atomic,
@@ -120,10 +131,10 @@ following the immediate-native-field migrations in #603–#606. Its machine-read
 counterpart is `editor/scripts/editor-control-coverage.json`. Every `.tsx` module
 under `editor/src/renderer/editors/` is inventoried, including nested property,
 selection, list, preview and import controls, whether or not it contains a JSX
-callback. The inventory currently covers **80 modules and 1,604 JSX callback
+callback. The inventory currently covers **86 modules and 1,706 JSX callback
 sites** (`onChange`, `onBlur`, `onClick`, `onValueChange`, custom semantic callbacks,
 etc.). This count is a *source coverage* measure, not a claim that there are
-1,604 distinct native mutations. The Stage focused-document failure callback
+1,706 distinct native mutations. The Stage focused-document failure callback
 retires a released speculative sample; it issues no Project mutation.
 
 Phase 5A (#766) adds Dialogue Window and seen identity fields, Scene Rollback
@@ -173,7 +184,7 @@ is tested in `bottom-panel.test.tsx`. AI prompt regression coverage is in
 The gate is run by `pnpm -C editor exec vp run check:editor-control-coverage` and by
 `pnpm -C editor run check` (through `check:types`). It fails for a new or removed
 editor module, an added/renamed route-to-component binding, and any changed
-set/count of JSX callbacks in a known module. The route inventory covers **35
+set/count of JSX callbacks in a known module. The route inventory covers **39
 registered editor types**.
 Each affected control must be reviewed for its owner, projection, command,
 Save semantics, and test before updating the manifest. A same-count replacement
