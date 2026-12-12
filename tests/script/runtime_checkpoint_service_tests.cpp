@@ -189,6 +189,12 @@ TEST_CASE("structured rollback history clamps movement and forks without mutatin
     REQUIRE(minimum.capture(save.value(), 100));
     CHECK(minimum.backward_depth() == 1);
     CHECK_FALSE(minimum.find(1));
+    REQUIRE_FALSE(minimum.capture(save.value(), 401));
+    CHECK(minimum.backward_depth() == 1);
+    CHECK_FALSE(minimum.find(2));
+    REQUIRE(minimum.backward_target(2));
+    CHECK(minimum.backward_target(2)->id == 3);
+    CHECK(minimum.retained_bytes() == 100);
 }
 
 TEST_CASE("structured rollback history evicts by bytes and skips oversized states", "[rollback]")

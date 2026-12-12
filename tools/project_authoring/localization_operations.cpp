@@ -325,6 +325,11 @@ const std::set<std::string>& system_keys()
                                             "noveltea.licenses.invalid",
                                             "noveltea.licenses.scroll_up",
                                             "noveltea.licenses.scroll_down",
+                                            "noveltea.text_log.jump",
+                                            "noveltea.shell.rollback",
+                                            "noveltea.shell.rollforward",
+                                            "noveltea.shell.quicksave",
+                                            "noveltea.shell.quickload",
                                             "noveltea.settings.audio",
                                             "noveltea.settings.volume_master",
                                             "noveltea.settings.volume_music",
@@ -342,7 +347,24 @@ const std::set<std::string>& system_keys()
                                             "noveltea.settings.on",
                                             "noveltea.settings.off",
                                             "noveltea.settings.voice_language",
-                                            "noveltea.settings.follow_text_language"};
+                                            "noveltea.settings.follow_text_language",
+                                            "noveltea.settings.input_bindings",
+                                            "noveltea.settings.keyboard",
+                                            "noveltea.settings.gamepad",
+                                            "noveltea.settings.capture_keyboard",
+                                            "noveltea.settings.capture_gamepad",
+                                            "noveltea.settings.reset_binding",
+                                            "noveltea.settings.reset_bindings",
+                                            "noveltea.vn.forward",
+                                            "noveltea.vn.log",
+                                            "noveltea.vn.auto",
+                                            "noveltea.vn.skip",
+                                            "noveltea.vn.hide",
+                                            "noveltea.vn.quicksave",
+                                            "noveltea.vn.quickload",
+                                            "noveltea.vn.seen",
+                                            "noveltea.vn.next",
+                                            "noveltea.settings.milliseconds"};
     return keys;
 }
 

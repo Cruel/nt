@@ -150,6 +150,8 @@ public:
                           const GameHostLoadHooks& hooks);
     [[nodiscard]] runtime::RuntimeDispatchResult
     submit_runtime_input(core::RuntimeInputMessage input);
+    [[nodiscard]] core::Result<void, core::Diagnostics>
+    prepare_locale_catalog(std::string_view locale);
     [[nodiscard]] runtime::RuntimeDispatchResult commit_runtime_locale(std::string locale);
     [[nodiscard]] runtime::RuntimeDispatchResult reconcile_committed_locale_cues();
     [[nodiscard]] runtime::RuntimeDispatchResult

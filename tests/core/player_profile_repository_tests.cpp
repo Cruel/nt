@@ -217,6 +217,17 @@ TEST_CASE("player profile repository uses isolated filesystem paths and canonica
     CHECK_FALSE(reopened.value().save_slots().has_slot(slot).value());
     CHECK(reopened.value().settings() == complete_settings());
     CHECK(reopened.value().state() == PlayerProfileState::defaults(declarations));
+    REQUIRE(reopened.value().save_slots().write_slot(slot, "still here"));
+    REQUIRE(std::filesystem::remove(root / "profiles/other/profile.json"));
+    recovery.clear();
+    auto repaired = PlayerProfileRepository::open(restarted, declarations, accessibility, recovery);
+    REQUIRE(repaired);
+    REQUIRE_FALSE(recovery.empty());
+    CHECK(recovery.front().code == "player_profile.missing_progression");
+    CHECK(repaired.value().settings() == complete_settings());
+    CHECK(repaired.value().save_slots().read_slot(slot).value() == "still here");
+    CHECK(repaired.value().state() == PlayerProfileState::defaults(declarations));
+    CHECK(std::filesystem::is_regular_file(root / "profiles/other/profile.json"));
 }
 
 TEST_CASE("player settings V1 recovery preserves unreadable documents until explicit save",
@@ -457,12 +468,37 @@ TEST_CASE("player profile registry recovery scans intact profiles before creatin
     CHECK_FALSE(recovery.empty());
     CHECK(fallback.value().state() == PlayerProfileState::defaults(declarations));
     CHECK(storage.read(progression(alpha)).value() == std::optional<std::string>{"corrupt-state"});
-    storage.fail_backup = false;
-    auto reset = PlayerProfileRepository::open(storage, declarations, accessibility, recovery);
-    REQUIRE(reset);
-    CHECK(storage.backups == 3);
-    CHECK(reset.value().state() == PlayerProfileState::defaults(declarations));
-    CHECK(reset.value().save_slots().read_slot(slot).value() == "intact");
+    SECTION("automatic seen credit waits for a successful backup before replacing progression")
+    {
+        auto& repo = fallback.value();
+        auto updated = repo.state();
+        updated.credit_seen(SeenDialogueLine{id<DialogueId>("intro"), id<DialogueSegmentId>("hi")});
+        const auto result = repo.publish_state(repo.generation(), updated);
+        CHECK(result.accepted);
+        CHECK_FALSE(result.diagnostics.empty());
+        CHECK(repo.state() == updated);
+        CHECK(repo.pending_durable_flush());
+        CHECK_FALSE(repo.activate_profile(beta, recovery));
+        CHECK_FALSE(repo.shutdown());
+        CHECK(storage.read(progression(alpha)).value() == "corrupt-state");
+        storage.fail_backup = false;
+        REQUIRE(repo.retry_durable_flush());
+        CHECK_FALSE(repo.pending_durable_flush());
+        CHECK(storage.backups == 3);
+        auto restarted =
+            PlayerProfileRepository::open(storage, declarations, accessibility, recovery);
+        REQUIRE(restarted);
+        CHECK(restarted.value().state() == updated);
+    }
+    SECTION("startup retries recovery when backup becomes available")
+    {
+        storage.fail_backup = false;
+        auto reset = PlayerProfileRepository::open(storage, declarations, accessibility, recovery);
+        REQUIRE(reset);
+        CHECK(storage.backups == 3);
+        CHECK(reset.value().state() == PlayerProfileState::defaults(declarations));
+        CHECK(reset.value().save_slots().read_slot(slot).value() == "intact");
+    }
 }
 
 TEST_CASE("player profile management is disabled by project policy", "[profile]")

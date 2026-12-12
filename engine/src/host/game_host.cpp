@@ -2,6 +2,7 @@
 #include "host/stage_controller_host.hpp"
 
 #include "noveltea/boundary/running_game_loader.hpp"
+#include "noveltea/core/compiled_project_codec.hpp"
 #include "noveltea/core/player_bootstrap.hpp"
 #include "noveltea/runtime/runtime_command_gateway.hpp"
 #include "noveltea/script/script_runtime.hpp"
@@ -502,8 +503,9 @@ GameHost::~GameHost() { shutdown(); }
 
 void GameHost::set_runtime_user_settings(core::RuntimeUserSettings settings) noexcept
 {
-    const bool voice_changed =
-        m_runtime_user_settings.preferences().voice_locale != settings.preferences().voice_locale;
+    const bool audio_locale_changed =
+        m_runtime_user_settings.preferences().voice_locale != settings.preferences().voice_locale ||
+        m_runtime_user_settings.preferences().text_locale != settings.preferences().text_locale;
     m_runtime_user_settings = std::move(settings);
     const auto& preferences = m_runtime_user_settings.preferences();
     const auto& volumes = preferences.volumes;
@@ -514,7 +516,7 @@ void GameHost::set_runtime_user_settings(core::RuntimeUserSettings settings) noe
     audio.set_bus_volume(AudioBus::Voice, static_cast<float>(volumes.voice));
     audio.set_bus_volume(AudioBus::Sfx, static_cast<float>(volumes.sfx));
     audio.set_bus_volume(AudioBus::UiSound, static_cast<float>(volumes.sfx));
-    if (voice_changed && m_running_game) {
+    if (audio_locale_changed && m_running_game) {
         m_project_audio_assets.install(m_running_game->package().project(),
                                        m_running_game->runtime_locale(), preferences.voice_locale);
     }
@@ -872,15 +874,8 @@ GameHost::load_compiled_project(GameHostLoadRequest request,
     auto preferences = m_runtime_user_settings.preferences();
     preferences.text_locale = m_running_game->runtime_locale();
     const auto& localization = m_running_game->package().project().localization();
-    if (preferences.voice_locale) {
-        const auto& voice = *preferences.voice_locale;
-        if (std::find(localization.audio_locales.begin(), localization.audio_locales.end(),
-                      voice) == localization.audio_locales.end() &&
-            std::none_of(
-                localization.locales.begin(), localization.locales.end(),
-                [&](const auto& locale) { return locale.supported && locale.locale == voice; }))
-            preferences.voice_locale.reset();
-    }
+    if (preferences.voice_locale && !localization.supports_voice_locale(*preferences.voice_locale))
+        preferences.voice_locale.reset();
     if (auto settings = m_runtime_user_settings.with_preferences(std::move(preferences)))
         set_runtime_user_settings(std::move(settings).value());
     m_runtime_audio_adapter.set_mix_settings(m_running_game->package().project().settings().audio);
@@ -1040,6 +1035,8 @@ GameHost::prepare_runtime_replacement_candidate(const core::RuntimeInputMessage&
                          .message = prepared.error().message,
                          .source_path = prepared.error().chunk}));
     }
+    if (profile)
+        candidate_scripts.set_runtime_locale(profile->settings.preferences().text_locale);
     auto bootstrapped = candidate_scripts.run_project_bootstrap();
     if (!bootstrapped) {
         return core::Result<std::unique_ptr<runtime::RuntimeSessionCandidate>, core::Diagnostics>::
@@ -1061,7 +1058,8 @@ GameHost::prepare_runtime_replacement_candidate(const core::RuntimeInputMessage&
             {.repository = m_profile_repository.get(),
              .initial_state = profile->state,
              .defer_publication = true,
-             .generation = profile->generation});
+             .generation = profile->generation},
+            profile->settings.preferences().text_locale);
     if (reset)
         return m_running_game->prepare_reset_candidate(*reset, candidate_scripts,
                                                        candidate_presentation);
@@ -1331,6 +1329,40 @@ void GameHost::rollback_runtime_locale(const std::string& previous_locale,
     core::append_diagnostics(application_diagnostics, std::move(rollback_diagnostics));
 }
 
+core::Result<void, core::Diagnostics> GameHost::prepare_locale_catalog(std::string_view locale)
+{
+    using Outcome = core::Result<void, core::Diagnostics>;
+    if (!m_running_game)
+        return Outcome::failure(one({.code = "host.locale_change_without_game",
+                                     .message = "Locale change requires an active running game"}));
+    const auto& project = m_running_game->package().project();
+    if (project.find_localization_catalog(locale))
+        return Outcome::success();
+
+    // Indexed packages keep the source and active catalogs resident. Load the target
+    // before candidate Lua initialization or a change to any visible locale state.
+    const auto& locales = project.localization().locales;
+    const auto definition =
+        std::ranges::find(locales, locale, &core::compiled::LocaleDefinition::locale);
+    if (definition == locales.end() || !definition->catalog_path)
+        return Outcome::failure(one({.code = "runtime.locale_catalog_unavailable",
+                                     .message = "Target locale Message catalog is unavailable."}));
+    const auto path = "project:/" + *definition->catalog_path;
+    auto text = m_dependencies.content_assets.read_text(path);
+    if (!text)
+        return Outcome::failure(one({.code = "runtime.locale_catalog_read_failed",
+                                     .message = "Failed to read target locale Message catalog.",
+                                     .source_path = path}));
+    auto decoded = core::decode_localization_catalog_json(*text.value, path);
+    if (!decoded)
+        return Outcome::failure(std::move(decoded).error());
+    if (decoded.value().locale != locale)
+        return Outcome::failure(one({.code = "runtime.locale_catalog_invalid",
+                                     .message = "Target locale Message catalog is invalid.",
+                                     .source_path = path}));
+    return m_running_game->install_locale_catalog(std::move(decoded).value());
+}
+
 runtime::RuntimeDispatchResult GameHost::commit_runtime_locale(std::string locale)
 {
     if (!m_running_game) {
@@ -1387,9 +1419,6 @@ runtime::RuntimeDispatchResult GameHost::commit_runtime_locale(std::string local
         preferences.text_locale = m_running_game->runtime_locale();
         if (auto settings = m_runtime_user_settings.with_preferences(std::move(preferences)))
             set_runtime_user_settings(std::move(settings).value());
-        m_project_audio_assets.install(m_running_game->package().project(),
-                                       m_running_game->runtime_locale(),
-                                       m_runtime_user_settings.preferences().voice_locale);
         deliver_runtime_ui_events(result.events);
         refresh_profile_projection();
     }
@@ -1485,7 +1514,8 @@ GameHost::apply_confirmed_profile_command(const core::RuntimeShellCommand& comma
                                           const PrepareProfileSettings& prepare_settings)
 {
     using Outcome = core::Result<void, core::Diagnostics>;
-    if (!m_profile_repository || !m_running_game || m_dispatch_active || m_backend_reset_active)
+    if (!m_profile_repository || !m_running_game || m_dispatch_active || m_backend_reset_active ||
+        m_pending_runtime_replacement)
         return Outcome::failure(
             one({.code = "host.profile_operation_unavailable",
                  .message = "Profile operation requires an idle loaded player"}));
@@ -1516,18 +1546,39 @@ GameHost::apply_confirmed_profile_command(const core::RuntimeShellCommand& comma
     scripts->set_debug_sink(debug.sink());
     auto candidate_port = std::make_unique<RunningGamePresentationPort>(*this);
     std::unique_ptr<runtime::RuntimeSessionCandidate> candidate;
-    const auto abort = [&] { candidate.reset(); };
+    const auto abort = [&] {
+        candidate.reset();
+        m_running_game->retain_locale_catalogs(m_running_game->runtime_locale());
+    };
     const auto prepare = [&](const core::ProfileActivationTarget& target,
                              const core::PublishProfileActivation& publish) -> Outcome {
-        auto prepared = prepare_runtime_replacement_candidate(
-            core::ResetRuntimeInput{.show_title = true}, *scripts, *candidate_port, &target);
+        const auto& localization = m_running_game->package().project().localization();
+        auto preferences = target.settings.preferences();
+        if (std::ranges::none_of(localization.locales, [&](const auto& option) {
+                return option.supported && option.locale == preferences.text_locale;
+            }))
+            preferences.text_locale = localization.default_locale;
+        if (preferences.voice_locale &&
+            !localization.supports_voice_locale(*preferences.voice_locale))
+            preferences.voice_locale.reset();
+        auto effective = target.settings.with_preferences(std::move(preferences));
+        if (!effective)
+            return Outcome::failure(std::move(effective).error());
+        auto catalog = prepare_locale_catalog(effective.value().preferences().text_locale);
+        if (!catalog)
+            return catalog;
+        const core::ProfileActivationTarget admitted_target{
+            target.id, target.generation, target.state, effective.value(), target.saves};
+        auto prepared =
+            prepare_runtime_replacement_candidate(core::ResetRuntimeInput{.show_title = true},
+                                                  *scripts, *candidate_port, &admitted_target);
         if (!prepared)
             return Outcome::failure(std::move(prepared).error());
         candidate = std::move(*prepared.value_if());
         return m_system_layouts.replace_profile_title([&]() -> Outcome {
             std::function<void()> commit_settings;
             if (prepare_settings) {
-                auto settings = prepare_settings(target.settings);
+                auto settings = prepare_settings(effective.value());
                 if (!settings)
                     return Outcome::failure(std::move(settings).error());
                 commit_settings = std::move(*settings.value_if());
@@ -1537,7 +1588,8 @@ GameHost::apply_confirmed_profile_command(const core::RuntimeShellCommand& comma
             if (!admitted)
                 return admitted;
             m_save_slots = &profiles.save_slots();
-            set_runtime_user_settings(profiles.settings());
+            set_runtime_user_settings(std::move(effective).value());
+            m_running_game->retain_locale_catalogs(m_running_game->runtime_locale());
             if (commit_settings)
                 commit_settings();
             return Outcome::success();
@@ -1601,8 +1653,6 @@ GameHost::apply_confirmed_profile_command(const core::RuntimeShellCommand& comma
             core::append_diagnostics(recovery, std::move(result).error());
             result = Outcome::success();
         }
-    } else {
-        abort();
     }
     m_dispatch_active = false;
     for (auto& diagnostic : recovery)
@@ -2709,10 +2759,20 @@ void GameHost::refresh_profile_projection()
             m_profile_repository && m_profile_repository->pending_durable_flush(),
         .seen_content = state.seen(),
     };
-    for (const auto& [id, definition] : project.profile_declarations().unlocks)
+    for (const auto& [id, definition] : project.profile_declarations().unlocks) {
+        std::string url;
+        if (definition.asset) {
+            if (const auto* asset =
+                    project.resolve_asset(*definition.asset, m_running_game->runtime_locale())) {
+                url = asset->path;
+                if (!url.starts_with("project:/") && !url.starts_with("system:/"))
+                    url.insert(0, "project:/");
+            }
+        }
         view.unlocks.push_back({id, definition.kind, text(definition.title),
                                 text(definition.description), definition.asset,
-                                state.unlocked().contains(id)});
+                                state.unlocked().contains(id), std::move(url)});
+    }
     m_dependencies.runtime_ui.apply_profile_values(std::move(view));
 }
 

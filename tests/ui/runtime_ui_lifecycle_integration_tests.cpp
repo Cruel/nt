@@ -3297,6 +3297,7 @@ TEST_CASE("RuntimeUI projects accepted profile flags and recursive properties", 
     <div id="nested">{{ profile.properties.data.items[0] }}</div>
     <div id="title">{{ profile.unlocks[0].title }}</div>
     <div id="kind">{{ profile.unlocks[0].kind }}</div>
+    <div id="art" data-attr-data-url="profile.unlocks[0].asset_url"></div>
     <div id="seen">{{ profile.seen_count }}</div>
 </body></rml>)RML";
     REQUIRE(RuntimeUiFacadeAccess::load_document_from_memory(ui, "profile-probe", document,
@@ -3315,15 +3316,21 @@ TEST_CASE("RuntimeUI projects accepted profile flags and recursive properties", 
     CHECK(inner("nested") == "first");
     CHECK(inner("title") == "The End");
     CHECK(inner("kind") == "ending");
+    auto* art = driver->element("profile-probe", "art");
+    REQUIRE(art);
+    CHECK(art->GetAttribute<Rml::String>("data-url", "").empty());
     CHECK(inner("seen") == "2");
     const auto before = inner("flag");
     view.unlocks.front().unlocked = true;
+    view.unlocks.front().asset = core::AssetId::create("gallery").value();
+    view.unlocks.front().asset_url = "project:/assets/gallery.png";
     view.properties.at(count) = Value{std::int64_t{8}};
     view.seen_count = 4;
     ui.apply_profile_values(view);
     probe->GetContext()->Update();
     CHECK(inner("flag") != before);
     CHECK(inner("count") == "8");
+    CHECK(art->GetAttribute<Rml::String>("data-url", "") == "project:/assets/gallery.png");
     CHECK(inner("seen") == "4");
 }
 
@@ -3515,6 +3522,12 @@ TEST_CASE("RuntimeUI VN strips dispatch typed actions and provide a custom Layou
     test::RuntimeUiLifecycleFixture fixture({.mount_system_assets = true});
     REQUIRE(fixture.initialize());
     auto& ui = fixture.runtime_ui();
+    const core::compiled::Localization localization{
+        .source_locale = "en",
+        .default_locale = "en",
+        .locales = {{.locale = "en", .supported = true}, {.locale = "pt-BR", .supported = true}},
+        .catalogs = {{.locale = "en", .entries = {}}}};
+    ui.bind_message_localization(localization, "en");
     const auto metrics = make_presentation_metrics(
         make_host_surface_metrics(1920, 1080, 1920, 1080), {.reference = {.size = {1920, 1080}}});
     REQUIRE(metrics);
@@ -3557,6 +3570,16 @@ TEST_CASE("RuntimeUI VN strips dispatch typed actions and provide a custom Layou
     REQUIRE(driver);
     constexpr auto builtin = "runtime_dialogue";
     constexpr auto fallback = "runtime_vn_fallback_controls";
+    const auto label = [&](const char* doc, const char* id) {
+        auto* button = driver->element(doc, id);
+        REQUIRE(button);
+        REQUIRE(button->GetFirstChild());
+        return button->GetFirstChild()->GetInnerRML();
+    };
+    CHECK(label(builtin, "vn-hide") == "Hide");
+    ui.bind_message_localization(localization, "pt-BR");
+    tick();
+    CHECK(label(builtin, "vn-hide") == "Ocultar");
     CHECK((!driver->document(fallback) || !driver->document(fallback)->IsVisible()));
     const auto click = [&](const char* doc, const char* id) {
         auto* button = driver->element(doc, id);
@@ -3595,6 +3618,11 @@ TEST_CASE("RuntimeUI VN strips dispatch typed actions and provide a custom Layou
     tick();
     REQUIRE(driver->document(fallback));
     CHECK(driver->document(fallback)->IsVisible());
+    CHECK(label(fallback, "vn-hide") == "Ocultar");
+    CHECK(label(fallback, "vn-continue") == "Avançar");
+    ui.bind_message_localization(localization, "en");
+    tick();
+    CHECK(label(fallback, "vn-continue") == "Next");
     // A physical touch must be claimed by the fallback before the VN
     // gesture router can interpret it as a generic Continue.
     auto* back = driver->element(fallback, "vn-back");

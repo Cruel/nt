@@ -1426,7 +1426,12 @@ CompiledProject::install_runtime_localization_catalog(compiled::LocalizationCata
 void CompiledProject::retain_runtime_localization_catalogs(std::string_view active_locale)
 {
     std::erase_if(m_localization.catalogs, [&](const compiled::LocalizationCatalog& catalog) {
-        return catalog.locale != m_localization.source_locale && catalog.locale != active_locale;
+        if (catalog.locale == m_localization.source_locale || catalog.locale == active_locale)
+            return false;
+        // Inline catalogs cannot be reloaded when a later profile selects that language.
+        const auto definition = std::ranges::find(m_localization.locales, catalog.locale,
+                                                  &compiled::LocaleDefinition::locale);
+        return definition != m_localization.locales.end() && definition->catalog_path.has_value();
     });
 }
 

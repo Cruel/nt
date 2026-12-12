@@ -179,7 +179,9 @@ capacity, map nodes, nested values and the entry's ownership overhead. It
 conservatively charges inline string capacity and estimated allocator/node
 overhead rather than measuring whole-process heap residency. Capture shares
 the ordinary retained save projection when both are promoted together.
-It skips an individually oversized entry and reports a warning.
+It skips an individually oversized entry and reports a warning. On departure
+the former current checkpoint counts against `maxSteps` even if the next
+checkpoint cannot be retained.
 
 Rollback capture reuses checkpoint readiness and admits settled dialogue/scene
 text and choice waits, Room Exploration idle, and Scene Activity pre-entry; repeated

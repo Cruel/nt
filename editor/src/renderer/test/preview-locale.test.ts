@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vite-plus/test';
 import { lowerSharedAuthoringProject } from '../../shared/authoring-compiler-shared-lowering';
+import { lowerRmlLocalization } from '../../shared/authoring-rml-localization-lowering';
 import { effectivePreviewLocale, projectWithPreviewLocale } from '../../shared/preview-locale';
 import {
   PSEUDO_PREVIEW_LOCALE,
@@ -21,6 +22,22 @@ const MESSAGE_ID = '11111111-1111-4111-8111-111111111111';
 const PATTERN_MESSAGE_ID = '22222222-2222-4222-8222-222222222222';
 
 describe('Preview Locale', () => {
+  it.each([
+    ['noveltea.text_log.jump', 44],
+    ['noveltea.shell.rollback', 45],
+    ['noveltea.shell.quickload', 48],
+    ['noveltea.vn.hide', 93],
+  ] as const)('resolves %s without project translations', (key, offset) => {
+    const result = lowerRmlLocalization(
+      createAuthoringProject(),
+      'dialogue',
+      `<button><nt-tr key="${key}"/></button>`,
+      new Map(),
+    );
+    expect(result.diagnostics).toEqual([]);
+    expect(result.text).toContain(`message="${0xffff0000 + offset}"`);
+  });
+
   it('overrides runtime preview default without mutating the authored Project Default', () => {
     const project = createAuthoringProject();
     project.localization.locales.fr = { supported: true, parentLocale: null, fontStack: null };

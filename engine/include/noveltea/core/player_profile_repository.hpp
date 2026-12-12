@@ -80,6 +80,7 @@ private:
     struct ProfileData {
         PlayerProfileState state;
         RuntimeUserSettings settings;
+        bool progression_backup_required = false;
     };
 
     PlayerProfileRepository(PlayerProfileStorage& storage, ProfileDeclarations declarations,

@@ -119,7 +119,7 @@ const systemLayoutReferenceByRole: Readonly<
   },
   dialogue: {
     document: 'ui/runtime/dialogue.rml',
-    supportingFiles: ['ui/runtime/runtime_game.rcss'],
+    supportingFiles: ['ui/runtime/runtime_game.rcss', 'ui/runtime/vn-buttons.rml'],
   },
   licenses: {
     document: 'ui/menu/licenses.rml',

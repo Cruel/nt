@@ -1777,8 +1777,9 @@ void RuntimeUI::State::refresh_vn_fallback_controls(host::VnPlaybackContext cont
         // MenuOverlay and Modal still take precedence in rendering and input.
         auto key = ui::rmlui::RmlUiDocumentRegistry::default_context_key();
         key.compatibility_group = std::numeric_limits<std::uint32_t>::max() - 1;
-        (void)document_registry->load_path(kVnFallbackDocumentId,
-                                           "system:/ui/runtime/vn-controls.rml", true, key);
+        if (document_registry->load_path(kVnFallbackDocumentId,
+                                         "system:/ui/runtime/vn-controls.rml", true, key))
+            queue_message_refresh();
     } else if (!fallback->IsVisible()) {
         (void)document_registry->show(kVnFallbackDocumentId);
     }

@@ -2212,6 +2212,7 @@ void RuntimeUiDataModel::set_profile(const std::optional<RuntimeUiProfileValues>
                 {"description", Value{entry.description}},
                 {"has_asset", Value{entry.asset.has_value()}},
                 {"asset_id", Value{entry.asset ? entry.asset->text() : std::string{}}},
+                {"asset_url", Value{entry.asset_url}},
                 {"unlocked", Value{entry.unlocked}},
             });
         }

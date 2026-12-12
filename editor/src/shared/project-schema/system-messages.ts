@@ -58,6 +58,11 @@ const definitions = [
   [41, 'noveltea.licenses.invalid'],
   [42, 'noveltea.licenses.scroll_up'],
   [43, 'noveltea.licenses.scroll_down'],
+  [44, 'noveltea.text_log.jump'],
+  [45, 'noveltea.shell.rollback'],
+  [46, 'noveltea.shell.rollforward'],
+  [47, 'noveltea.shell.quicksave'],
+  [48, 'noveltea.shell.quickload'],
   [64, 'noveltea.settings.audio'],
   [65, 'noveltea.settings.volume_master'],
   [66, 'noveltea.settings.volume_music'],
@@ -83,6 +88,16 @@ const definitions = [
   [86, 'noveltea.settings.capture_gamepad'],
   [87, 'noveltea.settings.reset_binding'],
   [88, 'noveltea.settings.reset_bindings'],
+  [89, 'noveltea.vn.forward'],
+  [90, 'noveltea.vn.log'],
+  [91, 'noveltea.vn.auto'],
+  [92, 'noveltea.vn.skip'],
+  [93, 'noveltea.vn.hide'],
+  [94, 'noveltea.vn.quicksave'],
+  [95, 'noveltea.vn.quickload'],
+  [96, 'noveltea.vn.seen'],
+  [97, 'noveltea.vn.next'],
+  [98, 'noveltea.settings.milliseconds'],
 ] as const;
 
 export const systemMessageDefinitions: readonly SystemMessageDefinition[] = Object.freeze(

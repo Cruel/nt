@@ -16,6 +16,7 @@ The built-in examples are:
 - `engine/assets/system/ui/title/default-title.rml`
 - `engine/assets/system/ui/runtime/runtime_game.rml`
 - `engine/assets/system/ui/runtime/dialogue.rml`
+- `engine/assets/system/ui/runtime/vn-controls.rml` (shares `vn-buttons.rml` with Dialogue)
 - `engine/assets/system/ui/menu/pause-menu.rml`
 - `engine/assets/system/ui/menu/save-menu.rml`
 - `engine/assets/system/ui/menu/load-menu.rml`
@@ -47,6 +48,25 @@ used by the corresponding Lua helpers.
 | `project.start_label` | string | Effective Start label; empty input falls back to `Start`. |
 
 Initial values are `NovelTea`, empty subtitle, and `Start`.
+
+## `profile`
+
+The active Player Profile has a read-only projection independent of gameplay revision.
+See [Player Profile persistence](../runtime/PLAYER_PROFILES.md) for publication and recovery.
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `profile.available` | bool | An accepted profile snapshot is bound. |
+| `profile.seen_count` | integer | Number of seen identities. |
+| `profile.pending_durable_flush` | bool | Accepted progress is waiting for durable storage. |
+| `profile.properties.<id>` | typed value | Current Profile Property, including nested objects and arrays. |
+| `profile.unlocked.<id>` | bool | Whether the declared Unlock is unlocked. |
+| `profile.unlocks` | array | All declared Unlocks, including locked entries. |
+
+Each Unlock exposes `id`, `kind`, localized `title` and `description`, `unlocked`,
+`has_asset`, `asset_id` and `asset_url`. The ID is the declared reference. The URL
+resolves the current text locale and can be bound directly with `data-attr-src`.
+Both strings are empty when there is no Asset. Filter on `unlocked` to hide locked artwork.
 
 ## `gameplay`
 
@@ -95,6 +115,7 @@ Initial values are `NovelTea`, empty subtitle, and `Start`.
 | `gameplay.command_builder.complete` | bool | The local Draft has a binding for every slot. |
 | `gameplay.command_builder.watched` | array | Typed snapshots for exactly the subject references the Builder asked runtime to watch. |
 | `gameplay.text_log.entries` | array | Text Log entries in source order. |
+| `gameplay.text_log.can_rollback`, `.can_rollforward` | bool | Whether the current session can move in each direction. |
 
 Collection members are exact:
 
@@ -124,6 +145,7 @@ Collection members are exact:
   `visible`, `room_id`, `traits`, `offers`. `traits` and `offers` contain stable IDs; `room_id` is
   empty when the subject has no effective Room. Feature `subject_id` preserves owner qualification.
 - `gameplay.text_log.entries[]`: `sequence`, `kind` (`line`, `choice`, or `notification`),
+  `occurrence_id` (decimal string identifying the visit), `jumpable` (exact checkpoint still reachable),
   `has_speaker`, `speaker_id`, `text`, `body_rml`. `body_rml` is engine-generated sanitized rich RML
   and, like Dialogue Window body RML, is intended for `data-rml`.
 
@@ -142,6 +164,8 @@ but owns foreground text and Continue.
 | `shell.available` | bool | RuntimeUI currently retains a shell view. |
 | `shell.screen` | string | `none`, `title`, `pause`, `settings`, `save`, `load`, `text-log`, `licenses`, `confirmation`, or `debug`. |
 | `shell.game_active` | bool | Current shell game-active state. |
+| `shell.profiles_allow_multiple` | bool | The bound repository allows profile management. |
+| `shell.profiles` | array | Entries expose `id`, `label` and `active`. Empty when multiple profiles are disabled. |
 | `shell.status` | string | Current shell status text. |
 | `shell.settings.ui_scale.enabled` | bool | Project UI-scale policy enabled. |
 | `shell.settings.ui_scale.value` | number | Effective UI scale. |
@@ -159,6 +183,9 @@ but owns foreground text and Continue.
 | `shell.settings.auto_advance_delay_ms` | integer | Auto-advance delay from 0 to 10000 milliseconds. |
 | `shell.settings.auto_wait_for_voice`, `.skip_unseen`, `.skip_after_choices`, `.touch_gestures_enabled` | bool | Player playback preferences. |
 | `shell.settings.voice_locale` | string | Explicit Voice locale, or empty to follow Text Language. |
+| `shell.settings.input_actions` | array | Effective action `id` and token strings `keyboard_first`, `keyboard_second`, `gamepad_first` and `gamepad_second`. Empty slots use empty strings. |
+| `shell.settings.capturing_input`, `.capture_gamepad` | bool | A binding capture is active and whether it targets a gamepad. |
+| `shell.settings.capture_action` | string | Action awaiting input, else empty. |
 | `shell.voice_locales` | array | Available Voice locale options, separate from text locale options. |
 | `shell.active_locale` | string | Current committed runtime locale. |
 | `shell.locales` | array | Packaged Supported locale options with native/display names, directionality, and active state. |
@@ -197,11 +224,11 @@ The checkpoint summary format is exactly:
 
 `pending` takes precedence over `available`.
 
-Each `shell.save_slots[]` entry contains exactly `kind` (`autosave` or `manual`), `number` (autosave
-is zero), `label`, `occupied`, `has_metadata`, `play_time_ms`, `project_version`, `detail`,
+Each `shell.save_slots[]` entry contains exactly `kind` (`autosave`, `quicksave` or `manual`), `number`
+(zero for both reserved slots), `label`, `occupied`, `has_metadata`, `play_time_ms`, `project_version`, `detail`,
 `thumbnail_available`, and `thumbnail_url`. Available thumbnails use a content-fingerprinted logical
 URL below `project:/generated/shell/`; bytes remain native virtual-file resources and are never model
-values. Save RML filters autosave declaratively; Load RML may render all slots and exposes Load only
+values. Save RML filters to manual slots. Load RML may render all slots and exposes Load only
 for occupied slots.
 
 Each `shell.locales[]` entry contains `locale`, `native_name`, `display_name`, `right_to_left`, and
@@ -235,6 +262,15 @@ shell_open_settings()
 shell_open_save()
 shell_open_load()
 shell_open_text_log()
+shell_rollback()
+shell_rollforward()
+shell_text_log_jump(occurrence_id)
+shell_quicksave()
+shell_quickload()
+shell_profile_create(id, label, optionalCopySettingsFromProfileId)
+shell_profile_switch(id)
+shell_profile_rename(id, label)
+shell_profile_delete(id)
 shell_open_licenses()
 shell_select_license(index)
 shell_scroll_license(direction)
@@ -253,17 +289,27 @@ shell_set_reveal_instant()
 shell_set_auto_delay(milliseconds)
 shell_set_playback_flag(flag, enabled)
 shell_set_voice_locale(locale)
+shell_capture_binding(action, gamepad, slot)
+shell_clear_binding(action, gamepad, slot)
+shell_reset_action(action)
+shell_reset_bindings()
+shell_cancel_capture()
 shell_confirm()
 shell_cancel()
 ```
 
 `ui_choose` accepts only `scene` or `dialogue`. `ui_toggle_subject` accepts only `character` or
 `interactable`. `shell_save_slot` accepts only manual slots exposed by the current shell slot state.
-`shell_load_slot` accepts `autosave` only with number zero or `manual` with an exposed manual slot,
+`shell_load_slot` accepts `autosave` or `quicksave` with number zero or `manual` with an exposed manual slot,
 and the selected slot must currently be occupied. `shell_set_locale` accepts only a packaged Supported
 locale and requests an asynchronous locale-environment transition; it is not a gameplay mutation. Invalid kinds, hidden/unexposed or empty slots,
 numbers, stale IDs, hidden/disabled targets, disallowed Layout contexts, and malformed arguments do
 not dispatch typed commands.
+
+Pass a jumpable Text Log row's `occurrence_id` directly to `shell_text_log_jump`.
+Binding edits take an action ID, a gamepad boolean and a zero-based slot (0 or 1).
+Profile management requires `shell.profiles_allow_multiple`. Switching in gameplay
+and deleting a profile require confirmation. Delete the active profile only from Title.
 
 `shell_scroll_license(direction)` is available only while the Licenses shell is open. Pass
 `0` to scroll the selected notice upward or `1` to scroll it downward; the callback scrolls

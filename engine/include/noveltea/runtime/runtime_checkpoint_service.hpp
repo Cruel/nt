@@ -75,11 +75,7 @@ public:
     // the caller admits the entire restored session.
     [[nodiscard]] std::optional<RuntimeRollbackHistory> fork_at(std::uint64_t id) const;
     void diverge() noexcept;
-    void depart() noexcept
-    {
-        diverge();
-        m_at_entry = false;
-    }
+    void depart() noexcept;
     void clear() noexcept;
 
 private:

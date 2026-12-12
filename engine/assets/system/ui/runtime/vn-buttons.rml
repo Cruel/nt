@@ -1,0 +1,14 @@
+<template name="noveltea-vn-buttons">
+<head></head>
+<body>
+    <button id="vn-back" data-attrif-disabled="!gameplay.can_rollback" data-event-click="shell_rollback()"><nt-tr key="noveltea.shell.back"/></button>
+    <button id="vn-forward" data-attrif-disabled="!gameplay.can_rollforward" data-event-click="shell_rollforward()"><nt-tr key="noveltea.vn.forward"/></button>
+    <button id="vn-log" data-event-click="shell_open_text_log()"><nt-tr key="noveltea.vn.log"/></button>
+    <button id="vn-auto" data-class-active="gameplay.auto_advance_active" data-event-click="ui_vn_control('auto_advance')"><nt-tr key="noveltea.vn.auto"/></button>
+    <button id="vn-skip" data-class-active="gameplay.skip_active" data-event-click="ui_vn_control('skip_toggle')"><nt-tr key="noveltea.vn.skip"/></button>
+    <button id="vn-hide" data-event-click="ui_vn_control('hide_ui')"><nt-tr key="noveltea.vn.hide"/></button>
+    <button id="vn-quicksave" data-event-click="shell_quicksave()"><nt-tr key="noveltea.vn.quicksave"/></button>
+    <button id="vn-quickload" data-event-click="shell_quickload()"><nt-tr key="noveltea.vn.quickload"/></button>
+    <span class="vn-seen" data-if="gameplay.current_line_seen"><nt-tr key="noveltea.vn.seen"/></span>
+</body>
+</template>

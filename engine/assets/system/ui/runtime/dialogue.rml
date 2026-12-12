@@ -1,6 +1,7 @@
 <rml>
 <head>
     <title>NovelTea Dialogue</title>
+    <link type="text/template" href="system|/ui/runtime/vn-buttons.rml"/>
     <link type="text/rcss" href="system|/ui/runtime/runtime_game.rcss"/>
 </head>
 <body data-model="noveltea">
@@ -27,15 +28,7 @@
     </div>
     <div id="nt-vn-controls" class="vn-controls"
          data-if="gameplay.dialogue.foreground && (gameplay.dialogue.line_available || gameplay.dialogue.choices.size > 0)">
-        <button id="vn-back" data-attrif-disabled="!gameplay.can_rollback" data-event-click="shell_rollback()">Back</button>
-        <button id="vn-forward" data-attrif-disabled="!gameplay.can_rollforward" data-event-click="shell_rollforward()">Fwd</button>
-        <button id="vn-log" data-event-click="shell_open_text_log()">Log</button>
-        <button id="vn-auto" data-class-active="gameplay.auto_advance_active" data-event-click="ui_vn_control('auto_advance')">Auto</button>
-        <button id="vn-skip" data-class-active="gameplay.skip_active" data-event-click="ui_vn_control('skip_toggle')">Skip</button>
-        <button id="vn-hide" data-event-click="ui_vn_control('hide_ui')">Hide</button>
-        <button id="vn-quicksave" data-event-click="shell_quicksave()">Q.Save</button>
-        <button id="vn-quickload" data-event-click="shell_quickload()">Q.Load</button>
-        <span class="vn-seen" data-if="gameplay.current_line_seen">Seen</span>
+        <template src="noveltea-vn-buttons"/>
     </div>
 </body>
 </rml>

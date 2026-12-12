@@ -85,7 +85,7 @@
             <div class="nt-settings-row">
                 <span><nt-tr key="noveltea.settings.auto_delay"/></span>
                 <button id="nt-settings-delay-down" data-event-click="shell_set_auto_delay(shell.settings.auto_advance_delay_ms > 500 ? shell.settings.auto_advance_delay_ms - 500 : 0)">−</button>
-                <span class="nt-settings-value" id="nt-settings-auto-delay">{{ shell.settings.auto_advance_delay_ms }} ms</span>
+                <span class="nt-settings-value" id="nt-settings-auto-delay">{{ shell.settings.auto_advance_delay_ms }} <nt-tr key="noveltea.settings.milliseconds"/></span>
                 <button id="nt-settings-delay-up" data-event-click="shell_set_auto_delay(shell.settings.auto_advance_delay_ms &lt; 9500 ? shell.settings.auto_advance_delay_ms + 500 : 10000)">+</button>
             </div>
             <div class="nt-settings-row">

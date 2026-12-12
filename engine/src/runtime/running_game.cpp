@@ -507,12 +507,12 @@ core::Result<std::unique_ptr<RuntimeSessionCandidate>, core::Diagnostics>
 RunningGame::prepare_profile_title_candidate(ScriptInvocationPort& scripts,
                                              PresentationRuntimePort& presentation,
                                              core::TypedSaveSlotStore& saves,
-                                             RuntimeProfileContext profile)
+                                             RuntimeProfileContext profile, std::string locale)
 {
     // Do not execute the entrypoint under Title. The newly selected profile
     // must not earn unlocks, seen credit or autosaves until Start.
     auto session = RuntimeSession::create(m_package.project(), scripts, *m_presentation_model,
-                                          presentation, saves, m_runtime_locale, m_runtime_budget,
+                                          presentation, saves, std::move(locale), m_runtime_budget,
                                           motion_duration_lookup(), std::move(profile));
     if (!session)
         return core::Result<std::unique_ptr<RuntimeSessionCandidate>, core::Diagnostics>::failure(
@@ -561,6 +561,7 @@ RunningGame::commit_candidate(std::unique_ptr<RuntimeSessionCandidate> candidate
         m_scripts, std::move(m_session), {}, m_startup_context, m_saves));
     m_scripts = candidate->m_scripts;
     m_session = std::move(candidate->m_session);
+    m_runtime_locale = m_session->runtime_locale();
     m_startup_context = std::move(candidate->m_startup_context);
     if (candidate->m_saves)
         m_saves = candidate->m_saves;

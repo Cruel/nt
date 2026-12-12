@@ -100,26 +100,29 @@ Result<PlayerProfileRepository::ProfileData, Diagnostics> PlayerProfileRepositor
     const std::optional<InputActionCatalog>& action_catalog, bool allow_in_memory_fallback)
 {
     using DataResult = Result<ProfileData, Diagnostics>;
+    bool backup_required = false;
     auto bytes = storage.read(progression_file(id));
-    if (bytes && !bytes.value())
-        return fail<ProfileData>("missing_progression",
-                                 "Profile progression is missing: " + id.text());
-    auto state = bytes ? decode_player_profile_state_text(*bytes.value(), declarations,
-                                                          "profiles/" + id.text() + "/profile.json")
-                       : Result<PlayerProfileState, Diagnostics>::failure(bytes.error());
+    const bool missing = bytes && !bytes.value();
+    auto state = missing ? fail<PlayerProfileState>("missing_progression",
+                                                    "Profile progression is missing: " + id.text())
+                 : bytes
+                     ? decode_player_profile_state_text(*bytes.value(), declarations,
+                                                        "profiles/" + id.text() + "/profile.json")
+                     : Result<PlayerProfileState, Diagnostics>::failure(bytes.error());
     if (!state) {
+        if (missing && !allow_in_memory_fallback)
+            return DataResult::failure(state.error());
         append_diagnostics(recovery, state.error());
-        auto backup = storage.backup(progression_file(id));
+        auto backup = missing ? Outcome::success() : storage.backup(progression_file(id));
+        state = Result<PlayerProfileState, Diagnostics>::success(
+            PlayerProfileState::defaults(declarations));
         if (!backup) {
             if (!allow_in_memory_fallback)
                 return DataResult::failure(backup.error());
-            // Keep the unreadable file intact on startup until a later explicit publish succeeds.
+            // Automatic seen credits must not overwrite the only copy of unreadable progression.
+            backup_required = true;
             append_diagnostics(recovery, backup.error());
-            state = Result<PlayerProfileState, Diagnostics>::success(
-                PlayerProfileState::defaults(declarations));
         } else {
-            state = Result<PlayerProfileState, Diagnostics>::success(
-                PlayerProfileState::defaults(declarations));
             auto saved = write_progression(storage, id, state.value());
             if (!saved) {
                 if (!allow_in_memory_fallback)
@@ -153,7 +156,7 @@ Result<PlayerProfileRepository::ProfileData, Diagnostics> PlayerProfileRepositor
             }
         }
     }
-    return DataResult::success({std::move(state).value(), std::move(settings)});
+    return DataResult::success({std::move(state).value(), std::move(settings), backup_required});
 }
 
 Outcome PlayerProfileRepository::write_new_data(PlayerProfileStorage& storage,
@@ -475,7 +478,14 @@ Outcome PlayerProfileRepository::retry_durable_flush()
 {
     if (!m_pending_durable_flush)
         return Outcome::success();
-    auto flushed = write_progression(m_storage, m_registry.active, m_data.state);
+    auto flushed = Outcome::success();
+    if (m_data.progression_backup_required) {
+        flushed = m_storage.backup(progression_file(m_registry.active));
+        if (flushed)
+            m_data.progression_backup_required = false;
+    }
+    if (flushed)
+        flushed = write_progression(m_storage, m_registry.active, m_data.state);
     if (flushed)
         m_pending_durable_flush = false;
     else

@@ -4,7 +4,6 @@
 #include "noveltea/audio/audio_backend.hpp"
 #include "noveltea/assets/asset_cache_keys.hpp"
 #include "noveltea/assets/asset_source.hpp"
-#include "noveltea/core/compiled_project_codec.hpp"
 #include "noveltea/core/editor_runtime_protocol.hpp"
 #include "noveltea/core/json_access.hpp"
 #include "noveltea/core/message_realization.hpp"
@@ -1984,17 +1983,66 @@ Engine::Impl::apply_profile_shell_command(const core::RuntimeShellCommand& comma
             {{.code = "runtime_shell.profile_locale_pending",
               .message = "Wait for the current locale transaction before changing profiles."}});
     using Prepared = core::Result<std::function<void()>, core::Diagnostics>;
-    return m_game_host.apply_confirmed_profile_command(command, [this](const auto& settings) {
+    const auto previous = m_game_host.runtime_user_settings().preferences();
+    const auto previous_fonts = m_assets.font_config();
+    bool restore_locales = false;
+    auto applied = m_game_host.apply_confirmed_profile_command(command, [&](const auto& settings) {
         auto prepared = m_runtime_ui.prepare_environment(m_presentation, settings);
         if (!prepared)
             return Prepared::failure(std::move(prepared).error());
+        const auto& preferences = settings.preferences();
+        const bool text_changed = preferences.text_locale != previous.text_locale;
+        if (text_changed || preferences.voice_locale != previous.voice_locale) {
+            if (m_game_host.mandatory_assets_pending())
+                return Prepared::failure(
+                    {{.code = "runtime_shell.profile_assets_pending",
+                      .message = "Wait for pending assets before changing profiles."}});
+            // The replacement is a stopped Title. No gameplay snapshot needs re-realization,
+            // but the first demand after Start must already use the new profile's locales.
+            restore_locales = true;
+            if (text_changed) {
+                auto fonts = previous_fonts;
+                fonts.select_locale(preferences.text_locale);
+                if (!m_runtime_ui.prepare_fonts(fonts) ||
+                    !m_runtime_ui.activate_font_fallbacks(fonts))
+                    return Prepared::failure(
+                        {{.code = "runtime.locale_font_environment_failed",
+                          .message = "Failed to activate profile font fallbacks."}});
+                auto assets =
+                    m_mandatory_assets.set_active_locale_on_owner(preferences.text_locale);
+                if (!assets)
+                    return Prepared::failure({std::move(assets).error()});
+            }
+            auto voice = m_mandatory_assets.set_voice_locale_on_owner(preferences.voice_locale);
+            if (!voice)
+                return Prepared::failure({std::move(voice).error()});
+        }
         auto environment = std::make_shared<ui::rmlui::RmlUiHost::PreparedEnvironment>(
             std::move(*prepared.value_if()));
-        return Prepared::success([this, environment]() mutable {
+        return Prepared::success([this, environment, text_changed]() mutable {
+            if (text_changed) {
+                const auto& game = *m_game_host.running_game();
+                const std::string locale(game.runtime_locale());
+                m_assets.set_font_locale(locale);
+                m_world_presentation_resources.bind_package(game.package(), locale);
+                m_stage_presentation.invalidate_resources();
+                m_runtime_ui.bind_message_localization(game.package().project().localization(),
+                                                       locale);
+            }
             m_runtime_ui.commit_environment(std::move(*environment));
             m_runtime_locale_change_result.reset();
         });
     });
+    if (!applied && restore_locales) {
+        (void)m_runtime_ui.activate_font_fallbacks(previous_fonts);
+        auto text = m_mandatory_assets.set_active_locale_on_owner(previous.text_locale);
+        if (!text)
+            applied.error().push_back(std::move(text).error());
+        auto voice = m_mandatory_assets.set_voice_locale_on_owner(previous.voice_locale);
+        if (!voice)
+            applied.error().push_back(std::move(voice).error());
+    }
+    return applied;
 }
 
 core::RuntimeShellViewState Engine::Impl::build_runtime_shell_view(
@@ -2722,58 +2770,12 @@ bool Engine::Impl::prepare_pending_runtime_locale_change(runtime::RunningGame& r
         m_game_host.system_layouts().refresh();
     };
 
-    // Package exports keep only source plus the startup/default Message catalog resident. Load the
-    // requested target catalog before any visible locale state changes, then retain only source
-    // plus the newly active target after commit.
-    if (running_game.package().project().find_localization_catalog(target) == nullptr) {
-        const auto& localization = running_game.package().project().localization();
-        const auto definition = std::ranges::find_if(
-            localization.locales, [&](const core::compiled::LocaleDefinition& candidate) {
-                return candidate.locale == target;
-            });
-        if (definition == localization.locales.end() || !definition->catalog_path) {
-            const core::Diagnostic diagnostic{.code = "runtime.locale_catalog_unavailable",
-                                              .message =
-                                                  "Target locale Message catalog is unavailable."};
-            append_runtime_diagnostics({diagnostic});
-            fail_change(diagnostic);
-            return false;
-        }
-        const std::string logical_path = "project:/" + *definition->catalog_path;
-        auto text = m_assets.read_text(logical_path);
-        if (!text) {
-            const core::Diagnostic diagnostic{.code = "runtime.locale_catalog_read_failed",
-                                              .message =
-                                                  "Failed to read target locale Message catalog."};
-            append_runtime_diagnostics({diagnostic});
-            fail_change(diagnostic);
-            return false;
-        }
-        auto decoded = core::decode_localization_catalog_json(*text.value, logical_path);
-        if (!decoded || decoded.value_if()->locale != target) {
-            auto diagnostics = decoded ? core::Diagnostics{} : std::move(decoded).error();
-            const core::Diagnostic diagnostic{.code = "runtime.locale_catalog_invalid",
-                                              .message =
-                                                  "Target locale Message catalog is invalid."};
-            if (diagnostics.empty())
-                diagnostics.push_back(diagnostic);
-            append_runtime_diagnostics(std::move(diagnostics));
-            fail_change(diagnostic);
-            return false;
-        }
-        auto installed = running_game.install_locale_catalog(std::move(*decoded.value_if()));
-        if (!installed) {
-            auto diagnostics = std::move(installed).error();
-            const auto diagnostic =
-                diagnostics.empty()
-                    ? core::Diagnostic{.code = "runtime.locale_catalog_invalid",
-                                       .message = "Target locale Message catalog is incompatible "
-                                                  "with source Messages."}
-                    : diagnostics.front();
-            append_runtime_diagnostics(std::move(diagnostics));
-            fail_change(diagnostic);
-            return false;
-        }
+    auto catalog = m_game_host.prepare_locale_catalog(target);
+    if (!catalog) {
+        const auto diagnostic = catalog.error().front();
+        append_runtime_diagnostics(std::move(catalog).error());
+        fail_change(diagnostic);
+        return false;
     }
 
     // Prepare fonts and the bounded currently visible localized Asset set while the old semantic

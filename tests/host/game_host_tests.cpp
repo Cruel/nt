@@ -938,6 +938,27 @@ TEST_CASE("GameHost binds profile persistence only when the game candidate commi
     assets::AssetManager assets;
     auto project_assets = std::make_shared<assets::MemoryAssetSource>();
     auto fixture_document = nlohmann::json::parse(spanish_default_compiled_project_fixture());
+    using Json = nlohmann::json;
+    fixture_document["resources"]["assets"] = Json::array(
+        {{{"id", "gallery"},
+          {"kind", "image"},
+          {"path", "assets/gallery.png"},
+          {"sampling", "linear"},
+          {"width", 1920},
+          {"height", 1080},
+          {"aliases", Json::array()},
+          {"localized", Json::array({{{"locale", "es"},
+                                      {"state", "variant"},
+                                      {"asset", {{"kind", "asset"}, {"id", "gallery-es"}}}}})}},
+         {{"id", "gallery-es"},
+          {"kind", "image"},
+          {"path", "assets/gallery-es.png"},
+          {"sampling", "linear"},
+          {"width", 1920},
+          {"height", 1080},
+          {"aliases", Json::array()}}});
+    fixture_document["unlocks"] = {
+        {"gallery", {{"kind", "cg"}, {"asset", {{"kind", "asset"}, {"id", "gallery"}}}}}};
     fixture_document["profileProperties"] = {
         {"visits",
          {{"type", "integer"}, {"nullable", false}, {"hasDefault", true}, {"defaultValue", 0}}}};
@@ -946,6 +967,9 @@ TEST_CASE("GameHost binds profile persistence only when the game candidate commi
                         "game-host-profile");
     assets.mount("project", project_assets);
     auto decoded = core::decode_compiled_project(nlohmann::json::parse(fixture), "minimal.json");
+    if (!decoded)
+        for (const auto& diagnostic : decoded.error())
+            UNSCOPED_INFO(diagnostic.code << ": " << diagnostic.message);
     REQUIRE(decoded);
     const auto& project = decoded.value();
     class FaultProfileStorage final : public core::MemoryPlayerProfileStorage {
@@ -980,6 +1004,10 @@ TEST_CASE("GameHost binds profile persistence only when the game candidate commi
         auto opened = core::PlayerProfileRepository::open(
             storage, project.profile_declarations(), project.settings().accessibility, recovery);
         REQUIRE(opened);
+        auto spanish = opened.value().settings().preferences();
+        spanish.text_locale = "es";
+        REQUIRE(opened.value().save_settings(
+            opened.value().settings().with_preferences(spanish).value()));
         REQUIRE(opened.value().create_profile(profile_id, "Second"));
         REQUIRE(opened.value().activate_profile(profile_id, recovery));
         REQUIRE(opened.value().save_settings(settings));
@@ -1024,6 +1052,8 @@ TEST_CASE("GameHost binds profile persistence only when the game candidate commi
     CHECK(host.runtime_user_settings() == settings);
     CHECK(&host.save_slots() == &storage.save_slots(profile_id));
     REQUIRE(runtime_ui.profile_values);
+    REQUIRE(runtime_ui.profile_values->unlocks.size() == 1);
+    CHECK(runtime_ui.profile_values->unlocks.front().asset_url == "project:/assets/gallery.png");
     CHECK(runtime_ui.profile_values->seen_count == 0);
     const auto visits = core::ProfilePropertyId::create("visits").value();
     CHECK(runtime_ui.profile_values->properties.at(visits) ==
@@ -1108,6 +1138,8 @@ TEST_CASE("GameHost binds profile persistence only when the game candidate commi
     CHECK(&host.running_game()->session() == old_session);
     CHECK(host.session_generation() == old_session_generation);
     CHECK(host.profile_repository()->registry().active == profile_id);
+    CHECK(host.running_game()->runtime_locale() == "en");
+    CHECK(host.running_game()->session().runtime_locale() == "en");
     storage.reject_registry = false;
     REQUIRE(host.apply_confirmed_profile_command(switch_profile, prepare_settings));
     CHECK(host.profile_repository()->registry().active == default_id);
@@ -1116,12 +1148,20 @@ TEST_CASE("GameHost binds profile persistence only when the game candidate commi
     CHECK(&host.running_game()->session() != old_session);
     CHECK(host.lifecycle_state() == LoadedGameLifecycleState::Stopped);
     CHECK_FALSE(host.system_layouts().game_active());
-    CHECK(host.runtime_user_settings() == core::RuntimeUserSettings::defaults());
+    CHECK(host.runtime_user_settings().preferences().text_locale == "es");
+    CHECK_FALSE(host.runtime_user_settings().preferences().voice_locale);
+    CHECK(host.running_game()->runtime_locale() == "es");
+    CHECK(host.running_game()->session().runtime_locale() == "es");
+    REQUIRE(runtime_ui.profile_values);
+    REQUIRE(runtime_ui.profile_values->unlocks.size() == 1);
+    CHECK(runtime_ui.profile_values->unlocks.front().asset_url == "project:/assets/gallery-es.png");
     CHECK_FALSE(host.save_slots().has_slot(slot).value());
     CHECK_FALSE(
         host.submit_runtime_input(old_session_generation, core::StartRuntimeInput{}).accepted());
     REQUIRE(host.apply_confirmed_profile_command(core::SwitchProfileShellCommand{profile_id},
                                                  prepare_settings));
+    CHECK(host.running_game()->runtime_locale() == "en");
+    CHECK(host.running_game()->session().runtime_locale() == "en");
     CHECK(host.runtime_user_settings() == changed);
     CHECK(host.save_slots().read_slot(slot).value() == "old-profile-save");
     REQUIRE(host.apply_confirmed_profile_command(core::DeleteProfileShellCommand{default_id},
@@ -2033,6 +2073,7 @@ TEST_CASE("GameHost constructs stopped loads in a dedicated Project Lua VM")
 TEST_CASE("RunningGame synchronizes detached locale catalog residency into Project Lua")
 {
     assets::AssetManager assets;
+    core::MemoryPlayerProfileStorage profiles;
     const auto fixture = detached_spanish_catalog_compiled_project_fixture();
     const std::string detached_catalog =
         R"({"locale":"es","entries":[{"messageId":0,"value":"Sala mínima."}]})";
@@ -2062,6 +2103,7 @@ TEST_CASE("RunningGame synchronizes detached locale catalog residency into Proje
                    .script_certifier = scripts,
                    .diagnostic_sink = {}});
 
+    host.bind_profile_storage(&profiles);
     auto loaded = host.load_compiled_project({.logical_path = "project:/detached-locale.ntpkg",
                                               .runtime_locale = "en",
                                               .load_title_screen = false,
@@ -2071,25 +2113,59 @@ TEST_CASE("RunningGame synchronizes detached locale catalog residency into Proje
         for (const auto& diagnostic : loaded.error())
             INFO(diagnostic.code << ": " << diagnostic.message);
     REQUIRE(loaded);
-    auto* project_scripts = host.project_script_runtime();
-    REQUIRE(project_scripts);
-    project_scripts->set_runtime_locale("es");
-    auto before = project_scripts->evaluate_string("Text.__message(0)", "detached-before-install");
-    REQUIRE(before);
-    CHECK(before.value() == "Minimal room.");
+    SECTION("a profile switch loads the detached catalog before preparing its Project VM")
+    {
+        const auto other = core::PlayerProfileId::create("spanish").value();
+        REQUIRE(host.profile_repository());
+        auto prefs = host.runtime_user_settings().preferences();
+        prefs.text_locale = "es";
+        REQUIRE(host.persist_runtime_user_settings(
+            host.runtime_user_settings().with_preferences(prefs).value()));
+        REQUIRE(host.apply_confirmed_profile_command(
+            core::CreateProfileShellCommand{other, "Spanish",
+                                            host.profile_repository()->registry().active},
+            {}));
+        REQUIRE(host.persist_runtime_user_settings(core::RuntimeUserSettings::defaults()));
+        const core::RuntimeShellCommand change = core::SwitchProfileShellCommand{other};
+        REQUIRE_FALSE(host.apply_confirmed_profile_command(change, [](const auto&) {
+            return core::Result<std::function<void()>, core::Diagnostics>::failure(
+                {{.code = "test.locale_prepare_failed", .message = "Rejected font environment"}});
+        }));
+        CHECK_FALSE(host.running_game()->package().project().find_localization_catalog("es"));
+        CHECK(host.running_game()->runtime_locale() == "en");
+        REQUIRE(host.apply_confirmed_profile_command(change, {}));
+        CHECK(host.running_game()->runtime_locale() == "es");
+        REQUIRE(host.project_script_runtime());
+        auto translated =
+            host.project_script_runtime()->evaluate_string("Text.__message(0)", "profile-locale");
+        REQUIRE(translated);
+        CHECK(translated.value() == "Sala mínima.");
+    }
+    SECTION("catalog installation and eviction synchronize with Project Lua")
+    {
+        auto* project_scripts = host.project_script_runtime();
+        REQUIRE(project_scripts);
+        project_scripts->set_runtime_locale("es");
+        auto before =
+            project_scripts->evaluate_string("Text.__message(0)", "detached-before-install");
+        REQUIRE(before);
+        CHECK(before.value() == "Minimal room.");
 
-    auto catalog = core::decode_localization_catalog_json(detached_catalog, "localization/es.json");
-    REQUIRE(catalog);
-    REQUIRE(host.running_game()->install_locale_catalog(std::move(*catalog.value_if())));
-    auto installed =
-        project_scripts->evaluate_string("Text.__message(0)", "detached-after-install");
-    REQUIRE(installed);
-    CHECK(installed.value() == "Sala mínima.");
+        auto catalog =
+            core::decode_localization_catalog_json(detached_catalog, "localization/es.json");
+        REQUIRE(catalog);
+        REQUIRE(host.running_game()->install_locale_catalog(std::move(*catalog.value_if())));
+        auto installed =
+            project_scripts->evaluate_string("Text.__message(0)", "detached-after-install");
+        REQUIRE(installed);
+        CHECK(installed.value() == "Sala mínima.");
 
-    host.running_game()->retain_locale_catalogs("en");
-    auto retained = project_scripts->evaluate_string("Text.__message(0)", "detached-after-retain");
-    REQUIRE(retained);
-    CHECK(retained.value() == "Minimal room.");
+        host.running_game()->retain_locale_catalogs("en");
+        auto retained =
+            project_scripts->evaluate_string("Text.__message(0)", "detached-after-retain");
+        REQUIRE(retained);
+        CHECK(retained.value() == "Minimal room.");
+    }
 }
 
 TEST_CASE("PreviewHost rejects commands carrying a stale runtime handle")

@@ -29,6 +29,7 @@ struct RuntimeUiUnlockView {
     std::string description;
     std::optional<core::AssetId> asset = std::nullopt;
     bool unlocked = false;
+    std::string asset_url = {};
     bool operator==(const RuntimeUiUnlockView&) const = default;
 };
 

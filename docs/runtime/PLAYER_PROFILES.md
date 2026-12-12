@@ -39,6 +39,14 @@ documents and chooses the lexicographically first ID. Creation starts with
 fresh progression and settings unless settings are copied explicitly through
 the existing settings codec.
 
+If the active profile's progression file is missing at startup, the repository
+reports the loss and recreates default progression under the same ID. Its
+settings and slots survive. Switching to a missing target still fails. If a
+damaged progression file cannot be backed up at startup, play continues with
+in-memory defaults. Every flush, including one triggered by automatic seen
+credit, must preserve the original before replacing it. A failed backup leaves
+the accepted state pending and prevents a profile switch until retry succeeds.
+
 Switching first retries any pending progression write, prepares the target,
 then persists the replacement registry before publishing the new active
 profile and incrementing its generation. The caller is responsible for
@@ -214,12 +222,17 @@ replace the session. A successful switch returns to Title without executing
 the target profile's entrypoint.
 
 The repository flushes accepted pending writes and loads target data before
-the host prepares a new Project Lua VM and stopped runtime. The Layout
+the host loads the selected text catalog and prepares a new Project Lua VM
+and stopped runtime in that language. A retired text locale falls back to
+the Project default and a retired Voice locale follows text. The Layout
 Realizer's existing atomic publication path stages the complete Title
 document set. Its final admission callback prepares settings realization,
 publishes the replacement registry, retires the old session and checkpoint
 service, and swaps the profile and settings. Failed admission discards only
-the candidate. Active deletion removes the old directory after publication.
+the candidate and restores the previous font fallbacks and asset locales.
+Successful admission updates mounted translations, world resources, audio
+resolution and prefetch for the new profile before Start. Active deletion
+removes the old directory after publication.
 Late thumbnail captures use process-unique capture tokens in addition to
 the host generation guard.
 
@@ -232,8 +245,8 @@ of the gameplay publication revision:
   `profile.pending_durable_flush`.
 - `profile.unlocked.<id>`: a boolean for every declared Unlock, including
   locked entries.
-- `profile.unlocks`: an array of entries with `id`, `kind`, localized
-  `title` and `description`, `unlocked`, `has_asset`, and `asset_id`.
+- `profile.unlocks`: Unlock metadata and localized Asset URLs for galleries.
+  See the [RmlUi field contract](../ui/RMLUI_DATA_MODEL_CONTRACT.md#profile).
 - `profile.properties.<id>`: the current typed property value, including
   recursive objects and arrays.
 

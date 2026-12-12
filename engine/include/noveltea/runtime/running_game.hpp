@@ -93,7 +93,8 @@ public:
     [[nodiscard]] core::Result<std::unique_ptr<RuntimeSessionCandidate>, core::Diagnostics>
     prepare_profile_title_candidate(ScriptInvocationPort& scripts,
                                     PresentationRuntimePort& presentation,
-                                    core::TypedSaveSlotStore& saves, RuntimeProfileContext profile);
+                                    core::TypedSaveSlotStore& saves, RuntimeProfileContext profile,
+                                    std::string locale);
     [[nodiscard]] std::unique_ptr<RuntimeSessionCandidate>
     commit_candidate(std::unique_ptr<RuntimeSessionCandidate> candidate) noexcept;
 

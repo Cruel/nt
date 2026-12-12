@@ -166,6 +166,19 @@ constexpr std::array kSystemMessages{
                             "Restaurar"},
     SystemMessageDefinition{kSystemMessageIdBase + 88, "noveltea.settings.reset_bindings",
                             "Reset all bindings", "Restaurar todos os controles"},
+    SystemMessageDefinition{kSystemMessageIdBase + 89, "noveltea.vn.forward", "Fwd", "Adiante"},
+    SystemMessageDefinition{kSystemMessageIdBase + 90, "noveltea.vn.log", "Log", "Histórico"},
+    SystemMessageDefinition{kSystemMessageIdBase + 91, "noveltea.vn.auto", "Auto", "Auto"},
+    SystemMessageDefinition{kSystemMessageIdBase + 92, "noveltea.vn.skip", "Skip", "Pular"},
+    SystemMessageDefinition{kSystemMessageIdBase + 93, "noveltea.vn.hide", "Hide", "Ocultar"},
+    SystemMessageDefinition{kSystemMessageIdBase + 94, "noveltea.vn.quicksave", "Q.Save",
+                            "Salv. rápido"},
+    SystemMessageDefinition{kSystemMessageIdBase + 95, "noveltea.vn.quickload", "Q.Load",
+                            "Carreg. rápido"},
+    SystemMessageDefinition{kSystemMessageIdBase + 96, "noveltea.vn.seen", "Seen", "Lido"},
+    SystemMessageDefinition{kSystemMessageIdBase + 97, "noveltea.vn.next", "Next", "Avançar"},
+    SystemMessageDefinition{kSystemMessageIdBase + 98, "noveltea.settings.milliseconds", "ms",
+                            "ms"},
 };
 
 const SystemMessageDefinition* find_system_message(MessageId id) noexcept

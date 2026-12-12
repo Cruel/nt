@@ -269,15 +269,12 @@ void add_barrier_issue(std::vector<core::CheckpointReadinessIssue>& issues,
 bool RuntimeRollbackHistory::capture(core::SaveState state, std::size_t accounted_bytes,
                                      std::uint64_t text_log_occurrence_id)
 {
-    diverge();
-    m_at_entry = false;
+    depart();
     if (m_limits.max_steps == 0 || accounted_bytes > m_limits.memory_budget_bytes ||
         m_next_id == std::numeric_limits<std::uint64_t>::max())
         return false;
-    // m_entries retains the current settled checkpoint plus up to max_steps backward steps.
     while (!m_entries.empty() &&
-           (m_entries.size() > m_limits.max_steps ||
-            m_retained_bytes > m_limits.memory_budget_bytes - accounted_bytes)) {
+           m_retained_bytes > m_limits.memory_budget_bytes - accounted_bytes) {
         m_retained_bytes -= m_entries.front().accounted_bytes;
         m_entries.pop_front();
     }
@@ -353,6 +350,17 @@ void RuntimeRollbackHistory::diverge() noexcept
     while (forward_depth() != 0) {
         m_retained_bytes -= m_entries.back().accounted_bytes;
         m_entries.pop_back();
+    }
+}
+
+void RuntimeRollbackHistory::depart() noexcept
+{
+    diverge();
+    m_at_entry = false;
+    // The former current entry now counts as a backward step even if the next capture fails.
+    while (m_entries.size() > m_limits.max_steps) {
+        m_retained_bytes -= m_entries.front().accounted_bytes;
+        m_entries.pop_front();
     }
 }
 
