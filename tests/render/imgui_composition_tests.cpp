@@ -1637,7 +1637,7 @@ TEST_CASE("ActiveText retains committed GPU pixels when explicit Material admiss
 }
 
 TEST_CASE("World Stage surfaces depth test indexed primitives and composite with Canvas",
-          "[gpu][spatial]")
+          "[gpu][spatial][model-render]")
 {
     using namespace noveltea;
     using namespace noveltea::core;
@@ -1669,8 +1669,17 @@ TEST_CASE("World Stage surfaces depth test indexed primitives and composite with
     REQUIRE(bgfx::isValid(fixture.framebuffer));
 
     CameraProjection projection = Orthographic3D{4, 0.1f, 100};
+    bool model = false, mirrored = false, double_sided = false, mask = false, blend = false;
     SECTION("orthographic") {}
     SECTION("perspective") { projection = Perspective3D{60, 0.1f, 100}; }
+    SECTION("opaque Model honors vertex color, factor, transformed UV and ignores alpha")
+    {
+        model = true;
+    }
+    SECTION("mirrored Model reverses winding") { model = mirrored = true; }
+    SECTION("double-sided Model admits back faces") { model = double_sided = true; }
+    SECTION("masked Model discards coverage below cutoff") { model = mask = true; }
+    SECTION("blended Model uses premultiplied alpha") { model = blend = true; }
     const auto camera = camera_matrices(projection, identity_matrix, viewport);
     REQUIRE(camera);
     const auto at = [](float z) {
@@ -1687,6 +1696,57 @@ TEST_CASE("World Stage surfaces depth test indexed primitives and composite with
                           .world = at(-2),
                           .color = {0, 0, 1, 0.5f},
                           .transparent = true}}};
+    struct StaticGeometry {
+        bgfx::VertexBufferHandle vertices = BGFX_INVALID_HANDLE;
+        bgfx::IndexBufferHandle indices = BGFX_INVALID_HANDLE;
+        ~StaticGeometry()
+        {
+            if (bgfx::isValid(vertices))
+                bgfx::destroy(vertices);
+            if (bgfx::isValid(indices))
+                bgfx::destroy(indices);
+        }
+    } geometry;
+    if (model) {
+        bgfx::VertexLayout layout;
+        layout.begin()
+            .add(bgfx::Attrib::Position, 3, bgfx::AttribType::Float)
+            .add(bgfx::Attrib::Normal, 3, bgfx::AttribType::Float)
+            .add(bgfx::Attrib::TexCoord0, 2, bgfx::AttribType::Float)
+            .add(bgfx::Attrib::Color0, 4, bgfx::AttribType::Float)
+            .end();
+        PreparedModelVertex vertices[3]{{{-1, -1, 0}}, {{1, -1, 0}}, {{0, 1, 0}}};
+        for (auto& vertex : vertices)
+            vertex.color = {0, 1, 1, 0.5f};
+        std::uint16_t indices[]{0, 1, 2};
+        if (double_sided)
+            std::swap(indices[0], indices[1]);
+        geometry.vertices =
+            bgfx::createVertexBuffer(bgfx::copy(vertices, sizeof(vertices)), layout);
+        geometry.indices = bgfx::createIndexBuffer(bgfx::copy(indices, sizeof(indices)));
+        const std::uint8_t pixels[]{0, 0, 0, 255, 255, 255, 255, 255};
+        fixture.sprite_texture =
+            bgfx::createTexture2D(2, 1, false, 1, bgfx::TextureFormat::RGBA8, BGFX_SAMPLER_POINT,
+                                  bgfx::copy(pixels, sizeof(pixels)));
+        auto& command = mesh.commands.front();
+        command.color = {1, 1, 0, 1};
+        command.texture = Texture{fixture.sprite_texture.idx};
+        command.model = ModelDrawBuffers{geometry.vertices.idx,
+                                         geometry.indices.idx,
+                                         mask    ? ModelAlphaMode::Mask
+                                         : blend ? ModelAlphaMode::Blend
+                                                 : ModelAlphaMode::Opaque,
+                                         0.6f,
+                                         double_sided,
+                                         {0.75f, 0.5f, 1, 1},
+                                         0};
+        if (mirrored)
+            command.world[0] = -1;
+        if (blend) {
+            command.transparent = true;
+            std::swap(mesh.commands[0], mesh.commands[1]);
+        }
+    }
     const auto color_only = fixture.renderer.allocate_stage_surface(viewport);
     REQUIRE(color_only);
     StageSurfacePass pass{color_only.value(), viewport, mesh};
@@ -1722,9 +1782,10 @@ TEST_CASE("World Stage surfaces depth test indexed primitives and composite with
     REQUIRE(ready);
     const auto pixel = [&](unsigned x, unsigned y) { return fixture.pixels[y * size + x]; };
     const auto center = pixel(size / 2, size / 2);
-    CHECK(center[0] == 0);
-    CHECK(center[1] >= 126);
-    CHECK(center[1] <= 129);
+    const int expected_red = mask ? 128 : blend ? 64 : 0;
+    const int expected_green = mask ? 0 : blend ? 64 : 128;
+    CHECK(std::abs(int(center[0]) - expected_red) <= 2);
+    CHECK(std::abs(int(center[1]) - expected_green) <= 2);
     CHECK(center[2] >= 126);
     CHECK(center[2] <= 129);
     CHECK(center[3] == 255);

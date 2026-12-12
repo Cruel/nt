@@ -127,6 +127,8 @@ private:
     std::size_t m_direct_canvas_next_budget = 0;
     std::size_t m_direct_text_next_budget = 0;
     uint16_t m_quad_program = UINT16_MAX;
+    uint16_t m_model_program = UINT16_MAX;
+    uint16_t m_model_uniform = UINT16_MAX;
     uint16_t m_world_mesh_program = UINT16_MAX;
     uint16_t m_world_surface_program = UINT16_MAX;
 #if NOVELTEA_ENABLE_EDITOR_VIEWPORT

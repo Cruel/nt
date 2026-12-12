@@ -12,6 +12,7 @@
 #include <array>
 #include <functional>
 #include <map>
+#include <memory>
 #include <set>
 #include <span>
 
@@ -789,7 +790,18 @@ struct StageControllerSample {
     bool operator==(const StageControllerSample&) const = default;
 };
 
+struct WorldModelPrimitive {
+    std::uint32_t node;
+    std::uint32_t mesh;
+    std::size_t primitive;
+    Mat4 local;
+    PreparedModelBounds bounds;
+    bool blended;
+};
+
 struct StageEvaluationSamples {
+    std::map<StageOccurrenceId, std::shared_ptr<const std::vector<WorldModelPrimitive>>> models =
+        {};
     std::map<StageOccurrenceId, TransformOverride> motion_replace = {};
     std::map<StageOccurrenceId, TransformOverride> finite = {};
     std::map<StageOccurrenceId, TransformOverride> motion_additive = {};
@@ -833,7 +845,7 @@ using WorldPrimitive = std::variant<Rect, InputBox>;
 struct WorldDraw {
     StageOccurrenceId node;
     std::size_t attachment_index;
-    std::variant<Visual, Mesh, StageText> attachment;
+    std::variant<Visual, Mesh, StageText, WorldModelPrimitive> attachment;
     Mat4 world;
     WorldPrimitive shape;
     bool transparent;

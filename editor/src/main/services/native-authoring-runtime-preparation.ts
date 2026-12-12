@@ -415,6 +415,7 @@ export async function prepareNativeWorkingRuntime(
         producer: 'authoring',
       }),
       admittedRuntimeAssetReferences: prepared.referencedAssetIds,
+      admittedSourceRevisions: prepared.sourceRevisions,
       projectRoot,
       profile: {
         ...selectedExportProfile(project),

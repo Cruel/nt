@@ -69,6 +69,7 @@ public:
     {
     }
 
+    core::Result<PreparedStageModel, core::Diagnostics> resolve_model(const core::Model&) override;
     void bind_project(const core::CompiledProject& project, std::string_view active_locale = {});
     void bind_package(const core::LoadedCompiledPackage& package,
                       std::string_view active_locale = {});

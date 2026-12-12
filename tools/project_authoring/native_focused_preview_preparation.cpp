@@ -350,6 +350,7 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
         if (!owns_sources || !owns_resources)
             throw Failure(6, "Cannot establish private focused resource directories.");
         auto project = Json::parse(snapshot.project_json);
+        const bool standalone_model = options.subject == "model";
         const bool animation = options.subject == "animation";
         const bool composition = options.subject == "composition";
         const bool standalone_layout = options.subject == "layout";
@@ -370,7 +371,8 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
         if (interactive &&
             (animation || options.camera || options.motion || options.width || options.height))
             throw Failure(4, "Unsupported interactive focused preparation options.");
-        const auto* collection = animation           ? "animations"
+        const auto* collection = standalone_model    ? "assets"
+                                 : animation         ? "animations"
                                  : composition       ? "compositions"
                                  : standalone_layout ? "layouts"
                                  : room              ? "rooms"
@@ -379,7 +381,7 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
                           !project.at("typography").at("styles").contains(options.id) ||
                           options.camera || options.motion)
                        : ((!animation && !composition && !standalone_layout && !room &&
-                           options.subject != "stage") ||
+                           !standalone_model && options.subject != "stage") ||
                           !project.contains(collection) ||
                           // A Controller's admitted script references can
                           // bring other Stages into the pinned closure.
@@ -525,6 +527,45 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
                                std::to_string(preference->aspect_height) +
                                (preference->portrait ? "-portrait" : "-landscape");
             }
+        }
+        if (standalone_model) {
+            const auto& data = project.at("assets").at(options.id).at("data");
+            if (data.at("kind") != "model")
+                throw Failure(4, "Expected a Model Asset.");
+            const auto prepared = prepare_pinned_model_asset(
+                data, staging.sources, staging.revisions, "/assets/" + options.id);
+            const auto& model = prepared.model;
+            const auto scene = core::resolve_model_scene(prepared.binding_source,
+                                                         model.default_scene, std::nullopt);
+            if (!scene)
+                throw Failure(4, "Model must have a unique or default scene.",
+                              "model.scene_selection");
+            const auto pose = core::evaluate_static_model_pose(
+                model, core::prepared_model_geometry_bounds(model),
+                {scene.value(), std::nullopt, false, {}}, core::identity_matrix);
+            if (!pose || !pose.value().world_bounds)
+                throw Failure(4, "Model has no visible geometry.");
+            const auto& bounds = *pose.value().world_bounds;
+            const auto& a = bounds.min;
+            const auto& b = bounds.max;
+            const double radius = std::max(
+                0.001,
+                std::hypot(double(b[0]) - a[0], double(b[1]) - a[1], double(b[2]) - a[2]) / 2);
+            const double distance = radius * 3 * std::max(1.0, double(height) / width);
+            const Json position =
+                Json::array({(a[0] + b[0]) / 2, (a[1] + b[1]) / 2, (a[2] + b[2]) / 2 + distance});
+            const Json camera{{"id", "camera"},
+                              {"transform", {{"position", position}}},
+                              {"camera",
+                               {{"projection", "perspective-3d"},
+                                {"fovDeg", 50},
+                                {"near", distance / 100},
+                                {"far", distance * 3}}}};
+            const Json object_node{{"id", "object"},
+                                   {"model", {{"asset", {{"$ref", {{"id", options.id}}}}}}}};
+            project["stages"][local_id] = {
+                {"id", local_id},
+                {"data", {{"space", "world-3d"}, {"nodes", Json::array({camera, object_node})}}}};
         }
         auto presentation_project = project;
         if (room && !interactive) {
@@ -1145,6 +1186,31 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
                        {"sourceKind", "authoring-asset"},
                        {"assetId", id.text()},
                        {"kind", asset.at("kind")}};
+            if (kind == core::compiled::AssetKind::Model) {
+                const auto prepared =
+                    prepare_pinned_model_asset(physical_asset, staging.sources, staging.revisions,
+                                               "/assets/" + id.text() + "/data");
+                const auto files = authoring::prepare_model_files(id.text(), prepared);
+                if (!files)
+                    throw Failure(4, files.error().message, files.error().code);
+                for (const auto& file : files.value()) {
+                    check_cancelled(cancelled);
+                    const std::string_view bytes(reinterpret_cast<const char*>(file.bytes.data()),
+                                                 file.bytes.size());
+                    if (file.path == path) {
+                        staging.stage_resource(file.path, bytes, entry);
+                    } else {
+                        const auto filename = fs::path(file.path).filename().generic_string();
+                        staging.stage_resource(
+                            file.path, bytes,
+                            {{"resourceId", "model-image:" + id.text() + ":" + filename},
+                             {"sourceKind", "prepared-model-image"},
+                             {"assetId", id.text()},
+                             {"kind", "model-image"}});
+                    }
+                }
+                continue;
+            }
             if (kind == core::compiled::AssetKind::Image) {
                 entry["sampling"] = physical_asset.value("sampling", "linear");
                 entry["retainAlphaCoverage"] = true;
@@ -1446,6 +1512,10 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
                                                height};
         result.exit_code = 0;
         return result;
+    } catch (const NativeCompileDiagnostic& failure) {
+        result.exit_code = 4;
+        result.diagnostics.push_back(
+            {.code = failure.code, .message = failure.what(), .json_pointer = failure.path});
     } catch (const Failure& failure) {
         result.exit_code = failure.code;
         result.diagnostics.push_back({failure.diagnostic_code, failure.what()});

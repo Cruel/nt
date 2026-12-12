@@ -16,6 +16,8 @@ const char* system_shader_name(SystemShader shader)
         return "triangle";
     case SystemShader::Quad:
         return "quad";
+    case SystemShader::ModelUnlit:
+        return "model_unlit";
     case SystemShader::WorldMesh:
         return "world_mesh";
     case SystemShader::WorldSurface:

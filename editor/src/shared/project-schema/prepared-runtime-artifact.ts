@@ -9,11 +9,12 @@ import { shaderMaterialProjectWireSchema } from './shader-material-project';
 export const PREPARED_RUNTIME_ARTIFACT_SCHEMA = 'noveltea.prepared-runtime-artifact' as const;
 
 export interface ExportFileEntry {
+  expectedSha256?: string;
   source: string;
   packagePath: string;
   storage: 'auto' | 'stored' | 'compressed';
   assetId: string;
-  kind: AssetKind | 'script-source' | 'shader-source' | 'prepared-media';
+  kind: AssetKind | 'script-source' | 'shader-source' | 'prepared-media' | 'prepared-model-image';
 }
 
 export type PackageFileEntry = ExportFileEntry;
@@ -107,6 +108,10 @@ const diagnosticSchema = z
 
 const fileEntrySchema = z
   .object({
+    expectedSha256: z
+      .string()
+      .regex(/^sha256:[0-9a-f]{64}$/)
+      .optional(),
     source: z.string(),
     packagePath: z.string(),
     storage: z.enum(['auto', 'stored', 'compressed']),
@@ -116,6 +121,7 @@ const fileEntrySchema = z
       z.literal('script-source'),
       z.literal('shader-source'),
       z.literal('prepared-media'),
+      z.literal('prepared-model-image'),
     ]),
   })
   .strict();

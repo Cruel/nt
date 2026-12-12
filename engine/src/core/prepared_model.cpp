@@ -55,6 +55,8 @@ double determinant(const Mat4& m)
 
 } // namespace
 
+bool model_transform_mirrored(const Mat4& world) { return determinant(world) < 0; }
+
 std::optional<Transform> decompose_model_rest_matrix(const Mat4& matrix)
 {
     if (!inverse_affine(matrix))
@@ -193,7 +195,7 @@ evaluate_static_model_pose(const PreparedModel& model,
         const auto world = multiply(current.parent, local);
         if (!inverse_affine(world))
             return fail("model.pose_invalid", "Model Node world transform is invalid.");
-        PreparedModelNodePose sample{current.node, world, {}, determinant(world) < 0};
+        PreparedModelNodePose sample{current.node, world, {}, model_transform_mirrored(world)};
         if (node.mesh) {
             if (*node.mesh >= mesh_bounds.size() || !mesh_bounds[*node.mesh])
                 return fail("model.pose_invalid", "Model Node has no prepared geometry bounds.");

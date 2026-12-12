@@ -233,7 +233,7 @@ bool valid_model(const PreparedModel& model)
         model.meshes.size() >= absent || model.materials.size() >= absent ||
         model.images.size() >= absent)
         return false;
-    std::size_t vertices = 0, indices = 0, slots = 0, image_bytes = 0;
+    std::size_t vertices = 0, indices = 0, slots = 0;
     std::size_t raster_bytes = model_decoded_image_bytes;
     for (const auto& mesh : model.meshes) {
         if (mesh.primitives.empty())
@@ -265,14 +265,11 @@ bool valid_model(const PreparedModel& model)
             return false;
     }
     for (const auto& image : model.images) {
-        if (image.bytes.empty() || image.bytes.size() > model_limits::source_bytes - image_bytes ||
-            (image.mime_type != "image/png" && image.mime_type != "image/jpeg"))
+        if ((image.mime_type != "image/png" && image.mime_type != "image/jpeg") || !image.width ||
+            !image.height || image.width > 65535 || image.height > 65535 ||
+            std::uint64_t{image.width} * image.height > raster_bytes / 4)
             return false;
-        image_bytes += image.bytes.size();
-        const auto info = inspect_model_image_header(image.bytes, image.mime_type);
-        if (!info || std::uint64_t{info->width} * info->height > raster_bytes / 4)
-            return false;
-        raster_bytes -= std::size_t{info->width} * info->height * 4;
+        raster_bytes -= std::size_t{image.width} * image.height * 4;
     }
     return valid_hierarchy(model);
 }
@@ -479,7 +476,8 @@ DiagnosticResult<std::vector<std::byte>> encode_prepared_model(const PreparedMod
     writer.size(model.images.size());
     for (const auto& image : model.images) {
         writer.string(image.mime_type);
-        writer.blob(image.bytes);
+        writer.word(image.width);
+        writer.word(image.height);
     }
     if (writer.overflow || writer.bytes.size() > max_artifact_bytes)
         return Output::failure(malformed("Prepared model exceeds artifact byte budget."));
@@ -571,14 +569,12 @@ DiagnosticResult<PreparedModel> decode_prepared_model(std::span<const std::byte>
         if (!reader.ok)
             break;
     }
-    std::size_t remaining_images = model_limits::source_bytes;
-    const auto images = reader.count(9);
+    const auto images = reader.count(21);
     for (std::size_t i = 0; i < images && reader.ok; ++i) {
         auto& image = model.images.emplace_back();
         image.mime_type = reader.string();
-        const auto data = reader.blob(remaining_images);
-        remaining_images -= data.size();
-        image.bytes.assign(data.begin(), data.end());
+        image.width = reader.word();
+        image.height = reader.word();
         if (!reader.ok)
             break;
     }

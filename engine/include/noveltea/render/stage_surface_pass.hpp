@@ -13,6 +13,16 @@ namespace noveltea {
 inline constexpr std::uint16_t layout_surface_producer_capacity = 24;
 inline constexpr std::uint16_t layout_surface_views_per_producer = 20;
 
+struct ModelDrawBuffers {
+    std::uint16_t vertices;
+    std::uint16_t indices;
+    core::ModelAlphaMode alpha_mode;
+    float alpha_cutoff;
+    bool double_sided;
+    std::array<float, 4> uv_transform;
+    float rotation;
+};
+
 struct WorldMeshCommand {
     core::WorldPrimitive shape;
     core::Mat4 world = core::identity_matrix;
@@ -23,6 +33,7 @@ struct WorldMeshCommand {
     bool transparent = false;
     std::optional<RenderSurface> surface_source;
     std::optional<StageTextPaint> text = std::nullopt;
+    std::optional<ModelDrawBuffers> model = std::nullopt;
     // Renderer-owned HotspotOverlay binding; depth-tested without writing depth.
     std::optional<QuadCommand> hotspot_overlay = std::nullopt;
 #if NOVELTEA_ENABLE_EDITOR_VIEWPORT

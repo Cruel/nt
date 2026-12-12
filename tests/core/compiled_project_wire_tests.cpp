@@ -880,10 +880,11 @@ TEST_CASE("Compiled Model attachments validate references and declare only reach
           "[model]")
 {
     auto document = fixture("minimal");
-    document["resources"]["assets"].push_back({{"id", "model-prop"},
-                                               {"kind", "model"},
-                                               {"path", "assets/models/prop.glb"},
-                                               {"aliases", nlohmann::json::array()}});
+    document["resources"]["assets"].push_back(
+        {{"id", "model-prop"},
+         {"kind", "model"},
+         {"path", "assets/.prepared-models/model-prop/model.ntpm"},
+         {"aliases", nlohmann::json::array()}});
     document["resources"]["assets"].push_back({{"id", "model-image"},
                                                {"kind", "image"},
                                                {"path", "assets/images/prop.png"},
@@ -891,6 +892,10 @@ TEST_CASE("Compiled Model attachments validate references and declare only reach
                                                {"sampling", "nearest"},
                                                {"width", 1},
                                                {"height", 1}});
+    auto raw_model = document;
+    raw_model["resources"]["assets"][document["resources"]["assets"].size() - 2]["path"] =
+        "assets/prop.glb";
+    CHECK_FALSE(decode_compiled_project(raw_model));
     auto unused = decode_compiled_project(document);
     REQUIRE(unused);
     CHECK_FALSE(unused.value().required_features().contains("model-3d"));

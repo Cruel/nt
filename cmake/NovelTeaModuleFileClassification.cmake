@@ -42,6 +42,7 @@ set(NOVELTEA_MODULE_FILES_noveltea_domain
     engine/include/noveltea/core/motion_track.hpp
     engine/include/noveltea/core/model_binding.hpp
     engine/include/noveltea/core/prepared_model.hpp
+    engine/include/noveltea/core/prepared_model_paths.hpp
     engine/include/noveltea/core/reactive_driver.hpp
     engine/include/noveltea/core/presentation_contracts.hpp
     engine/include/noveltea/core/presentation_operation_contracts.hpp

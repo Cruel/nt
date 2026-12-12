@@ -1,4 +1,6 @@
 #include "noveltea/world_presentation.hpp"
+#include "noveltea/assets/structured_prefetch.hpp"
+#include "noveltea/core/prepared_model_paths.hpp"
 #include "noveltea/render/material_parameter_value.hpp"
 #include "noveltea/render/stage_text_resources.hpp"
 #include "noveltea/assets/prepared_video_texture.hpp"
@@ -605,6 +607,40 @@ AssetWorldPresentationResourceResolver::resolve_stage_text(const core::StageText
         prepared.preview_playback.seek(prepared.preview_pages->pacing, 0);
     }
     return Result::success(std::move(prepared));
+}
+
+core::Result<PreparedStageModel, core::Diagnostics>
+AssetWorldPresentationResourceResolver::resolve_model(const core::Model& model)
+{
+    using Result = core::Result<PreparedStageModel, core::Diagnostics>;
+    const auto path = "project:/" + core::prepared_model_path(model.asset.text());
+    const auto* lease = m_assets.leased_model_on_owner({path}, m_lookup_scope);
+    if (!lease)
+        return Result::failure(
+            {{"model.geometry_missing", "Missing mandatory Model geometry: " + path}});
+    lease->mark_used_on_owner();
+    PreparedStageModel resource{*lease, {}};
+    assets::ModelTextureDemand demand{model.occurrence, {}};
+    for (const auto& [slot, id] : model.textures) {
+        const auto found = m_images.find(id.text());
+        if (found == m_images.end())
+            return Result::failure(
+                {{"model.texture_missing", "Unknown Model Image: " + id.text()}});
+        demand.images.emplace(slot, assets::TextureAssetRequest{.path = found->second.logical_path,
+                                                                .sampler = found->second.sampler});
+    }
+    auto requests = assets::model_texture_requests(lease->asset(), demand);
+    if (!requests)
+        return Result::failure({requests.error()});
+    for (const auto& [index, request] : requests.value()) {
+        const auto* texture = m_assets.leased_texture_on_owner(request, m_lookup_scope);
+        if (!texture)
+            return Result::failure(
+                {{"model.texture_missing", "Missing mandatory Model texture: " + request.path}});
+        texture->mark_used_on_owner();
+        resource.textures.emplace(index, *texture);
+    }
+    return Result::success(std::move(resource));
 }
 
 core::Result<WorldPreparedVisual, core::Diagnostics>

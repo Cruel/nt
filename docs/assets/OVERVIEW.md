@@ -80,8 +80,9 @@ embedded textures, then uses the active physical Image Asset's filter/mip policy
 Explicit Model sampling encodes independent U/V addressing, min/mag and mip filtering, and
 semantic color space into the cache identity; existing 2D identities stay unchanged. The bgfx
 texture loader reserves the selected mip chain and prepares sRGB RGB channels in linear light,
-leaving alpha linear. Model dependency collection and realization will consume this same request
-seam as part of #779.
+leaving alpha linear. The mandatory group pins geometry before deriving texture requests for
+the selected subtrees. Each texture uses the active locale's resolved Image Asset or the
+prepared image for its slot. A failure in either phase releases the candidate pins.
 
 Prepared Model geometry has a typed AssetManager request and lease, shared by logical path and
 source generation. A bounded worker reads and validates the prepared artifact, computes mesh
@@ -89,10 +90,10 @@ bounds and measures retained CPU allocations; bgfx creates immutable per-primiti
 16-bit index buffers on the owner thread. The residency manager checks the exact resident cost
 before upload, permitting eligible eviction but never displacing a pinned predecessor or
 admitting a Model over the resident budget. Other mandatory media retain their established
-over-budget policy. Source bytes are released after decode; retained geometry, metadata and
-encoded images are charged to prepared CPU memory. The Stage dependency graph collects the
-shared geometry request independently of occurrence transforms. Prepared-path staging and
-slot-specific texture collection remain part of the #779 integration.
+over-budget policy. Source bytes are released after decode; retained geometry and metadata are charged to prepared CPU memory. The Stage dependency graph collects the
+shared geometry request independently of occurrence transforms. Native package export and
+focused preview stage the same revision-verified prepared geometry and encoded image files
+under `assets/.prepared-models/<asset-id>/`. Editor Play uses the same native preparation and logical paths.
 
 Image preparation parses encoded dimensions before decode,
 atomically expands its temporary reservation for encoded input, decoder output, upload copies, mip

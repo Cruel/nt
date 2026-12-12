@@ -163,14 +163,22 @@ TEST_CASE("Prepared model image headers reject malformed encoded textures", "[mo
     for (std::size_t length = 0; length < bytes.size(); ++length)
         CHECK_FALSE(inspect_model_image_header(bytes.first(length), "image/png"));
     auto model = triangle_model();
-    model.images.push_back({"image/png", {bytes.begin(), bytes.end()}});
+    model.images.push_back({"image/png", 1, 1});
     const auto encoded = encode_prepared_model(model);
     REQUIRE(encoded);
     REQUIRE(decode_prepared_model(encoded.value()).value() == model);
     auto corrupted = encoded.value();
-    corrupted[corrupted.size() - 25] ^= std::byte{1};
+    corrupted[corrupted.size() - 4] ^= std::byte{1};
     CHECK_FALSE(decode_prepared_model(corrupted));
-    model.images[0].bytes[45] ^= std::byte{1};
+    // V1 has only one shape. The former length-prefixed raster is invalid.
+    auto inline_image = encoded.value();
+    inline_image.resize(inline_image.size() - 8);
+    REQUIRE(bytes.size() < 256);
+    inline_image.insert(inline_image.end(),
+                        {std::byte(bytes.size()), std::byte{}, std::byte{}, std::byte{}});
+    inline_image.insert(inline_image.end(), bytes.begin(), bytes.end());
+    CHECK_FALSE(decode_prepared_model(inline_image));
+    model.images[0].width = 0;
     CHECK_FALSE(encode_prepared_model(model));
     constexpr std::array jpeg{std::byte{0xff}, std::byte{0xd8}, std::byte{0xff}, std::byte{0xd9}};
     CHECK_FALSE(inspect_model_image_header(jpeg, "image/jpeg"));

@@ -11,6 +11,33 @@ feature support, and the runtime compares the manifest with the gameplay
 definition before admitting a package. Platform export uses the template's
 `compiledFeatures`; these requirements are separate from OS capabilities.
 
+A reachable Model attachment adds `model-3d` and `spatial-3d`. Native, Web and
+Android templates advertise Model support when built with `NOVELTEA_ENABLE_MODEL_3D`
+(enabled by default). An unused Model Asset alone does not require this feature.
+
+### Prepared Model files
+
+Focused preview, Play and package export use the same pinned source revisions.
+The compiled Model path is `assets/.prepared-models/<asset-id>/model.ntpm`.
+The current NTPM v1 format contains geometry, hierarchy, materials and image metadata.
+Encoded raster bytes live separately as `image-<index>.png` or `image-<index>.jpg`
+in that directory. The package inventory includes those files and excludes the raw
+glTF container and mesh dependencies. A linked Image Asset retains its ordinary path.
+The host publishes verified files by SHA-256 under `.noveltea/build/prepared-models/`.
+These physical cache paths are private to the host. Changed sources, dependency sets
+or corrupted cache entries fail preparation. Rebuild from admitted sources after
+discarding invalid cache entries. Players reject unsupported NTPM versions.
+
+For the static Model witness, use a clean build or set
+`NOVELTEA_NATIVE_CLI_BUILD_IDENTITY` to the exact local build identity at configure
+time. Build the Linux targets `noveltea-focused-preparation-certify` and
+`noveltea-player`. The former stages the private worker shaders for the render test.
+Run `ctest --test-dir build/linux-debug --output-on-failure --no-tests=error -R '^native_cli_model_(staging|render_boot)$'`.
+To exercise the WASM widget, build `noveltea-editor-preview` with the
+`web-editor-preview` preset and repeat the staging test with
+`NOVELTEA_MODEL_WASM_ROOT=$PWD/build/web-editor-preview/apps/editor_preview`.
+The boot test removes the source Project before launching the player.
+
 ## Final Package Contract
 
 Runtime exports are ZIP-based `.ntpkg` files with safe relative paths. The authoritative documents

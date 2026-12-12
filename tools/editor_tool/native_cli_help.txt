@@ -72,6 +72,7 @@ Commands:
   texturec <bimg-texturec-args...>
   media-tool check
   render status [--backend <auto|hardware|software>] [--timeout-ms <N>]
+  render model <asset-id> --output <path.png> [same common options as render stage]
   render stage <id> --output <path.png> [--camera <node-path>]
                [--backend <auto|hardware|software>] [--time-ms <N>]
                [--width <N>] [--height <N>] [--locale <id>] [--timeout-ms <N>]

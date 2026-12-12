@@ -5,6 +5,7 @@
 
 #include "noveltea/core/json_access.hpp"
 #include "noveltea/core/spatial_stage.hpp"
+#include "noveltea/core/prepared_model_paths.hpp"
 #include "noveltea/render/material_codec.hpp"
 
 #include <algorithm>
@@ -2658,12 +2659,20 @@ decode_focused_editor_document_request_text(std::string_view request_text,
                     diagnostics.push_back(error(
                         "editor_preview.invalid_manifest_identity",
                         "Authoring Asset resources require only assetId typed identity.", path));
-                constexpr std::array<std::string_view, 7> asset_kinds = {
-                    "image", "font", "audio", "video", "text", "data", "binary"};
+                constexpr std::array<std::string_view, 8> asset_kinds = {
+                    "image", "font", "audio", "video", "text", "data", "binary", "model"};
                 if (std::ranges::find(asset_kinds, entry.kind) == asset_kinds.end())
                     diagnostics.push_back(error("editor_preview.invalid_asset_kind",
                                                 "Authoring Asset kind is unsupported.",
                                                 path + "/kind"));
+                if ((entry.kind == "model" &&
+                     (!entry.asset_id || !AssetId::create(*entry.asset_id) ||
+                      entry.logical_path != "project:/" + prepared_model_path(*entry.asset_id))) ||
+                    (entry.kind != "model" &&
+                     entry.logical_path.starts_with("project:/assets/.prepared-models/")))
+                    diagnostics.push_back(
+                        error("editor_preview.invalid_manifest_identity",
+                              "Model geometry requires its canonical prepared path.", path));
                 if (entry.kind == "image" && !entry.sampling)
                     diagnostics.push_back(error("editor_preview.invalid_sampling",
                                                 "Image Assets require explicit sampling.",
@@ -2679,6 +2688,31 @@ decode_focused_editor_document_request_text(std::string_view request_text,
                     diagnostics.push_back(
                         error("editor_preview.invalid_alpha_coverage_requirement",
                               "Alpha coverage retention is valid only for image Assets.", path));
+            } else if (entry.source_kind == "prepared-model-image") {
+                const auto prefix =
+                    entry.asset_id ? "project:/assets/.prepared-models/" + *entry.asset_id + "/"
+                                   : std::string{};
+                const auto filename = entry.logical_path.starts_with(prefix)
+                                          ? entry.logical_path.substr(prefix.size())
+                                          : std::string{};
+                const auto dot = filename.find('.');
+                std::uint32_t index = 0;
+                bool valid = false;
+                if (filename.starts_with("image-") && dot > 6 && dot != std::string::npos) {
+                    const auto parsed =
+                        std::from_chars(filename.data() + 6, filename.data() + dot, index);
+                    valid = parsed.ec == std::errc{} && parsed.ptr == filename.data() + dot &&
+                            (filename.substr(dot) == ".png" || filename.substr(dot) == ".jpg") &&
+                            filename == "image-" + std::to_string(index) + filename.substr(dot);
+                }
+                if (!entry.asset_id || !AssetId::create(*entry.asset_id) || !valid ||
+                    entry.resource_id != "model-image:" + *entry.asset_id + ":" + filename ||
+                    entry.kind != "model-image" || entry.sampling || entry.width || entry.height ||
+                    entry.retain_alpha_coverage || entry.retain_region_mask_coverage ||
+                    entry.shader_id || entry.shader_stage || entry.shader_variant)
+                    diagnostics.push_back(
+                        error("editor_preview.invalid_manifest_identity",
+                              "Prepared Model image requires its canonical identity.", path));
             } else if (entry.source_kind == "prepared-media") {
                 if (!entry.asset_id || !entry.asset_id->starts_with("prepared-video-") ||
                     entry.resource_id != "asset:" + *entry.asset_id ||

@@ -321,6 +321,8 @@ core::Result<void, core::Diagnostics> StageSurfaceExecutor::draw_stage_surface_p
                     account_text(*command.text);
                     continue;
                 }
+                if (command.model)
+                    continue;
                 const bool box = std::holds_alternative<core::InputBox>(command.shape);
                 vertices += box ? 25 : 5;
                 indices += box ? 36 : 6;

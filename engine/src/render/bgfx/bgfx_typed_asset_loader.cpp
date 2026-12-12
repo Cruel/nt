@@ -1331,7 +1331,7 @@ std::uint64_t model_cpu_bytes(const assets::ModelAsset& asset)
     for (const auto& material : model.materials)
         bytes += string_bytes(material.name);
     for (const auto& image : model.images)
-        bytes += string_bytes(image.mime_type) + allocated_vector_bytes(image.bytes);
+        bytes += string_bytes(image.mime_type);
     for (const auto& mesh : asset.buffers)
         bytes += allocated_vector_bytes(mesh);
     return bytes;

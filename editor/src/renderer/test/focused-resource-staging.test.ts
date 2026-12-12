@@ -71,6 +71,39 @@ it('admits and projects private encoded video consistently through the real widg
       expect(() => context.validate!([invalid])).toThrow();
     }
   }
+  const model = {
+    resourceId: 'asset:book',
+    sourceKind: 'authoring-asset',
+    assetId: 'book',
+    kind: 'model',
+    usageRoles: [],
+    logicalPath: 'project:/assets/.prepared-models/book/model.ntpm',
+    contentHash: entry.contentHash,
+    byteSize: 1,
+    pinnedFetchPath: `__focused-prepared/${'a'.repeat(32)}/2`,
+  };
+  const modelImage = {
+    ...model,
+    resourceId: 'model-image:book:image-0.png',
+    sourceKind: 'prepared-model-image',
+    kind: 'model-image',
+    logicalPath: 'project:/assets/.prepared-models/book/image-0.png',
+    pinnedFetchPath: `__focused-prepared/${'a'.repeat(32)}/3`,
+  };
+  for (const resource of [model, modelImage]) {
+    const parsed = previewResourceManifestEntrySchema.parse(resource);
+    expect(() => context.validate!([resource])).not.toThrow();
+    const projection = projectNativeManifest([parsed]);
+    expect(nativeManifestProjectionHarness()([resource])).toEqual(projection);
+    expect(nativePreviewResourceManifestEntrySchema.safeParse(projection[0]).success).toBe(true);
+    for (const invalid of [
+      { ...resource, logicalPath: resource.logicalPath.replace('/book/', '/other/') },
+      { ...resource, pinnedFetchPath: undefined, fetchProjectRelativePath: 'assets/raw.glb' },
+    ]) {
+      expect(previewResourceManifestEntrySchema.safeParse(invalid).success).toBe(false);
+      expect(() => context.validate!([invalid])).toThrow();
+    }
+  }
   expect(() => context.validate!([{ ...entry, kind: 'image' }])).toThrow();
   expect(() => context.validate!([{ ...entry, width: undefined }])).toThrow();
   expect(() =>

@@ -2516,6 +2516,27 @@ evaluate_world_output(const MountedStage& stage, const StageOutputSnapshot& outp
                     append_draw(i, *visual, b, visual->transparent,
                                 {b.x + b.width / 2, b.y + b.height / 2, 0});
                 }
+            } else if (std::holds_alternative<Model>(attachment)) {
+                const auto parts = samples.models.find(node.occurrence);
+                if (parts == samples.models.end())
+                    continue;
+                for (const auto& part : *parts->second) {
+                    const auto& a = part.bounds.min;
+                    const auto& b = part.bounds.max;
+                    const auto matrix = multiply(*world, part.local);
+                    const auto bounds = transform_model_bounds(part.bounds, matrix);
+                    if (!bounds)
+                        return fail<WorldStageOutputFrame>("model.pose_invalid",
+                                                           "Invalid Model bounds.");
+                    const auto& lo = bounds->min;
+                    const auto& hi = bounds->max;
+                    const Vec3 center{(lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2,
+                                      (lo[2] + hi[2]) / 2};
+                    append_draw(i, part, InputBox{{a[0], a[1], a[2]}, {b[0], b[1], b[2]}},
+                                part.blended, {});
+                    frame.draws.back().world = matrix;
+                    ordering.back().camera_depth = -transform_point(matrices->view, center).z;
+                }
             } else if (const auto* mesh = std::get_if<Mesh>(&attachment)) {
                 const auto& s = mesh->size;
                 const WorldPrimitive shape =

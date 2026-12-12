@@ -10,6 +10,8 @@
 #include "noveltea/runtime/flow_prediction.hpp"
 
 #include <cstddef>
+#include <functional>
+#include <map>
 #include <memory>
 #include <optional>
 #include <string_view>
@@ -31,10 +33,23 @@ using StructuredAssetRequest =
                  ShaderProgramAssetRequest, MaterialAssetRequest, AudioAssetRequest,
                  ModelAssetRequest>;
 
+struct ModelTextureDemand {
+    core::PreparedModelStaticOccurrence selection;
+    std::map<std::uint32_t, TextureAssetRequest> images;
+};
+
 struct StructuredAssetRequestDescriptor {
     StructuredAssetRequest request;
     AssetCacheKey cache_key;
+    std::vector<ModelTextureDemand> model_demands = {};
 };
+
+using ModelImageLookup = std::function<std::optional<TextureAssetRequest>(const core::AssetId&)>;
+void collect_model_demands(std::vector<StructuredAssetRequestDescriptor>& requests,
+                           const core::StageSnapshot& snapshot, const ModelImageLookup& lookup,
+                           core::Diagnostics& diagnostics);
+core::DiagnosticResult<std::map<std::uint32_t, TextureAssetRequest>>
+model_texture_requests(const ModelAsset& asset, const ModelTextureDemand& demand);
 
 struct MandatoryAssetDependencyClosure {
     std::vector<StructuredAssetRequestDescriptor> requests;

@@ -1695,6 +1695,10 @@ FocusedPreviewPresenter::build_asset_requests(
                 result.push_back({.request = mask,
                                   .cache_key = assets::make_texture_cache_key(mask, generation)});
             }
+        } else if (resource.kind == "model") {
+            const assets::ModelAssetRequest typed{.path = path};
+            result.push_back(
+                {.request = typed, .cache_key = assets::make_model_cache_key(typed, generation)});
         } else if (resource.kind == "font") {
             const assets::FontAssetRequest typed{
                 .alias = resource.asset_id.value_or(resource.resource_id),
@@ -1704,6 +1708,23 @@ FocusedPreviewPresenter::build_asset_requests(
         }
     }
     if (room && room->snapshot && room->snapshot->stages) {
+        core::Diagnostics errors;
+        assets::collect_model_demands(
+            result, *room->snapshot->stages,
+            [&](const core::AssetId& id) -> std::optional<assets::TextureAssetRequest> {
+                for (const auto& entry : request.resources)
+                    if (entry.kind == "image" && entry.asset_id == id.text())
+                        return assets::TextureAssetRequest{
+                            .path = entry.logical_path,
+                            .sampler = entry.sampling == "nearest"
+                                           ? MaterialTextureSampler::ClampNearest
+                                           : MaterialTextureSampler::ClampLinear};
+                return std::nullopt;
+            },
+            errors);
+        if (!errors.empty())
+            return core::Result<std::vector<assets::StructuredAssetRequestDescriptor>,
+                                core::Diagnostics>::failure(std::move(errors));
         std::set<core::InputRegionMaskDependency> masks;
         for (const auto& stage : room->snapshot->stages->stages)
             for (const auto& node : stage.nodes)

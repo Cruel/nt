@@ -308,14 +308,19 @@ sample_world_camera(const RealizedStageFrame& frame, const core::MountedStage& s
         return Result::failure(std::move(geometry).error());
 
     auto& batch = std::get<WorldMeshBatch>(output.pass.content);
-    std::map<StageSpriteKey, std::size_t> previous_order;
+    const auto key = [](const core::WorldDraw& draw) {
+        const auto* part = std::get_if<core::WorldModelPrimitive>(&draw.attachment);
+        return std::tuple{draw.node, draw.attachment_index, part ? part->node : 0u,
+                          part ? part->primitive : 0u};
+    };
+    std::map<decltype(key(std::declval<core::WorldDraw>())), std::size_t> previous_order;
     for (std::size_t index = 0; index < output.geometry.draws.size(); ++index) {
         const auto& draw = output.geometry.draws[index];
-        previous_order.emplace(StageSpriteKey{draw.node, draw.attachment_index}, index);
+        previous_order.emplace(key(draw), index);
     }
     WorldMeshBatch sampled{geometry.value().matrices, {}};
     for (const auto& draw : geometry.value().draws) {
-        const auto previous = previous_order.find({draw.node, draw.attachment_index});
+        const auto previous = previous_order.find(key(draw));
         if (previous == previous_order.end() || previous->second >= batch.commands.size())
             return Result::failure({diagnostic("stage.transition_world_draw_missing",
                                                "Camera sample has no retained mesh command")});
@@ -1648,8 +1653,8 @@ StageTransitionBackend::compose(core::PresentationSnapshotRevision revision) con
                 if (output.material_readback)
                     output.material_readback->clear();
                 stage_detail::rebuild_world(
-                    output, current->sprites, current->texts, current->layout_surfaces, materials,
-                    m_stages.m_clock, &merged_samples,
+                    output, current->sprites, current->texts, current->models,
+                    current->layout_surfaces, materials, m_stages.m_clock, &merged_samples,
                     output.material_readback ? &*output.material_readback : nullptr);
                 for (const auto& draw : output.world->geometry.draws) {
                     const auto material = materials.find(draw.node);

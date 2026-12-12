@@ -4,6 +4,7 @@
 #include "noveltea/assets/asset_cache_keys.hpp"
 #include "noveltea/assets/asset_manager.hpp"
 #include "noveltea/core/spatial_stage.hpp"
+#include "noveltea/core/prepared_model_paths.hpp"
 #include "noveltea/core/feature_contract_graph.hpp"
 #include "noveltea/core/message_realization.hpp"
 #include "noveltea/core/rich_text.hpp"
@@ -1158,6 +1159,97 @@ MandatoryAssetDependencyCollector::MandatoryAssetDependencyCollector(
 {
 }
 
+void collect_model_demands(std::vector<StructuredAssetRequestDescriptor>& requests,
+                           const core::StageSnapshot& snapshot, const ModelImageLookup& lookup,
+                           core::Diagnostics& diagnostics)
+{
+    for (const auto& stage : snapshot.stages)
+        for (const auto& node : stage.nodes)
+            for (const auto& attachment : node.attachments) {
+                const auto* model = std::get_if<core::Model>(&attachment);
+                if (!model)
+                    continue;
+                const auto path = "project:/" + core::prepared_model_path(model->asset.text());
+                const auto found = std::ranges::find_if(requests, [&](const auto& entry) {
+                    const auto* request = std::get_if<ModelAssetRequest>(&entry.request);
+                    return request && request->path == path;
+                });
+                if (found == requests.end())
+                    continue;
+                ModelTextureDemand demand{model->occurrence, {}};
+                for (const auto& [slot, id] : model->textures) {
+                    auto image = lookup(id);
+                    if (!image) {
+                        diagnostics.push_back(
+                            {"model.texture_missing", "Missing Model Image: " + id.text()});
+                        continue;
+                    }
+                    demand.images.emplace(slot, std::move(*image));
+                }
+                found->model_demands.push_back(std::move(demand));
+            }
+}
+
+core::DiagnosticResult<std::map<std::uint32_t, TextureAssetRequest>>
+model_texture_requests(const ModelAsset& asset, const ModelTextureDemand& demand)
+{
+    using Output = core::DiagnosticResult<std::map<std::uint32_t, TextureAssetRequest>>;
+    auto pose = core::evaluate_static_model_pose(asset.model, asset.mesh_bounds, demand.selection,
+                                                 core::identity_matrix);
+    if (!pose)
+        return Output::failure(pose.error());
+    std::map<std::uint32_t, TextureAssetRequest> result;
+    for (const auto& sample : pose.value().nodes) {
+        const auto mesh = asset.model.nodes[sample.node].mesh;
+        if (!mesh)
+            continue;
+        for (const auto& primitive : asset.model.meshes[*mesh].primitives) {
+            if (!primitive.material || result.contains(*primitive.material))
+                continue;
+            const auto index = *primitive.material;
+            const auto& slot = asset.model.materials[index].base_color_texture;
+            if (!slot)
+                continue;
+            TextureAssetRequest request;
+            std::optional<core::compiled::ImageSampling> filter;
+            if (const auto image = demand.images.find(index); image != demand.images.end()) {
+                request.path = image->second.path;
+                filter = image->second.sampler == MaterialTextureSampler::ClampNearest
+                             ? core::compiled::ImageSampling::Nearest
+                             : core::compiled::ImageSampling::Linear;
+            } else {
+                const auto& image_info = asset.model.images[slot->image];
+                request.path =
+                    asset.path.substr(0, asset.path.rfind('/') + 1) +
+                    core::prepared_model_image_filename(slot->image, image_info.mime_type);
+            }
+            request.model_sampling = model_texture_sampling(*slot, filter);
+            result.emplace(index, std::move(request));
+        }
+    }
+    for (const auto& [index, image] : demand.images)
+        if (!result.contains(index))
+            return Output::failure({"model.texture_slot_invalid",
+                                    "Model texture slot is outside the selected geometry."});
+    return Output::success(std::move(result));
+}
+
+static void collect_package_models(MandatoryAssetDependencyClosure& result,
+                                   const StructuredAssetDependencyIndex::Impl& impl,
+                                   const core::StageSnapshot& snapshot)
+{
+    collect_model_demands(
+        result.requests, snapshot,
+        [&](const core::AssetId& id) -> std::optional<TextureAssetRequest> {
+            const auto* image = impl.find_asset(id);
+            if (!image || !image->sampling)
+                return std::nullopt;
+            return std::get<TextureAssetRequest>(
+                texture_descriptor(*image, impl.source_generation, false).request);
+        },
+        result.diagnostics);
+}
+
 MandatoryAssetDependencyClosure MandatoryAssetDependencyCollector::collect_spatial_residency(
     const core::StageSnapshot* candidate, const core::StageSnapshot* predecessor) const
 {
@@ -1172,6 +1264,9 @@ MandatoryAssetDependencyClosure MandatoryAssetDependencyCollector::collect_spati
         if (snapshot)
             impl.append_stage_text_materials(output, *snapshot, result.diagnostics);
     result.requests = output.take();
+    for (const auto* snapshot : {candidate, predecessor})
+        if (snapshot)
+            collect_package_models(result, impl, *snapshot);
     return result;
 }
 
@@ -1454,6 +1549,8 @@ MandatoryAssetDependencyCollector::collect(const MandatoryAssetDependencyContext
         }
     }
     result.requests = current.take();
+    if (context.current_presentation && context.current_presentation->stages)
+        collect_package_models(result, *m_index.m_impl, *context.current_presentation->stages);
     core::append_diagnostics(result.diagnostics, std::move(current_diagnostics));
     return result;
 }

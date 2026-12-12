@@ -1,5 +1,6 @@
 #include "native_authoring_resources.hpp"
 #include "native_authoring_messages.hpp"
+#include <noveltea/core/prepared_model_paths.hpp>
 
 #include <stdexcept>
 
@@ -47,6 +48,8 @@ Json assets(const Json& project)
                   {"kind", kind},
                   {"path", object(data, "source").at("path")},
                   {"aliases", array(data, "aliases")}};
+        if (kind == "model")
+            item["path"] = core::prepared_model_path(id);
         if (kind == "image") {
             const auto& metadata = object(data, "imageMetadata");
             if (metadata.empty())

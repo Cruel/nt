@@ -843,7 +843,7 @@ float opaque_depth(const WorldStageOutputFrame& output, const SpatialRay& ray)
 {
     float depth = std::numeric_limits<float>::infinity();
     for (const auto& draw : output.draws) {
-        if (draw.transparent)
+        if (draw.transparent || std::holds_alternative<WorldModelPrimitive>(draw.attachment))
             continue;
         const auto hit = std::visit(
             [&](const auto& shape) {
@@ -1321,6 +1321,7 @@ bool solid_world_cover(const WorldStageOutputFrame& frame, const WorldCoverage& 
         return false;
     for (const auto& draw : frame.draws) {
         if (draw.transparent || draw.layout_surface || !inverse_affine(draw.world) ||
+            std::holds_alternative<WorldModelPrimitive>(draw.attachment) ||
             std::holds_alternative<StageText>(draw.attachment))
             continue;
         // A custom Material or a raster Visual need not be geometrically solid.

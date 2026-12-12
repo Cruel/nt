@@ -369,6 +369,43 @@ TEST_CASE("Canvas output uses the same affine projection for sprites and alpha p
         pick_canvas_output(frame.value(), {25, 35}, [](auto, const auto&, auto) { return 1.f; }));
 }
 
+TEST_CASE("Model primitives follow the Stage transform without occluding input", "[model][spatial]")
+{
+    SpatialDefinitions source;
+    const auto stage_id = id<StageId>("world");
+    auto camera = node("camera");
+    camera.attachments.emplace_back(Camera{Perspective3D{60, 1, 20}});
+    auto target = node("target");
+    target.transform.position = {0, 0, -6};
+    target.attachments.emplace_back(InputRegion{.id = id<InputRegionId>("click"),
+                                                .shape = Rect{-1, -1, 2, 2},
+                                                .sample_visual_alpha = true});
+    auto prop = node("prop");
+    prop.transform.position = {0, 0, -4};
+    prop.attachments.emplace_back(Model{id<AssetId>("prop"), {.scene = 0}, {}, {}});
+    source.stages.emplace(stage_id, Stage{stage_id,
+                                          StageSpace::World3D,
+                                          {camera, target, prop},
+                                          {{address({"camera"}), ViewportOutput{}}}});
+    StageOccurrences occurrences;
+    const auto mounted = mount(shell(), "main", "world");
+    REQUIRE(occurrences.recompose(source, {mounted}));
+    const auto& snapshot = occurrences.snapshot();
+    StageEvaluationSamples samples;
+    const auto key = occurrences.resolve({mounted.key, address({"prop"})})->occurrence;
+    auto local = identity_matrix;
+    local[14] = 1;
+    samples.models[key] = std::make_shared<std::vector<WorldModelPrimitive>>(
+        std::vector<WorldModelPrimitive>{{0, 0, 0, local, {{-1, -1, -1}, {1, 1, 1}}, false}});
+    auto frame = evaluate_world_output(snapshot.stages.front(), snapshot.outputs.front(),
+                                       {0, 0, 100, 100}, {}, samples);
+    REQUIRE(frame);
+    REQUIRE(frame.value().draws.size() == 1);
+    CHECK(frame.value().draws.front().world[14] == Approx(-3));
+    CHECK_FALSE(frame.value().draws.front().transparent);
+    CHECK(pick_world_output(frame.value(), {50, 50}, [](auto, const auto&, auto) { return 1.f; }));
+}
+
 TEST_CASE("World output evaluates camera, billboards, draw order and occluded ray hits",
           "[spatial]")
 {

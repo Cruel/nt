@@ -49,25 +49,24 @@ FlowFrameId flow_frame_id(std::uint64_t value)
 
 using ScopedActorInstanceId = decltype(std::declval<ScopedActorKey>().instance);
 
-class TextureLeaseControl final : public assets::AssetLeaseControl<assets::TextureAsset> {
+template<class Asset> class TestLeaseControl final : public assets::AssetLeaseControl<Asset> {
 public:
-    explicit TextureLeaseControl(assets::TextureAsset asset)
-        : m_asset(std::move(asset)), m_key{m_asset.path, {1}}
-    {
-    }
+    explicit TestLeaseControl(Asset asset) : m_asset(std::move(asset)), m_key{m_asset.path, {1}} {}
 
     void assert_owner_thread() const noexcept override {}
     void retain_pin_on_owner() noexcept override { ++m_pins; }
     void release_pin_on_owner() noexcept override { --m_pins; }
     void mark_used_on_owner() noexcept override {}
-    const assets::TextureAsset& asset_on_owner() const noexcept override { return m_asset; }
+    const Asset& asset_on_owner() const noexcept override { return m_asset; }
     const assets::AssetCacheKey& cache_key_on_owner() const noexcept override { return m_key; }
 
 private:
-    assets::TextureAsset m_asset;
+    Asset m_asset;
     assets::AssetCacheKey m_key;
     std::size_t m_pins = 0;
 };
+
+using TextureLeaseControl = TestLeaseControl<assets::TextureAsset>;
 
 class ScriptedAlphaVideoStream final : public WorldVideoStream {
 public:
@@ -130,6 +129,17 @@ public:
 
 class FakeWorldResources final : public WorldPresentationResourceResolver {
 public:
+    std::optional<assets::ModelAsset> model;
+    Result<PreparedStageModel, Diagnostics> resolve_model(const Model&) override
+    {
+        if (!model)
+            return Result<PreparedStageModel, Diagnostics>::failure(
+                {{"model.test_missing", "Model lease unavailable"}});
+        auto control = std::make_shared<TestLeaseControl<assets::ModelAsset>>(*model);
+        control->retain_pin_on_owner();
+        return Result<PreparedStageModel, Diagnostics>::success(
+            {assets::AssetLease<assets::ModelAsset>::adopt_existing_pin_on_owner(control), {}});
+    }
     Result<PreparedStageText, Diagnostics> resolve_stage_text(const StageText& text,
                                                               std::string_view) override
     {
@@ -1091,6 +1101,87 @@ TEST_CASE("Committed Drop occurrences realize as independent Stage roots",
         CHECK(output.batch.commands().front().texture.handle == 7);
         REQUIRE(output.batch.commands().front().affine_corners);
     }
+}
+
+TEST_CASE("Models share the World transparent order but never block gameplay hits",
+          "[model][stage-backend]")
+{
+    FakeWorldResources resources;
+    auto& asset = resources.model.emplace();
+    asset.path = "project:/assets/.prepared-models/prop/model.ntpm";
+    asset.model.scenes.push_back({"Scene", {0, 1, 2}});
+    asset.model.materials.resize(2);
+    asset.model.materials[1].alpha_mode = ModelAlphaMode::Blend;
+    bool same_mesh = false;
+    SECTION("separate mesh nodes") {}
+    SECTION("depth-separated primitives of one mesh") { same_mesh = true; }
+    for (const float z : {-2.f, -3.f, -6.f}) {
+        const auto index = static_cast<std::uint32_t>(asset.model.nodes.size());
+        auto matrix = identity_matrix;
+        matrix[14] = z;
+        asset.model.nodes.push_back({"", matrix, index, {}});
+        PreparedModelPrimitive primitive{.material = index ? 1u : 0u};
+        primitive.vertices = {{{-1, -1, 0}}, {{1, -1, 0}}, {{0, 1, 0}}};
+        asset.model.meshes.push_back({{primitive}});
+        asset.buffers.push_back({{static_cast<std::uint16_t>(10 + index), 12}});
+    }
+    if (same_mesh) {
+        // Store the near primitive first; mesh-wide sorting would leave it
+        // before the farther primitive and the intervening transparent plane.
+        auto far = asset.model.meshes[2].primitives[0];
+        for (auto& vertex : far.vertices)
+            vertex.position[2] -= 3;
+        asset.model.meshes[1].primitives.push_back(std::move(far));
+        asset.buffers[1].push_back(asset.buffers[2][0]);
+        asset.model.scenes[0].roots.pop_back();
+    }
+    asset.mesh_bounds = prepared_model_geometry_bounds(asset.model);
+    StagePresentationBackend backend(resources, {}, [](Rect) {
+        return Result<RenderSurfaceLease, Diagnostics>::success(
+            std::make_shared<RetainedRenderSurface>(RetainedRenderSurface{{1, 1}, {100, 100}}));
+    });
+    StageNode camera{.id = id<StageNodeId>("camera")};
+    camera.attachments.emplace_back(Camera{Perspective3D{60, 1, 20}});
+    StageNode prop{.id = id<StageNodeId>("prop")};
+    prop.attachments.emplace_back(Model{id<AssetId>("prop"), {0, std::nullopt, false, {}}, {}, {}});
+    StageNode plane{.id = id<StageNodeId>("plane")};
+    plane.transform.position = {0, 0, -4};
+    plane.attachments.emplace_back(
+        Mesh{.primitive = MeshPrimitive::Plane, .transparent = true, .size = {2, 2, 1}});
+    plane.attachments.emplace_back(InputRegion{.id = id<InputRegionId>("hit"),
+                                               .shape = Rect{-1, -1, 2, 2},
+                                               .alpha_mask = std::nullopt,
+                                               .target = semantic_target("plane")});
+    const auto stage = id<StageId>("world");
+    SpatialDefinitions definitions;
+    definitions.stages.emplace(stage, Stage{stage,
+                                            StageSpace::World3D,
+                                            {camera, prop, plane},
+                                            {{{{}, {camera.id}}, ViewportOutput{}}}});
+    StageOccurrences occurrences;
+    const PresentationOwner owner =
+        ShellPresentationOwner{ShellPresentationScopeId::from_number(1)};
+    REQUIRE(occurrences.recompose(definitions, {{{owner, id<StageMountSlotId>("world")}, stage}}));
+    auto snapshot = std::make_shared<const StageSnapshot>(occurrences.snapshot());
+    REQUIRE(backend.reconcile(snapshot, PresentationSnapshotRevision::from_number(1), {100, 100}));
+    const auto& commands =
+        std::get<WorldMeshBatch>(backend.frame()->outputs.front().world->pass.content).commands;
+    REQUIRE(commands.size() == 4);
+    REQUIRE(commands[0].model);
+    CHECK_FALSE(commands[0].transparent);
+    REQUIRE(commands[1].model);
+    CHECK(commands[1].model->vertices == 12);
+    CHECK(commands[1].world[14] == (same_mesh ? -3 : -6));
+    CHECK_FALSE(commands[2].model);
+    REQUIRE(commands[3].model);
+    CHECK(commands[3].model->vertices == 11);
+    CHECK(commands[3].world[14] == -3);
+    REQUIRE(backend.pick({50, 50}));
+    const auto previous = backend.frame();
+    resources.model.reset();
+    CHECK_FALSE(
+        backend.reconcile(snapshot, PresentationSnapshotRevision::from_number(2), {100, 100}));
+    CHECK(backend.frame() == previous);
 }
 
 TEST_CASE("World Stage admission retains the projected output, picking and texture leases",

@@ -602,6 +602,21 @@ if(BUILD_TESTING)
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tests/native_cli/model_import.py"
             "$<TARGET_FILE:noveltea-native-cli>" "${CMAKE_SOURCE_DIR}")
     set_tests_properties(native_cli_model_import PROPERTIES TIMEOUT 180)
+    if(NOVELTEA_NATIVE_CLI_COMPILER_IDENTITY)
+        add_test(NAME native_cli_model_staging
+            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tests/native_cli/model_staging.py"
+                "$<TARGET_FILE:noveltea-native-cli>" "$<TARGET_FILE:noveltea-focused-preparation-certify>"
+                "${CMAKE_SOURCE_DIR}")
+        set_tests_properties(native_cli_model_staging PROPERTIES TIMEOUT 240)
+        if(NOVELTEA_BUILD_PLAYER AND NOVELTEA_ENABLE_MODEL_3D AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
+            add_dependencies(noveltea-focused-preparation-certify noveltea-stage-engine-worker)
+            add_test(NAME native_cli_model_render_boot
+                COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tests/native_cli/model_staging.py"
+                    "$<TARGET_FILE:noveltea-native-cli>" "$<TARGET_FILE:noveltea-focused-preparation-certify>"
+                    "${CMAKE_SOURCE_DIR}" "$<TARGET_FILE:noveltea-player>")
+            set_tests_properties(native_cli_model_render_boot PROPERTIES TIMEOUT 420)
+        endif()
+    endif()
     set(_stage_preparation_package)
     if(NOVELTEA_NATIVE_CLI_COMPILER_IDENTITY)
         set(_stage_preparation_package --package)

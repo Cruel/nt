@@ -109,6 +109,7 @@ add_custom_target(format
 option(NOVELTEA_BUILD_SANDBOX "Build the sandbox application" ON)
 option(NOVELTEA_BUILD_EDITOR_PREVIEW "Build the Web-only editor preview application" OFF)
 option(NOVELTEA_BUILD_PLAYER "Build the release-facing player application" ON)
+option(NOVELTEA_ENABLE_MODEL_3D "Enable static 3D Model rendering" ON)
 option(NOVELTEA_ENABLE_EDITOR_VIEWPORT
     "Build the application-owned native editor viewport overlay"
     ${NOVELTEA_BUILD_EDITOR_PREVIEW})

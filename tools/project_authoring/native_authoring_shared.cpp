@@ -1831,6 +1831,64 @@ core::ModelBinding decode_authoring_model_binding(const Json& value)
     return result;
 }
 
+authoring::ModelPreparation prepare_pinned_model_asset(const Json& data,
+                                                       const std::filesystem::path& root,
+                                                       const Json& revisions,
+                                                       const std::string& owner_path)
+{
+    namespace fs = std::filesystem;
+    using namespace core;
+    using namespace authoring;
+    const auto fail = [&](std::string code, std::string message) -> void {
+        throw NativeCompileDiagnostic(owner_path, std::move(code), std::move(message));
+    };
+    const auto relative = data.at("source").at("path").get<std::string>();
+    const auto source_path = fs::path(std::u8string(relative.begin(), relative.end()));
+    const auto matches = [&](const std::string& name, std::string_view bytes) {
+        return revisions.contains(name) && revisions.at(name).is_string() &&
+               source_revision_matches(bytes, revisions.at(name).get<std::string>());
+    };
+    if (!revisions.contains(relative))
+        fail("model.source_revision", "Model source is not pinned: " + relative);
+    auto prepared = prepare_model_source(root / source_path, root);
+    if (!prepared)
+        fail(prepared.error().code, prepared.error().message);
+    // Compare the bytes actually consumed by preparation with the
+    // admitted source authority, not just filesystem timestamps.
+    const auto absolute = fs::canonical(root / source_path);
+    const auto boundary = fs::canonical(root);
+    const auto [end, file] =
+        std::mismatch(boundary.begin(), boundary.end(), absolute.begin(), absolute.end());
+    if (end != boundary.end() || file == absolute.end() || !fs::is_regular_file(absolute))
+        fail("model.source_revision", "Model source escaped its pinned boundary.");
+    const auto size = fs::file_size(absolute);
+    if (size > model_limits::source_bytes)
+        fail("model.source_revision", "Model source exceeds its byte budget.");
+    std::ifstream input(absolute, std::ios::binary);
+    std::string bytes(static_cast<std::size_t>(size), '\0');
+    if (!input.read(bytes.data(), static_cast<std::streamsize>(bytes.size())) ||
+        input.peek() != std::char_traits<char>::eof() || input.bad() || !matches(relative, bytes) ||
+        "sha256:" + sha256_hex(std::as_bytes(std::span(bytes))) != prepared.value().source_hash)
+        fail("model.source_revision", "Model source revision changed: " + relative);
+    std::set<std::string> dependencies;
+    for (const auto& dependency : prepared.value().dependencies) {
+        const auto name =
+            (source_path.parent_path() / fs::path(std::u8string(dependency.relative_path.begin(),
+                                                                dependency.relative_path.end())))
+                .generic_u8string();
+        const std::string key(name.begin(), name.end());
+        dependencies.insert(key);
+        const std::string_view consumed(reinterpret_cast<const char*>(dependency.bytes.data()),
+                                        dependency.bytes.size());
+        if (!matches(key, consumed))
+            fail("model.source_revision", "Model dependency revision changed: " + key);
+    }
+    const auto declared = data.value("modelDependencies", std::vector<std::string>{});
+    if (dependencies != std::set<std::string>(declared.begin(), declared.end()))
+        fail("model.dependencies_changed", "Model dependency topology changed.");
+    return std::move(prepared).value();
+}
+
 ModelAttachmentLowerer pinned_model_attachment_lowerer(const Json& project,
                                                        const std::filesystem::path& root,
                                                        const Json& revisions)
@@ -1863,54 +1921,7 @@ ModelAttachmentLowerer pinned_model_attachment_lowerer(const Json& project,
         auto found = cache.find(id);
         if (found == cache.end()) {
             const auto& data = assets.at(id).at("data");
-            const auto relative = data.at("source").at("path").get<std::string>();
-            const auto source_path = fs::path(std::u8string(relative.begin(), relative.end()));
-            const auto matches = [&](const std::string& name, std::string_view bytes) {
-                return revisions.contains(name) && revisions.at(name).is_string() &&
-                       source_revision_matches(bytes, revisions.at(name).get<std::string>());
-            };
-            if (!revisions.contains(relative))
-                fail("model.source_revision", "Model source is not pinned: " + relative);
-            auto prepared = prepare_model_source(root / source_path, root);
-            if (!prepared)
-                fail(prepared.error().code, prepared.error().message);
-            // Compare the bytes actually consumed by preparation with the
-            // admitted source authority, not just filesystem timestamps.
-            const auto absolute = fs::canonical(root / source_path);
-            const auto boundary = fs::canonical(root);
-            const auto [end, file] =
-                std::mismatch(boundary.begin(), boundary.end(), absolute.begin(), absolute.end());
-            if (end != boundary.end() || file == absolute.end() || !fs::is_regular_file(absolute))
-                fail("model.source_revision", "Model source escaped its pinned boundary.");
-            const auto size = fs::file_size(absolute);
-            if (size > model_limits::source_bytes)
-                fail("model.source_revision", "Model source exceeds its byte budget.");
-            std::ifstream input(absolute, std::ios::binary);
-            std::string bytes(static_cast<std::size_t>(size), '\0');
-            if (!input.read(bytes.data(), static_cast<std::streamsize>(bytes.size())) ||
-                input.peek() != std::char_traits<char>::eof() || input.bad() ||
-                !matches(relative, bytes) ||
-                "sha256:" + sha256_hex(std::as_bytes(std::span(bytes))) !=
-                    prepared.value().source_hash)
-                fail("model.source_revision", "Model source revision changed: " + relative);
-            std::set<std::string> dependencies;
-            for (const auto& dependency : prepared.value().dependencies) {
-                const auto name = (source_path.parent_path() /
-                                   fs::path(std::u8string(dependency.relative_path.begin(),
-                                                          dependency.relative_path.end())))
-                                      .generic_u8string();
-                const std::string key(name.begin(), name.end());
-                dependencies.insert(key);
-                const std::string_view consumed(
-                    reinterpret_cast<const char*>(dependency.bytes.data()),
-                    dependency.bytes.size());
-                if (!matches(key, consumed))
-                    fail("model.source_revision", "Model dependency revision changed: " + key);
-            }
-            const auto declared = data.value("modelDependencies", std::vector<std::string>{});
-            if (dependencies != std::set<std::string>(declared.begin(), declared.end()))
-                fail("model.dependencies_changed", "Model dependency topology changed.");
-            PreparedAsset record{std::move(prepared.value()), {}, {}};
+            PreparedAsset record{prepare_pinned_model_asset(data, root, revisions, path), {}, {}};
             std::set<std::string> keys;
             for (const auto& raw : array(data, "modelBindings")) {
                 auto binding = decode_authoring_model_binding(raw);

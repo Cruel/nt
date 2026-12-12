@@ -267,6 +267,35 @@ source bytes cause a stale-binding diagnostic rather than silently retargeting t
 Texture bindings may carry an ordinary Image Asset reference in `image`. Model Assets
 themselves are not localizable.
 
+A World Stage or Composition node can carry one static `model` attachment as its
+primary drawable. An Input Region, Drop Surface or Stage Controller can share that
+node. The following Stage excerpt selects an authored scene and a subtree.
+
+```yaml
+- id: desk
+  model:
+    asset: office
+    scene: Main
+    roots: [Desk]
+    textureOverrides:
+      Wood: oak
+    nodeOverrides:
+      Drawer: {position: [0, 0, 0.1]}
+```
+
+Selectors use unique names or Model Binding keys. Omit `scene` for the default or
+only scene. Omit `roots` for the entire scene. Selected subtrees must be disjoint.
+The default `rootTransformMode` is `model-owned`. Use `stage-owned` only after
+lifting a single decomposable root's rest transform onto the Stage Node. The
+occurrence then evaluates that root at identity and rejects local overrides or
+non-excluded clips targeting it. `excludedClips` stores the clip selectors omitted
+from this occurrence. Local overrides require a decomposable node and support
+`position`, `rotationDeg`, `scale` and optional `mode: additive`.
+
+Use `noveltea render model <asset-id> --output model.png` to frame the default or
+only scene, or `noveltea render stage <stage-id> --output stage.png` to inspect
+an authored scene selection, camera, pose and texture overrides.
+
 `noveltea asset inspect <id>` (also `entity inspect assets <id>`) reports current
 scene, node, clip, camera, material, image, dependency and binding metadata. Use
 `asset import --extract-textures <path>` for explicit extraction; for an already

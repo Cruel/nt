@@ -157,6 +157,7 @@ struct RealizedStageFrame {
     std::map<core::StageOccurrenceId, StageSurfacePass> layout_surface_materials;
     std::map<StageSpriteKey, StageSpriteResource> sprites;
     std::map<StageSpriteKey, PreparedStageText> texts;
+    std::map<core::StageOccurrenceId, PreparedStageModel> models;
     struct AmbientMotion {
         core::StageMountKey mount;
         core::StageOccurrenceId binding_node;

@@ -2984,6 +2984,7 @@ ProjectSession::prepare_focused_working(std::uint64_t expected_revision, std::st
         }
         const std::string collection = text_style                 ? "typography"
                                        : inline_stage             ? "rooms"
+                                       : subject == "model"       ? "assets"
                                        : subject == "stage"       ? "stages"
                                        : subject == "animation"   ? "animations"
                                        : subject == "composition" ? "compositions"
@@ -3813,6 +3814,19 @@ ProjectSession::prepare_focused_working(std::uint64_t expected_revision, std::st
             if (path.starts_with("i18n/") || (uses_materials && path.starts_with("shaders/")))
                 paths.insert(path);
         std::set<std::string> required_paths;
+        // External glTF buffers and images belong to the pinned Model snapshot,
+        // even when they have no independent Asset record.
+        if (project.contains("assets"))
+            for (const auto& asset : project.at("assets").object_range()) {
+                const auto& data = asset.value().at("data");
+                if (!data.contains("modelDependencies"))
+                    continue;
+                for (const auto& dependency : data.at("modelDependencies").array_range()) {
+                    const auto path = dependency.as<std::string>();
+                    paths.insert(path);
+                    required_paths.insert(path);
+                }
+            }
         // materialize_body refreshes only the serialized index, not the graph
         // generation. Its source ownership table includes file-backed Assets.
         semantic_graph_->materialize_body();

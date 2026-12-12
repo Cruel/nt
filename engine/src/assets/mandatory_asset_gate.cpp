@@ -12,6 +12,7 @@
 #include <cstdio>
 #include <limits>
 #include <sstream>
+#include <set>
 #include <type_traits>
 #include <utility>
 
@@ -553,6 +554,7 @@ struct MandatoryAssetRequestGroup::Impl {
         for (auto& record : pending)
             cancel_request(record.handle);
         pending.clear();
+        retained.clear();
         state = MandatoryAssetGroupState::Failed;
         progress.state = core::LoadingState::Failed;
         progress.retryable = false;
@@ -567,6 +569,7 @@ struct MandatoryAssetRequestGroup::Impl {
     MandatoryAssetGroupOptions options;
     Clock::time_point started_at;
     std::vector<PendingRecord> pending;
+    std::vector<StructuredAssetLeaseRecord> retained;
     std::optional<StructuredAssetLeaseSet> ready_leases;
     core::LoadingProgress progress;
     MandatoryAssetGroupState state = MandatoryAssetGroupState::Pending;
@@ -617,14 +620,14 @@ void MandatoryAssetRequestGroup::poll_on_owner(Clock::time_point now) noexcept
                     "A mandatory typed asset request reached a terminal state"));
             }
             core::append_diagnostics(m_impl->progress.diagnostics, std::move(diagnostics));
-            m_impl->progress.completed_units = ready_count;
+            m_impl->progress.completed_units = m_impl->retained.size() + ready_count;
             m_impl->fail_on_owner();
             m_impl->close_wait(now, core::AssetWaitResult::Failed);
             return;
         }
     }
 
-    m_impl->progress.completed_units = ready_count;
+    m_impl->progress.completed_units = m_impl->retained.size() + ready_count;
     if (ready_count != m_impl->pending.size()) {
         m_impl->open_wait_after_initial_poll(now);
         return;
@@ -645,9 +648,51 @@ void MandatoryAssetRequestGroup::poll_on_owner(Clock::time_point now) noexcept
         leases.push_back({std::move(record.descriptor), std::move(*lease)});
     }
     m_impl->pending.clear();
+    // Geometry is the authority for material sampling. Keep the first wave pinned
+    // until every selected texture is resident under the same transaction.
+    std::set<std::string> seen;
+    for (const auto& record : leases) {
+        const auto* model = std::get_if<AssetLease<ModelAsset>>(&record.lease);
+        if (!model)
+            continue;
+        for (const auto& demand : record.descriptor.model_demands) {
+            auto textures = model_texture_requests(model->asset(), demand);
+            if (!textures) {
+                m_impl->progress.diagnostics.push_back(textures.error());
+                m_impl->fail_on_owner();
+                m_impl->close_wait(now, core::AssetWaitResult::Failed);
+                return;
+            }
+            for (auto& [slot, request] : textures.value()) {
+                auto key =
+                    make_texture_cache_key(request, record.descriptor.cache_key.source_generation);
+                if (!seen.insert(key.stable_identity).second)
+                    continue;
+                StructuredAssetRequestDescriptor descriptor{std::move(request), std::move(key)};
+                auto submitted = submit_request(m_impl->assets, descriptor, m_impl->options.reason);
+                if (!submitted) {
+                    m_impl->progress.diagnostics.push_back(std::move(submitted).error());
+                    m_impl->fail_on_owner();
+                    m_impl->close_wait(now, core::AssetWaitResult::Failed);
+                    return;
+                }
+                m_impl->pending.push_back(
+                    {std::move(descriptor), std::move(*submitted.value_if())});
+            }
+        }
+    }
+    if (!m_impl->pending.empty()) {
+        m_impl->retained = std::move(leases);
+        m_impl->progress.total_units = m_impl->retained.size() + m_impl->pending.size();
+        m_impl->open_wait_after_initial_poll(now);
+        return;
+    }
+    for (auto& record : m_impl->retained)
+        leases.push_back(std::move(record));
+    m_impl->retained.clear();
     m_impl->ready_leases.emplace(std::move(leases));
     m_impl->state = MandatoryAssetGroupState::Ready;
-    m_impl->progress.completed_units = m_impl->requests.size();
+    m_impl->progress.completed_units = m_impl->progress.total_units.value_or(0);
     m_impl->progress.state = core::LoadingState::Completed;
     m_impl->progress.retryable = false;
     m_impl->close_wait(now, core::AssetWaitResult::Completed);
@@ -660,6 +705,7 @@ void MandatoryAssetRequestGroup::cancel_on_owner() noexcept
     for (auto& record : m_impl->pending)
         cancel_request(record.handle);
     m_impl->pending.clear();
+    m_impl->retained.clear();
     m_impl->ready_leases.reset();
     m_impl->state = MandatoryAssetGroupState::Canceled;
     m_impl->progress.state = core::LoadingState::Canceled;
@@ -1602,6 +1648,10 @@ MandatoryAssetGateResult MandatoryAssetGate::begin_on_owner(
                 });
             if (existing == m_impl->dependencies.requests.end()) {
                 m_impl->dependencies.requests.push_back(std::move(descriptor));
+            } else if (!descriptor.model_demands.empty()) {
+                existing->model_demands.insert(existing->model_demands.end(),
+                                               descriptor.model_demands.begin(),
+                                               descriptor.model_demands.end());
             } else if (auto* texture = std::get_if<TextureAssetRequest>(&existing->request)) {
                 if (const auto* incoming = std::get_if<TextureAssetRequest>(&descriptor.request))
                     texture->retain_alpha_coverage |= incoming->retain_alpha_coverage;
@@ -1813,6 +1863,10 @@ core::Result<void, core::Diagnostics> MandatoryAssetGate::include_presentation_o
             });
         if (duplicate == m_impl->dependencies.requests.end())
             m_impl->dependencies.requests.push_back(std::move(descriptor));
+        else if (!descriptor.model_demands.empty())
+            duplicate->model_demands.insert(duplicate->model_demands.end(),
+                                            descriptor.model_demands.begin(),
+                                            descriptor.model_demands.end());
     }
 
     // Keep existing subscriptions alive until the expanded group has acquired its own.

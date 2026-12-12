@@ -14,6 +14,12 @@ import { createAuthoringProject } from '../../shared/project-schema/authoring-pr
 import { defaultRoomData } from '../../shared/project-schema/authoring-rooms';
 import { runtimeExportProfileForPlatform } from '../../shared/project-schema/authoring-export';
 import { derivedPlatformCapabilities } from '../../shared/project-schema/platform-deployment';
+import {
+  prepareRuntimeArtifact,
+  verifyPreparedRuntimeArtifact,
+  type RuntimeArtifactPathAdapter,
+} from '../../shared/runtime-artifact-preparation';
+import { rendererRuntimeArtifactPaths } from '../export/runtime-artifact-adapters';
 import { prepareRuntimeArtifactForTest } from './runtime-artifact-test-helpers';
 import {
   defaultPlatformExportProfile,
@@ -72,6 +78,70 @@ async function prepared(project: ReturnType<typeof exportableProject>, projectRo
     runtime: result.artifact,
   };
 }
+
+it('uses the pinned Model projection for Play and rechecks its geometry and image inventory for export', async () => {
+  const project = exportableProject();
+  project.assets.prop = {
+    id: 'prop',
+    label: 'Prop',
+    data: {
+      kind: 'model',
+      source: { type: 'project-file', path: 'assets/models/prop.glb' },
+      aliases: [],
+      imageMetadata: null,
+    },
+  };
+  const model = { asset: { $ref: { collection: 'assets', id: 'prop' } }, scene: 'First' };
+  project.stages.world = {
+    id: 'world',
+    label: 'World',
+    data: {
+      space: 'world-3d',
+      nodes: [
+        { id: 'camera', camera: { projection: 'perspective-3d' } },
+        { id: 'item', model },
+      ],
+    },
+  } as (typeof project.stages)[string];
+  const prepared = ['model.ntpm', 'image-0.png'].map((name, i) => ({
+    assetId: 'prop',
+    kind: i ? ('prepared-model-image' as const) : ('model' as const),
+    packagePath: 'assets/.prepared-models/prop/' + name,
+    storage: 'stored' as const,
+    source: '/project/.noveltea/build/prepared-models/' + String(i).repeat(64),
+    expectedSha256: 'sha256:' + String(i).repeat(64),
+  }));
+  const paths: RuntimeArtifactPathAdapter = {
+    ...rendererRuntimeArtifactPaths,
+    async prepareModels(request) {
+      expect(request.attachments).toEqual([model]);
+      return { files: prepared, attachments: [{ asset: { kind: 'asset', id: 'prop' }, scene: 0 }] };
+    },
+  };
+  const profile = parseProjectPlatformExportSettings({ profiles: project.export.profiles })
+    .profiles[0]!;
+  const options = {
+    project,
+    projectRoot: '/project',
+    paths,
+    admittedSourceRevisions: { 'assets/models/prop.glb': 'revision' },
+    admittedRuntimeAssetReferences: ['prop', 'icon'],
+    profile: runtimeExportProfileForPlatform(project, profile.target, profile.localization),
+  };
+  const result = await prepareRuntimeArtifact({
+    ...options,
+    admittedAuthoringDiagnostics: [],
+    intent: 'play',
+  });
+  if (result.status !== 'prepared') throw new Error(JSON.stringify(result.diagnostics));
+  expect(result.artifact.fileEntries.filter((entry) => entry.assetId === 'prop')).toEqual(prepared);
+  expect(result.artifact.compiledProject.stages?.[0]?.nodes[1]?.model?.scene).toBe(0);
+  const verified = await verifyPreparedRuntimeArtifact(result.artifact, options);
+  expect(verified.status).toBe('verified');
+  const bad = structuredClone(result.artifact);
+  bad.fileEntries = bad.fileEntries.filter((entry) => entry.kind !== 'prepared-model-image');
+  expect((await verifyPreparedRuntimeArtifact(bad, options)).status).toBe('rejected');
+});
 
 function installLinuxTemplate(root: string, shaderVariants: string[]) {
   const registry = path.join(root, 'registry');

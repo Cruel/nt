@@ -11,7 +11,8 @@ collect_world_sprites(const core::WorldStageOutputFrame& world,
 {
     using Result = core::Result<void, core::Diagnostics>;
     for (const auto& draw : world.draws) {
-        if (std::holds_alternative<core::StageText>(draw.attachment))
+        if (std::holds_alternative<core::WorldModelPrimitive>(draw.attachment) ||
+            std::holds_alternative<core::StageText>(draw.attachment))
             continue;
         const StageSpriteKey key{draw.node, draw.attachment_index};
         auto panel = prepare_layout_surface(panels, materials, draw, viewport, revision, surfaces);
@@ -72,13 +73,52 @@ core::Result<void, core::Diagnostics> prepare_world(RealizedStageOutput& realize
     return Result::success();
 }
 void rebuild_world(RealizedStageOutput& output, const Sprites& sprites, const StageTexts& texts,
-                   const SurfacePasses& panels, SurfacePasses& materials, const Clock& clock,
+                   const decltype(RealizedStageFrame::models)& models, const SurfacePasses& panels,
+                   SurfacePasses& materials, const Clock& clock,
                    const StageMotionNodeSamples* motion, core::StageMaterialReadback* readback)
 {
     auto& world = *output.world;
     auto& commands = std::get<WorldMeshBatch>(world.pass.content).commands;
     commands.clear();
     for (const auto& draw : world.geometry.draws) {
+        if (const auto* part = std::get_if<core::WorldModelPrimitive>(&draw.attachment)) {
+            const auto found = models.find(draw.node);
+            if (found == models.end())
+                continue;
+            const auto& resource = found->second;
+            const auto& asset = resource.geometry.asset();
+            const auto& buffers = asset.buffers[part->mesh][part->primitive];
+            const auto index = asset.model.meshes[part->mesh].primitives[part->primitive].material;
+            static const core::PreparedModelMaterial fallback{};
+            const auto& material = index ? asset.model.materials[*index] : fallback;
+            const auto& factor = material.base_color;
+            WorldMeshCommand command{.shape = draw.shape,
+                                     .world = draw.world,
+                                     .color = {factor[0], factor[1], factor[2], factor[3]},
+                                     .transparent = draw.transparent,
+                                     .surface_source = std::nullopt};
+            const auto slot =
+                material.base_color_texture.value_or(core::PreparedModelTextureSlot{});
+            command.model =
+                ModelDrawBuffers{buffers.vertices,
+                                 buffers.indices,
+                                 material.alpha_mode,
+                                 material.alpha_cutoff,
+                                 material.double_sided,
+                                 {slot.offset[0], slot.offset[1], slot.scale[0], slot.scale[1]},
+                                 slot.rotation};
+            if (material.base_color_texture) {
+                const auto texture = resource.textures.find(*index);
+                if (texture == resource.textures.end())
+                    continue;
+                command.texture = Texture{texture->second.asset().handle};
+            }
+#if NOVELTEA_ENABLE_EDITOR_VIEWPORT
+            command.editor_occurrence = draw.node;
+#endif
+            commands.push_back(std::move(command));
+            continue;
+        }
         if (const auto* text = std::get_if<core::StageText>(&draw.attachment)) {
             const auto found = texts.find({draw.node, draw.attachment_index});
             if (found == texts.end())

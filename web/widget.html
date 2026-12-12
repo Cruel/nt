@@ -1631,7 +1631,7 @@ thead, tbody, tfoot {
         kind: entry.kind,
         ...(entry.sampling ? { sampling: entry.sampling } : {}),
         ...(entry.retainAlphaCoverage === true ? { retainAlphaCoverage: true } : {}),
-        ...(['authoring-asset', 'prepared-media'].includes(entry.sourceKind) ? { assetId: entry.assetId } : {}),
+        ...(['authoring-asset', 'prepared-media', 'prepared-model-image'].includes(entry.sourceKind) ? { assetId: entry.assetId } : {}),
         ...(entry.sourceKind === 'prepared-media' ? { width: entry.width, height: entry.height } : {}),
         ...(entry.sourceKind === 'shader-compiled-output' ? {
           shaderId: entry.shaderId,
@@ -1649,7 +1649,7 @@ thead, tbody, tfoot {
       const resourceIds = new Set();
       const logicalPaths = new Map();
       const fetchPaths = new Map();
-      const assetKinds = new Set(['image', 'audio', 'font', 'video', 'text', 'data', 'binary']);
+      const assetKinds = new Set(['image', 'audio', 'font', 'video', 'text', 'data', 'binary', 'model']);
       const samplingValues = new Set(['linear', 'nearest']);
       for (const entry of entries) {
         if (!entry || typeof entry !== 'object') throw new Error('Focused preview manifest entry is invalid.');
@@ -1689,8 +1689,25 @@ thead, tbody, tfoot {
             throw new Error(`Focused preview authoring Asset identity is invalid: '${entry.resourceId}'.`);
           }
           if (!assetKinds.has(entry.kind)) throw new Error(`Focused preview Asset kind is invalid: '${entry.kind || ''}'.`);
+          if (entry.kind === 'model'
+              ? !hasPinnedFetchPath || entry.logicalPath !== `project:/assets/.prepared-models/${entry.assetId}/model.ntpm`
+              : entry.logicalPath.startsWith('project:/assets/.prepared-models/')) {
+            throw new Error('Model geometry requires a pinned canonical prepared path.');
+          }
           if (entry.sampling !== undefined && (entry.kind !== 'image' || !samplingValues.has(entry.sampling))) {
             throw new Error(`Focused preview Asset sampling is invalid: '${entry.sampling || ''}'.`);
+          }
+        } else if (entry.sourceKind === 'prepared-model-image') {
+          const prefix = `project:/assets/.prepared-models/${entry.assetId}/`;
+          const filename = entry.logicalPath.startsWith(prefix) ? entry.logicalPath.slice(prefix.length) : '';
+          const match = /^image-(0|[1-9]\d*)\.(png|jpg)$/.exec(filename);
+          if (typeof entry.assetId !== 'string' || !entry.assetId || !hasPinnedFetchPath ||
+              !match || Number(match[1]) > 0xffffffff ||
+              entry.resourceId !== `model-image:${entry.assetId}:${filename}` ||
+              entry.kind !== 'model-image' || entry.sampling !== undefined ||
+              entry.width !== undefined || entry.height !== undefined ||
+              entry.retainAlphaCoverage || entry.retainRegionMaskCoverage) {
+            throw new Error('Focused preview private Model image identity is invalid.');
           }
         } else if (entry.sourceKind === 'prepared-media') {
           if (typeof entry.assetId !== 'string' || !entry.assetId.startsWith('prepared-video-') ||

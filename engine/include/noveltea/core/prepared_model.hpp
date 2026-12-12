@@ -97,7 +97,7 @@ struct PreparedModelMaterial {
 // Encoded image data is independent of vertex/index data. Base-color slots are sRGB.
 struct PreparedModelImage {
     std::string mime_type;
-    std::vector<std::byte> bytes;
+    std::uint32_t width, height;
     bool operator==(const PreparedModelImage&) const = default;
 };
 
@@ -149,6 +149,8 @@ struct PreparedModelStaticOccurrence {
     std::vector<PreparedModelLocalOverride> local_overrides;
     bool operator==(const PreparedModelStaticOccurrence&) const = default;
 };
+
+[[nodiscard]] bool model_transform_mirrored(const Mat4& world);
 
 struct PreparedModelNodePose {
     std::uint32_t node;

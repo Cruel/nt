@@ -480,3 +480,7 @@ if(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
         -Wall -Wextra -Wpedantic -Wno-unused-parameter
     )
 endif()
+
+set_property(SOURCE src/core/player_bootstrap.cpp src/stage_presentation.cpp
+    src/render/bgfx/bgfx_geometry_submission.cpp APPEND PROPERTY COMPILE_DEFINITIONS
+    NOVELTEA_ENABLE_MODEL_3D=$<BOOL:${NOVELTEA_ENABLE_MODEL_3D}>)

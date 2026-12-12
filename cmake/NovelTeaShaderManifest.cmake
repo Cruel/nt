@@ -3,6 +3,7 @@ set(NOVELTEA_SHADER_PROGRAMS
     triangle vs_triangle.sc fs_triangle.sc
     quad     vs_quad.sc     fs_quad.sc
     world_mesh world/vs_mesh.sc fs_quad.sc
+    model_unlit world/vs_mesh.sc world/fs_model.sc
     world_surface world/vs_mesh.sc fs_premultiplied_quad.sc
     video_alpha vs_quad.sc fs_video_alpha.sc
     video_yuv vs_video_yuv.sc fs_video_yuv.sc

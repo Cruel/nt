@@ -415,8 +415,42 @@ export function lowerCompositionValue(value: AuthoredCompositionValue): Compiled
       return { kind: 'motion-track', id };
   }
 }
+function visitRoomStacks(
+  project: AuthoringProject,
+  visit: (id: string, data: ReturnType<typeof parseRoomData>, archetype: boolean) => void,
+) {
+  for (const [id, record] of sortedEntries(project.rooms))
+    visit(id, parseRoomData(resolveGameplayInstanceRecord(project, 'room', record)?.data), false);
+  for (const [id, record] of sortedEntries(project.archetypes)) {
+    const configuration = resolveArchetypeConfiguration(project, id);
+    if (record.data.instanceKind === 'room' && configuration)
+      visit(id, parseRoomData(configuration.data), true);
+  }
+}
+
+export function visitProjectModels(
+  project: AuthoringProject,
+  visit: (model: NonNullable<StageNodeData['model']>) => void,
+) {
+  const visitNodes = (nodes: readonly StageNodeData[]) => {
+    for (const { model, children } of nodes) {
+      if (model) visit(model);
+      if (children) visitNodes(children);
+    }
+  };
+  for (const { data } of Object.values(project.stages ?? {})) visitNodes(data.nodes);
+  for (const { data } of Object.values(project.compositions ?? {})) visitNodes(data.nodes);
+  visitRoomStacks(project, (_, room) => {
+    for (const mount of room?.stages ?? []) if ('inline' in mount) visitNodes(mount.inline.nodes);
+  });
+}
+
+export type ModelLowerer = (
+  model: NonNullable<StageNodeData['model']>,
+) => NonNullable<StageNodeWire['model']>;
 export function lowerSpatialAuthoringProject(
   project: AuthoringProject,
+  lowerModel?: ModelLowerer,
 ): Pick<
   CompiledProjectWire,
   | 'stages'
@@ -510,11 +544,11 @@ export function lowerSpatialAuthoringProject(
       children,
       ...common
     } = node;
-    // This legacy in-memory certification compiler cannot read pinned physical
-    // glTF metadata. Never emit authored names as resolved runtime indices.
-    if (model) throw new Error('Model attachments require the native physical compiler.');
+    if (model && !lowerModel)
+      throw new Error('Model attachments require the native physical compiler.');
     return {
       ...common,
+      ...(model && lowerModel ? { model: lowerModel(model) } : {}),
       ...(controller
         ? {
             controller: (() => {
@@ -744,17 +778,7 @@ export function lowerSpatialAuthoringProject(
         };
       });
   };
-  for (const [id, record] of sortedEntries(project.rooms))
-    lowerRoomStack(
-      id,
-      parseRoomData(resolveGameplayInstanceRecord(project, 'room', record)?.data),
-      false,
-    );
-  for (const [id, record] of sortedEntries(project.archetypes)) {
-    const configuration = resolveArchetypeConfiguration(project, id);
-    if (record.data.instanceKind === 'room' && configuration)
-      lowerRoomStack(id, parseRoomData(configuration.data), true);
-  }
+  visitRoomStacks(project, lowerRoomStack);
   return {
     ...(project.sessionStages?.length
       ? {
@@ -1086,7 +1110,8 @@ export function lowerSharedAuthoringProject(project: AuthoringProject): SharedLo
         assets.push({
           id,
           kind: data.kind,
-          path: data.source.path,
+          path:
+            data.kind === 'model' ? `assets/.prepared-models/${id}/model.ntpm` : data.source.path,
           aliases: [...data.aliases],
           ...localizedFields,
         });

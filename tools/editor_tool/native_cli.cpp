@@ -3754,6 +3754,14 @@ int run_editor_native_operation(std::string_view operation)
 
     // The host compiler links the shared focused preparation target, not the
     // graphics worker. Do not reopen the saved Project for this operation.
+    if (operation == "prepare-models") {
+        const auto response =
+            noveltea::cli::prepare_editor_models(nlohmann::json::parse(request)).dump();
+        if (response.size() > 16 * 1024 * 1024)
+            throw std::runtime_error("Prepared Model response exceeds 16 MiB.");
+        std::cout << response;
+        return std::cout ? 0 : 1;
+    }
     if (operation == "prepare-focused-working") {
         const auto response = noveltea::cli::prepare_editor_focused_working(request).dump();
         if (response.size() > 16 * 1024 * 1024)

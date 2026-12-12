@@ -210,6 +210,17 @@ const authoringManifestEntrySchema = z
         path: ['resourceId'],
         message: 'Authoring resourceId must equal asset:<assetId>.',
       });
+    if (
+      entry.kind === 'model'
+        ? !entry.pinnedFetchPath ||
+          entry.logicalPath !== `project:/assets/.prepared-models/${entry.assetId}/model.ntpm`
+        : entry.logicalPath.startsWith('project:/assets/.prepared-models/')
+    )
+      context.addIssue({
+        code: 'custom',
+        path: ['logicalPath'],
+        message: 'Model geometry requires a pinned canonical prepared path.',
+      });
   });
 
 const projectSourceManifestEntrySchema = strict({
@@ -303,11 +314,43 @@ const preparedMediaManifestEntrySchema = strict({
     });
 });
 
+const modelImageIdentity = (entry: {
+  assetId: string;
+  resourceId: string;
+  logicalPath: string;
+}) => {
+  const prefix = `project:/assets/.prepared-models/${entry.assetId}/`;
+  if (!entry.logicalPath.startsWith(prefix)) return false;
+  const filename = entry.logicalPath.slice(prefix.length);
+  const match = /^image-(0|[1-9]\d*)\.(png|jpg)$/u.exec(filename);
+  return (
+    match !== null &&
+    Number(match[1]) <= 0xffffffff &&
+    entry.resourceId === `model-image:${entry.assetId}:${filename}`
+  );
+};
+
+const preparedModelImageFields = {
+  resourceId: z.string().startsWith('model-image:'),
+  sourceKind: z.literal('prepared-model-image'),
+  assetId: z.string().min(1),
+  kind: z.literal('model-image'),
+  logicalPath: projectLogicalPathSchema,
+};
+
+const preparedModelImageManifestEntrySchema = strict({
+  ...manifestBase,
+  ...preparedModelImageFields,
+  pinnedFetchPath: manifestBase.pinnedFetchPath.unwrap(),
+  fetchProjectRelativePath: z.never().optional(),
+}).refine(modelImageIdentity);
+
 export const previewResourceManifestEntrySchema = z.union([
   authoringManifestEntrySchema,
   projectSourceManifestEntrySchema,
   shaderManifestEntrySchema,
   preparedMediaManifestEntrySchema,
+  preparedModelImageManifestEntrySchema,
 ]);
 export type PreviewResourceManifestEntry = z.infer<typeof previewResourceManifestEntrySchema>;
 
@@ -350,7 +393,18 @@ export const nativePreviewResourceManifestEntrySchema = z.union([
           path: ['resourceId'],
           message: 'Authoring resourceId must equal asset:<assetId>.',
         });
+      if (
+        entry.kind === 'model'
+          ? entry.logicalPath !== `project:/assets/.prepared-models/${entry.assetId}/model.ntpm`
+          : entry.logicalPath.startsWith('project:/assets/.prepared-models/')
+      )
+        context.addIssue({
+          code: 'custom',
+          path: ['logicalPath'],
+          message: 'Model geometry requires a canonical prepared path.',
+        });
     }),
+  strict({ ...nativeBase, ...preparedModelImageFields }).refine(modelImageIdentity),
   strict({
     ...nativeBase,
     resourceId: z.string().regex(/^asset:prepared-video-.+$/),
@@ -443,6 +497,16 @@ export const projectNativeManifest = (
         sampling: entry.sampling,
         width: entry.width,
         height: entry.height,
+      };
+    if (entry.sourceKind === 'prepared-model-image')
+      return {
+        resourceId: entry.resourceId,
+        sourceKind: entry.sourceKind,
+        assetId: entry.assetId,
+        logicalPath: entry.logicalPath,
+        contentHash: entry.contentHash,
+        byteSize: entry.byteSize,
+        kind: entry.kind,
       };
     return {
       resourceId: entry.resourceId,

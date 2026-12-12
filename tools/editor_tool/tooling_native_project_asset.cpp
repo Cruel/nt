@@ -1313,7 +1313,7 @@ Json native_project_asset_import(const Json& request, ProjectSession& session, c
                              ++suffix)
                             path = prefix + "-" + std::to_string(suffix) + extension;
                         planned_destinations.insert(path);
-                        add_image(path, {}, model_bytes(texture.bytes), true, {index});
+                        add_image(path, {}, model_bytes(model->images[index].bytes), true, {index});
                     }
                 }
                 for (std::size_t index = 0; index < model->model.materials.size(); ++index) {

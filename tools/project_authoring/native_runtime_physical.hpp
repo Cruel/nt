@@ -21,6 +21,8 @@ void prepare_native_shader_metadata(nlohmann::json& metadata, const nlohmann::js
                                     const std::vector<std::string>& variants,
                                     const std::function<bool()>& cancelled = {});
 
+[[nodiscard]] nlohmann::json prepare_editor_models(const nlohmann::json& request);
+
 // Physical preparation is deliberately separate from pure artifact assembly.
 // The caller owns the admitted Project generation and must prove it remains
 // current before and after this operation, including before publication.

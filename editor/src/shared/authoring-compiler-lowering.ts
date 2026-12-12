@@ -1,6 +1,7 @@
 import { lowerDialogueAndInteractionPrograms } from './authoring-compiler-dialogue-interaction-lowering';
 import { lowerSceneAndRoomPrograms } from './authoring-compiler-scene-room-lowering';
 import {
+  type ModelLowerer,
   lowerSharedAuthoringProject,
   lowerSpatialAuthoringProject,
 } from './authoring-compiler-shared-lowering';
@@ -243,7 +244,10 @@ function hasErrors(diagnostics: readonly CompiledDiagnostic[]): boolean {
 }
 
 /** Lowers every specialized family into the complete, unpublished wire draft. */
-function lowerAuthoringProject(project: AuthoringProject): LoweringResult {
+function lowerAuthoringProject(
+  project: AuthoringProject,
+  lowerModel?: ModelLowerer,
+): LoweringResult {
   const managedLua = lowerManagedLuaLocalization(project);
   const loweringProject = managedLua.project;
   return withPackageMessageIds(loweringProject, () => {
@@ -276,7 +280,10 @@ function lowerAuthoringProject(project: AuthoringProject): LoweringResult {
         if (remainingPrograms.draft) {
           // Spatial Text sources must share the post-managed-Lua Message ID
           // table used by the emitted localization catalogs.
-          Object.assign(remainingPrograms.draft, lowerSpatialAuthoringProject(loweringProject));
+          Object.assign(
+            remainingPrograms.draft,
+            lowerSpatialAuthoringProject(loweringProject, lowerModel),
+          );
           return { diagnostics, project: remainingPrograms.draft };
         }
       }
@@ -331,6 +338,7 @@ export function preflightAdmittedAuthoringProject(
 export function compileAuthoringProjectValue(
   project: AuthoringProject,
   sourceRevisions?: Readonly<Record<string, string>>,
+  lowerModel?: ModelLowerer,
 ): CompileValueResult<CompiledProjectWire> {
   const context: CompilerContext = { diagnostics: [], stages: [] };
 
@@ -367,7 +375,7 @@ export function compileAuthoringProjectValue(
 
   addStage(context, 'link', 'skipped');
 
-  const lowered = lowerAuthoringProject(context.normalizedProject);
+  const lowered = lowerAuthoringProject(context.normalizedProject, lowerModel);
   context.diagnostics.push(...lowered.diagnostics);
   addStage(context, 'lower', hasErrors(lowered.diagnostics) ? 'failed' : 'completed');
   if (!lowered.project || hasErrors(context.diagnostics)) {

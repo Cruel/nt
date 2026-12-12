@@ -156,6 +156,7 @@ evaluate_frame_ambient_samples(RealizedStageFrame& frame,
 {
     using Result = core::Result<void, core::Diagnostics>;
     StageMotionNodeSamples samples;
+    samples.eval.models = frame.ambient_samples.eval.models;
     for (const auto& [key, text] : frame.texts)
         samples.eval.text_effect_padding.emplace(key.node, text.effect_padding);
     for (auto& [occ, motion] : frame.ambient_motions) {
@@ -420,16 +421,69 @@ StagePresentationBackend::prepare(std::shared_ptr<const core::StageSnapshot> sna
     // Multiple occurrences of the same resolved authored definition share compiled
     // data, with separate evaluator storage and clocks.
     std::multimap<core::MotionTrackId, const RealizedStageFrame::AmbientMotion*> prepared_tracks;
+#if NOVELTEA_ENABLE_MODEL_3D
+    // Reuse bounds for repeated occurrences within the candidate. Transparent
+    // primitives in one mesh can be separated in depth, so the mesh-wide
+    // AABB is not a valid per-draw sorting key.
+    std::map<const assets::ModelAsset*,
+             std::map<std::uint32_t, std::vector<core::PreparedModelBounds>>>
+        primitive_bounds;
+#endif
     for (const auto& stage : candidate->snapshot->stages) {
         for (const auto& node : stage.nodes) {
-            // Until Model realization is linked, never publish a frame with
-            // silently omitted geometry (including detached focused preview).
-            if (std::ranges::any_of(node.attachments, [](const auto& attachment) {
-                    return std::holds_alternative<core::Model>(attachment);
-                }))
-                return failure<std::shared_ptr<RealizedStageFrame>>(
-                    "model.realization_unavailable", "Static Model realization is not available.");
             for (std::size_t i = 0; i < node.attachments.size(); ++i) {
+                if (const auto* model = std::get_if<core::Model>(&node.attachments[i])) {
+#if NOVELTEA_ENABLE_MODEL_3D
+                    auto resource = m_resources.resolve_model(*model);
+                    if (!resource)
+                        return Result::failure(std::move(resource).error());
+                    const auto& asset = resource.value().geometry.asset();
+                    auto pose = core::evaluate_static_model_pose(
+                        asset.model, asset.mesh_bounds, model->occurrence, core::identity_matrix);
+                    if (!pose)
+                        return Result::failure({pose.error()});
+                    auto parts = std::make_shared<std::vector<core::WorldModelPrimitive>>();
+                    for (const auto& sample : pose.value().nodes) {
+                        const auto mesh = asset.model.nodes[sample.node].mesh;
+                        if (!mesh)
+                            continue;
+                        const auto& primitives = asset.model.meshes[*mesh].primitives;
+                        auto& bounds = primitive_bounds[&asset][*mesh];
+                        if (bounds.empty()) {
+                            bounds.reserve(primitives.size());
+                            for (const auto& primitive : primitives) {
+                                if (primitive.vertices.empty())
+                                    return failure<std::shared_ptr<RealizedStageFrame>>(
+                                        "model.pose_invalid", "Model primitive has no vertices.");
+                                const auto& first = primitive.vertices.front().position;
+                                core::PreparedModelBounds box{first, first};
+                                for (const auto& vertex : primitive.vertices)
+                                    for (std::size_t axis = 0; axis < 3; ++axis) {
+                                        box.min[axis] =
+                                            std::min(box.min[axis], vertex.position[axis]);
+                                        box.max[axis] =
+                                            std::max(box.max[axis], vertex.position[axis]);
+                                    }
+                                bounds.push_back(box);
+                            }
+                        }
+                        for (std::size_t j = 0; j < primitives.size(); ++j) {
+                            const auto material = primitives[j].material;
+                            const bool blend =
+                                material && asset.model.materials[*material].alpha_mode ==
+                                                core::ModelAlphaMode::Blend;
+                            parts->push_back(
+                                {sample.node, *mesh, j, sample.world, bounds[j], blend});
+                        }
+                    }
+                    candidate->ambient_samples.eval.models.emplace(node.occurrence,
+                                                                   std::move(parts));
+                    candidate->models.emplace(node.occurrence, std::move(resource).value());
+#else
+                    return failure<std::shared_ptr<RealizedStageFrame>>(
+                        "model.realization_unavailable", "Player was built without model-3d.");
+#endif
+                }
                 const auto* text = std::get_if<core::StageText>(&node.attachments[i]);
                 if (!text)
                     continue;
@@ -1047,7 +1101,7 @@ void StagePresentationBackend::rebuild_batches(RealizedStageFrame& frame, bool s
         output.batch.clear();
         output.input_transforms_sampled = false;
         if (output.world)
-            rebuild_world(output, frame.sprites, frame.texts, frame.layout_surfaces,
+            rebuild_world(output, frame.sprites, frame.texts, frame.models, frame.layout_surfaces,
                           frame.layout_surface_materials, m_clock, motion, readback);
         else
             rebuild_canvas(output, frame.sprites, frame.texts, frame.viewport, m_clock,
@@ -1973,7 +2027,10 @@ std::optional<RealizedStageFrame> StagePresentationBackend::sample_reactive(
                     found->second, pose.billboard, camera_world, world.projection, pose.pivot);
                 if (!matrix)
                     return std::nullopt;
-                draw.world = batch.commands[i].world = *matrix;
+                auto resolved_matrix = *matrix;
+                if (const auto* part = std::get_if<core::WorldModelPrimitive>(&draw.attachment))
+                    resolved_matrix = core::multiply(*matrix, part->local);
+                draw.world = batch.commands[i].world = resolved_matrix;
                 if (auto& paint = batch.commands[i].text) {
                     const auto& text = std::get<core::StageText>(draw.attachment);
                     auto logical_to_world = core::identity_matrix;
@@ -2001,7 +2058,8 @@ std::optional<RealizedStageFrame> StagePresentationBackend::sample_reactive(
                               draw.shape);
                 ordering.push_back(
                     {definition->second->canvas,
-                     -core::transform_point(matrices->view, core::transform_point(*matrix, center))
+                     -core::transform_point(matrices->view,
+                                            core::transform_point(resolved_matrix, center))
                           .z,
                      draw.transparent, pose.billboard});
             }

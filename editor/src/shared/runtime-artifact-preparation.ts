@@ -1,3 +1,4 @@
+import { visitProjectModels, type ModelLowerer } from './authoring-compiler-shared-lowering';
 import { compileAuthoringProjectValue } from './authoring-compiler-lowering';
 import type {
   PackageExportOptions,
@@ -125,7 +126,15 @@ export interface RuntimeArtifactShaderCompilerAdapter {
   compile(shaderProject: unknown, options: ShaderCompileOptions): Promise<ShaderCompileResponse>;
 }
 
+type ModelPreparation = { files: ExportFileEntry[]; lower: ModelLowerer };
+
 export interface RuntimeArtifactPathAdapter {
+  prepareModels?(request: {
+    projectRoot: string;
+    project: Pick<AuthoringProject, 'assets'>;
+    sourceRevisions: Readonly<Record<string, string>>;
+    attachments: unknown[];
+  }): Promise<{ files: ExportFileEntry[]; attachments: ReturnType<ModelLowerer>[] }>;
   resolveProjectSource(projectRoot: string | null, source: string): string;
   shaderAssetRoot(projectRoot: string | null): string | undefined;
   prepareOpaqueVideo?(
@@ -549,7 +558,33 @@ function reconcileCompiledMaterialParameters<T>(
   return { value: visit(value, '') as T, diagnostics };
 }
 
-function compileRuntimeArtifact(options: PrepareRuntimeArtifactOptions) {
+async function prepareProjectModels(
+  options: VerifyPreparedRuntimeArtifactOptions,
+): Promise<ModelPreparation | undefined> {
+  const { project, projectRoot, paths, admittedSourceRevisions } = options;
+  if (!Object.values(project.assets).some(({ data }) => data.kind === 'model')) return;
+  if (!projectRoot || !paths.prepareModels || !admittedSourceRevisions)
+    throw new Error('Model preparation requires a pinned native Project.');
+  const attachments = new Map<string, unknown>();
+  visitProjectModels(project, (model) => attachments.set(stableStringify(model), model));
+  const result = await paths.prepareModels({
+    projectRoot,
+    project: { assets: project.assets },
+    sourceRevisions: admittedSourceRevisions,
+    attachments: [...attachments.values()],
+  });
+  const resolved = new Map([...attachments.keys()].map((key, i) => [key, result.attachments[i]]));
+  return {
+    files: result.files,
+    lower(model) {
+      const occurrence = resolved.get(stableStringify(model));
+      if (!occurrence) throw new Error('Native Model preparation omitted an occurrence.');
+      return occurrence;
+    },
+  };
+}
+
+function compileRuntimeArtifact(options: PrepareRuntimeArtifactOptions, models?: ModelPreparation) {
   const project = options.project;
   const runtimeProject = runtimeCompilationProject(project);
   if (
@@ -561,8 +596,9 @@ function compileRuntimeArtifact(options: PrepareRuntimeArtifactOptions) {
   const published = compileAuthoringProjectValue(
     runtimeProject,
     options.admittedSourceRevisions ?? {},
+    models?.lower,
   );
-  return { authoringDiagnostics, runtimeProject, published };
+  return { authoringDiagnostics, runtimeProject, published, models };
 }
 
 async function assembleRuntimeArtifact(
@@ -654,6 +690,8 @@ async function assembleRuntimeArtifact(
     if (localizationClosure && !localizationClosure.payloadAssetIds.has(asset.id)) return [];
     const authored = assetPackagingData(project.assets[asset.id]?.data);
     if (!authored) return [];
+    if (authored.kind === 'model')
+      return options.compilation.models!.files.filter((entry) => entry.assetId === asset.id);
     return [
       {
         source: options.paths.resolveProjectSource(
@@ -831,7 +869,8 @@ async function assembleRuntimeArtifact(
     shaderVariants,
     shaderMaterialMetadata,
     requiredShaderBinaryPaths: required,
-    fileEntries: fileEntries.map(({ source, packagePath, storage }) => ({
+    fileEntries: fileEntries.map(({ source, packagePath, storage, expectedSha256 }) => ({
+      ...(expectedSha256 ? { expectedSha256 } : {}),
       source,
       packagePath,
       storage,
@@ -1280,7 +1319,7 @@ export async function prepareRuntimeArtifact(
   const cancelled = () => options.isCancelled?.() === true;
   if (cancelled()) return { status: 'cancelled', diagnostics: [cancelledDiagnostic()] };
   options.onStage?.('compiling-project');
-  const compilation = compileRuntimeArtifact(options);
+  const compilation = compileRuntimeArtifact(options, await prepareProjectModels(options));
   let verifiedShaderOutputs: readonly ShaderCompileOutput[] | undefined;
   let shaderDiagnostics: ProjectValidationDiagnostic[] = [];
   let shaderOutputs: ShaderCompileOutput[] = [];
@@ -1477,6 +1516,7 @@ async function expectedFileEntriesForVerification(
   options: VerifyPreparedRuntimeArtifactOptions,
   payloadAssetIds?: ReadonlySet<string>,
   requiredLocalizationAssetIds?: ReadonlySet<string>,
+  models?: ModelPreparation,
 ): Promise<
   | {
       entries: ExportFileEntry[];
@@ -1512,6 +1552,10 @@ async function expectedFileEntriesForVerification(
         message: `Compiled asset '${asset.id}' does not resolve to a current Project asset record.`,
         path: `/artifact/compiledProject/resources/assets/${asset.id}`,
       };
+    if (authored.kind === 'model' && asset.kind === 'model' && models) {
+      entries.push(...models.files.filter((entry) => entry.assetId === asset.id));
+      continue;
+    }
     if (asset.kind !== authored.kind || asset.path !== authored.source.path)
       return {
         message: `Compiled asset '${asset.id}' does not match its current Project asset record.`,
@@ -1701,9 +1745,11 @@ export async function verifyPreparedRuntimeArtifact(
       '/artifact/gameplayJson',
     );
   const expectedRuntimeProject = runtimeCompilationProject(options.project);
+  const models = await prepareProjectModels(options);
   const freshlyCompiled = compileAuthoringProjectValue(
     expectedRuntimeProject,
     options.admittedSourceRevisions ?? {},
+    models?.lower,
   );
   if (!freshlyCompiled?.ok)
     return rejectedEvidence(
@@ -1750,6 +1796,7 @@ export async function verifyPreparedRuntimeArtifact(
     options,
     expectedLocalization.payloadAssetIds,
     expectedLocalization.requiredLocalizationAssetIds,
+    models,
   );
   if ('message' in expectedInventory)
     return rejectedEvidence(expectedInventory.message, expectedInventory.path);
@@ -1963,7 +2010,12 @@ export async function verifyPreparedRuntimeArtifact(
       '/artifact/compiledProject/settings/display',
     );
   const expectedPackageFileEntries = artifact.fileEntries.map(
-    ({ source, packagePath, storage }) => ({ source, packagePath, storage }),
+    ({ source, packagePath, storage, expectedSha256 }) => ({
+      source,
+      packagePath,
+      storage,
+      ...(expectedSha256 ? { expectedSha256 } : {}),
+    }),
   );
   const expectedSeekablePaths = artifact.fileEntries
     .filter((entry) => entry.kind === 'audio')

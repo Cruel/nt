@@ -47,8 +47,8 @@ Options parse_options(const std::vector<std::string>& args, const std::string& p
     Options result;
     if (args.size() < 2 || (args[1] != "status" && args[1] != "stage" && args[1] != "animation" &&
                             args[1] != "composition" && args[1] != "layout" && args[1] != "room" &&
-                            args[1] != "text-style"))
-        usage("Expected render status or render stage|composition|animation|layout|room|text-style "
+                            args[1] != "model" && args[1] != "text-style"))
+        usage("Expected render status or render stage|model|composition|animation|layout|room|text-style "
               "<id> "
               "--output "
               "<path>.");
@@ -334,7 +334,7 @@ int prepare_body(const Options& options, const fs::path& root, const fs::path& s
                                      {"backend", options.backend},
                                      {"timeoutMs", options.timeout_ms},
                                      {"sourceRevision", value.source_revision},
-                                     {"subject", options.stage.subject},
+                                     {"subject", options.stage.subject == "model" ? "stage" : options.stage.subject},
                                      {"id", options.stage.id},
                                      {"locale", value.locale},
                                      {"timeMs", options.stage.time_ms},

@@ -134,13 +134,18 @@ resolved subtree indices and local matrices. Immutable mesh bounds are computed 
 shared; occurrence evaluation transforms the eight corners of those bounds, derives winding
 parity from the composed transform, and excludes the promoted root's rest transform when
 Stage-owned. Host preparation retains the authored signed TRS axes for sparse override
-lowering rather than inferring them from the matrix. This is an intermediate static evaluation
-contract. The authoring compiler resolves the `model` attachment against pinned physical
+lowering rather than inferring them from the matrix. The authoring compiler resolves the
+`model` attachment against pinned physical
 preparation and emits numeric scene/root indices, validated local matrices, excluded clip
 indices and the effective linked Image Asset per material slot. The compiled Feature Contract
-requires both `model-3d` and `spatial-3d` for Model attachments. Player capability claims remain
-disabled and candidate realization rejects Models until the GPU realization/staging cutover
-is implemented in #779. Animated channel composition is tracked by #780.
+requires both `model-3d` and `spatial-3d` for Model attachments. The World realizer expands each
+selected node into immutable primitive draws. Candidate-local primitive bounds, shared across
+occurrences of the same mesh, provide independent camera sort centers. Blended primitives
+share the stable far-to-near order of other transparent World draws. The unlit shader
+combines sRGB base-color textures, UV transforms, linear factors and vertex colors, then
+writes display-encoded premultiplied RGBA. Opaque and surviving masked fragments write
+depth. Mirrored transforms reverse single-sided winding. Neither Model geometry nor its
+bounds participate in gameplay occlusion. Animated channel composition is tracked by #780.
 
 ## Agent Rules
 

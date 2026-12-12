@@ -21,6 +21,11 @@ export function createNodeRuntimeArtifactPaths(
   nativeAlphaEncoder?: NativeAlphaEncoder,
 ): RuntimeArtifactPathAdapter {
   return {
+    async prepareModels(request) {
+      return (await invokeNovelTeaNativeOperation('prepare-models', request)) as Awaited<
+        ReturnType<NonNullable<RuntimeArtifactPathAdapter['prepareModels']>>
+      >;
+    },
     resolveProjectSource(projectRoot, source) {
       return path.isAbsolute(source) || !projectRoot ? source : path.resolve(projectRoot, source);
     },

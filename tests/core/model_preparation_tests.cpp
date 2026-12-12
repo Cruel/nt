@@ -1,4 +1,6 @@
 #include "model_preparation.hpp"
+#include <noveltea/core/prepared_model_codec.hpp>
+#include <noveltea/core/prepared_model_paths.hpp>
 
 #include <catch2/catch_test_macros.hpp>
 #include <nlohmann/json.hpp>
@@ -377,7 +379,21 @@ TEST_CASE("Model texture slot and source byte budgets fail closed", "[model]")
     source["materials"] = Json::array();
     for (std::uint32_t i = 0; i < model_limits::texture_slots; ++i)
         source["materials"].push_back(material);
-    REQUIRE(fixture.prepare(source));
+    const auto prepared = fixture.prepare(source);
+    REQUIRE(prepared);
+    const auto files = prepare_model_files("test-model", prepared.value());
+    REQUIRE(files);
+    REQUIRE(files.value().size() == 2);
+    CHECK(files.value()[0].path == "assets/.prepared-models/test-model/model.ntpm");
+    CHECK(files.value()[1].path == "assets/.prepared-models/test-model/image-0.png");
+    CHECK(files.value()[1].bytes == prepared.value().images[0].bytes);
+    const auto decoded = decode_prepared_model(files.value()[0].bytes);
+    REQUIRE(decoded);
+    CHECK(decoded.value() == prepared.value().model);
+    const auto repeated = prepare_model_files("test-model", prepared.value());
+    REQUIRE(repeated);
+    CHECK(repeated.value()[0].bytes == files.value()[0].bytes);
+    CHECK(repeated.value()[1].bytes == files.value()[1].bytes);
     source["materials"].push_back(material);
     CHECK(fixture.prepare(source).error().code == "model.budget_exceeded");
     fixture.write("oversize.gltf", "{}");

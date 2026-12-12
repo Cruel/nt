@@ -2,6 +2,7 @@
 
 #include <nlohmann/json.hpp>
 #include <noveltea/core/model_binding.hpp>
+#include "model_preparation.hpp"
 #include <filesystem>
 #include <functional>
 #include <string>
@@ -11,6 +12,9 @@ struct NativeMessageProjection;
 using ModelAttachmentLowerer =
     std::function<nlohmann::json(const nlohmann::json&, const std::string&)>;
 [[nodiscard]] core::ModelBinding decode_authoring_model_binding(const nlohmann::json& value);
+[[nodiscard]] authoring::ModelPreparation
+prepare_pinned_model_asset(const nlohmann::json& data, const std::filesystem::path& root,
+                           const nlohmann::json& revisions, const std::string& owner_path);
 // The returned callable borrows the immutable project and revision map for
 // one compiler invocation. It caches physical preparation by Asset ID.
 [[nodiscard]] ModelAttachmentLowerer

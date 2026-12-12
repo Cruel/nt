@@ -2468,33 +2468,41 @@ const localizedAssetRealizationSchema = z.discriminatedUnion('state', [
   strict({ locale: z.string().min(1), state: z.literal('source') }),
   strict({ locale: z.string().min(1), state: z.literal('variant'), asset: assetReferenceSchema }),
 ]);
-const assetResourceSchema = z.discriminatedUnion('kind', [
-  strict({
-    aliases: z.array(z.string().min(1)),
-    id,
-    kind: z.literal('image'),
-    path: z.string().min(1),
-    sampling: z.enum(imageSamplingValues),
-    width: z.number().int().positive(),
-    height: z.number().int().positive(),
-    localized: z.array(localizedAssetRealizationSchema).optional(),
-  }),
-  strict({
-    aliases: z.array(z.string().min(1)),
-    id,
-    kind: z.enum(['font', 'video', 'text', 'data', 'binary', 'model']),
-    path: z.string().min(1),
-    localized: z.array(localizedAssetRealizationSchema).optional(),
-  }),
-  strict({
-    aliases: z.array(z.string().min(1)),
-    id,
-    kind: z.literal('audio'),
-    path: z.string().min(1),
-    localized: z.array(localizedAssetRealizationSchema).optional(),
-    audioLoop: audioLoopRangeSchema.refine((range) => range.startMs < range.endMs).optional(),
-  }),
-]);
+const assetResourceSchema = z
+  .discriminatedUnion('kind', [
+    strict({
+      aliases: z.array(z.string().min(1)),
+      id,
+      kind: z.literal('image'),
+      path: z.string().min(1),
+      sampling: z.enum(imageSamplingValues),
+      width: z.number().int().positive(),
+      height: z.number().int().positive(),
+      localized: z.array(localizedAssetRealizationSchema).optional(),
+    }),
+    strict({
+      aliases: z.array(z.string().min(1)),
+      id,
+      kind: z.enum(['font', 'video', 'text', 'data', 'binary', 'model']),
+      path: z.string().min(1),
+      localized: z.array(localizedAssetRealizationSchema).optional(),
+    }),
+    strict({
+      aliases: z.array(z.string().min(1)),
+      id,
+      kind: z.literal('audio'),
+      path: z.string().min(1),
+      localized: z.array(localizedAssetRealizationSchema).optional(),
+      audioLoop: audioLoopRangeSchema.refine((range) => range.startMs < range.endMs).optional(),
+    }),
+  ])
+  .refine(
+    (asset) =>
+      asset.kind === 'model'
+        ? asset.path === 'assets/.prepared-models/' + asset.id + '/model.ntpm'
+        : !asset.path.startsWith('assets/.prepared-models/'),
+    'Invalid prepared Model resource path.',
+  );
 const animationResourceSchema = strict({
   id,
   canvas: strict({

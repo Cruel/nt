@@ -267,7 +267,7 @@ private:
     std::shared_ptr<PreparationProbe> m_probe;
 };
 
-assets::AssetBytes prepared_triangle_bytes(std::size_t primitive_count = 1)
+assets::AssetBytes prepared_triangle_bytes(std::size_t primitive_count = 1, bool textured = false)
 {
     core::PreparedModel model;
     model.default_scene = 0;
@@ -278,6 +278,12 @@ assets::AssetBytes prepared_triangle_bytes(std::size_t primitive_count = 1)
     triangle.vertices[1].position = {1, 0, 0};
     triangle.vertices[2].position = {0, 1, 0};
     triangle.indices = {0, 1, 2};
+    if (textured) {
+        triangle.material = 0;
+        model.images.push_back({"image/png", 1, 1});
+        model.materials.push_back(
+            {.name = "paint", .base_color_texture = core::PreparedModelTextureSlot{0}});
+    }
     model.meshes.resize(1);
     model.meshes[0].primitives.resize(primitive_count, triangle);
     const auto encoded = core::encode_prepared_model(model);
@@ -1470,6 +1476,53 @@ TEST_CASE("Prepared Model leases share geometry and preserve the published sampl
                                         assets::ResidencyEvictionReason::ExplicitRelease));
         CHECK(probe->destructions.load() == 1);
         CHECK(residency->accounting_on_owner().current == assets::ResidencyCost{});
+    }
+    shutdown(executor);
+}
+
+TEST_CASE("Mandatory Model readiness pins geometry through shared texture acquisition",
+          "[model][mandatory-assets]")
+{
+    bool missing = false;
+    SECTION("two occurrences share the embedded image") {}
+    SECTION("a missing image fails the entire group") { missing = true; }
+    jobs::InlineJobExecutor executor;
+    auto residency = std::make_shared<assets::AssetResidencyManager>(generous_budget());
+    auto probe = std::make_shared<PreparationProbe>();
+    probe->owner_thread = std::this_thread::get_id();
+    {
+        assets::AssetManager manager;
+        manager.mount("project", std::make_shared<RecordingAssetSource>(
+                                     "models/model.ntpm", prepared_triangle_bytes(1, true), probe));
+        if (!missing)
+            manager.mount("project", std::make_shared<RecordingAssetSource>(
+                                         "models/image-0.png", one_pixel_png(), probe));
+        TestModelLoader geometry(manager, probe);
+        TestTextureLoader textures(manager, probe);
+        manager.bind_model_loader(&geometry);
+        manager.bind_texture_loader(&textures);
+        REQUIRE(manager.configure_async_requests(executor, residency));
+        const auto generation = manager.source_generation_on_owner();
+        const assets::ModelAssetRequest model{.path = "project:/models/model.ntpm"};
+        assets::StructuredAssetRequestDescriptor descriptor{
+            .request = model, .cache_key = assets::make_model_cache_key(model, generation)};
+        descriptor.model_demands.resize(2);
+        assets::MandatoryAssetRequestGroup group(manager, {descriptor});
+        REQUIRE(drive_until(executor, [&] {
+            group.poll_on_owner();
+            return group.state_on_owner() == assets::MandatoryAssetGroupState::Ready ||
+                   group.state_on_owner() == assets::MandatoryAssetGroupState::Failed;
+        }));
+        auto leases = group.take_ready_leases_on_owner();
+        REQUIRE(leases.has_value() == !missing);
+        if (leases) {
+            CHECK(leases->find_model(descriptor.cache_key));
+            assets::TextureAssetRequest image{.path = "project:/models/image-0.png"};
+            image.model_sampling =
+                assets::model_texture_sampling(core::PreparedModelTextureSlot{0});
+            CHECK(leases->find_texture(assets::make_texture_cache_key(image, generation)));
+            CHECK(probe->finalizations.load() == 2);
+        }
     }
     shutdown(executor);
 }

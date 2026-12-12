@@ -178,7 +178,7 @@ Json native_project_model_inspection(const fs::path& root, const Json& record)
                                       {"mimeType", model.model.images[i].mime_type},
                                       {"hasAlpha", model.images[i].has_alpha},
                                       {"dependency", nullable(model.images[i].dependency)},
-                                      {"byteSize", model.model.images[i].bytes.size()}});
+                                      {"byteSize", model.images[i].bytes.size()}});
     std::set<std::string> dependencies;
     for (const auto& dependency : model.dependencies) {
         const auto path = path_text(

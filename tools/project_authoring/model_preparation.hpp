@@ -61,6 +61,7 @@ struct ModelNodeMetadata {
 };
 
 struct ModelImageMetadata {
+    std::vector<std::byte> bytes;
     std::string name;
     std::optional<std::string> dependency;
     bool has_alpha = false;
@@ -77,6 +78,16 @@ struct ModelPreparation {
     std::string source_hash;
     core::Diagnostics diagnostics;
 };
+
+struct PreparedModelFile {
+    std::string path;
+    std::vector<std::byte> bytes;
+};
+
+// Emit the immutable geometry artifact and each encoded image as an
+// independently addressable file. The first entry is always the Model.
+[[nodiscard]] core::DiagnosticResult<std::vector<PreparedModelFile>>
+prepare_model_files(std::string_view asset_id, const ModelPreparation& prepared);
 
 enum class ModelRootTransformMode {
     ModelOwned,

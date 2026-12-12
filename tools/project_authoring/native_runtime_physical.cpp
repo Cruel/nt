@@ -1,5 +1,9 @@
 #include "native_runtime_physical.hpp"
 #include "native_runtime_media.hpp"
+#include "native_compiled_project.hpp"
+#include <noveltea/core/domain_ids.hpp>
+#include <noveltea/core/prepared_model_paths.hpp>
+#include <noveltea/core/prepared_model_codec.hpp>
 #include "embedded_material_registry.hpp"
 
 #include "source_authority.hpp"
@@ -9,6 +13,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cstdint>
+#include <chrono>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
@@ -102,6 +107,132 @@ struct PreparationError : std::runtime_error {
 [[nodiscard]] std::string sha256(std::string_view bytes)
 {
     return "sha256:" + core::sha256_hex(std::as_bytes(std::span(bytes.data(), bytes.size())));
+}
+
+// Cache files are immutable, content-addressed and installed atomically.
+// The package receives the stable logical path, not the private cache path.
+fs::path stage_model_file(const fs::path& root, std::string_view bytes, const std::string& hash)
+{
+    const auto parent = root / ".noveltea/build/prepared-models";
+    for (const auto& path : {root / ".noveltea", root / ".noveltea/build", parent})
+        if (fs::is_symlink(fs::symlink_status(path)))
+            throw PreparationError("model.staging_unsafe", "/artifact/fileEntries",
+                                   "Prepared Model cache traverses a symlink.");
+    fs::create_directories(parent);
+    const auto destination = parent / hash.substr(7);
+    const auto verify = [&]() {
+        return !fs::is_symlink(fs::symlink_status(destination)) &&
+               fs::is_regular_file(destination) &&
+               sha256(read_bytes(destination, core::prepared_model_max_artifact_bytes)) == hash;
+    };
+    if (fs::exists(fs::symlink_status(destination))) {
+        if (!verify())
+            throw PreparationError("model.staging_stale", "/artifact/fileEntries",
+                                   "Existing prepared Model cache file has invalid content.");
+        return destination;
+    }
+    fs::path temporary;
+    const auto nonce = std::chrono::steady_clock::now().time_since_epoch().count();
+    for (unsigned attempt = 0; attempt < 32; ++attempt) {
+        auto candidate =
+            parent / (".partial-" + std::to_string(nonce) + "-" + std::to_string(attempt));
+        if (fs::create_directory(candidate)) {
+            temporary = std::move(candidate);
+            break;
+        }
+    }
+    if (temporary.empty())
+        throw PreparationError("model.staging_failed", "/artifact/fileEntries",
+                               "Cannot reserve prepared Model staging directory.");
+    struct Cleanup {
+        fs::path path;
+        ~Cleanup()
+        {
+            std::error_code ignored;
+            fs::remove_all(path, ignored);
+        }
+    } cleanup{temporary};
+    const auto file = temporary / "payload";
+    {
+        std::ofstream stream(file, std::ios::binary);
+        stream.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+        stream.close();
+        if (!stream)
+            throw PreparationError("model.staging_failed", "/artifact/fileEntries",
+                                   "Cannot write prepared Model bytes.");
+    }
+    // A concurrent producer may install the same content first. Never
+    // overwrite an existing cache entry with different bytes.
+    std::error_code ec;
+    fs::create_hard_link(file, destination, ec);
+    if (!verify())
+        throw PreparationError("model.staging_failed", "/artifact/fileEntries",
+                               "Cannot publish verified prepared Model bytes: " + ec.message());
+    return destination;
+}
+
+void prepare_runtime_models(Json& artifact, const Json& project, const Json& revisions,
+                            const fs::path& root, const std::function<bool()>& cancelled)
+{
+    auto& entries = artifact.at("fileEntries");
+    auto& package = artifact.at("packageOptions").at("fileEntries");
+    Json images = Json::array();
+    std::set<std::string> paths;
+    for (const auto& entry : entries)
+        paths.insert(entry.at("packagePath").get<std::string>());
+    for (auto& entry : entries) {
+        if (cancelled && cancelled())
+            return;
+        if (entry.at("kind") != "model")
+            continue;
+        const auto id = entry.at("assetId").get<std::string>();
+        const auto owner = "/assets/" + id + "/data";
+        const auto& data = project.at("assets").at(id).at("data");
+        const auto prepared = prepare_pinned_model_asset(data, root, revisions, owner);
+        auto files = authoring::prepare_model_files(id, prepared);
+        if (!files)
+            throw PreparationError(files.error().code, owner, files.error().message);
+        if (entry.at("packagePath") != files.value().front().path)
+            throw PreparationError("model.staging_path", owner,
+                                   "Compiled Model path does not match prepared artifact path.");
+        for (const auto& file : files.value()) {
+            if (cancelled && cancelled())
+                return;
+            const std::string_view bytes(reinterpret_cast<const char*>(file.bytes.data()),
+                                         file.bytes.size());
+            const auto hash = sha256(bytes);
+            const auto source = stage_model_file(root, bytes, hash).generic_string();
+            Json physical{{"source", source},
+                          {"packagePath", file.path},
+                          {"storage", "stored"},
+                          {"expectedSha256", hash}};
+            if (file.path == entry.at("packagePath")) {
+                const auto previous = std::ranges::find_if(
+                    package, [&](const auto& item) { return item.at("packagePath") == file.path; });
+                if (previous == package.end())
+                    throw PreparationError("model.staging_path", owner,
+                                           "Model package entry is missing.");
+                *previous = physical;
+                entry["source"] = source;
+                entry["storage"] = "stored";
+                entry["expectedSha256"] = hash;
+            } else {
+                if (!paths.insert(file.path).second)
+                    throw PreparationError("model.staging_path", owner,
+                                           "Prepared Model image path conflicts.");
+                package.push_back(physical);
+                physical["assetId"] = id;
+                physical["kind"] = "prepared-model-image";
+                images.push_back(std::move(physical));
+            }
+        }
+    }
+    const auto count = images.size();
+    for (auto& image : images)
+        entries.push_back(std::move(image));
+    artifact["manifestPreview"]["entryCount"] =
+        artifact["manifestPreview"]["entryCount"].get<std::size_t>() + count;
+    artifact["manifestPreview"]["assetCount"] = entries.size();
 }
 
 [[nodiscard]] std::string check_revision(const fs::path& root, const Json& revisions,
@@ -649,6 +780,32 @@ void prepare_native_shader_metadata(Json& metadata, const Json& project,
                             cancelled, {});
 }
 
+Json prepare_editor_models(const Json& request)
+{
+    const auto root_text = request.at("projectRoot").get<std::string>();
+    const auto root = fs::canonical(fs::path(std::u8string(root_text.begin(), root_text.end())));
+    const auto& project = request.at("project");
+    const auto& revisions = request.at("sourceRevisions");
+    auto lower = pinned_model_attachment_lowerer(project, root, revisions);
+    Json resolved = Json::array();
+    for (const auto& attachment : request.at("attachments"))
+        resolved.push_back(lower(attachment, "/model"));
+    Json entries = Json::array();
+    for (const auto& [id, record] : project.at("assets").items()) {
+        if (record.at("data").at("kind") != "model")
+            continue;
+        if (!core::AssetId::create(id))
+            throw std::runtime_error("Invalid Model Asset ID.");
+        entries.push_back(
+            {{"kind", "model"}, {"assetId", id}, {"packagePath", core::prepared_model_path(id)}});
+    }
+    Json artifact{{"fileEntries", entries},
+                  {"packageOptions", {{"fileEntries", entries}}},
+                  {"manifestPreview", {{"entryCount", entries.size()}}}};
+    prepare_runtime_models(artifact, project, revisions, root, {});
+    return {{"attachments", std::move(resolved)}, {"files", std::move(artifact["fileEntries"])}};
+}
+
 Json prepare_native_runtime_physical(const Json& assembled, const Json& admitted,
                                      const std::string& project_root,
                                      const std::function<bool()>& cancelled)
@@ -690,11 +847,15 @@ Json prepare_native_runtime_physical(const Json& assembled, const Json& admitted
         prepare_shaders(artifact, admitted, root, cancelled);
         if (stopped())
             return cancelled_result();
+        prepare_runtime_models(artifact, admitted.at("project"), revisions, root, cancelled);
+        if (stopped())
+            return cancelled_result();
         prepare_native_runtime_media(artifact, admitted.at("project"), revisions, root, cancelled);
         if (stopped())
             return cancelled_result();
         for (auto& entry : artifact.at("fileEntries")) {
-            if (entry.at("kind") == "prepared-media")
+            if (entry.at("kind") == "prepared-media" || entry.at("kind") == "model" ||
+                entry.at("kind") == "prepared-model-image")
                 continue;
             const auto relative = relative_source(root, entry.at("source").get<std::string>());
             entry["expectedSha256"] = check_revision(
@@ -702,7 +863,19 @@ Json prepare_native_runtime_physical(const Json& assembled, const Json& admitted
                 entry.at("kind") == "video" ? 512ull * 1024 * 1024 : 256ull * 1024 * 1024);
         }
         for (auto& entry : artifact.at("packageOptions").at("fileEntries")) {
-            if (entry.at("packagePath").get<std::string>().starts_with("assets/.prepared-media/")) {
+            if (entry.at("packagePath")
+                    .get<std::string>()
+                    .starts_with("assets/.prepared-models/")) {
+                const auto source = fs::path(entry.at("source").get<std::string>());
+                if (source.parent_path() != root / ".noveltea/build/prepared-models" ||
+                    fs::is_symlink(fs::symlink_status(source)) ||
+                    sha256(read_bytes(source, core::prepared_model_max_artifact_bytes)) !=
+                        entry.value("expectedSha256", std::string{}))
+                    throw PreparationError("model.staging_stale", "/artifact/fileEntries",
+                                           "Generated Model file changed during preparation.");
+            } else if (entry.at("packagePath")
+                           .get<std::string>()
+                           .starts_with("assets/.prepared-media/")) {
                 const auto source = fs::path(entry.at("source").get<std::string>());
                 if (fs::is_symlink(fs::symlink_status(source)) ||
                     sha256(read_bytes(source, 128ull * 1024 * 1024)) !=
@@ -724,6 +897,11 @@ Json prepare_native_runtime_physical(const Json& assembled, const Json& admitted
         if (stopped())
             return cancelled_result();
         return {{"status", "prepared"}, {"artifact", std::move(artifact)}};
+    } catch (const NativeCompileDiagnostic& error) {
+        if (stopped())
+            return cancelled_result();
+        diagnostics.push_back(
+            diagnostic(error.code, "error", error.path, error.what(), "Runtime package readiness"));
     } catch (const PreparationError& error) {
         if (stopped())
             return cancelled_result();

@@ -1,4 +1,5 @@
 #include "internal.hpp"
+#include "noveltea/core/prepared_model_paths.hpp"
 #include "../audio_loop_codec.hpp"
 #include "../motion_policy_codec.hpp"
 
@@ -1626,6 +1627,11 @@ std::optional<AssetResource> decode_asset(Decoder& decoder, const nlohmann::json
         id_value ? decoder.id<AssetId>(*id_value, pointer_child(pointer, "id")) : std::nullopt;
     auto path = path_value ? decoder.string(*path_value, pointer_child(pointer, "path"), true)
                            : std::nullopt;
+    if (id && path &&
+        (*kind == AssetKind::Model ? *path != prepared_model_path(id->text())
+                                   : path->starts_with("assets/.prepared-models/")))
+        decoder.error(k_code_type, "Invalid prepared Model resource path.",
+                      pointer_child(pointer, "path"));
     auto aliases = aliases_value
                        ? decoder.array<std::string>(
                              *aliases_value, pointer_child(pointer, "aliases"),

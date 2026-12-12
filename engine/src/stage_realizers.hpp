@@ -129,7 +129,8 @@ core::Result<void, core::Diagnostics> prepare_world(RealizedStageOutput& realize
                                                     const core::StageOutputSnapshot& output,
                                                     const SurfaceAllocator& depth_surfaces);
 void rebuild_world(RealizedStageOutput& output, const Sprites& sprites, const StageTexts& texts,
-                   const SurfacePasses& panels, SurfacePasses& materials, const Clock& clock,
+                   const decltype(RealizedStageFrame::models)& models, const SurfacePasses& panels,
+                   SurfacePasses& materials, const Clock& clock,
                    const StageMotionNodeSamples* motion = nullptr,
                    core::StageMaterialReadback* readback = nullptr);
 core::Result<void, core::Diagnostics>

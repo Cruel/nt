@@ -19,7 +19,8 @@ namespace noveltea {
 
 namespace core {
 struct StageText;
-}
+struct Model;
+} // namespace core
 
 struct PreparedStageText {
     std::shared_ptr<const ActiveTextLayout> layout;
@@ -133,9 +134,19 @@ struct PreparedRegionHighlight {
     std::vector<assets::AssetLease<assets::TextureAsset>> texture_leases;
 };
 
+struct PreparedStageModel {
+    assets::AssetLease<assets::ModelAsset> geometry;
+    std::map<std::uint32_t, assets::AssetLease<assets::TextureAsset>> textures;
+};
+
 class SpriteResourceResolver {
 public:
     virtual ~SpriteResourceResolver() = default;
+    virtual core::Result<PreparedStageModel, core::Diagnostics> resolve_model(const core::Model&)
+    {
+        return core::Result<PreparedStageModel, core::Diagnostics>::failure(
+            {{"model.unavailable", "Model resolver unavailable."}});
+    }
     [[nodiscard]] virtual core::Result<PreparedStageText, core::Diagnostics>
     resolve_stage_text(const core::StageText&, std::string_view context)
     {

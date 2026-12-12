@@ -1,4 +1,5 @@
 #include "model_preparation.hpp"
+#include <noveltea/core/prepared_model_paths.hpp>
 
 #include <noveltea/core/player_bootstrap.hpp>
 #include <noveltea/core/prepared_model_codec.hpp>
@@ -563,8 +564,8 @@ void set_sampler(PreparedModelTextureSlot& slot, const cgltf_sampler& sampler)
     }
 }
 
-std::pair<std::string, bool> image_format(std::span<const std::byte> bytes,
-                                          std::size_t& raster_budget)
+std::pair<std::string, ModelImageInfo> image_format(std::span<const std::byte> bytes,
+                                                    std::size_t& raster_budget)
 {
     const std::string mime =
         !bytes.empty() && bytes.front() == std::byte{137} ? "image/png" : "image/jpeg";
@@ -590,7 +591,7 @@ std::pair<std::string, bool> image_format(std::span<const std::byte> bytes,
         std::vector<std::byte> rgba(static_cast<std::size_t>(pixels) * 4);
         require(png_image_finish_read(&image, nullptr, rgba.data(), 0, nullptr) != 0,
                 "Model PNG cannot be decoded as a single RGBA8 raster.");
-        return {mime, info->has_alpha};
+        return {mime, *info};
     }
     bx::DefaultAllocator allocator;
     std::unique_ptr<bimg::ImageContainer, decltype(&bimg::imageFree)> decoded(
@@ -600,7 +601,7 @@ std::pair<std::string, bool> image_format(std::span<const std::byte> bytes,
     require(decoded && decoded->m_width == info->width && decoded->m_height == info->height &&
                 decoded->m_numLayers == 1 && bimg::imageGetNumSlices(*decoded) == 1,
             "Model image cannot be decoded as a single RGBA8 raster.");
-    return {mime, info->has_alpha};
+    return {mime, *info};
 }
 
 void prepare_images(const cgltf_data& data, SourceReader& reader, ModelPreparation& output)
@@ -634,14 +635,15 @@ void prepare_images(const cgltf_data& data, SourceReader& reader, ModelPreparati
             bytes.assign(view.begin(), view.end());
         }
         image_budget -= bytes.size();
-        auto [mime, alpha] = image_format(bytes, raster_budget);
+        auto [mime, info] = image_format(bytes, raster_budget);
         require(!image.uri || !std::string_view(image.uri).starts_with("data:") ||
                     std::string_view(image.uri).starts_with("data:" + mime + ";base64,"),
                 "Model image data URI MIME type mismatch.");
         require(!image.mime_type || mime == image.mime_type, "Model image MIME type mismatch.");
-        metadata.has_alpha = alpha;
+        metadata.has_alpha = info.has_alpha;
+        output.model.images.push_back({std::move(mime), info.width, info.height});
+        metadata.bytes = std::move(bytes);
         output.images.push_back(std::move(metadata));
-        output.model.images.push_back({std::move(mime), std::move(bytes)});
     }
 }
 
@@ -1080,6 +1082,18 @@ resolve_model_occurrence(const ModelPreparation& model,
                              result.texture_overrides))
         return Output::failure(std::move(*error));
 
+    if (!result.texture_overrides.empty()) {
+        std::set<std::uint32_t> materials;
+        for (const auto node : selected)
+            if (const auto mesh = model.model.nodes[node].mesh)
+                for (const auto& primitive : model.model.meshes[*mesh].primitives)
+                    if (primitive.material)
+                        materials.insert(*primitive.material);
+        for (const auto slot : result.texture_overrides)
+            if (!materials.contains(slot))
+                return failure("model.texture_override_outside_roots",
+                               "A Model texture override targets an unselected material.");
+    }
     if (selectors.root_transform_mode == ModelRootTransformMode::StageOwned) {
         if (result.subtrees.roots.size() != 1)
             return failure("model.stage_owned_root_count",
@@ -1149,6 +1163,25 @@ core::DiagnosticResult<core::PreparedModelStaticOccurrence> lower_static_model_o
         result.local_overrides.push_back({node, evaluated->world});
     }
     return Output::success(std::move(result));
+}
+
+core::DiagnosticResult<std::vector<PreparedModelFile>>
+prepare_model_files(std::string_view asset_id, const ModelPreparation& prepared)
+{
+    const auto& model = prepared.model;
+    using Output = core::DiagnosticResult<std::vector<PreparedModelFile>>;
+    auto encoded = core::encode_prepared_model(model);
+    if (!encoded)
+        return Output::failure(encoded.error());
+    std::vector<PreparedModelFile> files;
+    files.reserve(model.images.size() + 1);
+    files.push_back({core::prepared_model_path(asset_id), std::move(encoded).value()});
+    for (std::uint32_t index = 0; index < model.images.size(); ++index) {
+        const auto& image = model.images[index];
+        files.push_back({core::prepared_model_image_path(asset_id, index, image.mime_type),
+                         prepared.images.at(index).bytes});
+    }
+    return Output::success(std::move(files));
 }
 
 core::DiagnosticResult<ModelPreparation> prepare_model_source(const fs::path& source,

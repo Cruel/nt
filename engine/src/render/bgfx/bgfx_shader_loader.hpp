@@ -18,6 +18,7 @@ enum class SystemShader {
     Triangle,
     Quad,
     WorldMesh,
+    ModelUnlit,
     WorldSurface,
     VideoAlpha,
     PremultipliedQuad,
