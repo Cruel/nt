@@ -265,8 +265,8 @@ std::string stage_yaml(const Json& stage)
 
 } // namespace
 
-Json native_project_gltf_stage_import(const Json& request, ProjectSession& session,
-                                      const fs::path& root)
+Json native_project_plan_gltf_stage_import(const Json& request, const Json& record,
+                                           const Json& resolution, const fs::path& root)
 {
     if (!valid_request(request))
         return failure("model.import_request", "Malformed Model Stage import request.");
@@ -277,24 +277,11 @@ Json native_project_gltf_stage_import(const Json& request, ProjectSession& sessi
     if (!canonical_id(id) || !canonical_id(asset_id))
         return failure("model.import_id", "Asset and Stage IDs must be lowercase kebab-case.");
     const bool dry = request.value("dryRun", true);
-    const auto stage_file = "records/stages/" + id + ".yaml";
-    const auto asset_file = "records/assets/" + asset_id + ".yaml";
-    if (fs::exists(root / stage_file) || fs::is_symlink(root / stage_file))
-        return failure("model.import_stage_exists",
-                       "Stage already exists; import never overwrites it.", stage_path);
-    if (!session.validate_project().valid)
-        return failure("model.import_project", "Stage import requires a valid disk Project.");
-    const auto records = session.validated_disk_record_snapshots();
-    const auto found = records.find("assets/" + asset_id);
-    if (found == records.end())
+    if (record.value("id", "") != asset_id)
         return failure("model.import_asset", "Model Asset does not exist.", asset_path);
-    const auto record = Json::parse(found->second.normalized_json);
     const auto& data = record.at("data");
     if (data.value("kind", "") != "model")
         return failure("model.import_asset", "Stage import requires a Model Asset.", asset_path);
-    const auto revisions = session.verified_source_revisions();
-    if (!revisions)
-        return failure("model.source_revision", "Could not pin Project sources.", asset_path);
     const auto relative = data.at("source").at("path").get<std::string>();
     const auto model_path = root / fs::path(std::u8string(relative.begin(), relative.end()));
     const auto prepared_model = prepare_model_source(model_path, root);
@@ -342,8 +329,6 @@ Json native_project_gltf_stage_import(const Json& request, ProjectSession& sessi
     if (selection.mode != ModelStageImportMode::Selected && !selection.selected_nodes.empty())
         return failure("model.import_mode", "Node selection requires selected import mode.",
                        stage_path);
-    const auto manifest = Json::parse(session.snapshot().normalized_json);
-    const auto& resolution = manifest.at("settings").at("display").at("referenceResolution");
     selection.aspect = resolution.at("width").get<float>() / resolution.at("height").get<float>();
     const auto plan = plan_model_stage_import(model, selection);
     if (!plan)
@@ -420,9 +405,66 @@ Json native_project_gltf_stage_import(const Json& request, ProjectSession& sessi
     const auto stage_validation = validate_spatial_source("stages", source.source_json);
     if (!stage_validation.accepted)
         return validation_failure(stage_validation, stage_path);
+    Json diagnostics = Json::array();
+    for (const auto& warning : model.diagnostics)
+        diagnostics.push_back(finding(warning.code, warning.message, asset_path, "warning"));
+    for (const auto& warning : value.warnings)
+        diagnostics.push_back(finding(warning.code, warning.message, stage_path, "warning"));
+    return {{"ok", true},
+            {"fields", {{"stage", stage},
+                        {"normalizedStage", Json::parse(stage_validation.effective_json)},
+                        {"sourceRevision", revision},
+                        {"modelBindings", selectors.authored()}}},
+            {"cliDiagnostics", diagnostics}};
+}
+
+Json native_project_gltf_stage_import(const Json& request, ProjectSession& session,
+                                      const fs::path& root)
+{
+    if (!valid_request(request))
+        return failure("model.import_request", "Malformed Model Stage import request.");
+    const auto id = request.at("stageId").get<std::string>();
+    const auto asset_id = request.at("assetId").get<std::string>();
+    const auto asset_path = "/assets/" + asset_id;
+    const auto stage_path = "/stages/" + id;
+    if (!canonical_id(id) || !canonical_id(asset_id))
+        return failure("model.import_id", "Asset and Stage IDs must be lowercase kebab-case.");
+    const bool dry = request.value("dryRun", true);
+    const auto stage_file = "records/stages/" + id + ".yaml";
+    const auto asset_file = "records/assets/" + asset_id + ".yaml";
+    if (fs::exists(root / stage_file) || fs::is_symlink(root / stage_file))
+        return failure("model.import_stage_exists",
+                       "Stage already exists; import never overwrites it.", stage_path);
+    if (!session.validate_project().valid)
+        return failure("model.import_project", "Stage import requires a valid disk Project.");
+    const auto records = session.validated_disk_record_snapshots();
+    const auto found = records.find("assets/" + asset_id);
+    if (found == records.end())
+        return failure("model.import_asset", "Model Asset does not exist.", asset_path);
+    const auto record = Json::parse(found->second.normalized_json);
+    const auto revisions = session.verified_source_revisions();
+    if (!revisions)
+        return failure("model.source_revision", "Could not pin Project sources.", asset_path);
+    const auto manifest = Json::parse(session.snapshot().normalized_json);
+    const auto& resolution = manifest.at("settings").at("display").at("referenceResolution");
+    const auto planned = native_project_plan_gltf_stage_import(request, record, resolution, root);
+    if (!planned.value("ok", false))
+        return planned;
+    auto fields = planned.at("fields");
+    fields.erase("normalizedStage");
+    const auto& stage = fields.at("stage");
+    const auto& bindings = fields.at("modelBindings");
+    const auto revision = fields.at("sourceRevision").get<std::string>();
+    const auto& data = record.at("data");
+    const auto relative = data.at("source").at("path").get<std::string>();
+    const auto model_path = root / fs::path(std::u8string(relative.begin(), relative.end()));
+    const auto original_bindings = data.value("modelBindings", Json::array());
+    const auto source = format_yaml_source(stage_yaml(stage));
+    if (!source.accepted)
+        return failure("model.import_yaml", source.error, stage_path);
     std::vector<YamlValueEdit> binding_edits;
     std::string asset_baseline;
-    if (selectors.authored() != original_bindings) {
+    if (bindings != original_bindings) {
         const auto* observed = session.verified_observed_source(asset_file);
         if (!observed || observed->revision != revisions->at(asset_file))
             return failure("model.source_revision", "Could not pin Model Asset record.",
@@ -430,14 +472,14 @@ Json native_project_gltf_stage_import(const Json& request, ProjectSession& sessi
         asset_baseline = observed->bytes;
         const auto explicit_source = Json::parse(found->second.source_json);
         if (!explicit_source.at("data").contains("modelBindings")) {
-            binding_edits.push_back({"/data/modelBindings", selectors.authored().dump(),
+            binding_edits.push_back({"/data/modelBindings", bindings.dump(),
                                      YamlCommentDisposition::Keep, std::nullopt,
                                      YamlEditOperation::Add});
         } else {
             // Append only: preserve prior authored binding identity and YAML comments.
-            for (std::size_t i = original_bindings.size(); i < selectors.authored().size(); ++i)
+            for (std::size_t i = original_bindings.size(); i < bindings.size(); ++i)
                 binding_edits.push_back(
-                    {"/data/modelBindings/" + std::to_string(i), selectors.authored().at(i).dump(),
+                    {"/data/modelBindings/" + std::to_string(i), bindings.at(i).dump(),
                      YamlCommentDisposition::Keep, std::nullopt, YamlEditOperation::Add});
         }
         const auto edited = edit_yaml_source(asset_baseline, binding_edits);
@@ -447,17 +489,10 @@ Json native_project_gltf_stage_import(const Json& request, ProjectSession& sessi
         if (!asset_validation.accepted)
             return validation_failure(asset_validation, asset_path);
     }
-    Json diagnostics = Json::array();
-    for (const auto& warning : model.diagnostics)
-        diagnostics.push_back(finding(warning.code, warning.message, asset_path, "warning"));
-    for (const auto& warning : value.warnings)
-        diagnostics.push_back(finding(warning.code, warning.message, stage_path, "warning"));
-    Json fields{{"stage", stage},
-                {"sourceRevision", revision},
-                {"assetRecordRevision", revisions->at(asset_file)},
-                {"dryRun", dry},
-                {"modelBindings", selectors.authored()},
-                {"writes", Json::array()}};
+    const auto& diagnostics = planned.at("cliDiagnostics");
+    fields["assetRecordRevision"] = revisions->at(asset_file);
+    fields["dryRun"] = dry;
+    fields["writes"] = Json::array();
     if (dry)
         return {{"ok", true}, {"fields", fields}, {"cliDiagnostics", diagnostics}};
 

@@ -58,7 +58,9 @@ type LegacyProps = {
 export function focusedPreviewTarget(root: PreviewRootKey): PreviewTarget {
   return {
     collection:
-      root.kind === 'layout-preview'
+      root.kind === 'model-preview'
+        ? 'assets'
+        : root.kind === 'layout-preview'
         ? 'layouts'
         : root.kind === 'shader-preview'
           ? 'shaders'
@@ -161,6 +163,7 @@ export function DerivedPreviewPane(props: FocusedProps | LegacyProps) {
     () =>
       root?.kind === 'layout-preview' ||
       root?.kind === 'stage-preview' ||
+      root?.kind === 'model-preview' ||
       root?.kind === 'composition-preview' ||
       root?.kind === 'text-style-preview'
         ? { ...(inputs as Record<string, unknown>), displayPreference: previewDisplay }

@@ -216,6 +216,24 @@ const api: NovelTeaElectronApi = {
       request,
       shaderVariant,
     ),
+  nativeProjectInspectModelAsset: (projectSessionId, expectedRevision, assetId) =>
+    invokeGuarded(
+      IPC_CHANNELS.NATIVE_PROJECT_INSPECT_MODEL_ASSET,
+      projectSessionId,
+      expectedRevision,
+      assetId,
+    ),
+  nativeProjectPlanModelStageImport: (projectSessionId, expectedRevision, request) =>
+    invokeGuarded(
+      IPC_CHANNELS.NATIVE_PROJECT_PLAN_MODEL_STAGE_IMPORT,
+      projectSessionId,
+      expectedRevision,
+      request,
+    ),
+  nativeProjectExtractModelTexture: (projectSessionId, expectedRevision, request) =>
+    invokeGuarded(IPC_CHANNELS.NATIVE_PROJECT_EXTRACT_MODEL_TEXTURE, projectSessionId, expectedRevision, request),
+  nativeProjectDiscardModelTexture: (projectSessionId, projectRelativePath) =>
+    invokeGuarded(IPC_CHANNELS.NATIVE_PROJECT_DISCARD_MODEL_TEXTURE, projectSessionId, projectRelativePath),
   nativeProjectTestReadiness: (projectSessionId, expectedRevision, testId) =>
     invokeGuarded(
       IPC_CHANNELS.NATIVE_PROJECT_TEST_READINESS,

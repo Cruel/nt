@@ -14,6 +14,7 @@
 #include "native_cli_test_catalog.hpp"
 #include "native_cli_working_view.hpp"
 #include "tooling_native_project_asset.hpp"
+#include "tooling_native_project_model.hpp"
 #include "tooling_native_project_shader_validation.hpp"
 #include "native_working_validation_worker.hpp"
 #include "native_compiled_project.hpp"
@@ -3817,6 +3818,33 @@ int run_editor_native_operation(std::string_view operation)
 
     // The host compiler links the shared focused preparation target, not the
     // graphics worker. Do not reopen the saved Project for this operation.
+    if (operation == "extract-model-texture") {
+        const auto input = nlohmann::json::parse(request);
+        const auto root =
+            noveltea::cli::native_path_from_utf8(input.at("projectRoot").get<std::string>());
+        const auto output =
+            noveltea::cli::native_path_from_utf8(input.at("output").get<std::string>());
+        std::cout << native_project_extract_model_texture(
+                         root, input.at("record"), input.at("sourceRevision").get<std::string>(),
+                         input.at("material").get<std::size_t>(), output)
+                         .dump();
+        return std::cout ? 0 : 1;
+    }
+    if (operation == "inspect-model-asset" || operation == "plan-model-stage-import") {
+        const auto input = nlohmann::json::parse(request);
+        const auto root =
+            noveltea::cli::native_path_from_utf8(input.at("projectRoot").get<std::string>());
+        const auto response =
+            (operation == "inspect-model-asset"
+                 ? native_project_model_inspection(root, input.at("record"))
+                 : native_project_plan_gltf_stage_import(input.at("request"), input.at("record"),
+                                                        input.at("resolution"), root))
+                .dump();
+        if (response.size() > 16 * 1024 * 1024)
+            throw std::runtime_error("Model inspection response exceeds 16 MiB.");
+        std::cout << response;
+        return std::cout ? 0 : 1;
+    }
     if (operation == "prepare-models") {
         const auto response =
             noveltea::cli::prepare_editor_models(nlohmann::json::parse(request)).dump();

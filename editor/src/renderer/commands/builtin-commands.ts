@@ -3,10 +3,12 @@ import { importedAnimationSchema } from '../../shared/asset-import';
 import {
   assignAssetAliasPatches,
   importAssetRecordsPatches,
+  importModelTexturePatches,
   reimportAssetPatches,
   removeAssetAliasPatches,
   renameAssetAliasPatches,
 } from '@/project/asset-operations';
+import { modelBindingSchema } from '../../shared/project-schema/authoring-assets';
 import {
   buildJsonPointer,
   getJsonAtPointer,
@@ -693,6 +695,12 @@ const assetImportSchema = z.object({
     .enum(['copied-by-import', 'existing-project-file', 'generated-project-file'])
     .optional(),
 });
+const modelTextureImportSchema = z.object({
+  asset: importedAssetMetadataSchema,
+  modelAssetId: entityIdSchema,
+  binding: modelBindingSchema,
+  fileOrigin: z.literal('copied-by-import'),
+});
 const assetAliasSchema = z.object({ assetId: entityIdSchema, alias: z.string().min(1) });
 const assetRenameAliasSchema = z.object({
   fromAlias: z.string().min(1),
@@ -1164,6 +1172,13 @@ export const assetImportFilesCommand: CommandHandler = ({ document, payload }) =
     importAssetRecordsPatches(document, parsed),
   );
 
+export const assetExtractModelTextureCommand: CommandHandler = ({ document, payload }) =>
+  parseEntityCommand(modelTextureImportSchema, payload, (parsed) =>
+    parsed.binding.kind === 'texture'
+      ? importModelTexturePatches(document, { ...parsed, binding: parsed.binding })
+      : { patches: [], diagnostics: [error('Model texture extraction requires a texture binding.')] },
+  );
+
 export const assetAssignAliasCommand: CommandHandler = ({ document, payload }) =>
   parseEntityCommand(assetAliasSchema, payload, (parsed) =>
     assignAssetAliasPatches(document, parsed),
@@ -1612,6 +1627,7 @@ export function createBuiltinCommandHandlers(): Record<string, CommandHandler> {
     'entity.deleteRecord': entityDeleteRecordCommand,
     'entity.updateMetadata': entityUpdateMetadataCommand,
     'asset.importFiles': assetImportFilesCommand,
+    'asset.extractModelTexture': assetExtractModelTextureCommand,
     'asset.assignAlias': assetAssignAliasCommand,
     'asset.removeAlias': assetRemoveAliasCommand,
     'asset.renameAlias': assetRenameAliasCommand,
@@ -1702,6 +1718,8 @@ export function labelForCommand(type: string): string {
       return 'Update entity metadata';
     case 'asset.importFiles':
       return 'Import assets';
+    case 'asset.extractModelTexture':
+      return 'Extract Model texture';
     case 'asset.assignAlias':
       return 'Assign asset alias';
     case 'asset.removeAlias':

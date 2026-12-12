@@ -56,6 +56,10 @@ import {
   nativeProjectPrepareExportArgumentsSchema,
   nativeProjectPrepareRuntimeArgumentsSchema,
   nativeProjectPrepareFocusedWorkingArgumentsSchema,
+  nativeProjectInspectModelAssetArgumentsSchema,
+  nativeProjectPlanModelStageImportArgumentsSchema,
+  nativeProjectExtractModelTextureArgumentsSchema,
+  nativeProjectDiscardModelTextureArgumentsSchema,
   nativeProjectReconcileArgumentsSchema,
   nativeProjectWorkingSourceImportArgumentsSchema,
   nativeProjectRunSuiteArgumentsSchema,
@@ -1783,6 +1787,39 @@ void app.whenReady().then(async () => {
         enginePreviewServer,
       );
     },
+  );
+
+  guardedIpc.handle(
+    IPC_CHANNELS.NATIVE_PROJECT_INSPECT_MODEL_ASSET,
+    (arguments_) => nativeProjectInspectModelAssetArgumentsSchema.parse(arguments_),
+    (projectSessionId, expectedRevision, assetId) => {
+      if (!nativeEditorAdmission)
+        throw new Error('Native Model inspection requires an admitted Project.');
+      return nativeEditorAdmission.inspectModelAsset(projectSessionId, expectedRevision, assetId);
+    },
+  );
+
+  guardedIpc.handle(
+    IPC_CHANNELS.NATIVE_PROJECT_PLAN_MODEL_STAGE_IMPORT,
+    (arguments_) => nativeProjectPlanModelStageImportArgumentsSchema.parse(arguments_),
+    (projectSessionId, expectedRevision, request) => {
+      if (!nativeEditorAdmission)
+        throw new Error('Native Model Stage import requires an admitted Project.');
+      return nativeEditorAdmission.planModelStageImport(projectSessionId, expectedRevision, request);
+    },
+  );
+  guardedIpc.handle(
+    IPC_CHANNELS.NATIVE_PROJECT_EXTRACT_MODEL_TEXTURE,
+    (arguments_) => nativeProjectExtractModelTextureArgumentsSchema.parse(arguments_),
+    (projectSessionId, expectedRevision, request) => {
+      if (!nativeEditorAdmission) throw new Error('Model texture extraction requires an admitted Project.');
+      return nativeEditorAdmission.extractModelTexture(projectSessionId, expectedRevision, request);
+    },
+  );
+  guardedIpc.handle(
+    IPC_CHANNELS.NATIVE_PROJECT_DISCARD_MODEL_TEXTURE,
+    (arguments_) => nativeProjectDiscardModelTextureArgumentsSchema.parse(arguments_),
+    (projectSessionId, projectRelativePath) => nativeEditorAdmission?.discardModelTextureExtraction(projectSessionId, projectRelativePath),
   );
 
   guardedIpc.handle(

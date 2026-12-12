@@ -6,6 +6,7 @@ import {
   defaultAssetIdFromFilename,
   parseAssetData,
   validateAssetAlias,
+  type ModelBinding,
 } from '../../shared/project-schema/authoring-assets';
 import {
   buildAssetAliasIndex,
@@ -16,6 +17,7 @@ import { findUsages, type ReferenceIndex } from '../../shared/project-schema/aut
 import { type AuthoringProject } from '../../shared/project-schema/authoring-project';
 import { isAuthoringProjectView } from '../../shared/project-schema/authoring-project-view';
 import type { JsonPatchOperation } from './json-patch';
+import { modelBindingPatch } from './model-binding-operations';
 
 export interface AssetOperationDiagnostic {
   severity: 'error' | 'warning' | 'info';
@@ -33,6 +35,13 @@ export interface AssetImportPayload {
   assets: ImportedAssetMetadata[];
   animation?: ImportedAnimation;
   fileOrigin?: 'copied-by-import' | 'existing-project-file' | 'generated-project-file';
+}
+
+export interface ModelTextureImportPayload {
+  asset: ImportedAssetMetadata;
+  modelAssetId: string;
+  binding: Extract<ModelBinding, { kind: 'texture' }>;
+  fileOrigin: 'copied-by-import';
 }
 
 export interface AssetAliasPayload {
@@ -181,6 +190,33 @@ export function importAssetRecordsPatches(
     affectedPaths.push(path);
   }
   return { patches, affectedPaths };
+}
+
+export function importModelTexturePatches(
+  document: unknown,
+  payload: ModelTextureImportPayload,
+): AssetOperationResult {
+  const project = validateProject(document);
+  if (!isAuthoringProjectView(project)) return { patches: [], diagnostics: [project] };
+  const data = parseAssetData(project.assets[payload.modelAssetId]?.data);
+  if (!data || data.kind !== 'model' || payload.asset.kind !== 'image')
+    return { patches: [], diagnostics: [error('Texture extraction requires a Model and an Image Asset.')] };
+  const id = uniqueAssetId(project, payload.asset.originalName);
+  const imported = importAssetRecordsPatches(project, { assets: [payload.asset] });
+  if (imported.diagnostics?.length) return imported;
+  try {
+    const binding = {
+      ...payload.binding,
+      image: { $ref: { collection: 'assets' as const, id } },
+    };
+    const bindings = modelBindingPatch(payload.modelAssetId, data, binding.bindingKey, binding);
+    return {
+      patches: [...imported.patches, ...bindings],
+      affectedPaths: [...(imported.affectedPaths ?? []), ...bindings.map((patch) => patch.path)],
+    };
+  } catch (failure) {
+    return { patches: [], diagnostics: [error(failure instanceof Error ? failure.message : String(failure))] };
+  }
 }
 
 export function assignAssetAliasPatches(

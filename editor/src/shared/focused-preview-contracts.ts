@@ -46,6 +46,7 @@ export const focusedPreviewDocumentKindValues = [
   'shader-preview',
   'room-preview',
   'stage-preview',
+  'model-preview',
   'composition-preview',
   'text-style-preview',
 ] as const;
@@ -94,6 +95,12 @@ export const stagePreviewInputsSchema = spatialPreviewInputsSchema.extend({
     selectedRegion: entityIdSchema.nullable(),
     motionId: entityIdSchema.optional(),
   }).optional(),
+});
+export const modelPreviewInputsSchema = strict({
+  displayPreference: previewDisplayPreferenceSchema,
+  sampleTimeMs: z.null().default(null),
+  sceneIndex: z.number().int().min(0).max(0xffffffff),
+  sourceRevision: z.string().regex(/^sha256:[0-9a-f]{64}$/u),
 });
 export const compositionPreviewInputsSchema = spatialPreviewInputsSchema.extend({
   space: z.enum(['canvas-2d', 'world-3d']).default('canvas-2d'),

@@ -130,7 +130,9 @@ export class FocusedPreviewFreshnessCoordinator {
         recordNodeKey('rooms', state.root.recordId.split(':')[1]!),
       );
     const collection =
-      state.root.kind === 'layout-preview'
+      state.root.kind === 'model-preview'
+        ? 'assets'
+        : state.root.kind === 'layout-preview'
         ? 'layouts'
         : state.root.kind === 'stage-preview'
           ? 'stages'

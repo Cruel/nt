@@ -401,7 +401,7 @@ function PreviewHostSlot({
   const retainedKind = host.committedFocusedResult?.kind;
   const spatialHost = host.lease
     ? host.lease.mode === 'stage'
-    : retainedKind === 'stage-preview' || retainedKind === 'composition-preview';
+    : retainedKind === 'stage-preview' || retainedKind === 'composition-preview' || retainedKind === 'model-preview';
   useWorldViewportStyle(
     spatialHost && styleGeneration ? controller.setStageViewportStyle : null,
     false,

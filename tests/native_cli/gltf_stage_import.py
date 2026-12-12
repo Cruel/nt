@@ -104,7 +104,39 @@ def witness(root):
     file.write_bytes(glb(document, payload))
     imported = call("asset", "import", file)["assets"][0]
     asset = imported["assetId"]
-    revision = call("asset", "inspect", asset)["model"]["sourceRevision"]
+    inspected = call("asset", "inspect", asset)
+    revision = inspected["model"]["sourceRevision"]
+    record = inspected["record"]
+
+    def editor_operation(operation, **fields):
+        response = subprocess.run(
+            [str(cli), "__editor-native", operation],
+            input=json.dumps({"projectRoot": str(project), "record": record, **fields}),
+            env=env, capture_output=True, text=True, timeout=90,
+        )
+        assert response.returncode == 0, response.stderr
+        return json.loads(response.stdout)
+
+    editor_metadata = editor_operation("inspect-model-asset")
+    assert editor_metadata["ok"] and editor_metadata["model"] == inspected["model"]
+    assert editor_metadata["model"]["defaultScene"] is None
+    request = {"assetId": asset, "stageId": "editor-stage", "scene": "First",
+               "sourceRevision": revision, "mode": "selected", "selectedNodes": [0, 1],
+               "excludedClips": [], "importCameras": False}
+    rejected_plan = editor_operation("plan-model-stage-import", request=request,
+                                     resolution={"width": 1920, "height": 1080})
+    assert not rejected_plan["ok"]
+    assert rejected_plan["diagnostics"][0]["code"] == "model.import_split_clip"
+    request["excludedClips"] = [0]
+    accepted_plan = editor_operation("plan-model-stage-import", request=request,
+                                     resolution={"width": 1920, "height": 1080})
+    assert accepted_plan["ok"], accepted_plan
+    normalized = accepted_plan["fields"]["normalizedStage"]
+    assert normalized["id"] == "editor-stage"
+    assert normalized["data"]["nodes"][0]["model"]["asset"]["$ref"]["id"] == asset
+    assert normalized["data"]["nodes"][0]["model"]["excludedClips"] == ["Coupled"]
+    assert not (project / "records/stages/editor-stage.yaml").exists()
+    assert call("asset", "inspect", asset)["record"] == record
     base = ("stage", "import-gltf", asset)
     rejected("model.scene_selection", *base, "ambiguous", "--dry-run")
     rejected("model.import_split_clip", *base, "split", "--scene", "First",

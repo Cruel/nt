@@ -19,7 +19,9 @@ prepare_pinned_model_asset(const nlohmann::json& data, const std::filesystem::pa
 // one compiler invocation. It caches physical preparation by Asset ID.
 [[nodiscard]] ModelAttachmentLowerer
 pinned_model_attachment_lowerer(const nlohmann::json& project, const std::filesystem::path& root,
-                                const nlohmann::json& revisions);
+                                const nlohmann::json& revisions,
+                                std::optional<std::pair<std::string, std::uint32_t>> preview_scene =
+                                    std::nullopt);
 
 // Shared-definition draft for the staged native compiler. The returned value
 // deliberately has no Compiled Project schema header or runnable programs.

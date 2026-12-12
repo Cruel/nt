@@ -1,0 +1,326 @@
+import { useEffect, useMemo, useState } from 'react';
+import { useTranslation } from 'react-i18next';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
+import { Select, SelectItem, SelectTrigger, SelectValue, SelectContent } from '@/components/ui/select';
+import { projectEdits } from '@/commands/project-editing';
+import { useCommandStore } from '@/commands/command-store';
+import { useProjectStore } from '@/project/project-store';
+import { recordSaveUnitId } from '@/project/save-unit-registry';
+import {
+  bindingForTarget,
+  modelBindingPatch,
+  modelBindingTargets,
+  type ModelBindingTarget,
+} from '@/project/model-binding-operations';
+import type { ModelAssetInspection } from '../../../shared/model-asset-inspection';
+import { parseAssetData, type AssetData, type ModelBinding } from '../../../shared/project-schema/authoring-assets';
+import type { AuthoringProject } from '../../../shared/project-schema/authoring-project';
+import { isAuthoringProjectView } from '../../../shared/project-schema/authoring-project-view';
+import { ModelStageImportDialog } from './ModelStageImportDialog';
+import { DerivedPreviewPane } from '@/preview/DerivedPreviewPane';
+import { entityIdPattern } from '../../../shared/project-schema/authoring-common';
+
+interface Props {
+  assetId: string;
+  data: AssetData;
+  ownerTabId: string;
+  graphRevision: number | null;
+}
+
+export function ModelAssetInspector({ assetId, data, ownerTabId, graphRevision }: Props) {
+  const { t } = useTranslation('workspace');
+  const project = useProjectStore((state) => state.document);
+  const session = useProjectStore((state) => state.projectSessionId);
+  const revision = useCommandStore((state) => state.nativeWorkingRevision);
+  const [refresh, setRefresh] = useState(0);
+  const [inspection, setInspection] = useState<{
+    session: string;
+    revision: number;
+    refresh: number;
+    graphRevision: number | null;
+    assetId: string;
+    result: ModelAssetInspection;
+  } | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [extracting, setExtracting] = useState(false);
+  const [scene, setScene] = useState<{ index: number; sourceRevision: string } | null>(null);
+  const [editing, setEditing] = useState<{ key: string | null; targetId?: string } | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    setError(null);
+    setEditing(null);
+    if (!session || revision === null) return;
+    void window.noveltea.nativeProjectInspectModelAsset(session, revision, assetId).then(
+      (result) => {
+        if (active) setInspection({ session, revision, refresh, assetId, graphRevision, result });
+      },
+      (failure: unknown) => {
+        if (active) setError(failure instanceof Error ? failure.message : String(failure));
+      },
+    );
+    return () => { active = false; };
+  }, [session, revision, assetId, refresh, graphRevision]);
+
+  const result = inspection?.session === session && inspection.revision === revision &&
+    inspection.assetId === assetId && inspection.refresh === refresh &&
+    inspection.graphRevision === graphRevision ? inspection.result : null;
+  const model = result?.model;
+  const targets = useMemo(() => model ? modelBindingTargets(model) : [], [model]);
+  const imageAssets = useMemo(() => isAuthoringProjectView(project)
+    ? Object.values(project.assets).filter((record) => parseAssetData(record.data)?.kind === 'image')
+    : [], [project]);
+  const sceneIndex = model && scene?.sourceRevision === model.sourceRevision && model.scenes[scene.index]
+    ? scene.index : model?.defaultScene ?? (model?.scenes.length ? 0 : null);
+  const bindings = data.modelBindings ?? [];
+  const current = editing?.key ? bindings.find((binding) => binding.bindingKey === editing.key) : undefined;
+
+  async function commit(key: string, next: ModelBinding | null) {
+    if (!result || revision !== useCommandStore.getState().nativeWorkingRevision ||
+        session !== useProjectStore.getState().projectSessionId) return false;
+    const latest = useProjectStore.getState().document;
+    const latestData = isAuthoringProjectView(latest) ? parseAssetData(latest.assets[assetId]?.data) : null;
+    if (!latestData) return false;
+    try {
+      if (!session || revision === null) return false;
+      const checked = await window.noveltea.nativeProjectInspectModelAsset(session, revision, assetId);
+      if (checked.model?.sourceRevision !== model?.sourceRevision ||
+          revision !== useCommandStore.getState().nativeWorkingRevision ||
+          session !== useProjectStore.getState().projectSessionId)
+        throw new Error(t('modelInspector.revisionChanged'));
+      const patches = modelBindingPatch(assetId, latestData, key, next);
+      const outcome = await projectEdits.execute({
+        type: 'project.applyPatch',
+        label: t('modelInspector.editCommand', { key }),
+        payload: patches,
+        originSaveUnitId: recordSaveUnitId('assets', assetId),
+        persistencePolicy: 'manual-save',
+      });
+      if (!outcome.ok) {
+        setError(outcome.diagnostics[0]?.message ?? t('modelInspector.editFailed'));
+        return false;
+      }
+      setEditing(null);
+      return true;
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : String(failure));
+      return false;
+    }
+  }
+
+  async function extract(material: number, existingKey?: string) {
+    if (!session || revision === null || !model || extracting) return;
+    const target = targets.find((item) => item.id === `texture:${material}`);
+    if (!target) return;
+    const base = `texture-${material + 1}`;
+    let key = existingKey ?? base;
+    if (!existingKey) {
+      for (let suffix = 2; bindings.some((binding) => binding.bindingKey === key); suffix++)
+        key = `${base}-${suffix}`;
+    }
+    const binding = bindingForTarget(target, key, model.sourceRevision);
+    let stagedPath: string | undefined;
+    setExtracting(true);
+    setError(null);
+    try {
+      const asset = await window.noveltea.nativeProjectExtractModelTexture(session, revision, {
+        assetId, material, sourceRevision: model.sourceRevision,
+      });
+      stagedPath = asset.projectRelativePath;
+      if (session !== useProjectStore.getState().projectSessionId ||
+          revision !== useCommandStore.getState().nativeWorkingRevision)
+        throw new Error(t('modelInspector.revisionChanged'));
+      const outcome = await projectEdits.execute({
+        type: 'asset.extractModelTexture',
+        label: t('modelInspector.extractTexture'),
+        originSaveUnitId: 'workflow:model-texture-extraction',
+        persistencePolicy: 'auto-commit',
+        payload: { asset, modelAssetId: assetId, binding, fileOrigin: 'copied-by-import' },
+      });
+      if (!outcome.ok) throw new Error(outcome.diagnostics[0]?.message ?? t('modelInspector.editFailed'));
+      stagedPath = undefined;
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : String(failure));
+    } finally {
+      if (stagedPath) {
+        try { await window.noveltea.nativeProjectDiscardModelTexture(session, stagedPath); }
+        catch (failure) { setError(failure instanceof Error ? failure.message : String(failure)); }
+      }
+      setExtracting(false);
+    }
+  }
+
+  return (
+    <section className="space-y-3 rounded border p-3" data-workbench-anchor="asset.model">
+      <div className="flex items-center justify-between gap-2">
+        <h3 className="text-sm font-medium">{t('modelInspector.title')}</h3>
+        <Button size="sm" variant="outline" onClick={() => setRefresh((value) => value + 1)}>
+          {t('modelInspector.refresh')}
+        </Button>
+      </div>
+      {error && <p role="alert" className="text-xs text-destructive">{error}</p>}
+      {!result && !error && <p className="text-xs text-muted-foreground">{t('modelInspector.loading')}</p>}
+      {result?.diagnostics.map((finding, index) => (
+        <p key={index} className={finding.severity === 'error' ? 'text-xs text-destructive' : 'text-xs text-muted-foreground'}>
+          {finding.message}
+        </p>
+      ))}
+      {model && <>
+        <Label>{t('modelInspector.scene')}</Label>
+        <Select value={sceneIndex === null ? null : String(sceneIndex)}
+          onValueChange={(value) => { if (value !== null) setScene({ index: Number(value), sourceRevision: model.sourceRevision }); }}>
+          {model.scenes.map((item, index) => <SelectItem key={index} value={String(index)}>
+            {item.name || t('modelInspector.unnamed')} [{index + 1}]
+          </SelectItem>)}
+        </Select>
+        {sceneIndex !== null && (
+          <DerivedPreviewPane
+            ownerTabId={ownerTabId}
+            paneId="model-inspection"
+            previewMode="stage"
+            root={{ kind: 'model-preview', recordId: assetId }}
+            inputs={{ sceneIndex, sourceRevision: model.sourceRevision, sampleTimeMs: null }}
+            className="h-72 min-w-0 overflow-hidden rounded"
+          />
+        )}
+        {session && revision !== null && sceneIndex !== null && (
+          <ModelStageImportDialog
+            key={`${session}:${revision}:${assetId}:${model.sourceRevision}:${sceneIndex}`}
+            session={session}
+            revision={revision}
+            assetId={assetId}
+            model={model}
+            sceneIndex={sceneIndex}
+          />
+        )}
+        <details open>
+          <summary className="text-sm">{t('modelInspector.hierarchy')}</summary>
+          <div className="max-h-64 overflow-auto text-xs">
+            {targets.filter((target) => target.id.startsWith(`node:${sceneIndex}:`)).map((target) => (
+              <div key={target.id} className="py-1" style={{ paddingInlineStart: target.target.kind === 'node' ? (target.target.path.length - 1) * 12 : 0 }}>
+                {target.label}
+              </div>
+            ))}
+          </div>
+        </details>
+        <details>
+          <summary className="text-sm">{t('modelInspector.clips')} ({model.clips.length})</summary>
+          {model.clips.map((clip, index) => <div key={index} className="space-y-1 py-2 text-xs">
+            <div className="font-medium">{clip.name || t('modelInspector.unnamed')} · {t('modelInspector.duration', { seconds: clip.durationSeconds })}</div>
+            {clip.channels.map((channel, channelIndex) => <div key={channelIndex} className="text-muted-foreground">
+              {model.nodes[channel.node]?.name || `#${channel.node}`} · {channel.path} · {channel.interpolation} · {t('modelInspector.keys', { count: channel.keyCount })}
+            </div>)}
+          </div>)}
+        </details>
+        <details open>
+          <summary className="text-sm">{t('modelInspector.materials')} ({model.materials.length})</summary>
+          {model.materials.map((material, index) => {
+            const slot = material.baseColorTexture;
+            const image = slot ? model.images[slot.image] : undefined;
+            const bound = model.bindings.find((binding) => binding.resolvedIndex === index &&
+              bindings.some((item) => item.kind === 'texture' && item.bindingKey === binding.bindingKey));
+            return <div key={index} className="space-y-1 py-2 text-xs">
+              <div>{material.name || t('modelInspector.unnamed')} · {material.alphaMode}</div>
+              {slot && <div className="flex items-center justify-between gap-2">
+                <span>{t('modelInspector.baseColor')} · {image?.name || image?.mimeType || `#${slot.image}`}</span>
+                <Button size="sm" variant="outline" disabled={extracting} onClick={() => setEditing({
+                  key: bound?.bindingKey ?? null, targetId: `texture:${index}`,
+                })}>{t('modelInspector.bindImage')}</Button>
+                {image?.dependency === null && <Button size="sm" variant="outline" disabled={extracting}
+                  onClick={() => void extract(index, bound?.bindingKey)}>{t('modelInspector.extractTexture')}</Button>}
+              </div>}
+            </div>;
+          })}
+        </details>
+        <details>
+          <summary className="text-sm">{t('modelInspector.dependencies')} ({model.dependencies.length})</summary>
+          {model.dependencies.map((dependency) => <div className="break-all py-1 text-xs" key={dependency.path}>{dependency.path}</div>)}
+        </details>
+        <div className="flex items-center justify-between gap-2">
+          <h4 className="text-sm font-medium">{t('modelInspector.bindings')}</h4>
+          <Button size="sm" variant="outline" onClick={() => setEditing({ key: null })}>
+            {t('modelInspector.add')}
+          </Button>
+        </div>
+        {bindings.map((binding, index) => {
+          const resolved = model.bindings.find((item) => item.bindingKey === binding.bindingKey);
+          const findings = result.diagnostics.filter((item) => item.path.includes(`/modelBindings/${index}`) &&
+            (item.path.endsWith(`/modelBindings/${index}`) || item.path.includes(`/modelBindings/${index}/`)));
+          return <div key={binding.bindingKey} className="space-y-1 border-t py-2 text-xs">
+            <div className="flex items-center justify-between gap-2">
+              <span className="font-mono">{binding.bindingKey} · {binding.kind}</span>
+              <div className="flex gap-1">
+                <Button size="sm" variant="outline" onClick={() => setEditing({ key: binding.bindingKey })}>
+                  {t('modelInspector.edit')}
+                </Button>
+                <Button size="sm" variant="ghost" onClick={() => void commit(binding.bindingKey, null)}>
+                  {t('modelInspector.remove')}
+                </Button>
+              </div>
+            </div>
+            <div className="break-all text-muted-foreground">
+              {binding.kind === 'node' ? [binding.scene, ...binding.path].map((part) => part.name + (part.occurrence === undefined ? '' : ` [${part.occurrence + 1}]`)).join(' / ') :
+                binding.kind === 'clip' ? binding.clip.name : binding.material.name}
+            </div>
+            {resolved?.resolvedIndex === undefined && <p className="text-destructive">{t('modelInspector.review')}</p>}
+            {findings.map((finding) => <p key={finding.code} className="text-destructive">{finding.message}</p>)}
+            {binding.sourceRevision && binding.sourceRevision !== model.sourceRevision &&
+              <p className="text-muted-foreground">{t('modelInspector.revisionChanged')}</p>}
+          </div>;
+        })}
+        {editing && <BindingEditor key={`${model.sourceRevision}:${revision}:${editing.key}:${editing.targetId}`}
+          existing={current} initialTarget={editing.targetId} targets={targets}
+          bindings={bindings} images={imageAssets} sourceRevision={model.sourceRevision}
+          onCancel={() => setEditing(null)} onCommit={commit} />}
+      </>}
+    </section>
+  );
+}
+
+function BindingEditor({ existing, initialTarget, targets, bindings, images, sourceRevision, onCancel, onCommit }: {
+  existing?: ModelBinding;
+  initialTarget?: string;
+  targets: ModelBindingTarget[];
+  bindings: ModelBinding[];
+  images: AuthoringProject['assets'][string][];
+  sourceRevision: string;
+  onCancel: () => void;
+  onCommit: (key: string, binding: ModelBinding) => Promise<boolean>;
+}) {
+  const { t } = useTranslation('workspace');
+  const [key, setKey] = useState(existing?.bindingKey ?? '');
+  const [targetId, setTargetId] = useState<string | null>(initialTarget ?? null);
+  const [imageId, setImageId] = useState<string | null>(existing?.kind === 'texture' ? existing.image?.$ref.id ?? null : null);
+  const [busy, setBusy] = useState(false);
+  const target = targets.find((item) => item.id === targetId);
+  const candidates = existing ? targets.filter((item) => item.target.kind === existing.kind) : targets;
+  const validKey = entityIdPattern.test(key) && (!!existing || !bindings.some((item) => item.bindingKey === key));
+  return <div className="space-y-2 rounded border p-2">
+    <Label>{t('modelInspector.key')}</Label>
+    <Input value={key} disabled={!!existing || busy} onChange={(event) => setKey(event.currentTarget.value)} />
+    <Label>{t('modelInspector.target')}</Label>
+    <Select value={targetId} onValueChange={setTargetId}>
+      <SelectTrigger><SelectValue placeholder={t('modelInspector.selectTarget')} /></SelectTrigger>
+      <SelectContent>{candidates.map((item) => <SelectItem key={item.id} value={item.id}>
+        {item.target.kind} · {item.label}
+      </SelectItem>)}</SelectContent>
+    </Select>
+    {target?.target.kind === 'texture' && <>
+      <Label>{t('modelInspector.image')}</Label>
+      <Select value={imageId} onValueChange={setImageId} placeholderItem={t('modelInspector.embedded')}>
+        {images.map((image) => <SelectItem key={image.id} value={image.id}>{image.label}</SelectItem>)}
+      </Select>
+    </>}
+    <div className="flex justify-end gap-2">
+      <Button size="sm" variant="ghost" onClick={onCancel} disabled={busy}>{t('modelInspector.cancel')}</Button>
+      <Button size="sm" disabled={!target || !validKey || busy} onClick={async () => {
+        if (!target) return;
+        setBusy(true);
+        try { await onCommit(key, bindingForTarget(target, key, sourceRevision, imageId ?? undefined)); }
+        finally { setBusy(false); }
+      }}>{t('modelInspector.apply')}</Button>
+    </div>
+  </div>;
+}

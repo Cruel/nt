@@ -4,6 +4,7 @@ import {
   layoutPreviewInputsSchema,
   roomPreviewInputsSchema,
   stagePreviewInputsSchema,
+  modelPreviewInputsSchema,
   textStylePreviewInputsSchema,
   transportPinnedFocusedDocument,
   type FocusedPreviewDocumentKind,
@@ -60,7 +61,9 @@ async function prepareNativeDocument(
   const { displayPreference, locale, ...previewInputs } = context.inputs as Record<string, unknown>;
   const request = nativeFocusedWorkingRequestSchema.parse({
     subject:
-      root.kind === 'stage-preview'
+      root.kind === 'model-preview'
+        ? 'model'
+        : root.kind === 'stage-preview'
         ? 'stage'
         : root.kind === 'composition-preview'
           ? 'composition'
@@ -106,6 +109,7 @@ async function prepareNativeDocument(
 const adapters = new Map<FocusedPreviewDocumentKind, FocusedPreviewAdapter>();
 for (const [kind, collection, inputSchema, topologyDependent] of [
   ['stage-preview', 'stages', stagePreviewInputsSchema, true],
+  ['model-preview', 'assets', modelPreviewInputsSchema, true],
   ['composition-preview', 'compositions', compositionPreviewInputsSchema, true],
   ['room-preview', 'rooms', roomPreviewInputsSchema, true],
   ['layout-preview', 'layouts', layoutPreviewInputsSchema, false],

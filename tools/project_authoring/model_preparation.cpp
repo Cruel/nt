@@ -1049,14 +1049,22 @@ resolve_model_occurrence(const ModelPreparation& model,
         return Output::failure({std::move(code), std::move(message)});
     };
     const auto& source = model.binding_source;
-    const auto scene = resolve_model_scene(source, model.model.default_scene, selectors.scene);
-    if (!scene)
-        return failure("model.scene_selection",
-                       "Model scene is missing or ambiguous; select a unique glTF scene.");
-    auto subtrees = resolve_model_subtrees(source, bindings, scene.value(), selectors.roots);
+    std::uint32_t scene_index;
+    if (selectors.preview_scene) {
+        if (*selectors.preview_scene >= model.model.scenes.size())
+            return failure("model.scene_selection", "Model preview scene is out of range.");
+        scene_index = *selectors.preview_scene;
+    } else {
+        const auto scene = resolve_model_scene(source, model.model.default_scene, selectors.scene);
+        if (!scene)
+            return failure("model.scene_selection",
+                           "Model scene is missing or ambiguous; select a unique glTF scene.");
+        scene_index = scene.value();
+    }
+    auto subtrees = resolve_model_subtrees(source, bindings, scene_index, selectors.roots);
     if (!subtrees)
         return Output::failure(model_binding_diagnostic(subtrees.error()));
-    ResolvedModelOccurrence result{scene.value(), std::move(subtrees.value()), {}, {}, {}, {}};
+    ResolvedModelOccurrence result{scene_index, std::move(subtrees.value()), {}, {}, {}, {}};
     const std::set<std::uint32_t> selected(result.subtrees.nodes.begin(),
                                            result.subtrees.nodes.end());
     const auto resolve = [&](ModelBindingKind kind, const std::vector<std::string>& keys,

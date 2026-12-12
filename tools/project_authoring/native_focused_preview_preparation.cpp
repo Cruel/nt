@@ -535,14 +535,24 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
             const auto prepared = prepare_pinned_model_asset(
                 data, staging.sources, staging.revisions, "/assets/" + options.id);
             const auto& model = prepared.model;
-            const auto scene = core::resolve_model_scene(prepared.binding_source,
-                                                         model.default_scene, std::nullopt);
-            if (!scene)
-                throw Failure(4, "Model must have a unique or default scene.",
-                              "model.scene_selection");
+            std::uint32_t scene_index;
+            if (options.model_scene) {
+                if (options.model_source_revision != prepared.binding_source.source_revision)
+                    throw Failure(5, "Model source changed; refresh the inspection.");
+                if (*options.model_scene >= model.scenes.size())
+                    throw Failure(4, "Model preview scene is out of range.", "model.scene_selection");
+                scene_index = *options.model_scene;
+            } else {
+                const auto scene = core::resolve_model_scene(prepared.binding_source,
+                                                             model.default_scene, std::nullopt);
+                if (!scene)
+                    throw Failure(4, "Model must have a unique or default scene.",
+                                  "model.scene_selection");
+                scene_index = scene.value();
+            }
             const auto pose = core::evaluate_static_model_pose(
                 model, core::prepared_model_geometry_bounds(model),
-                {scene.value(), std::nullopt, false, {}}, core::identity_matrix);
+                {scene_index, std::nullopt, false, {}}, core::identity_matrix);
             if (!pose || !pose.value().world_bounds)
                 throw Failure(4, "Model has no visible geometry.");
             const auto& bounds = *pose.value().world_bounds;
@@ -609,8 +619,11 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
         if (!typed_catalog)
             throw Failure(4, diagnostic_message(typed_catalog.error()));
         // Focused documents mount the effective Room stacks, not archetype templates.
+        std::optional<std::pair<std::string, std::uint32_t>> preview_scene;
+        if (standalone_model && options.model_scene)
+            preview_scene = std::pair{options.id, *options.model_scene};
         const auto model_lowerer =
-            pinned_model_attachment_lowerer(project, staging.sources, staging.revisions);
+            pinned_model_attachment_lowerer(project, staging.sources, staging.revisions, preview_scene);
         auto spatial = lower_spatial_authoring_project(project, messages, false, model_lowerer);
         const auto controller_source_reader =
             pinned_controller_source_reader(staging.sources, staging.revisions);
@@ -1487,6 +1500,7 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
                            : standalone_layout ? "layout-preview"
                            : composition       ? "composition-preview"
                            : text_style        ? "text-style-preview"
+                           : standalone_model && interactive ? "model-preview"
                                                : "stage-preview"},
                   {"recordId", options.id},
                   {"revision", document_revision},
@@ -1609,6 +1623,7 @@ nlohmann::json prepare_editor_focused_working(std::string_view request_text)
                             : options.subject == "composition" ? "compositions/"
                             : options.subject == "layout"      ? "layouts/"
                             : options.subject == "room"        ? "rooms/"
+                            : options.subject == "model"       ? "assets/"
                                                                : "";
         const auto owns_subject =
             snapshot.inline_stage_origin
@@ -1620,6 +1635,13 @@ nlohmann::json prepare_editor_focused_working(std::string_view request_text)
         if (!owns_subject)
             throw Failure(4, "Focused request does not match its admitted graph root.");
         const auto& inputs = object(preview, "previewInputs");
+        if (options.subject == "model") {
+            const auto index = integer(inputs, "sceneIndex");
+            if (index > UINT32_MAX)
+                throw Failure(4, "Invalid Model preview scene.");
+            options.model_scene = static_cast<std::uint32_t>(index);
+            options.model_source_revision = string(inputs, "sourceRevision");
+        }
         if (inputs.contains("hotspotFocus")) {
             if (options.subject != "stage")
                 throw Failure(4, "Hotspot Focus is only supported for Stage previews.");

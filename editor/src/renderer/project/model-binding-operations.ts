@@ -1,0 +1,147 @@
+import type { ModelInspectionMetadata, ModelStageImportPlan } from '../../shared/model-asset-inspection';
+import type { AuthoringProject } from '../../shared/project-schema/authoring-project';
+import {
+  parseAssetData,
+  type AssetData,
+  type ModelBinding,
+} from '../../shared/project-schema/authoring-assets';
+import { buildJsonPointer } from './json-pointer';
+import type { JsonPatchOperation } from './json-patch';
+import { jsonValuesEqual, toJsonValue } from './json-value';
+
+type Selector = { name: string; occurrence?: number };
+type Target =
+  | { kind: 'node'; scene: Selector; path: Selector[] }
+  | { kind: 'clip'; clip: Selector }
+  | { kind: 'texture'; material: Selector };
+
+export interface ModelBindingTarget {
+  id: string;
+  label: string;
+  target: Target;
+}
+
+function selector<T extends { name: string }>(items: readonly T[], index: number): Selector {
+  const name = items[index]!.name;
+  const matching = items.filter((item) => item.name === name);
+  return matching.length === 1 && name
+    ? { name }
+    : { name, occurrence: items.slice(0, index).filter((item) => item.name === name).length };
+}
+
+function selectorLabel(value: Selector): string {
+  return `${value.name || '—'}${value.occurrence === undefined ? '' : ` [${value.occurrence + 1}]`}`;
+}
+
+export function modelBindingTargets(model: ModelInspectionMetadata): ModelBindingTarget[] {
+  const targets: ModelBindingTarget[] = [];
+  for (const [sceneIndex, scene] of model.scenes.entries()) {
+    const sceneSelector = selector(model.scenes, sceneIndex);
+    function visit(siblings: number[], path: Selector[], ancestors: number[]) {
+      if (path.length >= 64) return;
+      const nodes = siblings.map((index) => model.nodes[index]!);
+      for (const [position, nodeIndex] of siblings.entries()) {
+        const node = nodes[position];
+        if (!node || ancestors.includes(nodeIndex)) continue;
+        const next = [...path, selector(nodes, position)];
+        targets.push({
+          id: `node:${sceneIndex}:${[...ancestors, nodeIndex].join(':')}`,
+          label: [sceneSelector, ...next].map(selectorLabel).join(' / '),
+          target: { kind: 'node', scene: sceneSelector, path: next },
+        });
+        visit(node.children, next, [...ancestors, nodeIndex]);
+      }
+    }
+    visit(scene.roots, [], []);
+  }
+  for (const [index] of model.clips.entries()) {
+    const clip = selector(model.clips, index);
+    targets.push({ id: `clip:${index}`, label: selectorLabel(clip), target: { kind: 'clip', clip } });
+  }
+  for (const [index, material] of model.materials.entries()) {
+    if (!material.baseColorTexture) continue;
+    const selected = selector(model.materials, index);
+    targets.push({
+      id: `texture:${index}`,
+      label: selectorLabel(selected),
+      target: { kind: 'texture', material: selected },
+    });
+  }
+  return targets;
+}
+
+export function bindingForTarget(
+  target: ModelBindingTarget,
+  bindingKey: string,
+  sourceRevision: string,
+  imageId?: string,
+): ModelBinding {
+  const value = target.target;
+  const selectors = value.kind === 'node' ? [value.scene, ...value.path]
+    : value.kind === 'clip' ? [value.clip] : [value.material];
+  const pin = selectors.some((part) => part.occurrence !== undefined) ? { sourceRevision } : {};
+  return {
+    ...value,
+    bindingKey,
+    ...pin,
+    ...(value.kind === 'texture' && imageId
+      ? { image: { $ref: { collection: 'assets' as const, id: imageId } } }
+      : {}),
+  };
+}
+
+// Replace a binding in place: consumers continue referring to its public key.
+// A single patch also keeps dependency-graph publication and Undo/Redo atomic.
+export function modelBindingPatch(
+  assetId: string,
+  data: AssetData,
+  key: string,
+  next: ModelBinding | null,
+): JsonPatchOperation[] {
+  if (data.kind !== 'model' || (next && next.bindingKey !== key))
+    throw new Error('Invalid Model Binding edit.');
+  const bindings = [...(data.modelBindings ?? [])];
+  const index = bindings.findIndex((binding) => binding.bindingKey === key);
+  if (index >= 0 && next && bindings[index]!.kind !== next.kind)
+    throw new Error('Cannot change the kind of an existing Model Binding.');
+  if (index < 0) {
+    if (!next) return [];
+    bindings.push(next);
+  } else if (next) bindings[index] = next;
+  else bindings.splice(index, 1);
+  if (!parseAssetData({ ...data, modelBindings: bindings }))
+    throw new Error('Invalid Model Binding data.');
+  return [{
+    op: data.modelBindings === undefined ? 'add' : 'replace',
+    path: buildJsonPointer(['assets', assetId, 'data', 'modelBindings']),
+    value: toJsonValue(bindings),
+  }];
+}
+
+export function modelStageImportPatches(
+  project: AuthoringProject,
+  assetId: string,
+  plan: Extract<ModelStageImportPlan, { ok: true }>,
+): JsonPatchOperation[] {
+  const data = parseAssetData(project.assets[assetId]?.data);
+  const { normalizedStage, modelBindings } = plan.fields;
+  if (!data || data.kind !== 'model' || project.stages[normalizedStage.id])
+    throw new Error('Model Stage import no longer applies to the working Project.');
+  const previous = data.modelBindings ?? [];
+  if (previous.length > modelBindings.length ||
+      previous.some((binding, index) => !jsonValuesEqual(binding, modelBindings[index])))
+    throw new Error('Model Stage import would change an existing binding.');
+  const patches: JsonPatchOperation[] = [{
+    op: 'add',
+    path: buildJsonPointer(['stages', normalizedStage.id]),
+    value: toJsonValue(normalizedStage),
+  }];
+  if (previous.length !== modelBindings.length) {
+    patches.push({
+      op: data.modelBindings === undefined ? 'add' : 'replace',
+      path: buildJsonPointer(['assets', assetId, 'data', 'modelBindings']),
+      value: toJsonValue(modelBindings),
+    });
+  }
+  return patches;
+}

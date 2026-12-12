@@ -133,6 +133,12 @@ export const STRUCTURAL_AUTO_COMMIT_RULES: readonly AutoCommitRule[] = [
     filesystem: 'asset-import',
   },
   {
+    commandType: 'asset.extractModelTexture',
+    unsafeRebasePolicy: 'reject-command',
+    allowedOriginPrefixes: ['workflow:model-texture-extraction'],
+    filesystem: 'asset-import',
+  },
+  {
     commandType: 'asset.deleteAsset',
     unsafeRebasePolicy: 'reject-command',
     allowedOriginPrefixes: ['structure:assets'],

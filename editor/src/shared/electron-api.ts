@@ -199,6 +199,22 @@ interface NovelTeaElectronApiContract {
     request: import('../main/services/native-authoring-worker-contract').NativeFocusedWorkingRequest,
     shaderVariant: import('./shader-variants').ShaderVariant,
   ): Promise<import('../main/services/native-focused-preview-preparation').PreparedFocusedWorking>;
+  nativeProjectInspectModelAsset(
+    projectSessionId: string,
+    expectedRevision: number,
+    assetId: string,
+  ): Promise<import('./model-asset-inspection').ModelAssetInspection>;
+  nativeProjectPlanModelStageImport(
+    projectSessionId: string,
+    expectedRevision: number,
+    request: import('./model-asset-inspection').ModelStageImportRequest,
+  ): Promise<import('./model-asset-inspection').ModelStageImportPlan>;
+  nativeProjectExtractModelTexture(
+    projectSessionId: string,
+    expectedRevision: number,
+    request: import('./model-asset-inspection').ModelTextureExtractionRequest,
+  ): Promise<import('./asset-import').ImportedAssetMetadata>;
+  nativeProjectDiscardModelTexture(projectSessionId: string, projectRelativePath: string): Promise<void>;
   nativeProjectTestReadiness(
     projectSessionId: string,
     expectedRevision: number,

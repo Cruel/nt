@@ -1113,6 +1113,7 @@ void PreviewHost::complete_focused_request(
         : request.kind == core::editor::FocusedEditorDocumentKind::Shader ? "shader-preview"
         : request.room_adapter                                            ? "room-preview"
         : request.composition_adapter                                     ? "composition-preview"
+        : request.model_adapter                                           ? "model-preview"
                                                                           : "stage-preview";
     const auto encoded_text = encoded.dump();
     const auto status_text = std::string(status);

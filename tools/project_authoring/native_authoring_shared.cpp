@@ -1926,7 +1926,8 @@ static std::string model_structure_hash(const authoring::ModelPreparation& prepa
 
 ModelAttachmentLowerer pinned_model_attachment_lowerer(const Json& project,
                                                        const std::filesystem::path& root,
-                                                       const Json& revisions)
+                                                       const Json& revisions,
+                                                       std::optional<std::pair<std::string, std::uint32_t>> preview_scene)
 {
     namespace fs = std::filesystem;
     using namespace core;
@@ -1937,7 +1938,7 @@ ModelAttachmentLowerer pinned_model_attachment_lowerer(const Json& project,
         std::map<std::uint32_t, Json> images;
         std::string structure_hash;
     };
-    return [&project, root, &revisions, cache = std::map<std::string, PreparedAsset>{}](
+    return [&project, root, &revisions, preview_scene, cache = std::map<std::string, PreparedAsset>{}](
                const Json& authored, const std::string& path) mutable -> Json {
         const auto fail = [&](std::string code, std::string message) -> void {
             throw NativeCompileDiagnostic(path, std::move(code), std::move(message));
@@ -2008,6 +2009,8 @@ ModelAttachmentLowerer pinned_model_attachment_lowerer(const Json& project,
             (void)value;
             selectors.texture_overrides.push_back(key);
         }
+        if (preview_scene && preview_scene->first == id)
+            selectors.preview_scene = preview_scene->second;
         const auto resolved = resolve_model_occurrence(record.prepared, record.bindings, selectors);
         if (!resolved)
             fail(resolved.error().code, resolved.error().message);

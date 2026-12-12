@@ -4,6 +4,7 @@
 #include "../project_authoring/native_authoring_shared.hpp"
 
 #include <algorithm>
+#include <fstream>
 #include <set>
 
 namespace {
@@ -86,6 +87,38 @@ const char* alpha_name(ModelAlphaMode value)
     return "invalid";
 }
 } // namespace
+
+Json native_project_extract_model_texture(const fs::path& root, const Json& record,
+                                          std::string_view revision, std::size_t material,
+                                          const fs::path& output)
+{
+    const auto& data = record.at("data");
+    const auto source = root / from_utf8(data.at("source").at("path").get<std::string>());
+    if (data.value("kind", "") != "model")
+        throw std::runtime_error("Texture extraction requires a Model Asset.");
+    const auto prepared = noveltea::authoring::prepare_model_source(source, root);
+    if (!prepared)
+        throw std::runtime_error(prepared.error().message);
+    const auto& model = prepared.value();
+    if (model.binding_source.source_revision != revision)
+        throw std::runtime_error("Inspected Model source changed; inspect again.");
+    if (material >= model.model.materials.size())
+        throw std::runtime_error("Model material does not exist.");
+    const auto& slot = model.model.materials[material].base_color_texture;
+    if (!slot)
+        throw std::runtime_error("Model material has no base color texture.");
+    const auto& image = model.images.at(slot->image);
+    if (image.dependency)
+        throw std::runtime_error("Model texture is not embedded.");
+    const auto& metadata = model.model.images.at(slot->image);
+    std::ofstream stream(output, std::ios::binary | std::ios::trunc);
+    stream.write(reinterpret_cast<const char*>(image.bytes.data()),
+                 static_cast<std::streamsize>(image.bytes.size()));
+    stream.close();
+    if (!stream)
+        throw std::runtime_error("Could not extract Model texture.");
+    return {{"mimeType", metadata.mime_type}, {"byteSize", image.bytes.size()}};
+}
 
 Json native_project_model_inspection(const fs::path& root, const Json& record)
 {

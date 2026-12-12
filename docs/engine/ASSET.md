@@ -271,6 +271,13 @@ source bytes cause a stale-binding diagnostic rather than silently retargeting t
 Texture bindings may carry an ordinary Image Asset reference in `image`. Model Assets
 themselves are not localizable.
 
+The Editor Model inspector reads host-prepared metadata for the active working
+Project. Binding repairs preserve the public key; users explicitly choose the
+intended target and confirm ordinal selectors against the inspected source revision.
+The Stage import review uses the same native glTF import planner as the CLI.
+Stage creation and any additional bindings are submitted together through the
+Editor CommandBus, rather than modifying the saved Project from the planner.
+
 A World Stage or Composition node can carry one static `model` attachment as its
 primary drawable. An Input Region, Drop Surface or Stage Controller can share that
 node. The following Stage excerpt selects an authored scene and a subtree.

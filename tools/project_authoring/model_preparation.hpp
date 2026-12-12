@@ -103,6 +103,8 @@ struct ModelOccurrenceSelectors {
     std::vector<std::string> excluded_clips;
     std::vector<std::string> node_overrides;
     std::vector<std::string> texture_overrides;
+    // Host-only, source-revision-pinned scene selection for standalone inspection.
+    std::optional<std::uint32_t> preview_scene = std::nullopt;
 };
 
 struct ResolvedModelOccurrence {

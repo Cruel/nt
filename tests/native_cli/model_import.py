@@ -82,6 +82,26 @@ with tempfile.TemporaryDirectory(prefix="noveltea-model-cli-") as directory:
 
     record = project / "records/assets" / (model["assetId"] + ".yaml")
     before = record.read_bytes()
+    private_image = root / "editor-extracted.png"
+    private_request = {
+        "projectRoot": str(project), "record": inspected["record"],
+        "output": str(private_image), "sourceRevision": metadata["sourceRevision"],
+        "material": 0,
+    }
+    response = subprocess.run(
+        [str(binary), "__editor-native", "extract-model-texture"],
+        input=json.dumps(private_request), env=env, capture_output=True, text=True, timeout=60,
+    )
+    assert response.returncode == 0, response.stderr
+    assert json.loads(response.stdout)["mimeType"] == "image/png"
+    assert private_image.read_bytes() == image and record.read_bytes() == before
+    private_image.unlink()
+    private_request["sourceRevision"] = "sha256:" + "0" * 64
+    response = subprocess.run(
+        [str(binary), "__editor-native", "extract-model-texture"],
+        input=json.dumps(private_request), env=env, capture_output=True, text=True, timeout=60,
+    )
+    assert response.returncode != 0 and not private_image.exists()
     planned = command("asset", "import", source_path, "--extract-textures", "--dry-run")
     assert len(planned["assets"]) == 2 and record.read_bytes() == before
     assert not (project / next(asset["projectRelativePath"] for asset in planned["assets"]
