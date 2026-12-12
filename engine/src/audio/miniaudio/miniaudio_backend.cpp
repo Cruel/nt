@@ -1,3 +1,7 @@
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+
 #include "noveltea/audio/audio_backend.hpp"
 
 #include "noveltea/assets/asset_manager.hpp"
@@ -849,9 +853,9 @@ public:
             if (chain)
                 chain->configure_ducking(
                     {.target = std::isfinite(gain) ? std::clamp(gain, 0.0F, 1.0F) : 1.0F,
-                     .attack_ms = std::min(settings.attack_ms, 5000U),
-                     .release_ms = std::min(settings.release_ms, 10000U),
-                     .hold_ms = std::min(settings.hold_ms, 5000U),
+                     .attack_ms = (std::min)(settings.attack_ms, 5000U),
+                     .release_ms = (std::min)(settings.release_ms, 10000U),
+                     .hold_ms = (std::min)(settings.hold_ms, 5000U),
                      .enabled = settings.enabled});
         }
     }
@@ -1103,7 +1107,7 @@ public:
         constexpr std::size_t block_samples = 1024 * kPreparedAudioChannels;
         while (!samples.empty()) {
             pump_continuous_sources();
-            const auto count = std::min(samples.size(), block_samples);
+            const auto count = (std::min)(samples.size(), block_samples);
             const auto frames = static_cast<ma_uint64>(count / kPreparedAudioChannels);
             ma_uint64 read = 0;
             if (ma_engine_read_pcm_frames(&m_engine, samples.data(), frames, &read) != MA_SUCCESS ||

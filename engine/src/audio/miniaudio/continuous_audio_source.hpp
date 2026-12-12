@@ -317,7 +317,7 @@ private:
     {
         // Clamp before multiplication; the public millisecond contract is a safe integer.
         return static_cast<ma_uint64>(
-            std::llround(static_cast<double>(std::min(ms, core::compiled::max_audio_time_ms)) *
+            std::llround(static_cast<double>((std::min)(ms, core::compiled::max_audio_time_ms)) *
                          static_cast<double>(sample_rate) / 1000.0));
     }
 
@@ -427,7 +427,7 @@ private:
     [[nodiscard]] bool decode_page(Page& page, ma_uint64 index)
     {
         const auto first = index * page_frames;
-        const auto frames = std::min(page_frames, m_length - first);
+        const auto frames = (std::min)(page_frames, m_length - first);
         if (m_decoder_cursor != first) {
             // Align to the exact native/output sample-rate ratio and warm the
             // resampler with preceding frames, so random pages do not reset its
@@ -570,8 +570,8 @@ private:
                     break;
                 s.m_read_cursor = s.m_read_range.begin;
             }
-            const auto frames = std::min({count - total, s.m_read_range.end - s.m_read_cursor,
-                                          page_frames - s.m_read_cursor % page_frames});
+            const auto frames = (std::min)({count - total, s.m_read_range.end - s.m_read_cursor,
+                                            page_frames - s.m_read_cursor % page_frames});
             if (!s.copy_page(s.m_read_cursor, out ? out + total * channels : nullptr, frames)) {
                 s.m_underruns.fetch_add(1, std::memory_order_relaxed);
                 if (frames_read)
