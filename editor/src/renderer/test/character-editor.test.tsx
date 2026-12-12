@@ -7,6 +7,7 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import userEvent from '@testing-library/user-event';
 import { CharacterEditor } from '@/editors/characters/CharacterEditor';
 import { useCommandStore } from '@/commands/command-store';
+import { projectEdits } from '@/commands/project-editing';
 import { useProjectStore } from '@/project/project-store';
 import {
   captureWorkbenchTabState,
@@ -344,5 +345,43 @@ describe('CharacterEditor', () => {
         scroll: { scrollTop: 72, scrollLeft: 0 },
       },
     });
+  });
+  it('authors speaking synchronization and Voice threshold through native history', async () => {
+    const project = createAuthoringProject();
+    const data = defaultCharacterData('Iris');
+    const profile = data.profiles[0]!;
+    profile.animationClips = [
+      { id: 'talk', label: 'Talk', clock: 'gameplay', frames: [{ durationMs: 100, layers: [] }] },
+    ];
+    profile.automaticAnimations.speaking = { clipId: 'talk', role: 'body', syncMode: 'auto' };
+    project.characters.iris = { id: 'iris', label: 'Iris', data };
+    admitNativeRendererCommandFixture(project);
+    render(<CharacterEditor tab={tab} />);
+    const read = () =>
+      parseCharacterData(useProjectStore.getState().admittedProject?.characters.iris?.data)
+        ?.profiles[0]?.automaticAnimations.speaking;
+    const threshold = within(screen.getByText('Voice RMS threshold').parentElement!).getByRole(
+      'spinbutton',
+    );
+    fireEvent.change(threshold, { target: { value: '0.12' } });
+    fireEvent.blur(threshold);
+    await waitFor(() => expect(read()).toMatchObject({ voiceThreshold: 0.12 }));
+    await act(async () => {
+      projectEdits.endFieldSession('/characters/iris/data/profiles');
+      await projectEdits.flushField('/characters/iris/data/profiles');
+    });
+    const sync = within(screen.getByText('Speaking synchronization').parentElement!).getByRole(
+      'combobox',
+    );
+    const user = userEvent.setup();
+    await user.click(sync);
+    await user.click(await screen.findByRole('option', { name: 'Text only' }));
+    await waitFor(() => expect(read()).toMatchObject({ syncMode: 'text', voiceThreshold: 0.12 }));
+    expect(threshold).toBeDisabled();
+    await act(async () => expect((await useCommandStore.getState().undoAsync()).ok).toBe(true));
+    expect(read()).toMatchObject({ syncMode: 'auto', voiceThreshold: 0.12 });
+    expect(threshold).toBeEnabled();
+    await act(async () => expect((await useCommandStore.getState().redoAsync()).ok).toBe(true));
+    expect(read()).toMatchObject({ syncMode: 'text' });
   });
 });

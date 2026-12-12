@@ -6,6 +6,8 @@ import { useWorkbenchStore } from '@/workbench/workbench-store';
 import { useProjectStore } from '@/project/project-store';
 import { useCommandStore } from '@/commands/command-store';
 import { createAuthoringProject } from '../../shared/project-schema/authoring-project';
+import { materialRecordSchema } from '../../shared/project-schema/authoring-records';
+import { decodeSparseRecordYaml } from '../../shared/project-workspace/sparse-record-yaml-source';
 import { admitNativeRendererCommandFixture } from '../test-support/native-acknowledged-command-fixture';
 import { resolveSaveUnitForTab } from '@/project/save-unit-registry';
 import { useDraftDirtyStore } from '@/workbench/draft-dirty-store';
@@ -102,6 +104,68 @@ describe('basic Composition editor', () => {
     useCommandStore.getState().resetCommandHistory();
     useDraftDirtyStore.getState().resetDraftDirty();
     preview.configure.mockClear();
+  });
+
+  it('edits a scalar speech-reactive material parameter in the Composition save unit', async () => {
+    const project = createAuthoringProject();
+    project.materials.driven = materialRecordSchema.parse(
+      decodeSparseRecordYaml(
+        'materials',
+        `id: driven
+label: Driven
+data:
+  base: {kind: preset, preset: engine-2d}
+  displayName: Driven
+  shader:
+    fragment: {kind: project, path: shaders/driven.fs.sc}
+  parameters:
+    u_strength: {type: float, value: 0.25}
+  textures: {}
+`,
+      ),
+    );
+    project.compositions.panel = {
+      id: 'panel',
+      label: 'Panel',
+      data: {
+        kind: 'composition',
+        nodes: [
+          {
+            id: 'first',
+            materialApplication: {
+              material: { $ref: { collection: 'materials', id: 'driven' } },
+              parameters: {},
+              textures: {},
+            },
+            reactiveDrivers: [
+              {
+                type: 'speech-reactive',
+                property: 'materialParameter',
+                parameter: 'u_strength',
+                amplitude: 0.5,
+              },
+            ],
+          },
+        ],
+      },
+    };
+    admitNativeRendererCommandFixture(project);
+    render(<CompositionEditor tab={tab} />);
+    fireEvent.click(screen.getByRole('button', { name: 'first' }));
+    const amplitude = screen.getByLabelText('Amplitude');
+    fireEvent.change(amplitude, { target: { value: '0.75' } });
+    fireEvent.blur(amplitude);
+    const read = () =>
+      useProjectStore.getState().admittedProject?.compositions.panel?.data.nodes[0]
+        ?.reactiveDrivers?.[0];
+    await waitFor(() => expect(read()).toMatchObject({ amplitude: 0.75, parameter: 'u_strength' }));
+    expect(useCommandStore.getState().history.entries.at(-1)?.originSaveUnitId).toBe(
+      'record:compositions:panel',
+    );
+    await act(async () => expect((await useCommandStore.getState().undoAsync()).ok).toBe(true));
+    expect(read()).toMatchObject({ amplitude: 0.5 });
+    await act(async () => expect((await useCommandStore.getState().redoAsync()).ok).toBe(true));
+    expect(read()).toMatchObject({ amplitude: 0.75 });
   });
 
   it('rejects a compensated pivot gesture when either authored field is input-bound', async () => {
