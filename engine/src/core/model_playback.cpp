@@ -26,6 +26,22 @@ double phase(const ModelClipEntry& entry, double seconds)
 
 } // namespace
 
+std::optional<std::set<std::uint32_t>> model_tracking_ancestry(const ModelPlaybackCatalog& catalog,
+                                                               std::uint32_t node)
+{
+    if (!catalog.parents || catalog.parents->size() != catalog.writable.size())
+        return std::nullopt;
+    std::set<std::uint32_t> ancestry;
+    while (true) {
+        if (node >= catalog.parents->size() || !ancestry.insert(node).second)
+            return std::nullopt;
+        const auto parent = (*catalog.parents)[node];
+        if (!parent)
+            return ancestry;
+        node = *parent;
+    }
+}
+
 DiagnosticResult<ModelEntryId> ModelPlayback::play(const ModelPlaybackCatalog& catalog,
                                                    ModelClipRequest request, bool replace)
 {
@@ -44,6 +60,10 @@ DiagnosticResult<ModelEntryId> ModelPlayback::play(const ModelPlaybackCatalog& c
         if (channel.node >= catalog.writable.size() || !catalog.writable[channel.node])
             return Result::failure(
                 {"model.locked_node", "Model Clip targets a locked Model Node."});
+        else if (request.clock == ModelClock::Ambient &&
+                 catalog.gameplay_tracked_ancestors.contains(channel.node))
+            return Result::failure({"model.ambient_tracked_region",
+                                    "Ambient Model Clip targets gameplay-tracked ancestry."});
     std::vector<ModelEntryId> conflicts;
     for (const auto& [id, entry] : m_entries)
         if (std::ranges::any_of(incoming.channels, [&](auto channel) {
@@ -213,6 +233,11 @@ DiagnosticResult<void> ModelPlayback::validate(const ModelPlaybackCatalog& catal
             if (channel.node >= catalog.writable.size() || !catalog.writable[channel.node])
                 return Result::failure(
                     {"model.locked_node", "Saved Model Clip targets a locked Model Node."});
+            else if (entry.request.clock == ModelClock::Ambient &&
+                     catalog.gameplay_tracked_ancestors.contains(channel.node))
+                return Result::failure(
+                    {"model.ambient_tracked_region",
+                     "Saved ambient Model Clip targets gameplay-tracked ancestry."});
     }
     for (const auto& [node, entry] : m_overrides)
         if (node >= catalog.writable.size() || !catalog.writable[node])

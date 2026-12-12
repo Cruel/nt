@@ -292,6 +292,11 @@ node. The following Stage excerpt selects an authored scene and a subtree.
       Wood: oak
     nodeOverrides:
       Drawer: {position: [0, 0, 0.1]}
+  inputRegion:
+    modelNode: Drawer
+    shape: box
+    minimum: [-0.2, -0.1, -0.1]
+    maximum: [0.2, 0.1, 0.1]
 ```
 
 Selectors use unique names or Model Binding keys. Omit `scene` for the default or
@@ -302,6 +307,15 @@ occurrence then evaluates that root at identity and rejects local overrides or
 non-excluded clips targeting it. `excludedClips` stores the clip selectors omitted
 from this occurrence. Local overrides require a decomposable node and support
 `position`, `rotationDeg`, `scale` and optional `mode: additive`.
+
+An explicit World Input Region may use `modelNode` to track a unique Model
+Node name or binding in the selected occurrence. Its authored rectangle or
+box is interpreted in that Model Node's local space, including parent Model
+transforms. Imported mesh geometry and bounds do not provide gameplay hit
+volumes. An ambient-clock Model Clip cannot write to the tracked node or
+any of its Model-local ancestors; gameplay-clock playback is required for
+those channels. The rule applies to both initial and subsequently restored
+or requested playback.
 
 Use `noveltea render model <asset-id> --output model.png` to frame the default or
 only scene, or `noveltea render stage <stage-id> --output stage.png` to inspect

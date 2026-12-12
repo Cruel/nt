@@ -2112,6 +2112,14 @@ pinned_model_attachment_lowerer(const Json& project, const std::filesystem::path
             result["playbackCatalog"] = {{"nodeCount", node_count},
                                          {"writableNodes", writable_nodes},
                                          {"clips", std::move(catalog_clips)}};
+            Json parents = Json::array();
+            for (std::uint32_t i = 0; i < node_count; ++i)
+                parents.push_back(nullptr);
+            for (const auto node : subtree_nodes)
+                for (const auto child : record.prepared.model.nodes[node].children)
+                    if (subtree_nodes.contains(child))
+                        parents[child] = node;
+            result["playbackCatalog"]["nodeParents"] = std::move(parents);
             std::map<std::string, std::size_t> clip_name_counts;
             for (const auto& clip : record.prepared.clips)
                 if (!clip.name.empty())

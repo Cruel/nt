@@ -505,6 +505,12 @@ TEST_CASE("Mounted Model Motion Track scrubs mesh and bounds without moving the 
     Model model{id<AssetId>("prop"), {.scene = 0}, {}, {}};
     model.playback_catalog = ModelPlaybackCatalog{{}, {}, {false, true}};
     model.node_keys = {{"Door", 1}, {"door-binding", 1}, {"Root", 0}};
+    model.playback_catalog->parents = std::vector<std::optional<std::uint32_t>>{std::nullopt, 0};
+    model.playback_catalog->gameplay_tracked_ancestors = {0, 1};
+    // Deliberately place the region before the model to exercise order independence.
+    InputRegion region{id<InputRegionId>("handle"), Rect{-.25f, -.25f, .5f, .5f}};
+    region.model_node = 1;
+    prop.attachments.emplace_back(region);
     prop.attachments.emplace_back(model);
     const MotionChannel channel{{}, MotionProperty::Position, {}, "door-binding"};
     MotionTrack track{id<MotionTrackId>("open"),
@@ -547,9 +553,24 @@ TEST_CASE("Mounted Model Motion Track scrubs mesh and bounds without moving the 
     CHECK(frame.draws[0].world[12] == Approx(2));
     CHECK(frame.draws[0].world[14] == Approx(-6));
     CHECK(frame.model_poses.at(key).world_bounds == PreparedModelBounds{{1, -1, -7}, {3, 1, -5}});
+    REQUIRE(frame.regions.size() == 1);
+    CHECK(frame.regions.front().world == frame.draws.front().world);
+    CHECK_FALSE(pick_world_output(frame, {50, 50}));
+    // At x=2, z=-6 the 60-degree perspective projects the handle near x=79.
+    const auto hit = pick_world_output(frame, {79, 50});
+    REQUIRE(hit);
+    CHECK(hit->region == region.id);
+    // Imported bounds extend beyond the explicit region, but cannot be picked.
+    CHECK_FALSE(pick_world_output(frame, {88, 50}));
+    CHECK(pick_world_output(sample_at(0), {50, 50}));
+    CHECK(sample_at(500).regions.front().world == frame.regions.front().world);
     CHECK(sample_at(1000).draws[0].world[12] == Approx(4));
     CHECK(sample_at(500).draws[0].world == frame.draws[0].world);
     const auto& stage = snapshot.stages.front();
+    const auto missing_pose =
+        evaluate_world_output(stage, snapshot.outputs.front(), {0, 0, 100, 100}, {});
+    REQUIRE_FALSE(missing_pose);
+    CHECK(missing_pose.error().front().code == "model.tracked_pose_missing");
     std::get<MotionKeyframes>(track.root.body).channel.model_node = "Root";
     CHECK_FALSE(prepare_mounted_motion_track(stage, key, MotionTrackRefKind::Record, track));
     std::get<MotionKeyframes>(track.root.body).channel.model_node = "Missing";

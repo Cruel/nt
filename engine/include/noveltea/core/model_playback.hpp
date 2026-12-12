@@ -36,8 +36,15 @@ struct ModelPlaybackCatalog {
     std::vector<ModelClipDefinition> clips;
     std::set<std::uint32_t> excluded;
     std::vector<bool> writable;
+    // Parent indices within the selected occurrence (promoted roots have none).
+    std::optional<std::vector<std::optional<std::uint32_t>>> parents = std::nullopt;
+    // Derived from explicit tracked regions, not authored or saved independently.
+    std::set<std::uint32_t> gameplay_tracked_ancestors = {};
     bool operator==(const ModelPlaybackCatalog&) const = default;
 };
+
+[[nodiscard]] std::optional<std::set<std::uint32_t>>
+model_tracking_ancestry(const ModelPlaybackCatalog& catalog, std::uint32_t node);
 
 using ModelClipPose = std::vector<TransformOverride>;
 using ModelClipEvaluator =

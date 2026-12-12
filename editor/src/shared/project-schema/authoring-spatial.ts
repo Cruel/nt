@@ -203,6 +203,7 @@ const inputTarget = z.discriminatedUnion('kind', [
 ]);
 const inputRegion = z
   .object({
+    modelNode: modelSelector.optional(),
     shape: z.enum(['bounds', 'rect', 'box', 'polygon', 'normalized-rect']),
     rect: rect.optional(),
     polygon: z

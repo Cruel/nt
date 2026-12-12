@@ -650,6 +650,10 @@ StagePresentationBackend::prepare(std::shared_ptr<const core::StageSnapshot> sna
         std::set<core::StageOccurrenceId> controlled;
         std::set<core::StageOccurrenceId> potentially_visible;
         core::StageEvaluationSamples force_visible;
+        // The resource-discovery pass may expose tracked regions even when
+        // their owning nodes are currently hidden. Keep authoritative Model
+        // inputs available; never evaluate a tracked volume at an invented pose.
+        force_visible.model_pose_inputs = candidate->ambient_samples.eval.model_pose_inputs;
         for (const auto& [occ, _] : candidate->ambient_samples.eval.visibility)
             force_visible.visibility.emplace(occ, true);
         for (const auto& node : stage->nodes) {
@@ -1807,13 +1811,20 @@ void StagePresentationBackend::realize(const core::RuntimeClockUpdate& live_cloc
                 }
         }
         if (!frame->ambient_motions.empty() || previous_controllers != controller_samples) {
+            auto previous_samples = frame->ambient_samples;
             auto sampled = evaluate_frame_ambient_samples(*frame, m_clock, true);
             if (!sampled) {
                 core::append_diagnostics(m_diagnostics, std::move(sampled).error());
             } else {
                 frame->ambient_samples.eval.controllers = std::move(controller_samples);
                 const Rect full_viewport{0, 0, frame->viewport.width, frame->viewport.height};
-                for (auto& output : frame->outputs) {
+                // Stage every output first. A bad Model pose in a later
+                // viewport must not publish a newer hit sample in an earlier
+                // viewport while retaining the old bounds in this one.
+                std::vector<std::pair<std::size_t, core::SpatialClickabilityFrame>> updated;
+                bool complete = true;
+                for (std::size_t index = 0; index < frame->outputs.size(); ++index) {
+                    const auto& output = frame->outputs[index];
                     const auto stage =
                         std::ranges::find_if(frame->snapshot->stages, [&](const auto& item) {
                             return item.key == output.geometry.stage;
@@ -1836,31 +1847,50 @@ void StagePresentationBackend::realize(const core::RuntimeClockUpdate& live_cloc
                                             target->bounds.height * full_viewport.height};
                         });
                     if (stage == frame->snapshot->stages.end() ||
-                        definition == frame->snapshot->outputs.end())
-                        continue;
+                        definition == frame->snapshot->outputs.end()) {
+                        complete = false;
+                        break;
+                    }
                     const Rect target = output.surface ? output.geometry.viewport : full_viewport;
                     if (output.world) {
                         auto geometry = core::evaluate_world_output(*stage, *definition, target,
                                                                     frame->snapshot->desired,
                                                                     frame->ambient_samples.eval);
                         if (geometry) {
-                            output.world->geometry = std::move(geometry).value();
-                            std::get<WorldMeshBatch>(output.world->pass.content).camera =
-                                output.world->geometry.matrices;
+                            updated.emplace_back(index, std::move(geometry).value());
                         } else {
                             core::append_diagnostics(m_diagnostics, std::move(geometry).error());
+                            complete = false;
+                            break;
                         }
                     } else {
                         auto geometry = core::evaluate_canvas_output(
                             *stage, *definition, target, frame->snapshot->desired,
                             frame->ambient_samples.eval, nullptr, frame->workspace_viewport);
                         if (geometry)
-                            output.geometry = std::move(geometry).value();
-                        else
+                            updated.emplace_back(index, std::move(geometry).value());
+                        else {
                             core::append_diagnostics(m_diagnostics, std::move(geometry).error());
+                            complete = false;
+                            break;
+                        }
                     }
                 }
-                changed = true;
+                if (complete) {
+                    for (auto& [index, geometry] : updated) {
+                        auto& output = frame->outputs[index];
+                        if (auto* world = std::get_if<core::WorldStageOutputFrame>(&geometry)) {
+                            output.world->geometry = std::move(*world);
+                            std::get<WorldMeshBatch>(output.world->pass.content).camera =
+                                output.world->geometry.matrices;
+                        } else
+                            output.geometry =
+                                std::get<core::CanvasStageOutputFrame>(std::move(geometry));
+                    }
+                    changed = true;
+                } else {
+                    frame->ambient_samples = std::move(previous_samples);
+                }
             }
         }
         if (changed) {

@@ -212,7 +212,8 @@ std::optional<Model> decode_model(Decoder& decoder, const Json& value, const std
     }
     if (const auto* catalog_value = field(value, "playbackCatalog")) {
         const auto cp = pointer_child(path, "playbackCatalog");
-        if (decoder.object(*catalog_value, cp, {"nodeCount", "writableNodes", "clips"})) {
+        if (decoder.object(*catalog_value, cp,
+                           {"nodeCount", "writableNodes", "clips", "nodeParents"})) {
             const auto* count_v = decoder.member(*catalog_value, "nodeCount", cp);
             const auto* writable_v = decoder.member(*catalog_value, "writableNodes", cp);
             const auto* clips_v = decoder.member(*catalog_value, "clips", cp);
@@ -225,6 +226,24 @@ std::optional<Model> decode_model(Decoder& decoder, const Json& value, const std
             else if (node_count && writable_v && clips_v) {
                 ModelPlaybackCatalog catalog;
                 catalog.writable.assign(*node_count, false);
+                if (const auto* parents = field(*catalog_value, "nodeParents")) {
+                    const auto pp = pointer_child(cp, "nodeParents");
+                    if (!parents->is_array() || parents->size() != *node_count)
+                        decoder.error(k_code_type, "Invalid Model Node parent table.", pp);
+                    else {
+                        catalog.parents.emplace(*node_count);
+                        for (std::uint32_t i = 0; i < *node_count; ++i)
+                            if (!(*parents)[i].is_null())
+                                (*catalog.parents)[i] = decoder.unsigned_integer<std::uint32_t>(
+                                    (*parents)[i], pointer_index(pp, i));
+                        for (std::uint32_t i = 0; i < *node_count; ++i)
+                            if (!model_tracking_ancestry(catalog, i)) {
+                                decoder.error(k_code_number,
+                                              "Invalid or cyclic Model Node ancestry.", pp);
+                                break;
+                            }
+                    }
+                }
                 const auto wp = pointer_child(cp, "writableNodes");
                 if (!writable_v->is_array() || writable_v->size() > *node_count)
                     decoder.error(k_code_type, "Invalid writableNodes list.", wp);
@@ -1307,11 +1326,39 @@ std::optional<StageNode> node(Decoder& decoder, const Json& value, const std::st
         if (decoder.object(*item, p,
                            {"shape", "rect", "minimum", "maximum", "alphaMask", "alphaThreshold",
                             "sampleVisualAlpha", "target", "signal", "polygon", "hitTolerance",
-                            "inputOrder", "id", "maskMode", "maskIndex", "highlight", "cursor"})) {
+                            "inputOrder", "id", "maskMode", "maskIndex", "highlight", "cursor",
+                            "modelNode"})) {
             const auto* shape_value = decoder.member(*item, "shape", p);
             const auto shape = shape_value ? decoder.string(*shape_value, pointer_child(p, "shape"))
                                            : std::nullopt;
             InputRegion region{InputRegionId::create(id->text()).value(), Rect{0, 0, 1, 1}};
+            if (const auto* selector = field(*item, "modelNode")) {
+                const auto sp = pointer_child(p, "modelNode");
+                const auto name = decoder.string(*selector, sp, true);
+                const auto owner = std::ranges::find_if(result.attachments, [](const auto& a) {
+                    return std::holds_alternative<Model>(a);
+                });
+                if (owner != result.attachments.end() && name) {
+                    auto& model = std::get<Model>(*owner);
+                    region.model_node = model.resolve_node(*name);
+                    if (region.model_node && model.playback_catalog) {
+                        auto ancestry =
+                            model_tracking_ancestry(*model.playback_catalog, *region.model_node);
+                        if (ancestry)
+                            model.playback_catalog->gameplay_tracked_ancestors.insert(
+                                ancestry->begin(), ancestry->end());
+                        else
+                            region.model_node.reset();
+                    } else
+                        region.model_node.reset();
+                }
+                if (!region.model_node)
+                    decoder.error("model.tracked_region_target",
+                                  "Missing or ambiguous tracked Model Node.", sp);
+                if (shape != "rect" && shape != "box")
+                    decoder.error("model.tracked_region_shape",
+                                  "Tracked regions require explicit rect or box geometry.", p);
+            }
             if (named) {
                 const auto* region_id = decoder.member(*item, "id", p);
                 if (!region_id)

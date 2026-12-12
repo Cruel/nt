@@ -50,6 +50,37 @@ it('requires consistent Asset-wide Model metadata in every compiled placement', 
   expect(() => parseCompiledProjectWire(wire({ ...model, structureHash: undefined }))).toThrow();
 });
 
+it('validates tracked Model region selectors, explicit geometry and ambient ancestry', () => {
+  const wire = (modelNode: string, clock: string, nodeParents: (number | null)[], shape = 'box') => ({
+    ...minimalGolden,
+    resources: {
+      ...minimalGolden.resources,
+      assets: [
+        { id: 'prop', kind: 'model', aliases: [], path: 'assets/.prepared-models/prop/model.ntpm' },
+      ],
+    },
+    stages: [{
+      id: 'world', space: 'world-3d',
+      nodes: [
+        { id: 'door', model: {
+          asset: { kind: 'asset', id: 'prop' }, scene: 0, structureHash: 'a'.repeat(64),
+          ozzClipCount: 1, nodeKeys: { Handle: 1 },
+          playbackCatalog: { nodeCount: 2, writableNodes: [0, 1], nodeParents,
+            clips: [{ duration: 2, channels: [{ node: 0, property: 'translation' }] }] },
+          clips: [{ clip: 0, clock }],
+        }, inputRegion: { modelNode, shape, minimum: [0, 0, 0], maximum: [1, 1, 1] } },
+        { id: 'camera', camera: { projection: 'perspective-3d' } },
+      ],
+    }],
+    roomStageMounts: { start: [] },
+  });
+  expect(() => parseCompiledProjectWire(wire('Handle', 'gameplay', [null, 0]))).not.toThrow();
+  expect(() => parseCompiledProjectWire(wire('Missing', 'gameplay', [null, 0]))).toThrow();
+  expect(() => parseCompiledProjectWire(wire('Handle', 'ambient', [null, 0]))).toThrow();
+  expect(() => parseCompiledProjectWire(wire('Handle', 'gameplay', [1, 0]))).toThrow();
+  expect(() => parseCompiledProjectWire(wire('Handle', 'gameplay', [null, 0], 'bounds'))).toThrow();
+});
+
 it('invalidates the Save Contract when a Model structural fingerprint changes', () => {
   const wire = (structureHash: string) =>
     parseCompiledProjectWire({

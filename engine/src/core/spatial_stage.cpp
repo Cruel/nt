@@ -1321,6 +1321,36 @@ Result<void, Diagnostics> validate_stage_node(const StageNode& node,
                         layout_count || node.canvas_layout || node.flatten))
         return fail<void>("model.drawable_conflict",
                           "Model is exclusive with other primary drawables on its Stage Node.");
+    const Model* region_model = nullptr;
+    for (const auto& attachment : node.attachments)
+        if (const auto* model = std::get_if<Model>(&attachment))
+            region_model = model;
+    std::set<std::uint32_t> tracked;
+    for (const auto& attachment : node.attachments) {
+        const auto* region = std::get_if<InputRegion>(&attachment);
+        if (!region || !region->model_node)
+            continue;
+        if (canvas || !region_model || !region_model->playback_catalog ||
+            region->canvas_bounds_linked || region->sample_visual_alpha ||
+            region->has_highlight() || !region->polygon.empty())
+            return fail<void>(
+                "model.tracked_region_target",
+                "Tracked Input Region requires explicit local geometry on a World Model.");
+        const auto& catalog = *region_model->playback_catalog;
+        if (std::ranges::none_of(region_model->node_keys, [&](const auto& entry) {
+                return entry.second == *region->model_node;
+            }))
+            return fail<void>("model.tracked_region_target", "Tracked Model Node is not selected.");
+        const auto ancestry = model_tracking_ancestry(catalog, *region->model_node);
+        if (!ancestry)
+            return fail<void>("model.tracked_region_target",
+                              "Invalid tracked Model Node ancestry.");
+        tracked.insert(ancestry->begin(), ancestry->end());
+    }
+    if (region_model && region_model->playback_catalog &&
+        tracked != region_model->playback_catalog->gameplay_tracked_ancestors)
+        return fail<void>("model.tracked_region_target",
+                          "Tracked Model ancestry does not match regions.");
     if (layout_count && (canvas || layout_count != 1 || mesh_count != 1 ||
                          panel_mesh->primitive != MeshPrimitive::Plane || regions.size() > 1 ||
                          !rectangular_regions))
@@ -2730,8 +2760,6 @@ evaluate_world_output(const MountedStage& stage, const StageOutputSnapshot& outp
                 }
             } else if (const auto* model = std::get_if<Model>(&attachment)) {
                 const auto parts = samples.models.find(node.occurrence);
-                if (parts == samples.models.end())
-                    continue;
                 std::map<std::uint32_t, Mat4> local_poses;
                 if (const auto input = samples.model_pose_inputs.find(node.occurrence);
                     input != samples.model_pose_inputs.end()) {
@@ -2761,6 +2789,24 @@ evaluate_world_output(const MountedStage& stage, const StageOutputSnapshot& outp
                                             layer(samples.model_motion_additive));
                     if (!pose)
                         return Result::failure({pose.error()});
+                    if (model->playback_catalog && model->playback_catalog->parents) {
+                        const auto& catalog = *model->playback_catalog;
+                        std::set<std::uint32_t> included;
+                        for (const auto& sample : pose.value().nodes)
+                            included.insert(sample.node);
+                        std::vector<std::optional<std::uint32_t>> actual(
+                            source.model->nodes.size());
+                        for (const auto index : included)
+                            for (const auto child : source.model->nodes[index].children)
+                                if (included.contains(child))
+                                    actual[child] = index;
+                        if (actual != *catalog.parents ||
+                            std::ranges::any_of(catalog.gameplay_tracked_ancestors,
+                                                [&](auto n) { return !included.contains(n); }))
+                            return fail<WorldStageOutputFrame>(
+                                "model.tracked_region_target",
+                                "Compiled Model ancestry does not match prepared geometry.");
+                    }
                     PreparedModelStaticPose world_pose;
                     for (const auto& local : pose.value().nodes) {
                         local_poses.emplace(local.node, local.world);
@@ -2791,6 +2837,8 @@ evaluate_world_output(const MountedStage& stage, const StageOutputSnapshot& outp
                     }
                     frame.model_poses.emplace(node.occurrence, std::move(world_pose));
                 }
+                if (parts == samples.models.end())
+                    continue;
                 for (auto part : *parts->second) {
                     if (const auto pose = local_poses.find(part.node); pose != local_poses.end())
                         part.local = pose->second;
@@ -2837,6 +2885,24 @@ evaluate_world_output(const MountedStage& stage, const StageOutputSnapshot& outp
                 effective.admits_input = true;
                 regions.push_back({node.occurrence, std::move(effective), *world, panel});
             }
+        }
+        // Resolve after all attachments, independent of attachment order. These
+        // matrices contain only the authoritative Model pose layers; imported
+        // geometry and its AABB are never promoted to gameplay hit shapes.
+        for (auto& region : regions) {
+            if (!region.region.model_node)
+                continue;
+            const auto pose = frame.model_poses.find(node.occurrence);
+            if (pose == frame.model_poses.end())
+                return fail<WorldStageOutputFrame>("model.tracked_pose_missing",
+                                                   "Tracked Input Region requires a Model pose.");
+            const auto tracked = std::ranges::find(pose->second.nodes, *region.region.model_node,
+                                                   &PreparedModelNodePose::node);
+            if (tracked == pose->second.nodes.end())
+                return fail<WorldStageOutputFrame>(
+                    "model.tracked_pose_missing",
+                    "Tracked Model Node is outside the evaluated occurrence.");
+            region.world = tracked->world;
         }
         std::stable_sort(regions.begin(), regions.end(), [](const auto& a, const auto& b) {
             return region_order(a.region, b.region);

@@ -212,6 +212,8 @@ struct InputRegion {
     // the original vertices avoids joining disconnected concave components.
     Rect polygon_uv{0, 0, 1, 1};
     std::optional<compiled::CursorTarget> cursor = std::nullopt;
+    // Explicit geometry is expressed in this resolved Model Node's local space.
+    std::optional<std::uint32_t> model_node = std::nullopt;
     [[nodiscard]] bool has_highlight() const noexcept
     {
         return !std::holds_alternative<compiled::NoHotspotHighlight>(highlight);

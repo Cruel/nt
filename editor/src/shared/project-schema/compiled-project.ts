@@ -2965,6 +2965,7 @@ const spatialRectSchema = strict({
 });
 const spatialVec3Schema = z.tuple([finiteNumber, finiteNumber, finiteNumber]);
 const spatialInputRegionSchema = strict({
+  modelNode: z.string().min(1).optional(),
   shape: z.enum(['bounds', 'rect', 'box', 'polygon', 'normalized-rect']),
   rect: spatialRectSchema.optional(),
   polygon: z
@@ -2995,6 +2996,7 @@ const modelIndex = z.number().int().min(0).max(4294967295);
 const modelPlaybackCatalogSchema = strict({
   nodeCount: modelIndex.min(1).max(512),
   writableNodes: z.array(modelIndex.max(511)).max(512),
+  nodeParents: z.array(modelIndex.max(511).nullable()).max(512).optional(),
   clips: z
     .array(
       strict({
@@ -3057,6 +3059,19 @@ const modelWireSchema = strict({
       return false;
     if (playbackCatalog) {
       if (playbackCatalog.clips.length !== ozzClipCount) return false;
+      const parents = playbackCatalog.nodeParents;
+      if (parents) {
+        if (parents.length !== playbackCatalog.nodeCount) return false;
+        for (let start = 0; start < parents.length; ++start) {
+          const visited = new Set<number>();
+          let current: number | null = start;
+          while (current !== null) {
+            if (current >= parents.length || visited.has(current)) return false;
+            visited.add(current);
+            current = parents[current]!;
+          }
+        }
+      }
       const writable = new Set(playbackCatalog.writableNodes);
       if (
         writable.size !== playbackCatalog.writableNodes.length ||
@@ -3181,6 +3196,38 @@ const stageNodeWireSchema: z.ZodType<StageNodeWire> = z.lazy(() =>
       .refine((node) => node.camera === undefined || node.id !== 'inherit', {
         path: ['id'],
         message: "Camera node ID 'inherit' is reserved for Room mount policy",
+      })
+      .refine((node) => {
+        const tracked = [node.inputRegion, ...(node.inputRegions ?? [])].filter(
+          (region) => region?.modelNode !== undefined,
+        );
+        if (tracked.length === 0) return true;
+        const catalog = node.model?.playbackCatalog;
+        const keys = node.model?.nodeKeys;
+        const parents = catalog?.nodeParents;
+        if (!catalog || !keys || !parents) return false;
+        const ancestors = new Set<number>();
+        for (const region of tracked) {
+          if (!region?.modelNode || !Object.hasOwn(keys, region.modelNode) ||
+              (region.shape !== 'rect' && region.shape !== 'box') ||
+              region.sampleVisualAlpha || (region.highlight && region.highlight.kind !== 'none') || region.polygon)
+            return false;
+          let current: number | null = keys[region.modelNode]!;
+          const path = new Set<number>();
+          while (current !== null) {
+            if (current >= parents.length || path.has(current)) return false;
+            path.add(current);
+            ancestors.add(current);
+            current = parents[current]!;
+          }
+        }
+        return !(node.model?.clips ?? []).some(
+          (entry) => entry.clock === 'ambient' &&
+            catalog.clips[entry.clip]?.channels.some((channel) => ancestors.has(channel.node)),
+        );
+      }, {
+        path: ['model'],
+        message: 'Invalid tracked Model Node geometry, ancestry or ambient clip writer',
       }),
   ),
 );

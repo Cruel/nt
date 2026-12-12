@@ -1003,6 +1003,37 @@ TEST_CASE("Compiled Model attachments validate references and declare only reach
         root["modelNode"] = "Door";
         CHECK(decode_compiled_project(document));
     }
+    SECTION("Tracked regions resolve explicit geometry and reject ambient ancestors")
+    {
+        raw["model"]["nodeKeys"] = {{"handle", 3}, {"root", 2}};
+        raw["model"]["playbackCatalog"] = nlohmann::json::parse(
+            R"({"nodeCount":4,"writableNodes":[3],"nodeParents":[null,null,null,2],"clips":[]})");
+        raw["inputRegion"]["modelNode"] = "handle";
+        const auto tracked = decode_compiled_project(document);
+        REQUIRE(tracked);
+        const auto& prop =
+            tracked.value().spatial()->stages.at(StageId::create("world").value()).nodes[0];
+        CHECK(std::get<InputRegion>(prop.attachments[1]).model_node == 3);
+        CHECK(std::get<Model>(prop.attachments[0]).playback_catalog->gameplay_tracked_ancestors ==
+              std::set<std::uint32_t>{2, 3});
+        raw["inputRegion"]["modelNode"] = "missing";
+        CHECK_FALSE(decode_compiled_project(document));
+        raw["inputRegion"]["modelNode"] = "handle";
+        raw["model"]["playbackCatalog"]["nodeParents"][2] = 3;
+        CHECK_FALSE(decode_compiled_project(document));
+        raw["model"]["playbackCatalog"]["nodeParents"][2] = nullptr;
+        raw["model"]["ozzClipCount"] = 1;
+        raw["model"]["playbackCatalog"]["clips"] = nlohmann::json::parse(
+            R"([{"duration":2,"channels":[{"node":3,"property":"translation"}]}])");
+        raw["model"]["clips"] = nlohmann::json::parse(R"([{"clip":0,"clock":"ambient"}])");
+        const auto rejected = decode_compiled_project(document);
+        REQUIRE_FALSE(rejected);
+        CHECK(has_code(rejected.error(), "model.ambient_tracked_region"));
+        raw["model"]["clips"][0]["clock"] = "gameplay";
+        CHECK(decode_compiled_project(document));
+        raw["model"]["playbackCatalog"].erase("nodeParents");
+        CHECK_FALSE(decode_compiled_project(document));
+    }
     SECTION("Duplicate roots")
     {
         raw["model"]["roots"] = {2, 2};

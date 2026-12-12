@@ -1,4 +1,5 @@
 #include <noveltea/core/model_playback.hpp>
+#include <noveltea/core/spatial_stage.hpp>
 #include <catch2/catch_test_macros.hpp>
 
 namespace {
@@ -151,5 +152,133 @@ TEST_CASE("Reconstructed Model clips preserve the authoritative sparse channel s
     playback.skip();
     REQUIRE(restored.value().advance(1.5, 0));
     CHECK(sample(restored.value()) == sample(playback));
+}
+
+TEST_CASE("Gameplay tracked Model ancestry rejects ambient writers before mutation and restore",
+          "[model-motion]")
+{
+    ModelPlaybackCatalog catalog{{{2, {{0, ModelProperty::Translation}}},
+                                  {2, {{1, ModelProperty::Rotation}}},
+                                  {2, {{2, ModelProperty::Scale}}}},
+                                 {},
+                                 {true, true, true}};
+    catalog.parents = std::vector<std::optional<std::uint32_t>>{std::nullopt, 0, 0};
+    auto ancestry = model_tracking_ancestry(catalog, 1);
+    REQUIRE(ancestry);
+    CHECK(*ancestry == std::set<std::uint32_t>{0, 1});
+    ModelPlayback playback;
+    REQUIRE(playback.play(catalog, {0, MotionTrackLoop::Loop, ModelClock::Ambient}));
+    const auto saved = playback.save_snapshot();
+    catalog.gameplay_tracked_ancestors = *ancestry;
+    const auto rejected = playback.play(catalog, {1, MotionTrackLoop::Loop, ModelClock::Ambient});
+    REQUIRE_FALSE(rejected);
+    CHECK(rejected.error().code == "model.ambient_tracked_region");
+    CHECK(playback.save_snapshot() == saved);
+    auto restored = ModelPlayback::restore(saved);
+    REQUIRE(restored);
+    const auto valid = restored.value().validate(catalog);
+    REQUIRE_FALSE(valid);
+    CHECK(valid.error().code == "model.ambient_tracked_region");
+    ModelPlayback safe;
+    REQUIRE(safe.play(catalog, {0}));
+    REQUIRE(safe.play(catalog, {1}));
+    REQUIRE(safe.play(catalog, {2, MotionTrackLoop::Loop, ModelClock::Ambient}));
+    CHECK(safe.validate(catalog));
+    (*catalog.parents)[0] = 1;
+    CHECK_FALSE(model_tracking_ancestry(catalog, 1));
+}
+
+TEST_CASE("Tracked hit volumes reconstruct from durable Model phase across time cadences and Skip",
+          "[model-motion]")
+{
+    using namespace noveltea;
+    const auto stage_id = StageId::create("world").value();
+    const auto camera_id = StageNodeId::create("camera").value();
+    const auto prop_id = StageNodeId::create("prop").value();
+    const auto handle_id = InputRegionId::create("handle").value();
+    const StageMountKey key{ShellPresentationOwner{ShellPresentationScopeId::from_number(1)},
+                            StageMountSlotId::create("main").value()};
+    StageNode camera{.id = camera_id};
+    camera.attachments.emplace_back(Camera{Perspective3D{60, 1, 20}});
+    StageNode prop{.id = prop_id};
+    prop.transform.position = {0, 0, -6};
+    ModelPlaybackCatalog catalog{{{2, {{0, ModelProperty::Translation}}}}, {}, {true}};
+    catalog.parents = std::vector<std::optional<std::uint32_t>>{std::nullopt};
+    catalog.gameplay_tracked_ancestors = {0};
+    Model model{AssetId::create("prop").value(), {.scene = 0}, {}, {}};
+    model.ozz_clip_count = 1;
+    model.playback_catalog = catalog;
+    model.node_keys = {{"handle", 0}};
+    InputRegion region{handle_id, Rect{-.25f, -.25f, .5f, .5f}};
+    region.model_node = 0;
+    prop.attachments = {model, region};
+    SpatialDefinitions definitions;
+    definitions.stages.emplace(stage_id, Stage{stage_id,
+                                               StageSpace::World3D,
+                                               {camera, prop},
+                                               {{{{}, {camera_id}}, ViewportOutput{}}}});
+    auto prepared = std::make_shared<PreparedModel>();
+    prepared->scenes = {{"world", {0}}};
+    prepared->nodes.resize(1);
+    prepared->clips.resize(1);
+    auto bounds = std::make_shared<std::vector<std::optional<PreparedModelBounds>>>();
+    const ModelClipEvaluator evaluator = [](auto, auto, float time) {
+        return ModelClipPose{{.position = Vec3{time, 0, 0}}};
+    };
+    const auto frame_for = [&](const ModelPlayback& playback) {
+        StageOccurrences occurrences;
+        REQUIRE(occurrences.recompose(definitions, {{key, stage_id}}));
+        REQUIRE(occurrences.bind_model_playback({{{key, {{}, {prop_id}}}, playback}}));
+        const auto& snapshot = occurrences.snapshot();
+        const auto* mounted = occurrences.resolve({key, {{}, {prop_id}}});
+        REQUIRE(mounted);
+        const auto& state = snapshot.model_playback.at(mounted->key);
+        const auto clips = state.sample_clips(*prepared, evaluator);
+        REQUIRE(clips);
+        StageEvaluationSamples samples;
+        samples.model_pose_inputs.emplace(
+            mounted->occurrence, std::make_shared<ModelPoseInputs>(
+                                     ModelPoseInputs{prepared, bounds, *clips, state.overrides()}));
+        const auto frame = evaluate_world_output(snapshot.stages.front(), snapshot.outputs.front(),
+                                                 {0, 0, 100, 100}, snapshot.desired, samples);
+        REQUIRE(frame);
+        REQUIRE(frame.value().regions.size() == 1);
+        CHECK(frame.value()
+                  .draws.empty()); // No imported mesh or draw required for the explicit region.
+        return frame.value();
+    };
+    ModelPlayback live;
+    REQUIRE(live.play(catalog, {0}));
+    REQUIRE(live.advance(1, 0));
+    const auto saved = live.save_snapshot();
+    const auto frame = frame_for(live);
+    const auto hit = pick_world_output(frame, {64, 50});
+    REQUIRE(hit);
+    CHECK(hit->region == handle_id);
+    const auto same_hit_geometry = [&](const WorldStageOutputFrame& candidate) {
+        const auto picked = pick_world_output(candidate, {64, 50});
+        REQUIRE(picked);
+        // Fresh mounts allocate different occurrence IDs. The resolved region
+        // identity and geometry, not that ephemeral handle, must survive.
+        CHECK(picked->region == hit->region);
+        CHECK(picked->local_position == hit->local_position);
+        CHECK(picked->world_position == hit->world_position);
+        CHECK(picked->ray_distance == hit->ray_distance);
+        CHECK(picked->uv == hit->uv);
+        CHECK(picked->surface_normal == hit->surface_normal);
+    };
+    auto restored = ModelPlayback::restore(saved);
+    REQUIRE(restored);
+    auto reconstructed = frame_for(restored.value());
+    CHECK(reconstructed.regions.front().world == frame.regions.front().world);
+    same_hit_geometry(reconstructed);
+    REQUIRE(live.advance(.25, 0));
+    REQUIRE(live.advance(.75, 0));
+    restored.value().skip();
+    CHECK(frame_for(live).regions.front().world ==
+          frame_for(restored.value()).regions.front().world);
+    auto rollback = ModelPlayback::restore(saved);
+    REQUIRE(rollback);
+    same_hit_geometry(frame_for(rollback.value()));
 }
 } // namespace

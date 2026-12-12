@@ -13,6 +13,14 @@ model_playback_catalog(const PreparedModel& model, const PreparedModelStaticOccu
         return Output::failure(pose.error());
     ModelPlaybackCatalog result;
     result.writable.resize(model.nodes.size());
+    result.parents.emplace(model.nodes.size());
+    std::set<std::uint32_t> included;
+    for (const auto& node : pose.value().nodes)
+        included.insert(node.node);
+    for (const auto node : included)
+        for (const auto child : model.nodes[node].children)
+            if (included.contains(child))
+                (*result.parents)[child] = node;
     for (const auto& node : pose.value().nodes)
         result.writable[node.node] =
             decompose_model_rest_matrix(model.nodes[node.node].local).has_value();
