@@ -235,9 +235,37 @@ Asset kind is inferred from extension:
 - video: `.mp4`, `.webm`, `.mkv`, `.mov`, `.m4v`;
 - text: `.txt`, `.md`, `.rml`, `.rcss`, `.css`;
 - data: `.json`, `.toml`, `.yaml`, `.yml`, `.csv`;
+- models: `.glb`, `.gltf`;
 - otherwise `binary`.
 
-Asset kind also maps to default project folders such as `assets/images`, `assets/fonts`, `assets/audio`, `assets/video`, `assets/text`, `assets/data`, and `assets/binary`. Lua and shader extensions are source-code inputs under `scripts/` and `shaders/`; Asset import does not classify them as semantic Assets.
+Asset kind also maps to default project folders such as `assets/images`, `assets/fonts`, `assets/audio`, `assets/video`, `assets/text`, `assets/data`, `assets/binary`, and `assets/models`. Lua and shader extensions are source-code inputs under `scripts/` and `shaders/`; Asset import does not classify them as semantic Assets.
+
+### Model Assets
+
+Native model import preserves the source topology beneath `assets/models/<id>/` when
+copying an external source. GLB must be self-contained. glTF may reference local buffers
+and images, but remote, escaping, and missing dependencies fail admission. External images
+are registered as ordinary Image Assets in the same transaction. The optional
+`modelDependencies` array lists the exact consumed Project-relative files for portable
+export and source observation; it is derived at import and validated against the model.
+The physical source hash remains the ordinary Asset `contentHash`; model inspection
+reports a composite `sourceRevision` covering every consumed dependency.
+
+Optional `modelBindings` entries carry a unique `bindingKey`, a `kind` of
+`node`, `clip`, or `texture`, and an explicit source selector. Node selectors use
+`scene` and `path`, clip selectors use `clip`, and texture selectors use
+`material`. Each name selector is an object with `name` and an optional zero-based
+`occurrence`. Ordinal-dependent bindings also require `sourceRevision`; changed
+source bytes cause a stale-binding diagnostic rather than silently retargeting them.
+Texture bindings may carry an ordinary Image Asset reference in `image`. Model Assets
+themselves are not localizable.
+
+`noveltea asset inspect <id>` (also `entity inspect assets <id>`) reports current
+scene, node, clip, camera, material, image, dependency and binding metadata. Use
+`asset import --extract-textures <path>` for explicit extraction; for an already
+imported self-contained model, pass its Project source path. Extraction preserves
+existing authored bindings and writes newly extracted image records and updated
+bindings together.
 
 ## Validation
 

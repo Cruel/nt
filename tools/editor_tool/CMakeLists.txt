@@ -61,6 +61,7 @@ add_library(noveltea_tooling_native STATIC
     tooling_native_project_shader_validation.hpp
     tooling_native_project_commands.cpp
     tooling_native_project_asset.cpp
+    tooling_native_project_model.cpp
     tooling_native_asset_media.cpp
     tooling_native_project_create.cpp
     tooling_native_project_fmt.cpp
@@ -120,7 +121,7 @@ target_link_libraries(noveltea_tooling_native PUBLIC
     noveltea_script_lua
     noveltea_shader_tooling
     noveltea_text_tooling
-    PRIVATE noveltea_project_authoring_session
+    PRIVATE noveltea_project_authoring_session noveltea_model_preparation
             noveltea_bimg_texturec_embedded nlohmann_json::nlohmann_json miniz::miniz
             noveltea_text_freetype)
 target_compile_definitions(noveltea_tooling_native PRIVATE ${NOVELTEA_NLOHMANN_JSON_COMPILE_DEFINITIONS})
@@ -597,6 +598,10 @@ if(BUILD_TESTING)
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tests/native_cli/audio_loop_validation.py"
             "$<TARGET_FILE:noveltea-native-cli>")
     set_tests_properties(native_cli_audio_loop_validation PROPERTIES TIMEOUT 180)
+    add_test(NAME native_cli_model_import
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tests/native_cli/model_import.py"
+            "$<TARGET_FILE:noveltea-native-cli>" "${CMAKE_SOURCE_DIR}")
+    set_tests_properties(native_cli_model_import PROPERTIES TIMEOUT 180)
     set(_stage_preparation_package)
     if(NOVELTEA_NATIVE_CLI_COMPILER_IDENTITY)
         set(_stage_preparation_package --package)

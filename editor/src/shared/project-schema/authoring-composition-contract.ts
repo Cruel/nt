@@ -28,7 +28,7 @@ const compositionTypeFields = {
   type: compositionType,
   values: z.array(z.string().min(1)).min(1).optional(),
   allowedKinds: z
-    .array(z.enum(['image', 'font', 'audio', 'video', 'text', 'data', 'binary']))
+    .array(z.enum(['image', 'font', 'audio', 'video', 'text', 'data', 'binary', 'model']))
     .min(1)
     .optional(),
   allowedStyles: z.array(entityIdSchema).min(1).optional(),

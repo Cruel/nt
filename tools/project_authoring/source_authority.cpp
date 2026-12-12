@@ -157,6 +157,10 @@ void referenced_paths(const Json& value, std::set<std::string>& referenced)
             if (attachment.is_object() && attachment.contains("path") &&
                 attachment.at("path").is_string())
                 referenced.insert(attachment.at("path").as<std::string>());
+    if (data.contains("modelDependencies") && data.at("modelDependencies").is_array())
+        for (const auto& dependency : data.at("modelDependencies").array_range())
+            if (dependency.is_string())
+                referenced.insert(dependency.as<std::string>());
 }
 
 } // namespace

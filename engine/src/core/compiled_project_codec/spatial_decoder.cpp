@@ -353,7 +353,8 @@ std::optional<CompositionInputType> composition_type(Decoder& decoder, const Jso
                                                        {"video", AssetKind::Video},
                                                        {"text", AssetKind::Text},
                                                        {"data", AssetKind::Data},
-                                                       {"binary", AssetKind::Binary}});
+                                                       {"binary", AssetKind::Binary},
+                                                       {"model", AssetKind::Model}});
             });
         if (decoded)
             result.allowed_kinds = std::move(*decoded);

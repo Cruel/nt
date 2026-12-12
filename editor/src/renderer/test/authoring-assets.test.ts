@@ -41,6 +41,47 @@ describe('authoring asset schema helpers', () => {
     expect(inferAssetKindFromExtension('notes.md')).toBe('text');
     expect(inferAssetKindFromExtension('config.json')).toBe('data');
     expect(inferAssetKindFromExtension('blob.bin')).toBe('binary');
+    expect(inferAssetKindFromExtension('cabinet.GLB')).toBe('model');
+    expect(inferAssetKindFromExtension('cabinet.gltf')).toBe('model');
+  });
+
+  it('admits Model Bindings with unique public keys and pinned ordinal selectors', () => {
+    const model = {
+      kind: 'model',
+      source: { type: 'project-file', path: 'assets/models/cabinet/cabinet.gltf' },
+      imageMetadata: null,
+      modelDependencies: ['assets/models/cabinet/geometry.bin'],
+      modelBindings: [
+        { kind: 'node', bindingKey: 'door', scene: { name: 'Main' }, path: [{ name: 'Door' }] },
+        {
+          kind: 'clip',
+          bindingKey: 'open',
+          clip: { name: 'Open', occurrence: 1 },
+          sourceRevision: 'sha256:' + 'a'.repeat(64),
+        },
+        {
+          kind: 'texture',
+          bindingKey: 'wood',
+          material: { name: 'Wood' },
+          image: { $ref: { collection: 'assets', id: 'wood-grain' } },
+        },
+      ],
+    };
+    expect(parseAssetData(model)?.modelBindings).toEqual(model.modelBindings);
+    expect(parseAssetData({ ...model, kind: 'binary' })).toBeNull();
+    expect(
+      parseAssetData({ ...model, source: { type: 'project-file', path: 'bad.obj' } }),
+    ).toBeNull();
+    expect(parseAssetData({ ...model, modelDependencies: ['../geometry.bin'] })).toBeNull();
+    expect(
+      parseAssetData({ ...model, modelBindings: [model.modelBindings[0], model.modelBindings[0]] }),
+    ).toBeNull();
+    expect(
+      parseAssetData({
+        ...model,
+        modelBindings: [{ ...model.modelBindings[1], sourceRevision: undefined }],
+      }),
+    ).toBeNull();
   });
 
   it('normalizes filenames into stable asset IDs', () => {

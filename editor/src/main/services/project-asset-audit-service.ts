@@ -298,6 +298,7 @@ function referencedAssetPaths(project: unknown) {
     const data = parseAssetData(record.data);
     if (data?.source.path) paths.add(data.source.path);
     if (data) for (const attachment of data.attachments) paths.add(attachment.path);
+    for (const dependency of data?.modelDependencies ?? []) paths.add(dependency);
   }
   return paths;
 }
@@ -311,6 +312,8 @@ async function metadataForExistingAsset(
   const bytes = await fs.readFile(safe.absolute);
   const extension = path.extname(safe.absolute).toLowerCase();
   const kind = inferAssetKindFromExtension(extension);
+  if (kind === 'model')
+    throw new Error('Model Assets require native dependency admission. Use noveltea asset import.');
   // Discovery uses cheap header heuristics; explicit audio/video registration trusts
   // FFmpeg instead so valid containers with unusual layouts are not rejected here.
   if (

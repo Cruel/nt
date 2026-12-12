@@ -9,6 +9,7 @@
 #include "tooling_native_project_bundle.hpp"
 #include "tooling_native_project_entity.hpp"
 #include "tooling_native_project_asset.hpp"
+#include "tooling_native_project_model.hpp"
 #include "tooling_native_project_create.hpp"
 
 #include <nlohmann/json.hpp>
@@ -435,6 +436,7 @@ Json operate(const Json& request)
             result["cliDiagnostics"] = authoring_diagnostics;
             result["nativeOwnerReused"] = reused_owner;
             if (memo && result.value("ok", false) &&
+                !(result.contains("fields") && result.at("fields").contains("model")) &&
                 query_generation == session->source_revision_generation() &&
                 query_epoch == session->source_watch_epoch() &&
                 session->verified_source_revisions_view() && session->fence_observed_sources())
@@ -607,6 +609,18 @@ Json operate(const Json& request)
             return failure("Native record inspection is invalid.");
         Json record = Json::parse(found->second.normalized_json);
         Json fields{{"collection", collection}, {"id", id}, {"record", record}};
+        if (collection == "assets" && record.at("data").value("kind", "") == "model") {
+            auto inspected_model = native_project_model_inspection(root, record);
+            if (inspected_model.contains("model"))
+                fields["model"] = std::move(inspected_model["model"]);
+            if (!inspected_model.value("ok", false))
+                return with_diagnostics(
+                    {{"ok", false},
+                     {"fields", std::move(fields)},
+                     {"diagnostics", std::move(inspected_model["diagnostics"])}});
+            for (auto& finding : inspected_model["diagnostics"])
+                authoring_diagnostics.push_back(std::move(finding));
+        }
         if (request.value("provenance", false)) {
             const Json source = Json::parse(found->second.source_json);
             fields["provenance"] = provenance(record, &source);

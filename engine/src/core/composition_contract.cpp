@@ -83,7 +83,7 @@ Result<void, Diagnostics> validate_composition_type(const CompositionInputType& 
         const std::set<compiled::AssetKind> unique(type.allowed_kinds.begin(),
                                                    type.allowed_kinds.end());
         if (unique.empty() || unique.size() != type.allowed_kinds.size() ||
-            *unique.rbegin() > compiled::AssetKind::Binary)
+            *unique.rbegin() > compiled::AssetKind::Model)
             return invalid(composition_pointer_child(path, "allowedKinds"),
                            "Asset input requires unique allowed asset kinds");
     } else if (!type.allowed_kinds.empty()) {

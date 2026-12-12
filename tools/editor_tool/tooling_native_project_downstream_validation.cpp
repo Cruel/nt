@@ -616,6 +616,8 @@ Json portable_inputs(const Json& project)
         const auto& data = record.at("data");
         result["assets"][id] = {{"source", data.value("source", Json())},
                                 {"attachments", data.value("attachments", Json::array())}};
+        if (data.contains("modelDependencies"))
+            result["assets"][id]["modelDependencies"] = data.at("modelDependencies");
     }
     result["layouts"] = Json::object();
     for (const auto& [id, record] : layouts.items())
@@ -1120,6 +1122,7 @@ Json downstream_diagnostics(const Json& result, bool compiled_eligible,
         add("authoring.distribution-notice.invalid", "/settings/distributionNotices",
             result.at("noticeValidationFailure").get<std::string>());
     append("dropMaskDiagnostics");
+    append("modelDiagnostics");
     const auto& coverage = result.at("fontCoverageResult");
     for (const auto& item : coverage.value("diagnostics", Json::array())) {
         std::string stack;
@@ -1669,7 +1672,8 @@ bool validate_native_downstream(NativeDownstreamValidationCache& state,
     }
     if (external_stages || state.complete_project) {
         const auto mask_sources = compiled_semantic_source_revisions(&revisions);
-        if (!state.spatial_mask_inputs || state.spatial_mask_sources != mask_sources) {
+        if (!state.spatial_mask_inputs || !state.model_inputs ||
+            state.spatial_mask_sources != mask_sources) {
             if (!state.complete_project ||
                 state.complete_project_compiler_sources != mask_sources) {
                 state.complete_project = source.prepare_complete_project(result);
@@ -1677,6 +1681,8 @@ bool validate_native_downstream(NativeDownstreamValidationCache& state,
                 state.complete_project_compiler_sources = mask_sources;
             }
             state.spatial_mask_inputs = drop_mask_inputs(*state.complete_project);
+            state.model_inputs =
+                Json{{"assets", state.complete_project->value("assets", Json::object())}};
             state.spatial_mask_sources = mask_sources;
         }
         std::size_t inspections = 0;
@@ -1684,6 +1690,9 @@ bool validate_native_downstream(NativeDownstreamValidationCache& state,
             *state.spatial_mask_inputs, root, revisions, &state.drop_mask_inspections, &inspections,
             source.working_overlays, source.working_deletions);
         result["work"]["dropMaskInspections"] = inspections;
+        result["modelDiagnostics"] = native_project_model_diagnostics(
+            *state.model_inputs, root, revisions, state.model_inspections, source.working_overlays,
+            source.working_deletions);
         if (!options.full_validation) {
             for (const auto& finding : result.at("dropMaskDiagnostics")) {
                 result["cliDiagnostics"].push_back(finding);
@@ -1693,6 +1702,15 @@ bool validate_native_downstream(NativeDownstreamValidationCache& state,
             if (!result.at("dropMaskDiagnostics").empty()) {
                 result["valid"] = false;
                 result["exitCode"] = 1;
+            }
+            for (const auto& finding : result.at("modelDiagnostics")) {
+                result["cliDiagnostics"].push_back(finding);
+                if (result.contains("diagnostics"))
+                    result["diagnostics"].push_back(finding);
+                if (finding.value("severity", "error") == "error") {
+                    result["valid"] = false;
+                    result["exitCode"] = 1;
+                }
             }
         }
     }

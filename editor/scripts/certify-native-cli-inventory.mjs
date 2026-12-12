@@ -44,6 +44,7 @@ const witnesses = {
   'localization accept': 'certify-native-cli-mutations.mjs',
   'localization review': 'certify-native-cli-mutations.mjs',
   'asset audit': 'certify-native-cli-project-routing.mjs',
+  'asset inspect': '../../tests/native_cli/model_import.py',
   'asset import': 'certify-native-cli-mutations.mjs',
   'entity create': 'certify-native-cli-mutations.mjs',
   'entity inspect': 'certify-native-cli-commands.mjs',

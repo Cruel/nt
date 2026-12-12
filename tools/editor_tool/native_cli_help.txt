@@ -60,7 +60,8 @@ Commands:
   localization accept <locale> <message-id>... [--dry-run]
   localization review <locale> <message-id>... [--dry-run]
   asset audit
-  asset import <path>... [--dry-run]
+  asset inspect <id> [--provenance]
+  asset import <path>... [--dry-run] [--extract-textures]
   entity create <collection> <id> [--dry-run]
   entity inspect <collection> <id> [--provenance]
   entity rename <collection> <old-id> <new-id> [--dry-run] [--allow-possible-source-references]

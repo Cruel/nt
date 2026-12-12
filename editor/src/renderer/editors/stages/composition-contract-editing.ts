@@ -33,7 +33,16 @@ export const inputKinds = [
   'motion-track',
   'text-style',
 ] as const satisfies readonly InputType['type'][];
-export const assetKinds = ['image', 'font', 'audio', 'video', 'text', 'data', 'binary'] as const;
+export const assetKinds = [
+  'image',
+  'font',
+  'audio',
+  'video',
+  'text',
+  'data',
+  'binary',
+  'model',
+] as const;
 export function validName(name: string) {
   return name.length > 0 && /^[^./~]+$/u.test(name);
 }

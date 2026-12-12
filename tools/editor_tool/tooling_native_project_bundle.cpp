@@ -231,6 +231,9 @@ void project_paths(const Json& effective, const ProjectSession* session,
         if (data.contains("attachments"))
             for (const auto& attachment : data.at("attachments"))
                 files.insert(attachment.at("path").get<std::string>());
+        if (data.contains("modelDependencies"))
+            for (const auto& dependency : data.at("modelDependencies"))
+                files.insert(dependency.get<std::string>());
     }
     const auto& layouts = effective.contains("layouts") ? effective.at("layouts") : empty;
     for (const auto& [_, record] : layouts.items())
@@ -828,11 +831,10 @@ Json native_project_bundle(const Json& request, ProjectSession* session,
     return failure("Unknown native portable Project operation.");
 }
 
-Json native_working_portable_sources(
-    const Json& project, const std::filesystem::path& root,
-    const std::map<std::string, std::string>& revisions,
-    const std::map<std::string, std::string>& overlays,
-    const std::set<std::string>& deletions)
+Json native_working_portable_sources(const Json& project, const std::filesystem::path& root,
+                                     const std::map<std::string, std::string>& revisions,
+                                     const std::map<std::string, std::string>& overlays,
+                                     const std::set<std::string>& deletions)
 {
     try {
         std::set<std::string> paths;
@@ -850,7 +852,8 @@ Json native_working_portable_sources(
             const auto revision = revisions.find(relative);
             if (deletions.contains(relative) || revision == revisions.end() ||
                 revision->second == "absent")
-                return failure("Portable Project source is missing: " + relative, "invalid-project");
+                return failure("Portable Project source is missing: " + relative,
+                               "invalid-project");
             std::filesystem::path checked;
             if (const auto error = source_path_error(root, relative, &checked))
                 return failure(*error, "invalid-project");
@@ -860,7 +863,8 @@ Json native_working_portable_sources(
                                "invalid-project");
             (void)input.peek();
             if (input.bad())
-                return failure("Portable Project source read failed: " + relative, "invalid-project");
+                return failure("Portable Project source read failed: " + relative,
+                               "invalid-project");
         }
         return {{"ok", true}, {"sourcePaths", paths}};
     } catch (const std::exception& error) {
@@ -868,9 +872,9 @@ Json native_working_portable_sources(
     }
 }
 
-
-std::optional<std::string> native_read_pinned_working_source(
-    const std::filesystem::path& root, const std::string& relative, const std::string& revision)
+std::optional<std::string> native_read_pinned_working_source(const std::filesystem::path& root,
+                                                             const std::string& relative,
+                                                             const std::string& revision)
 {
     try {
         if (revision == "absent")

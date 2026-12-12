@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { nativeOperation } from './native-schema-operations';
 import type { AuthoringRecordBase } from './authoring-project';
 import { withSchemaDocumentation } from './schema-documentation';
+import { entityIdSchema } from './authoring-common';
 
 export const assetKindValues = [
   'image',
@@ -11,6 +12,7 @@ export const assetKindValues = [
   'text',
   'data',
   'binary',
+  'model',
 ] as const;
 
 export type AssetKind = (typeof assetKindValues)[number];
@@ -111,6 +113,53 @@ export const assetAttachmentSchema = z
 
 export type AssetAttachment = z.infer<typeof assetAttachmentSchema>;
 
+const modelNameSelectorSchema = z
+  .object({
+    name: z.string(),
+    occurrence: z.number().int().min(0).max(0xffffffff).optional(),
+  })
+  .strict();
+
+const modelBindingFields = {
+  bindingKey: entityIdSchema,
+  sourceRevision: z
+    .string()
+    .regex(/^sha256:[0-9a-f]{64}$/u)
+    .optional(),
+};
+
+export const modelBindingSchema = z.discriminatedUnion('kind', [
+  z
+    .object({
+      ...modelBindingFields,
+      kind: z.literal('node'),
+      scene: modelNameSelectorSchema,
+      path: z.array(modelNameSelectorSchema).min(1).max(64),
+    })
+    .strict(),
+  z
+    .object({
+      ...modelBindingFields,
+      kind: z.literal('clip'),
+      clip: modelNameSelectorSchema,
+    })
+    .strict(),
+  z
+    .object({
+      ...modelBindingFields,
+      kind: z.literal('texture'),
+      material: modelNameSelectorSchema,
+      image: z
+        .object({
+          $ref: z.object({ collection: z.literal('assets'), id: entityIdSchema }).strict(),
+        })
+        .strict()
+        .optional(),
+    })
+    .strict(),
+]);
+export type ModelBinding = z.infer<typeof modelBindingSchema>;
+
 export const assetDataSchema = withSchemaDocumentation(
   nativeOperation(
     'asset.validate',
@@ -130,6 +179,20 @@ export const assetDataSchema = withSchemaDocumentation(
         originalPath: z.string().optional(),
         imageMetadata: imageAssetMetadataSchema.nullable(),
         audioLoop: audioLoopRangeSchema.optional(),
+        modelBindings: z.array(modelBindingSchema).optional(),
+        modelDependencies: z
+          .array(
+            nativeOperation(
+              'asset.attachment-path',
+              z
+                .string()
+                .refine(
+                  isSafeProjectAttachmentPath,
+                  'Model dependency must be a portable Project-contained path.',
+                ),
+            ),
+          )
+          .optional(),
         preview: z
           .object({
             thumbnailRevision: z.string().optional(),
@@ -186,12 +249,66 @@ export const assetDataSchema = withSchemaDocumentation(
               message: 'Audio loop end exceeds cached duration.',
             });
         }
+        if (asset.kind === 'model' && !/\.(glb|gltf)$/iu.test(asset.source.path))
+          context.addIssue({
+            code: 'custom',
+            path: ['source', 'path'],
+            message: 'Model Assets require a .glb or .gltf source.',
+          });
+        if (asset.modelBindings !== undefined && asset.kind !== 'model')
+          context.addIssue({
+            code: 'custom',
+            path: ['modelBindings'],
+            message: 'Only Model Assets may declare Model Bindings.',
+          });
+        if (asset.modelDependencies !== undefined && asset.kind !== 'model')
+          context.addIssue({
+            code: 'custom',
+            path: ['modelDependencies'],
+            message: 'Only Model Assets may declare Model dependencies.',
+          });
+        const dependencyPaths = new Set<string>();
+        for (const [index, path] of (asset.modelDependencies ?? []).entries()) {
+          if (path === asset.source.path || dependencyPaths.has(path))
+            context.addIssue({
+              code: 'custom',
+              path: ['modelDependencies', index],
+              message: 'Model dependency must be distinct from the source and other dependencies.',
+            });
+          dependencyPaths.add(path);
+        }
+        const bindingKeys = new Set<string>();
+        for (const [index, binding] of (asset.modelBindings ?? []).entries()) {
+          if (bindingKeys.has(binding.bindingKey))
+            context.addIssue({
+              code: 'custom',
+              path: ['modelBindings', index, 'bindingKey'],
+              message: 'Model Binding key must be unique.',
+            });
+          bindingKeys.add(binding.bindingKey);
+          const selectors =
+            binding.kind === 'node'
+              ? [binding.scene, ...binding.path]
+              : binding.kind === 'clip'
+                ? [binding.clip]
+                : [binding.material];
+          if (
+            selectors.some((selector) => selector.occurrence !== undefined) &&
+            !binding.sourceRevision
+          )
+            context.addIssue({
+              code: 'custom',
+              path: ['modelBindings', index, 'sourceRevision'],
+              message: 'Ordinal Model Bindings require a pinned source revision.',
+            });
+        }
       }),
   ),
   {
     constraints: [
       'Image Assets require a non-null imageMetadata object.',
       'Every non-image Asset requires imageMetadata to be null.',
+      'Model Assets use .glb or .gltf sources; modelBindings are model-only and ordinal selectors require a pinned sourceRevision.',
       'Optional audioLoop is audio-only: integer milliseconds, 0 <= startMs < endMs, within cached preview.durationSeconds when present.',
       'attachments is an optional collection of explicit Project-relative file relationships, not registered Assets.',
       'Each attachment has one purpose: distribution-notice, authoring-source, reference, or other; displayName is optional.',
@@ -233,6 +350,7 @@ const audioExt = new Set(['.mp3', '.ogg', '.wav', '.flac', '.m4a']);
 const videoExt = new Set(['.mp4', '.webm', '.mkv', '.mov', '.m4v']);
 const textExt = new Set(['.txt', '.md', '.rml', '.rcss', '.css']);
 const dataExt = new Set(['.json', '.toml', '.yaml', '.yml', '.csv']);
+const modelExt = new Set(['.glb', '.gltf']);
 
 export function parseAssetData(value: unknown): AssetData | null {
   const parsed = assetDataSchema.safeParse(value);
@@ -262,6 +380,7 @@ export function inferAssetKindFromExtension(extensionOrFilename: string): AssetK
   if (videoExt.has(extension)) return 'video';
   if (textExt.has(extension)) return 'text';
   if (dataExt.has(extension)) return 'data';
+  if (modelExt.has(extension)) return 'model';
   return 'binary';
 }
 
@@ -281,6 +400,8 @@ export function assetFolderForKind(kind: AssetKind): string {
       return 'assets/data';
     case 'binary':
       return 'assets/binary';
+    case 'model':
+      return 'assets/models';
   }
 }
 

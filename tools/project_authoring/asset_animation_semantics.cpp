@@ -114,6 +114,16 @@ ValidationResult validate_asset_local(std::string_view normalized_record,
                     "Attachment file is missing or outside the Project.");
         }
     }
+    if (data.contains("modelDependencies")) {
+        const auto& dependencies = data.at("modelDependencies");
+        for (std::size_t i = 0; i < dependencies.size(); ++i) {
+            const auto dependency = dependencies.at(i).as<std::string>();
+            if (!safe_asset_path(dependency) || !physical_source(project_root, dependency))
+                add(result, "/data/modelDependencies/" + std::to_string(i),
+                    "model.dependency_missing",
+                    "Model dependency is missing or outside the Project.");
+        }
+    }
     std::set<std::string> seen;
     if (data.contains("aliases")) {
         std::size_t i = 0;

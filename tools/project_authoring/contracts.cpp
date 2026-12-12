@@ -714,6 +714,55 @@ class Validator {
                 }
             }
             const auto image = data.at("kind") == "image";
+            const auto model = data.at("kind") == "model";
+            if (model) {
+                auto source = data.at("source").at("path").as<std::string>();
+                std::transform(source.begin(), source.end(), source.begin(),
+                               [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+                if (!source.ends_with(".glb") && !source.ends_with(".gltf"))
+                    issue(errors, path + "/source/path", "semantic." + id,
+                          "Model Assets require a .glb or .gltf source.");
+            }
+            if (data.contains("modelBindings")) {
+                if (!model)
+                    issue(errors, path + "/modelBindings", "semantic." + id,
+                          "Only Model Assets may declare Model Bindings.");
+                std::set<std::string> keys;
+                const auto& bindings = data.at("modelBindings");
+                for (std::size_t i = 0; i < bindings.size(); ++i) {
+                    const auto& binding = bindings.at(i);
+                    const auto prefix = path + "/modelBindings/" + std::to_string(i);
+                    if (!keys.insert(binding.at("bindingKey").as<std::string>()).second)
+                        issue(errors, prefix + "/bindingKey", "semantic." + id,
+                              "Model Binding key must be unique.");
+                    bool ordinal = false;
+                    if (binding.at("kind") == "node") {
+                        ordinal = binding.at("scene").contains("occurrence");
+                        for (const auto& part : binding.at("path").array_range())
+                            ordinal |= part.contains("occurrence");
+                    } else if (binding.at("kind") == "clip") {
+                        ordinal = binding.at("clip").contains("occurrence");
+                    } else {
+                        ordinal = binding.at("material").contains("occurrence");
+                    }
+                    if (ordinal && !binding.contains("sourceRevision"))
+                        issue(errors, prefix + "/sourceRevision", "semantic." + id,
+                              "Ordinal Model Bindings require a pinned source revision.");
+                }
+            }
+            if (data.contains("modelDependencies")) {
+                if (!model)
+                    issue(errors, path + "/modelDependencies", "semantic." + id,
+                          "Only Model Assets may declare Model dependencies.");
+                std::set<std::string> paths{data.at("source").at("path").as<std::string>()};
+                const auto& dependencies = data.at("modelDependencies");
+                for (std::size_t i = 0; i < dependencies.size(); ++i)
+                    if (!paths.insert(dependencies.at(i).as<std::string>()).second)
+                        issue(errors, path + "/modelDependencies/" + std::to_string(i),
+                              "semantic." + id,
+                              "Model dependency must be distinct from the source and other "
+                              "dependencies.");
+            }
             const auto has_metadata = !data.at("imageMetadata").is_null();
             if (image != has_metadata)
                 issue(errors, path + "/imageMetadata", "semantic." + id,

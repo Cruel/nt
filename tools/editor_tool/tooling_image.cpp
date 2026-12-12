@@ -120,8 +120,8 @@ bool decode_image_bytes(std::span<const std::uint8_t> bytes, std::string_view so
     if (revision_verified)
         *revision_verified = !expected_revision.empty();
     decoded.container =
-        bimg::imageParse(&decoded.allocator, bytes.data(),
-                         static_cast<std::uint32_t>(bytes.size()), bimg::TextureFormat::RGBA8);
+        bimg::imageParse(&decoded.allocator, bytes.data(), static_cast<std::uint32_t>(bytes.size()),
+                         bimg::TextureFormat::RGBA8);
     if (decoded.container == nullptr || decoded.container->m_numLayers != 1 ||
         bimg::imageGetNumSlices(*decoded.container) != 1 || decoded.container->m_width == 0 ||
         decoded.container->m_height == 0 ||
@@ -180,12 +180,13 @@ nlohmann::json inspect_image(const nlohmann::json& request,
     const auto expected_revision = request.value("expectedSourceRevision", std::string{});
     const bool inspect_mask = request.value("inspectDropMask", false);
     bool revision_verified = false;
-    const bool decoded_ok = overlay
-        ? decode_image_bytes(
-              std::span(reinterpret_cast<const std::uint8_t*>(overlay->data()), overlay->size()),
-              source, decoded, error, expected_revision, &revision_verified)
-        : decode_image(filesystem_path_from_utf8(source), decoded, error, expected_revision,
-                       &revision_verified);
+    const bool decoded_ok =
+        overlay
+            ? decode_image_bytes(std::span(reinterpret_cast<const std::uint8_t*>(overlay->data()),
+                                           overlay->size()),
+                                 source, decoded, error, expected_revision, &revision_verified)
+            : decode_image(filesystem_path_from_utf8(source), decoded, error, expected_revision,
+                           &revision_verified);
     if (!decoded_ok) {
         nlohmann::json failure = {{"ok", false}, {"error", std::move(error)}};
         if (inspect_mask && revision_verified)
@@ -345,12 +346,17 @@ std::uint64_t invoke_image(std::string_view command, const std::uint8_t* request
 } // namespace
 
 namespace noveltea::tooling {
-nlohmann::json inspect_working_drop_mask(std::string_view source, std::string_view bytes,
-                                        std::string_view revision)
+nlohmann::json inspect_model_image(std::string_view source, std::string_view bytes)
 {
-    return inspect_image({{"sourcePath", source},
-                          {"inspectDropMask", true},
-                          {"expectedSourceRevision", revision}}, &bytes);
+    return inspect_image({{"sourcePath", source}}, &bytes);
+}
+
+nlohmann::json inspect_working_drop_mask(std::string_view source, std::string_view bytes,
+                                         std::string_view revision)
+{
+    return inspect_image(
+        {{"sourcePath", source}, {"inspectDropMask", true}, {"expectedSourceRevision", revision}},
+        &bytes);
 }
 } // namespace noveltea::tooling
 

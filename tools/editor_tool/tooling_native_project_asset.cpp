@@ -1,12 +1,14 @@
 #include "tooling_native_project_asset.hpp"
 
 #include "../project_authoring/contracts.hpp"
+#include "../project_authoring/model_preparation.hpp"
 #include "../project_authoring/room_session.hpp"
 #include "../project_authoring/source_authority.hpp"
 #include "../project_authoring/yaml_codec.hpp"
 #include "../project_authoring/yaml_transaction.hpp"
 #include "tooling_native_c.h"
 #include "tooling_native_asset_media.hpp"
+#include "tooling_native_project_model.hpp"
 #include "tooling_native_project_sync.hpp"
 
 #include <noveltea/core/player_bootstrap.hpp>
@@ -30,6 +32,10 @@
 #include <string>
 #include <stdexcept>
 #include <vector>
+
+namespace noveltea::tooling {
+nlohmann::json inspect_model_image(std::string_view source, std::string_view bytes);
+}
 
 #if defined(_WIN32)
 #include <Windows.h>
@@ -98,6 +104,7 @@ std::string kind(const fs::path& path)
           {"font", {".ttf", ".otf", ".woff", ".woff2"}},
           {"audio", {".mp3", ".ogg", ".wav", ".flac", ".m4a"}},
           {"video", {".mp4", ".webm", ".mkv", ".mov", ".m4v"}},
+          {"model", {".glb", ".gltf"}},
           {"text", {".txt", ".md", ".rml", ".rcss", ".css"}},
           {"data", {".json", ".toml", ".yaml", ".yml", ".csv"}}})
         if (suffixes.contains(extension))
@@ -160,12 +167,12 @@ std::string mime(const fs::path& path)
     std::transform(ext.begin(), ext.end(), ext.begin(),
                    [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
     static const std::map<std::string, std::string> types{
-        {".png", "image/png"},    {".jpg", "image/jpeg"}, {".jpeg", "image/jpeg"},
-        {".webp", "image/webp"},  {".gif", "image/gif"},  {".svg", "image/svg+xml"},
-        {".ttf", "font/ttf"},     {".otf", "font/otf"},   {".woff", "font/woff"},
-        {".woff2", "font/woff2"}, {".mp3", "audio/mpeg"}, {".ogg", "audio/ogg"},
-        {".wav", "audio/wav"},    {".lua", "text/x-lua"}, {".json", "application/json"},
-        {".txt", "text/plain"}};
+        {".png", "image/png"},    {".jpg", "image/jpeg"},        {".jpeg", "image/jpeg"},
+        {".webp", "image/webp"},  {".gif", "image/gif"},         {".svg", "image/svg+xml"},
+        {".ttf", "font/ttf"},     {".otf", "font/otf"},          {".woff", "font/woff"},
+        {".woff2", "font/woff2"}, {".mp3", "audio/mpeg"},        {".ogg", "audio/ogg"},
+        {".wav", "audio/wav"},    {".lua", "text/x-lua"},        {".json", "application/json"},
+        {".txt", "text/plain"},   {".glb", "model/gltf-binary"}, {".gltf", "model/gltf+json"}};
     const auto it = types.find(ext);
     return it == types.end() ? "" : it->second;
 }
@@ -244,7 +251,33 @@ struct PlannedImport {
     std::string classification;
     std::optional<Json> image;
     bool external = false;
+    // A raw dependency shares its owning model record's recovery witness.
+    bool create_record = true;
+    std::string baseline_source{};
+    std::vector<YamlValueEdit> edits{};
 };
+
+std::string model_bytes(std::span<const std::byte> bytes)
+{
+    return {reinterpret_cast<const char*>(bytes.data()), bytes.size()};
+}
+
+Json texture_binding(const noveltea::authoring::ModelPreparation& model, std::size_t material,
+                     const std::string& image_id)
+{
+    const auto& names = model.binding_source.materials;
+    const auto& name = names[material];
+    Json selector{{"name", name}};
+    Json binding{{"bindingKey", "material-" + std::to_string(material + 1)},
+                 {"kind", "texture"},
+                 {"image", {{"$ref", {{"collection", "assets"}, {"id", image_id}}}}}};
+    if (name.empty() || std::count(names.begin(), names.end(), name) > 1) {
+        selector["occurrence"] = std::count(names.begin(), names.begin() + material, name);
+        binding["sourceRevision"] = model.binding_source.source_revision;
+    }
+    binding["material"] = std::move(selector);
+    return binding;
+}
 
 struct ScopedDirectory {
     fs::path path;
@@ -373,7 +406,7 @@ void recover_abandoned_import(const fs::path& root, bool reclaim_current_owner =
                                              : "absent";
                     if (current != item.at("recordRevision").get<std::string>())
                         committed = false;
-                    if (current != "absent")
+                    if (current != item.value("previousRecordRevision", std::string("absent")))
                         absent = false;
                 }
                 if (!committed && !absent)
@@ -829,6 +862,9 @@ Json native_project_asset_audit(const fs::path& root)
                                        "Asset source path resolves outside the project root.");
                     tracked.insert(relative);
                 }
+                if (record.at("data").contains("modelDependencies"))
+                    for (const auto& dependency : record.at("data").at("modelDependencies"))
+                        tracked.insert(dependency.get<std::string>());
             }
         }
         const auto assets = root / "assets";
@@ -914,6 +950,7 @@ Json native_project_asset_import(const Json& request, ProjectSession& session, c
          !request.contains("promptId") || !request["promptId"].is_string()))
         return fail("Generated Asset publication requires a workflow identity and prompt ID.");
     const bool dry_run = request.value("dryRun", true);
+    const bool extract_textures = request.value("extractTextures", false);
     try {
         if (!dry_run)
             recover_abandoned_import(root);
@@ -997,27 +1034,40 @@ Json native_project_asset_import(const Json& request, ProjectSession& session, c
             const bool internal = !generated && has_assets && contained(assets_root, source);
             auto asset_path =
                 internal ? source.lexically_relative(real_root).generic_string() : std::string{};
+            const Json* existing_model = nullptr;
             if (internal && existing_by_path.contains(asset_path)) {
                 const auto& record = existing_by_path.at(asset_path);
                 const auto& data = record.at("data");
-                Json entry{{"assetId", record.at("id")},
-                           {"projectRelativePath", asset_path},
-                           {"kind", data.at("kind")},
-                           {"alreadyImported", true}};
-                if (data.contains("contentHash"))
-                    entry["contentHash"] = data.at("contentHash");
-                if (data.at("kind") == "image" && data.contains("imageMetadata") &&
-                    data.at("imageMetadata").is_object()) {
-                    for (const auto* key : {"width", "height", "hasAlpha", "orientation"})
-                        entry[key] = data.at("imageMetadata").at(key);
+                if (extract_textures && data.at("kind") == "model") {
+                    existing_model = &record;
+                } else {
+                    Json entry{{"assetId", record.at("id")},
+                               {"projectRelativePath", asset_path},
+                               {"kind", data.at("kind")},
+                               {"alreadyImported", true}};
+                    if (data.contains("contentHash"))
+                        entry["contentHash"] = data.at("contentHash");
+                    if (data.at("kind") == "image" && data.contains("imageMetadata") &&
+                        data.at("imageMetadata").is_object()) {
+                        for (const auto* key : {"width", "height", "hasAlpha", "orientation"})
+                            entry[key] = data.at("imageMetadata").at(key);
+                    }
+                    outputs.push_back(std::move(entry));
+                    continue;
                 }
-                outputs.push_back(std::move(entry));
-                continue;
             }
             if ((classification == "audio" || classification == "video") &&
                 !native_probe_asset_media(source, classification))
                 return fail("FFmpeg could not decode the first media sample or frame: " + filename);
             std::optional<Json> image;
+            std::optional<ModelPreparation> model;
+            if (classification == "model") {
+                auto prepared =
+                    prepare_model_source(source, internal ? real_root : source.parent_path());
+                if (!prepared)
+                    return failure(prepared.error().code, "/assets", prepared.error().message);
+                model = std::move(prepared).value();
+            }
             if (classification == "image") {
                 image = native_image_metadata(source);
                 if (!image)
@@ -1043,6 +1093,8 @@ Json native_project_asset_import(const Json& request, ProjectSession& session, c
             if (bytes->empty())
                 return fail("Asset import source cannot be empty: " + filename);
             const auto revision = asset_content_hash(*bytes);
+            if (model && model->source_hash != revision)
+                return fail("Model source changed after preparation: " + filename);
             if (generated &&
                 (metadata["byteSize"].get<std::size_t>() != bytes->size() ||
                  metadata["contentHash"].get<std::string>() != revision ||
@@ -1057,24 +1109,33 @@ Json native_project_asset_import(const Json& request, ProjectSession& session, c
             // native decoding still proves the image and its dimensions.
             if (generated)
                 (*image)["hasAlpha"] = metadata["hasAlpha"];
-            auto id = slug(filename);
+            auto id = existing_model ? existing_model->at("id").get<std::string>() : slug(filename);
             const auto base = id;
-            for (unsigned suffix = 2; occupied_ids.contains(id); ++suffix)
-                id = base + "-" + std::to_string(suffix);
+            if (!existing_model)
+                for (unsigned suffix = 2; occupied_ids.contains(id); ++suffix)
+                    id = base + "-" + std::to_string(suffix);
             occupied_ids.insert(id);
             if (!internal) {
                 auto extension = source.extension().string();
                 std::transform(extension.begin(), extension.end(), extension.begin(),
                                [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
                 const std::map<std::string, std::string> directories{
-                    {"image", "images"}, {"font", "fonts"}, {"audio", "audio"},  {"video", "video"},
-                    {"text", "text"},    {"data", "data"},  {"binary", "binary"}};
+                    {"image", "images"},  {"font", "fonts"},  {"audio", "audio"},
+                    {"video", "video"},   {"text", "text"},   {"data", "data"},
+                    {"binary", "binary"}, {"model", "models"}};
                 const auto folder = generated ? "assets/generated/"
                                               : "assets/" + directories.at(classification) + "/";
                 for (unsigned suffix = 1;; ++suffix) {
-                    const auto candidate = folder + base +
-                                           (suffix == 1 ? "" : "-" + std::to_string(suffix)) +
-                                           extension;
+                    const auto stem = base + (suffix == 1 ? "" : "-" + std::to_string(suffix));
+                    const auto candidate =
+                        model ? folder + stem + "/" + stem + extension : folder + stem + extension;
+                    if (model && (fs::exists(real_root / (folder + stem)) ||
+                                  fs::is_symlink(fs::symlink_status(real_root / (folder + stem))) ||
+                                  std::any_of(planned_destinations.begin(),
+                                              planned_destinations.end(), [&](const auto& path) {
+                                                  return path.starts_with(folder + stem + "/");
+                                              })))
+                        continue;
                     if (!fs::exists(real_root / candidate) &&
                         !fs::is_symlink(fs::symlink_status(real_root / candidate)) &&
                         !planned_destinations.contains(candidate)) {
@@ -1095,6 +1156,208 @@ Json native_project_asset_import(const Json& request, ProjectSession& session, c
                                       : utf8(source);
             auto yaml = import_yaml(id, label, classification, asset_path, filename, original,
                                     revision, bytes->size(), image);
+            std::string baseline_source;
+            std::vector<YamlValueEdit> binding_edits;
+            std::vector<PlannedImport> dependencies;
+            if (model) {
+                const auto folder = utf8(from_utf8(asset_path).parent_path());
+                std::map<std::uint32_t, std::string> image_ids;
+                std::map<std::uint32_t, std::size_t> existing_material_bindings;
+                Json bindings = Json::array();
+                std::set<std::string> binding_keys;
+                if (existing_model) {
+                    if (!model->dependencies.empty())
+                        return fail("Existing-model texture extraction currently requires a "
+                                    "self-contained GLB or glTF.");
+                    baseline_source = bytes_at(real_root / record_path);
+                    const auto baseline = open_yaml_source(baseline_source);
+                    if (!baseline.accepted || Json::parse(baseline.source_json) != *existing_model)
+                        return fail("Model Asset record changed during texture extraction.");
+                    const auto inspection =
+                        native_project_model_inspection(real_root, *existing_model);
+                    if (!inspection.value("ok", false))
+                        return {{"ok", false}, {"diagnostics", inspection.at("diagnostics")}};
+                    bindings = existing_model->at("data").value("modelBindings", Json::array());
+                    const auto& resolved = inspection.at("model").at("bindings");
+                    if (inspection.at("model").at("sourceRevision") !=
+                        model->binding_source.source_revision)
+                        return fail("Model source changed during texture extraction.");
+                    for (std::size_t index = 0; index < bindings.size(); ++index) {
+                        binding_keys.insert(bindings[index].at("bindingKey").get<std::string>());
+                        if (bindings[index].at("kind") == "texture")
+                            existing_material_bindings.emplace(
+                                resolved[index].at("resolvedIndex").get<std::uint32_t>(), index);
+                    }
+                }
+                Json dependency_paths = Json::array();
+                const auto add_image = [&](std::string path, const fs::path& input,
+                                           std::string data, bool external,
+                                           const std::vector<std::uint32_t>& indices) {
+                    const auto metadata = noveltea::tooling::inspect_model_image(path, data);
+                    if (!metadata.value("ok", false))
+                        throw std::runtime_error("Model image decoding failed: " + path);
+                    if (const auto found = existing_by_path.find(path);
+                        found != existing_by_path.end()) {
+                        if (found->second.at("data").at("kind") != "image" || external)
+                            throw std::runtime_error(
+                                "Model dependency conflicts with existing Asset: " + path);
+                        const auto image_id = found->second.at("id").get<std::string>();
+                        for (auto index : indices)
+                            image_ids[index] = image_id;
+                        dependencies.push_back({input,
+                                                std::move(data),
+                                                id,
+                                                path,
+                                                record_path,
+                                                {},
+                                                "image",
+                                                {},
+                                                false,
+                                                false});
+                        return;
+                    }
+                    const auto image_name = utf8(from_utf8(path).filename());
+                    const auto base_id = slug(image_name);
+                    auto image_id = base_id;
+                    for (unsigned suffix = 2; occupied_ids.contains(image_id); ++suffix)
+                        image_id = base_id + "-" + std::to_string(suffix);
+                    occupied_ids.insert(image_id);
+                    Json info{{"width", metadata.at("width")},
+                              {"height", metadata.at("height")},
+                              {"hasAlpha", metadata.at("hasAlpha")},
+                              {"orientation", metadata.at("orientation")}};
+                    const auto hash = asset_content_hash(data);
+                    auto image_yaml = import_yaml(image_id, image_name, "image", path, image_name,
+                                                  input.empty() ? original : utf8(input), hash,
+                                                  data.size(), info);
+                    const auto opened = open_yaml_source(image_yaml);
+                    if (!opened.accepted || !validate_asset_source(opened.source_json).accepted)
+                        throw std::runtime_error("Model image record schema rejected metadata.");
+                    for (auto index : indices)
+                        image_ids[index] = image_id;
+                    Json entry{{"assetId", image_id},
+                               {"projectRelativePath", path},
+                               {"kind", "image"},
+                               {"contentHash", hash},
+                               {"alreadyImported", false}};
+                    entry.update(info);
+                    outputs.push_back(std::move(entry));
+                    dependencies.push_back({input, std::move(data), image_id, path,
+                                            "records/assets/" + image_id + ".yaml",
+                                            std::move(image_yaml), "image", info, external});
+                };
+                for (const auto& dependency : model->dependencies) {
+                    const auto path = folder + "/" + dependency.relative_path;
+                    if (!safe_import_relative(path) || path == asset_path ||
+                        !planned_destinations.insert(path).second)
+                        return fail("Model dependency conflicts with an import destination: " +
+                                    path);
+                    const auto input = source.parent_path() / from_utf8(dependency.relative_path);
+                    dependency_paths.push_back(path);
+                    auto data = model_bytes(dependency.bytes);
+                    if (!dependency.images.empty()) {
+                        add_image(path, input, std::move(data), !internal, dependency.images);
+                    } else {
+                        dependencies.push_back({input,
+                                                std::move(data),
+                                                id,
+                                                path,
+                                                record_path,
+                                                {},
+                                                "binary",
+                                                {},
+                                                !internal,
+                                                false});
+                    }
+                }
+                if (extract_textures) {
+                    std::set<std::uint32_t> needed;
+                    for (std::uint32_t material = 0; material < model->model.materials.size();
+                         ++material) {
+                        const auto& slot = model->model.materials[material].base_color_texture;
+                        const auto existing = existing_material_bindings.find(material);
+                        if (slot && (existing == existing_material_bindings.end() ||
+                                     !bindings[existing->second].contains("image")))
+                            needed.insert(slot->image);
+                    }
+                    for (std::uint32_t index = 0; index < model->model.images.size(); ++index) {
+                        if (image_ids.contains(index) || !needed.contains(index))
+                            continue;
+                        const auto& texture = model->model.images[index];
+                        const auto extension = texture.mime_type == "image/png" ? ".png" : ".jpg";
+                        const auto prefix =
+                            folder + "/" + id + "-texture-" + std::to_string(index + 1);
+                        auto path = prefix + extension;
+                        for (unsigned suffix = 2;
+                             fs::exists(real_root / path) ||
+                             fs::is_symlink(fs::symlink_status(real_root / path)) ||
+                             planned_destinations.contains(path);
+                             ++suffix)
+                            path = prefix + "-" + std::to_string(suffix) + extension;
+                        planned_destinations.insert(path);
+                        add_image(path, {}, model_bytes(texture.bytes), true, {index});
+                    }
+                }
+                for (std::size_t index = 0; index < model->model.materials.size(); ++index) {
+                    const auto& slot = model->model.materials[index].base_color_texture;
+                    if (!slot || !image_ids.contains(slot->image))
+                        continue;
+                    auto next = texture_binding(*model, index, image_ids.at(slot->image));
+                    if (const auto existing = existing_material_bindings.find(index);
+                        existing != existing_material_bindings.end()) {
+                        if (!bindings[existing->second].contains("image")) {
+                            bindings[existing->second]["image"] = next.at("image");
+                            binding_edits.push_back({"/data/modelBindings/" +
+                                                         std::to_string(existing->second) +
+                                                         "/image",
+                                                     next.at("image").dump(),
+                                                     YamlCommentDisposition::Keep,
+                                                     {}});
+                        }
+                        continue;
+                    }
+                    const auto key = next.at("bindingKey").get<std::string>();
+                    auto unique_key = key;
+                    for (unsigned suffix = 2; binding_keys.contains(unique_key); ++suffix)
+                        unique_key = key + "-" + std::to_string(suffix);
+                    next["bindingKey"] = unique_key;
+                    binding_keys.insert(unique_key);
+                    binding_edits.push_back(
+                        {"/data/modelBindings/" + std::to_string(bindings.size()),
+                         next.dump(),
+                         YamlCommentDisposition::Keep,
+                         {},
+                         YamlEditOperation::Add});
+                    bindings.push_back(std::move(next));
+                }
+                if (existing_model) {
+                    if (binding_edits.empty()) {
+                        outputs.push_back({{"assetId", id},
+                                           {"projectRelativePath", asset_path},
+                                           {"kind", "model"},
+                                           {"contentHash", revision},
+                                           {"alreadyImported", true}});
+                        continue;
+                    }
+                    if (!existing_model->at("data").contains("modelBindings"))
+                        binding_edits = {{"/data/modelBindings",
+                                          bindings.dump(),
+                                          YamlCommentDisposition::Keep,
+                                          {}}};
+                    const auto edited = edit_yaml_source(baseline_source, binding_edits);
+                    if (!edited.accepted)
+                        return fail("Cannot update Model Binding source: " + edited.error);
+                    yaml = edited.source;
+                } else if (!bindings.empty())
+                    yaml += "  modelBindings: " + bindings.dump() + "\n";
+                if (!existing_model)
+                    binding_edits.clear();
+                if (!dependency_paths.empty())
+                    yaml += "  modelDependencies: " + dependency_paths.dump() + "\n";
+                for (auto& dependency : dependencies)
+                    if (!dependency.create_record)
+                        dependency.source_yaml = yaml;
+            }
             const auto opened = open_yaml_source(yaml);
             if (!opened.accepted || !validate_asset_source(opened.source_json).accepted)
                 return fail("Native Asset source schema rejected generated metadata: " + filename);
@@ -1102,7 +1365,9 @@ Json native_project_asset_import(const Json& request, ProjectSession& session, c
                        {"projectRelativePath", asset_path},
                        {"kind", classification},
                        {"contentHash", revision},
-                       {"alreadyImported", false}};
+                       {"alreadyImported", existing_model != nullptr}};
+            if (model)
+                entry["sourceRevision"] = model->binding_source.source_revision;
             if (generated)
                 entry["outputId"] = item["outputId"];
             if (image) {
@@ -1111,7 +1376,10 @@ Json native_project_asset_import(const Json& request, ProjectSession& session, c
             }
             outputs.push_back(std::move(entry));
             planned.push_back({source, std::move(*bytes), id, asset_path, record_path,
-                               std::move(yaml), classification, image, !internal});
+                               std::move(yaml), classification, image, !internal, true,
+                               std::move(baseline_source), std::move(binding_edits)});
+            for (auto& dependency : dependencies)
+                planned.push_back(std::move(dependency));
         }
         Json success{{"ok", true},
                      {"diagnostics", Json::array()},
@@ -1209,14 +1477,19 @@ Json native_project_asset_import(const Json& request, ProjectSession& session, c
         std::vector<YamlTransactionTarget> targets;
         for (std::size_t i = 0; i < planned.size(); ++i) {
             const auto& item = planned[i];
-            if (read_reliable(item.original) != item.original_bytes)
+            if (!item.original.empty() && read_reliable(item.original) != item.original_bytes)
                 return fail("Asset input changed after planning: " + utf8(item.original));
-            targets.push_back({.path = item.record_path,
-                               .expected_revision = "absent",
-                               .baseline_source = {},
-                               .edits = {},
-                               .create_source = item.source_yaml,
-                               .erase = false});
+            if (item.create_record) {
+                const bool update = !item.baseline_source.empty();
+                targets.push_back(
+                    {.path = item.record_path,
+                     .expected_revision =
+                         update ? exact_source_revision(item.baseline_source) : "absent",
+                     .baseline_source = item.baseline_source,
+                     .edits = item.edits,
+                     .create_source = update ? std::nullopt : std::optional(item.source_yaml),
+                     .erase = false});
+            }
             if (!item.external)
                 continue;
             std::ofstream output(staging.path / std::to_string(i),
@@ -1229,11 +1502,19 @@ Json native_project_asset_import(const Json& request, ProjectSession& session, c
         // Write the immutable recovery intent *before* exposing a binary
         // target. If the process dies, recover_abandoned_import can decide
         // from exact committed YAML revisions whether to keep or undo bytes.
+        YamlTransactionService writer(real_root);
+        const auto prepared = writer.prepare(targets, TransactionDecision::KeepComments);
+        if (!prepared.accepted)
+            return fail(prepared.error);
+        std::map<std::string, const PreparedYamlTarget*> record_witnesses;
+        for (const auto& target : prepared.targets)
+            record_witnesses.emplace(target.path, &target);
         Json journal{{"schema", "noveltea.native-asset-import"}, {"items", Json::array()}};
         for (const auto& item : planned)
             journal["items"].push_back(
                 {{"recordPath", item.record_path},
-                 {"recordRevision", exact_source_revision(item.source_yaml)},
+                 {"recordRevision", record_witnesses.at(item.record_path)->after_revision},
+                 {"previousRecordRevision", record_witnesses.at(item.record_path)->before_revision},
                  {"assetPath", item.asset_path},
                  {"assetRevision", exact_source_revision(item.original_bytes)},
                  {"external", item.external}});
@@ -1254,10 +1535,6 @@ Json native_project_asset_import(const Json& request, ProjectSession& session, c
             if (!output)
                 return fail("Cannot persist Asset import recovery intent.");
         }
-        YamlTransactionService writer(real_root);
-        const auto prepared = writer.prepare(targets, TransactionDecision::KeepComments);
-        if (!prepared.accepted)
-            return fail(prepared.error);
         std::vector<fs::path> installed;
         bool recovery_uncertain = false;
         try {
@@ -1319,9 +1596,14 @@ Json native_project_asset_import(const Json& request, ProjectSession& session, c
             if (!committed.accepted) {
                 const auto recovered = writer.recover();
                 recovery_uncertain = !recovered.accepted;
-                for (const auto& item : planned)
-                    if (fs::exists(real_root / item.record_path))
+                for (const auto& target : prepared.targets) {
+                    const auto path = real_root / target.path;
+                    const auto current = fs::is_regular_file(path)
+                                             ? exact_source_revision(bytes_at(path))
+                                             : std::string("absent");
+                    if (current != target.before_revision)
                         recovery_uncertain = true;
+                }
                 if (recovery_uncertain)
                     throw std::runtime_error(
                         "Native import YAML recovery could not prove rollback: " + committed.error);

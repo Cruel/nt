@@ -672,7 +672,7 @@ bool validate_structural_model(const compiled::CompiledProjectInput& input,
         const bool localizable_kind = asset.kind == compiled::AssetKind::Image ||
                                       asset.kind == compiled::AssetKind::Audio ||
                                       asset.kind == compiled::AssetKind::Video;
-        if (!enum_at_most(asset.kind, compiled::AssetKind::Binary) || !sampling_matches_kind ||
+        if (!enum_at_most(asset.kind, compiled::AssetKind::Model) || !sampling_matches_kind ||
             (asset.sampling && !enum_at_most(*asset.sampling, compiled::ImageSampling::Nearest)) ||
             asset.path.empty() || (!localizable_kind && !asset.localized.empty()) ||
             (asset.audio_loop &&

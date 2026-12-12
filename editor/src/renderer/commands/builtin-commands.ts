@@ -681,7 +681,7 @@ const importedAssetMetadataSchema = z.discriminatedUnion('kind', [
     imageMetadata: imageAssetMetadataSchema,
   }),
   importedAssetMetadataBaseSchema.extend({
-    kind: z.enum(['font', 'audio', 'video', 'text', 'data', 'binary']),
+    kind: z.enum(['font', 'audio', 'video', 'text', 'data', 'binary', 'model']),
     imageMetadata: z.null(),
   }),
 ]);

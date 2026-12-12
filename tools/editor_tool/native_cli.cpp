@@ -1846,9 +1846,13 @@ int inspect(const Arguments& args)
                 {"diagnostics", diagnostics},
                 {"projectRoot", root_text}};
     result.update(fields);
-    const auto human =
+    auto human =
         provenance ? Json{{"record", fields.at("record")}, {"provenance", fields.at("provenance")}}
                    : fields.at("record");
+    if (fields.contains("model"))
+        human = {{"record", fields.at("record")}, {"model", fields.at("model")}};
+    if (provenance && fields.contains("model"))
+        human["provenance"] = fields.at("provenance");
     return emit(std::move(result), args.json, human.dump(2));
 }
 
@@ -2330,7 +2334,7 @@ int project_mutation(const Arguments& args)
     const auto operation = c[1];
     const bool asset = family == "asset";
     const auto flags =
-        asset                   ? parse_flags(c, 2, {"--dry-run"})
+        asset                   ? parse_flags(c, 2, {"--dry-run", "--extract-textures"})
         : operation == "create" ? parse_flags(c, 2, {"--dry-run"})
         : operation == "rename"
             ? parse_flags(c, 2, {"--dry-run", "--allow-possible-source-references"})
@@ -2345,7 +2349,10 @@ int project_mutation(const Arguments& args)
         Json sources = Json::array();
         for (const auto& source : flags.positionals)
             sources.push_back(absolute_path(source));
-        request = {{"action", "asset-import"}, {"paths", sources}, {"dryRun", dry}};
+        request = {{"action", "asset-import"},
+                   {"paths", sources},
+                   {"dryRun", dry},
+                   {"extractTextures", flags.flags.contains("--extract-textures")}};
         error_path = "/assets";
     } else {
         const auto expected = operation == "rename" ? 3u : 2u;
@@ -2742,7 +2749,8 @@ int run(const std::vector<std::string>& argv)
             family == "fmt" ||
             (family == "entity" && (operation == "inspect" || operation == "create" ||
                                     operation == "rename" || operation == "delete")) ||
-            (family == "asset" && (operation == "audit" || operation == "import")) ||
+            (family == "asset" &&
+             (operation == "audit" || operation == "import" || operation == "inspect")) ||
             (family == "localization" &&
              (operation == "view" || operation == "sync" || operation == "reconcile" ||
               operation == "accept" || operation == "review")) ||
@@ -2824,6 +2832,12 @@ int run(const std::vector<std::string>& argv)
     }
     if (args.command.size() >= 2 && args.command[0] == "entity" && args.command[1] == "inspect")
         return inspect(args);
+    if (args.command.size() >= 2 && args.command[0] == "asset" && args.command[1] == "inspect") {
+        auto request = args;
+        request.command[0] = "entity";
+        request.command.insert(request.command.begin() + 2, "assets");
+        return inspect(request);
+    }
     try {
         const auto& family = args.command[0];
         const auto operation = args.command.size() > 1 ? args.command[1] : "";

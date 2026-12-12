@@ -95,6 +95,11 @@ async function copyAssetIntoProject(
   if (!sourceStat.isFile()) throw new Error('Asset import source is not a file.');
   const extension = path.extname(sourceAbsolute).toLowerCase();
   const kind = inferAssetKindFromExtension(extension);
+  if (
+    kind === 'model' ||
+    (replacement && inferAssetKindFromExtension(replacement.path) === 'model')
+  )
+    throw new Error('Model Assets require native dependency admission. Use noveltea asset import.');
   const targetRelativeDirectory = replacement
     ? path.dirname(replacement.path)
     : assetFolderForKind(kind);

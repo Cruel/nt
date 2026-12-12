@@ -1595,7 +1595,8 @@ std::optional<AssetResource> decode_asset(Decoder& decoder, const nlohmann::json
                                                       {"video", AssetKind::Video},
                                                       {"text", AssetKind::Text},
                                                       {"data", AssetKind::Data},
-                                                      {"binary", AssetKind::Binary}})
+                                                      {"binary", AssetKind::Binary},
+                                                      {"model", AssetKind::Model}})
                     : std::nullopt;
     if (!kind)
         return std::nullopt;

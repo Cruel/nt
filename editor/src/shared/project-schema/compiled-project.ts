@@ -2482,7 +2482,7 @@ const assetResourceSchema = z.discriminatedUnion('kind', [
   strict({
     aliases: z.array(z.string().min(1)),
     id,
-    kind: z.enum(['font', 'video', 'text', 'data', 'binary']),
+    kind: z.enum(['font', 'video', 'text', 'data', 'binary', 'model']),
     path: z.string().min(1),
     localized: z.array(localizedAssetRealizationSchema).optional(),
   }),

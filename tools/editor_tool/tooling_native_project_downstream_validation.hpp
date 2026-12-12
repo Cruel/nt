@@ -2,6 +2,7 @@
 
 #include "tooling_native.hpp"
 #include "tooling_native_project_asset.hpp"
+#include "tooling_native_project_model.hpp"
 #include "tooling_native_project_shader_validation.hpp"
 #include "../project_authoring/validation_work_instrumentation.hpp"
 
@@ -159,6 +160,8 @@ struct NativeDownstreamValidationCache {
     SourceRevisions external_projection_sources;
     std::map<std::string, Json> external_projection_label_independent_records;
     DropMaskInspectionCache drop_mask_inspections;
+    ModelInspectionCache model_inspections;
+    std::optional<Json> model_inputs;
     std::map<std::string, std::string> complete_project_compiler_sources;
     // The result, not the complete compiled Project, crosses the CLI boundary.
     // Keep independent source evidence: restoring other stages cannot stamp
@@ -181,6 +184,8 @@ struct NativeDownstreamValidationCache {
         external_projection_sources.clear();
         external_projection_label_independent_records.clear();
         drop_mask_inspections.clear();
+        model_inspections.clear();
+        model_inputs.reset();
         complete_project_compiler_sources.clear();
         spatial_diagnostics.reset();
         spatial_mask_inputs.reset();

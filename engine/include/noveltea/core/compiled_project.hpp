@@ -258,7 +258,8 @@ enum class AssetKind : std::uint8_t {
     Video,
     Text,
     Data,
-    Binary
+    Binary,
+    Model
 };
 enum class ImageSampling : std::uint8_t {
     Linear,
