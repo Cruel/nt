@@ -20,6 +20,7 @@ inline constexpr std::uint32_t primitive_vertices = 65536;
 inline constexpr std::uint32_t vertices = 262144;
 inline constexpr std::uint32_t indices = 786432;
 inline constexpr std::uint32_t scene_nodes = 512;
+inline constexpr std::uint32_t asset_scenes = 512;
 // Ozz's runtime skeleton supports 1024 joints. Node identities are asset-global.
 inline constexpr std::uint32_t asset_nodes = 1024;
 inline constexpr std::uint32_t hierarchy_depth = 64;

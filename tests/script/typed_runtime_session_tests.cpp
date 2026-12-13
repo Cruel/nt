@@ -7920,6 +7920,7 @@ TEST_CASE("Stage Controller Model spawning selects pinned subtrees and charges w
         })");
         asset["modelSpawn"] = {
             {"defaultScene", 0},
+            {"sourceRevision", "sha256:" + std::string(64, 'a')},
             {"scenes",
              nlohmann::json::array({{{"name", "world"},
                                      {"model", model},
@@ -7929,6 +7930,9 @@ TEST_CASE("Stage Controller Model spawning selects pinned subtrees and charges w
              ])")},
                                      {"rootKeys", {{"door", 0}, {"knob", 1}, {"other", 2}}},
                                      {"textureKeys", {{"paint", 0}}}}})}};
+        auto second = asset["modelSpawn"]["scenes"][0];
+        second["model"]["scene"] = 1;
+        asset["modelSpawn"]["scenes"].push_back(std::move(second));
     });
     const auto started = dispatch_settled(*fixture.session, core::StartRuntimeInput{});
     REQUIRE(started.diagnostics.empty());
@@ -7967,7 +7971,7 @@ TEST_CASE("Stage Controller Model spawning selects pinned subtrees and charges w
     const auto environment = controllers.create_controller_environment();
     REQUIRE(environment);
     auto prepared = std::make_shared<core::PreparedModel>();
-    prepared->scenes = {{"world", {0, 2}}};
+    prepared->scenes = {{"world", {0, 2}}, {"world", {0, 2}}};
     prepared->nodes.resize(3);
     prepared->nodes[0].children = {1};
     prepared->nodes[1].local[12] = 3;
@@ -8015,6 +8019,13 @@ TEST_CASE("Stage Controller Model spawning selects pinned subtrees and charges w
         local wrong, err = ctx:spawn_model({asset="image-main"})
         assert(not wrong and err == "spatial.resource_not_admitted")
         assert(not ctx:spawn_model({asset="model-prop", scene="missing"}))
+        assert(not ctx:spawn_model({asset="model-prop", scene="world"}))
+        local stale, reason = ctx:spawn_model({asset="model-prop",sceneOrdinal={index=1,sourceRevision="stale"}})
+        assert(not stale and reason == "model.scene_stale")
+        local revision = "sha256:" .. string.rep("a", 64)
+        assert(not ctx:spawn_model({asset="model-prop",scene="world",sceneOrdinal={index=1,sourceRevision=revision}}))
+        assert(not ctx:spawn_model({asset="model-prop",sceneOrdinal={index=1}}))
+        assert(not ctx:spawn_model({asset="model-prop",sceneOrdinal={index=1,sourceRevision=revision,extra=true}}))
         assert(not ctx:spawn_model({asset="model-prop", roots={"door","knob"}}))
         assert(not ctx:spawn_model({asset="model-prop", textureOverrides={paint="image-main"}}))
         first = assert(ctx:spawn_model({asset="model-prop",roots={"door"},
@@ -8025,7 +8036,7 @@ TEST_CASE("Stage Controller Model spawning selects pinned subtrees and charges w
         assert(knob:set_position(5,0,0))
         assert(knob:local_matrix()[13] == 5)
         assert(not knob:commit_transform())
-        second = assert(ctx:spawn_model({asset="model-prop",roots={"door"}}))
+        second = assert(ctx:spawn_model({asset="model-prop",roots={"door"},sceneOrdinal={index=1,sourceRevision=revision}}))
         local full, why = ctx:spawn_model({asset="model-prop",roots={"other"}})
         assert(not full and why == "spatial.node_limit")
     )");

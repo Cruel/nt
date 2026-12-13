@@ -188,8 +188,13 @@ preview Controllers and modal Stage Activities.
 
 `ctx:spawn_model({asset="door", scene="Main", roots={"door-node"},
 textureOverrides={paint="blue"}})` instantiates a pinned Model Asset in a World Stage.
-Omit `scene` to use its default or sole scene; omit `roots` to include the whole scene.
-Root selectors and material slots use Model binding keys or unambiguous source names.
+Omit `scene` and `sceneOrdinal` to use the default or sole scene; omit `roots` to include the whole scene.
+For unnamed or duplicate scenes, use `sceneOrdinal={index=1, sourceRevision="sha256:…"}`
+with the zero-based scene index and exact revision from Model inspection, instead of `scene`.
+A stale revision rejects the spawn with `model.scene_stale`; inspect and explicitly reconfirm
+the intended scene before changing the pin. Root selectors, Model Node queries and material
+slots resolve binding keys first, then unambiguous source names in the entire selected glTF
+scene. Selecting a subtree never makes an ambiguous or shadowed name available.
 An optional `parent` is a live Stage Node handle. `position`, `scale` and `pivot` use the
 same vector tables as other transient spawns. To attach explicit transient hit geometry,
 pass `inputRegions={{id="grab", modelNode="door-node", shape="box",

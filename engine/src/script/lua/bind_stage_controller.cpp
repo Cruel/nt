@@ -1032,6 +1032,7 @@ template<SpawnKind Kind> int spawn(lua_State* state)
         if (!spawn_id(state, "asset", asset) || !asset)
             return rejected(state, "spatial.invalid_spawn_options");
         std::optional<std::string> scene;
+        std::optional<core::ModelSceneOrdinal> ordinal;
         std::optional<std::vector<std::string>> roots;
         std::map<std::string, core::AssetId> textures;
         lua_pushnil(state);
@@ -1041,6 +1042,30 @@ template<SpawnKind Kind> int spawn(lua_State* state)
             if (key == "scene") {
                 scene = signal_string(state, -1);
                 valid = scene.has_value() && !scene->empty();
+            } else if (key == "sceneOrdinal") {
+                valid = lua_istable(state, -1);
+                if (valid) {
+                    const auto table = lua_absindex(state, -1);
+                    std::optional<std::uint32_t> index;
+                    std::optional<std::string> revision;
+                    lua_pushnil(state);
+                    while (lua_next(state, table) != 0) {
+                        const auto field = signal_string(state, -2);
+                        if (field == "index" && lua_isinteger(state, -1) &&
+                            lua_tointeger(state, -1) >= 0 &&
+                            lua_tointeger(state, -1) < core::model_limits::asset_scenes)
+                            index = static_cast<std::uint32_t>(lua_tointeger(state, -1));
+                        else if (field == "sourceRevision")
+                            revision = signal_string(state, -1);
+                        else
+                            valid = false;
+                        lua_pop(state, 1);
+                    }
+                    valid =
+                        valid && index.has_value() && revision.has_value() && !revision->empty();
+                    if (valid)
+                        ordinal = core::ModelSceneOrdinal{*index, std::move(*revision)};
+                }
             } else if (key == "roots") {
                 const auto size = lua_rawlen(state, -1);
                 valid =
@@ -1098,8 +1123,8 @@ template<SpawnKind Kind> int spawn(lua_State* state)
             lua_pop(state, 1);
         }
         auto model = handle->context->prepare_spawn_model(
-            *asset, scene ? std::optional<std::string_view>{*scene} : std::nullopt, roots,
-            textures);
+            *asset, scene ? std::optional<std::string_view>{*scene} : std::nullopt, roots, textures,
+            ordinal);
         if (!model) {
             auto diagnostics = std::move(model).error();
             const auto code = diagnostics.empty() ? std::string("model.spawn_rejected")
@@ -1931,7 +1956,8 @@ StageControllerContext::spawn(core::StageNode root,
 core::Result<core::Model, core::Diagnostics> StageControllerContext::prepare_spawn_model(
     const core::AssetId& asset, std::optional<std::string_view> scene,
     const std::optional<std::vector<std::string>>& roots,
-    const std::map<std::string, core::AssetId>& textures) const
+    const std::map<std::string, core::AssetId>& textures,
+    const std::optional<core::ModelSceneOrdinal>& ordinal) const
 {
     using Result = core::Result<core::Model, core::Diagnostics>;
     if (!resolve(m_owner) || !m_project.feature_contract())
@@ -1959,7 +1985,7 @@ core::Result<core::Model, core::Diagnostics> StageControllerContext::prepare_spa
             return transient_failure<core::Model>("spatial.resource_kind",
                                                   "Expected an Image texture override.");
     }
-    return core::select_spawn_model(*record->model_spawn, scene, roots, textures);
+    return core::select_spawn_model(*record->model_spawn, scene, roots, textures, ordinal);
 }
 
 core::Result<void, core::Diagnostics> StageControllerContext::destroy(core::StageOccurrenceId id)

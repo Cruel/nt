@@ -692,7 +692,7 @@ void prepare_hierarchy(const cgltf_data& data, ModelPreparation& output)
 {
     require(data.scenes_count, "Model must contain at least one glTF scene.");
     budget(data.nodes_count <= model_limits::asset_nodes, "Model asset node budget exceeded.");
-    budget(data.scenes_count <= max_scene_memberships, "Model scene metadata budget exceeded.");
+    budget(data.scenes_count <= model_limits::asset_scenes, "Model asset scene budget exceeded.");
     std::size_t remaining_memberships = max_scene_memberships;
     std::vector<std::optional<PreparedModelBounds>> bounds;
     bounds.reserve(output.model.meshes.size());

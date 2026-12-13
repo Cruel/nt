@@ -2322,7 +2322,8 @@ pinned_model_attachment_lowerer(const Json& project, const std::filesystem::path
         };
         if (!authored.value("_controllerSpawnCatalog", false))
             return lower_occurrence(authored, std::nullopt);
-        Json catalog{{"scenes", Json::array()}};
+        Json catalog{{"scenes", Json::array()},
+                     {"sourceRevision", record.prepared.binding_source.source_revision}};
         if (record.prepared.model.default_scene)
             catalog["defaultScene"] = *record.prepared.model.default_scene;
         const auto& source = record.prepared.binding_source;

@@ -3232,6 +3232,7 @@ const modelWireSchema = strict({
   'Invalid Model playback metadata or excluded clip',
 );
 const modelSpawnCatalogSchema = strict({
+  sourceRevision: z.string().regex(/^sha256:[0-9a-f]{64}$/u),
   defaultScene: modelIndex.optional(),
   scenes: z
     .array(

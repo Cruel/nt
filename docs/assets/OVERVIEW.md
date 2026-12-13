@@ -101,6 +101,9 @@ used in playback, compiled catalogs, or saved overrides. For a scene without a u
 author a `sceneOrdinal` pinned to the inspected source revision; a changed revision requires
 explicit review. Inspection metadata exposes texture material membership per Model Node so
 the Editor can restrict occurrence overrides to the selected subtrees.
+Each Model Asset admits at most 512 glTF scenes, including assets used only for Controller
+spawning. Controller spawn selection uses the same scene revision pin and binding-first,
+scene-scoped node resolution as authored occurrences.
 
 Image preparation parses encoded dimensions before decode,
 atomically expands its temporary reservation for encoded input, decoder output, upload copies, mip

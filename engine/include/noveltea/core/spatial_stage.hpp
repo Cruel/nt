@@ -4,6 +4,7 @@
 #include "noveltea/core/composition_contract.hpp"
 #include "noveltea/core/input_region_mask.hpp"
 #include "noveltea/core/model_playback.hpp"
+#include "noveltea/core/model_binding.hpp"
 #include "noveltea/core/motion_track.hpp"
 #include "noveltea/core/prepared_model.hpp"
 #include "noveltea/core/reactive_driver.hpp"
@@ -198,12 +199,14 @@ struct ModelSpawnScene {
 struct ModelSpawnCatalog {
     std::optional<std::uint32_t> default_scene;
     std::vector<ModelSpawnScene> scenes;
+    std::string source_revision;
 };
 
 [[nodiscard]] Result<Model, Diagnostics>
 select_spawn_model(const ModelSpawnCatalog& catalog, std::optional<std::string_view> scene,
                    const std::optional<std::vector<std::string>>& roots,
-                   const std::map<std::string, AssetId>& textures);
+                   const std::map<std::string, AssetId>& textures,
+                   const std::optional<ModelSceneOrdinal>& ordinal = {});
 
 // All durable playback entrypoints share selector resolution and arbitration.
 struct ModelPoseInputs;

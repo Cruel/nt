@@ -436,6 +436,26 @@ TEST_CASE("Model scene and hierarchy budgets reject over-limit valid trees", "[m
     CHECK(fixture.prepare(source).error().code == "model.budget_exceeded");
 }
 
+TEST_CASE("Host and prepared Model scene-count limits agree", "[model]")
+{
+    Fixture fixture;
+    auto source = basic();
+    source["scenes"] = Json::array();
+    for (std::uint32_t i = 0; i < model_limits::asset_scenes; ++i)
+        source["scenes"].push_back({{"nodes", {0}}});
+    const auto prepared = fixture.prepare(source);
+    REQUIRE(prepared);
+    REQUIRE(prepared.value().model.scenes.size() == model_limits::asset_scenes);
+    const auto encoded = encode_prepared_model(prepared.value().model);
+    REQUIRE(encoded);
+    REQUIRE(decode_prepared_model(encoded.value()));
+    source["scenes"].push_back({{"nodes", {0}}});
+    CHECK(fixture.prepare(source).error().code == "model.budget_exceeded");
+    auto oversized = prepared.value().model;
+    oversized.scenes.push_back(oversized.scenes.front());
+    CHECK_FALSE(encode_prepared_model(oversized));
+}
+
 TEST_CASE("Model clip count and keyframe budgets are independent", "[model]")
 {
     Fixture fixture;

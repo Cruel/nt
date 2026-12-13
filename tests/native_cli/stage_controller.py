@@ -183,6 +183,7 @@ data:
                 "models": [{"kind": "asset", "id": "door"}]}
             assert set(manifest["required_features"]) == model_features
             asset = next(asset for asset in game["resources"]["assets"] if asset["id"] == "door")
+            assert asset["modelSpawn"]["sourceRevision"] == invoke("asset", "inspect", "door")["model"]["sourceRevision"]
             scene = asset["modelSpawn"]["scenes"][0]
             assert scene["model"]["activeNodeCount"] == 2
             assert scene["rootKeys"]["door-node"] == 0 and scene["textureKeys"]["paint"] == 0

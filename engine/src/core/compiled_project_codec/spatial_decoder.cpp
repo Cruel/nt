@@ -2377,13 +2377,20 @@ std::shared_ptr<const ModelSpawnCatalog> decode_model_spawn_catalog(Decoder& dec
         decoder.error(k_code_type, "Invalid Model spawn catalog.", path);
         return {};
     };
-    if (!decoder.object(value, path, {"defaultScene", "scenes"}))
+    if (!decoder.object(value, path, {"defaultScene", "scenes", "sourceRevision"}))
         return invalid();
     const auto* scenes = decoder.member(value, "scenes", path);
     if (!scenes || !scenes->is_array() || scenes->empty() ||
-        scenes->size() > model_limits::scene_nodes)
+        scenes->size() > model_limits::asset_scenes)
         return invalid();
     ModelSpawnCatalog catalog;
+    const auto* revision = decoder.member(value, "sourceRevision", path);
+    const auto hash =
+        revision ? decoder.string(*revision, pointer_child(path, "sourceRevision")) : std::nullopt;
+    if (!hash || hash->size() != 71 || !hash->starts_with("sha256:") ||
+        hash->find_first_not_of("0123456789abcdef", 7) != std::string::npos)
+        return invalid();
+    catalog.source_revision = *hash;
     if (const auto* index = field(value, "defaultScene")) {
         catalog.default_scene =
             decoder.unsigned_integer<std::uint32_t>(*index, pointer_child(path, "defaultScene"));
@@ -2487,7 +2494,7 @@ std::shared_ptr<const ModelSpawnCatalog> decode_model_spawn_catalog(Decoder& dec
              scene.model.ozz_clip_count != catalog.scenes.front().model.ozz_clip_count))
             return invalid();
         // Verify that the complete tree really has the certified number of nodes.
-        ModelSpawnCatalog probe{0, {scene}};
+        ModelSpawnCatalog probe{0, {scene}, catalog.source_revision};
         auto selection = select_spawn_model(probe, std::nullopt, std::nullopt, {});
         if (!selection || selection.value().active_node_count != scene.model.active_node_count ||
             selection.value().textures != scene.model.textures)

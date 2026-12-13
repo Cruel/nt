@@ -237,4 +237,27 @@ describe('Model occurrence authoring admission', () => {
       }),
     ).toThrow();
   });
+
+  it('admits native layered clip arbitration and rejects duplicate layer writers or masks', () => {
+    const validate = (clips: NonNullable<ModelAttachment['clips']>) =>
+      resolveModelOccurrenceEditor(model, bindings, { ...occurrence, clips });
+    expect(() =>
+      validate([
+        { clip: 'open' },
+        { clip: 'open', layer: 1, mode: 'additive', mask: ['left-door'] },
+        { clip: 'close', layer: 2, weight: 0.5 },
+      ]),
+    ).not.toThrow();
+    expect(() =>
+      validate([
+        { clip: 'open', layer: 1 },
+        { clip: 'turn', layer: 1 },
+      ]),
+    ).toThrow(/layer/i);
+    expect(() => validate([{ clip: 'open' }, { clip: 'close' }])).toThrow(/overlap/i);
+    expect(() => validate([{ clip: 'open', layer: 1, mask: ['right-door'] }])).toThrow(/selector/i);
+    expect(() => validate([{ clip: 'open', layer: 1, mask: ['left-door', 'left-door'] }])).toThrow(
+      /same target/i,
+    );
+  });
 });

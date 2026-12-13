@@ -155,10 +155,18 @@ export function resolveModelOccurrenceEditor(
       ),
   );
   const writers = new Set<string>();
-  for (const index of unique(
-    clips,
-    (attachment.clips ?? []).map((clip) => clip.clip),
-  )) {
+  const occupiedLayers = new Set<number>();
+  for (const entry of attachment.clips ?? []) {
+    const index = resolve(clips, entry.clip);
+    const layer = entry.layer ?? 0;
+    if (!Number.isInteger(layer) || layer < 0 || layer > 7)
+      throw new Error('Model layer must be in [0, 7].');
+    unique(writable, entry.mask ?? []);
+    if (layer !== 0) {
+      if (occupiedLayers.has(layer)) throw new Error('Model layer already has a writer.');
+      occupiedLayers.add(layer);
+      continue;
+    }
     for (const channel of model.clips[index]!.channels) {
       const key = JSON.stringify([channel.node, channel.path]);
       if (writers.has(key)) throw new Error('Model clips have overlapping channel writers.');

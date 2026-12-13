@@ -2738,11 +2738,19 @@ StageOccurrences::bind_desired_motion(const StageMotionState& desired_motion)
 Result<Model, Diagnostics> select_spawn_model(const ModelSpawnCatalog& catalog,
                                               std::optional<std::string_view> scene,
                                               const std::optional<std::vector<std::string>>& roots,
-                                              const std::map<std::string, AssetId>& textures)
+                                              const std::map<std::string, AssetId>& textures,
+                                              const std::optional<ModelSceneOrdinal>& ordinal)
 {
     using Output = Result<Model, Diagnostics>;
     std::optional<std::uint32_t> selected;
-    if (scene) {
+    if (ordinal) {
+        if (scene || ordinal->index >= catalog.scenes.size())
+            return fail<Model>("model.scene_selection", "Invalid Model scene ordinal.");
+        if (catalog.source_revision.empty() || ordinal->source_revision != catalog.source_revision)
+            return fail<Model>("model.scene_stale",
+                               "Model scene ordinal needs review after source revision change.");
+        selected = ordinal->index;
+    } else if (scene) {
         for (std::uint32_t i = 0; i < catalog.scenes.size(); ++i)
             if (catalog.scenes[i].name == *scene) {
                 if (selected)
@@ -2801,24 +2809,10 @@ Result<Model, Diagnostics> select_spawn_model(const ModelSpawnCatalog& catalog,
             parents[i].reset();
         } else if (parents[i] && !included.contains(*parents[i]))
             parents[i].reset();
-    if (!source.node_names.empty()) {
-        std::map<std::string, std::size_t> counts;
-        for (const auto index : included)
-            if (const auto name = source.node_names.find(index);
-                name != source.node_names.end() && !name->second.empty())
-                ++counts[name->second];
-        result.node_keys.clear();
-        for (const auto index : included)
-            if (const auto name = source.node_names.find(index); name != source.node_names.end() &&
-                                                                 !name->second.empty() &&
-                                                                 counts[name->second] == 1)
-                result.node_keys.emplace(name->second, index);
-        for (const auto& [name, index] : source.node_bindings)
-            if (included.contains(index))
-                result.node_keys.insert_or_assign(name, index);
-    } else
-        std::erase_if(result.node_keys,
-                      [&](const auto& entry) { return !included.contains(entry.second); });
+    // Names and binding keys were resolved against the complete glTF scene.
+    // Restrict the admitted keys without making an ambiguous or shadowed name valid.
+    std::erase_if(result.node_keys,
+                  [&](const auto& entry) { return !included.contains(entry.second); });
     std::erase_if(result.textures,
                   [&](const auto& entry) { return !materials.contains(entry.first); });
     std::set<std::uint32_t> overridden;

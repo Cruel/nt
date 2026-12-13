@@ -17,6 +17,49 @@ using namespace noveltea;
 using namespace noveltea::core;
 using Catch::Approx;
 
+TEST_CASE("Model spawn selection preserves scene-scoped binding identity",
+          "[model][model-controller]")
+{
+    Model model{AssetId::create("model-prop").value()};
+    model.active_node_count = 3;
+    model.playback_catalog = ModelPlaybackCatalog{
+        {},
+        {},
+        {true, true, true},
+        std::vector<std::optional<std::uint32_t>>{std::nullopt, 0, std::nullopt}};
+    // Door is ambiguous in the full scene; knob is a binding to the omitted root.
+    model.node_keys = {{"left", 0}, {"child", 1}, {"knob", 2}};
+    ModelSpawnScene scene{"duplicate",
+                          model,
+                          {0, 2},
+                          {{0, {}}, {1, {}}, {2, {}}},
+                          {},
+                          model.node_keys,
+                          {{0, "Door"}, {1, "knob"}, {2, "Door"}},
+                          {{"knob", 2}}};
+    const std::string revision = "sha256:" + std::string(64, 'a');
+    ModelSpawnCatalog catalog{std::nullopt, {scene, scene}, revision};
+    catalog.scenes[1].model.occurrence.scene = 1;
+    const std::optional<std::vector<std::string>> roots{{"left"}};
+    REQUIRE_FALSE(select_spawn_model(catalog, "duplicate", roots, {}));
+    REQUIRE_FALSE(select_spawn_model(catalog, std::nullopt, roots, {}));
+    const ModelSceneOrdinal ordinal{1, revision};
+    const auto spawned = select_spawn_model(catalog, std::nullopt, roots, {}, ordinal);
+    REQUIRE(spawned);
+    CHECK(spawned.value().occurrence.scene == 1);
+    CHECK(spawned.value().resolve_node("left") == 0);
+    CHECK(spawned.value().resolve_node("child") == 1);
+    CHECK_FALSE(spawned.value().resolve_node("Door"));
+    CHECK_FALSE(spawned.value().resolve_node("knob"));
+    CHECK_FALSE(select_spawn_model(catalog, "duplicate", roots, {}, ordinal));
+    const auto stale =
+        select_spawn_model(catalog, std::nullopt, roots, {}, ModelSceneOrdinal{1, "stale"});
+    REQUIRE_FALSE(stale);
+    CHECK(stale.error().front().code == "model.scene_stale");
+    CHECK_FALSE(
+        select_spawn_model(catalog, std::nullopt, roots, {}, ModelSceneOrdinal{2, revision}));
+}
+
 namespace {
 
 template<class T> T id(const char* text) { return T::create(text).value(); }
