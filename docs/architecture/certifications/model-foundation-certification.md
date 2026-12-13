@@ -143,6 +143,19 @@ The regenerated packages in `build/reports/issue-786/integrated-native-1/`:
 | Primitive only | `3f51f743dc0f8e0ba9bd6c9b6fe0051bca65d78f3bd73c3b96b670306315923e` |
 | Canvas only | `6eb60033f44b30ee85cc8e18395d70756dc4aefeb8c49ee0143f9757a336e447` |
 
+## Local verification handoff
+
+At maintainer direction, local verification is limited to the basic C++ policy
+checks and repository formatters; the remaining lengthy tests are to be handled
+in CI. The complete Linux Debug `cxx-policy` target passed (including compiler
+and public-header probes, runtime policy, dependency flags, JSON/module
+boundaries and schema policy) at `6c7e3184d`. The repository-pinned C/C++
+formatter processed 904 files and the Editor formatter processed 1,384 files
+without changes. `git diff --check` passed. The Debug player, CLI and preparation
+helper also completed their builds. The extended local certification sequence
+was stopped at the live-player witness. Do not interpret the CI handoff as
+passing evidence for unexecuted gates or acceptance of ADR 0013.
+
 ## Remaining V2 acceptance
 
 - Repeat the passing Linux native and independent Editor WebGL2/WASM comparator
