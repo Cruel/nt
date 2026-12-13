@@ -75,7 +75,7 @@ _See_: `docs/engine/CHARACTER.md`
 One visual occurrence of a Character with independent profile, pose, expression, gesture, speaking, transform, and visibility state. Multiple Character Presentations may represent the same Character simultaneously.
 
 **Character Presentation Profile**:
-A named visual realization of a Character, such as full-body stage art or dialogue portrait art, with its own layered poses, expressions, and animations.
+A named visual realization of a Character—such as layered 2D stage or portrait art, or a 3D Model realization—mapping shared semantic Poses, Expressions, Appearances, Gestures, Idles, and automatic behaviors onto backend-specific presentation definitions.
 
 **Interactable Definition**:
 Immutable reusable configuration for one kind of non-Character gameplay object. It supplies presentation, stackability, Traits, Properties, Features, and Inventories as admitted by its configuration, but it is not itself a live semantic identity.
@@ -310,7 +310,7 @@ A spatial element within a Model Asset's hierarchy, distinct from a Stage Node a
 An animation imported with a Model Asset that describes how parts of the model change over time. Each Model Occurrence can play it independently.
 
 **Model Binding**:
-A stable name declared on a Model Asset for an imported target, such as a Model Node, Model Clip, or material texture slot. References to the binding can survive changes to source names or hierarchy when the author updates its mapping.
+A stable name declared on a Model Asset for an imported target, such as a Model Node, Model Clip, morph target, or material slot. References to the binding can survive changes to source names or hierarchy when the author updates its mapping.
 
 **Stage Controller**:
 A mount-owned Lua behavior attached to a Stage Node (on a Stage or Composition) that drives disposable subtree visuals, bounded transient child nodes, spatial input handling, and gameplay signals or commands across its owning occurrence lifetime without serializing Lua VM state.
