@@ -11,6 +11,25 @@ publication and commits the Model binding changes and new Stage atomically
 import dialog, binding operations, and native command store tests cover
 the inspection, review, transaction, cancellation and Undo/Redo boundaries.
 
+#785 adds Model Asset and Stage occurrence clip audition, focused-document
+admission/failure, lease and playhead callbacks, asset/scene selection before
+attachment, viewport Model Node selection and override mode drafts as local
+controls (O). Stage Model attachment/removal, scene and root membership,
+root ownership (including compensating Stage transform), exclusions, texture
+overrides, initial clips, sparse node channel edits and tracked Input Region
+selectors use native Stage-owned manual-save semantic commands (S). The
+inspector checks the current Model source and Project revision before the
+attachment transaction; a failed or stale selection cannot publish a partial
+root ownership change. Motion Track Model Node lane selectors edit the
+Motion Track owner (S), while preview sampling remains disposable (O).
+The shared Model playback fields keep owner, address, action and parameters
+in a local draft until validated Apply (S) replaces the owning Scene
+instruction or Dialogue cue atomically and strips irrelevant action fields.
+Evidence: `model-asset-inspector.test.tsx`, `stage-editor.test.tsx`,
+`motion-track-timeline.test.tsx`, `scene-editor.test.tsx` and
+`dialogue-editor.test.tsx`, covering focused selection, admission, native
+history, Model Node gesture undo/redo, qualified playback and lane identity.
+
 #774 adds local (O) waveform loading, retry, playback, scrub/playhead and Test Loop
 audition controls to the Audio Asset editor. Numeric and drag drafts are local;
 enable, clear, and valid blur/Enter or pointer-release edits are one atomic,
@@ -131,10 +150,10 @@ following the immediate-native-field migrations in #603–#606. Its machine-read
 counterpart is `editor/scripts/editor-control-coverage.json`. Every `.tsx` module
 under `editor/src/renderer/editors/` is inventoried, including nested property,
 selection, list, preview and import controls, whether or not it contains a JSX
-callback. The inventory currently covers **86 modules and 1,706 JSX callback
+callback. The inventory currently covers **88 modules and 1,765 JSX callback
 sites** (`onChange`, `onBlur`, `onClick`, `onValueChange`, custom semantic callbacks,
 etc.). This count is a *source coverage* measure, not a claim that there are
-1,706 distinct native mutations. The Stage focused-document failure callback
+1,765 distinct native mutations. The Stage focused-document failure callback
 retires a released speculative sample; it issues no Project mutation.
 
 Phase 5A (#766) adds Dialogue Window and seen identity fields, Scene Rollback

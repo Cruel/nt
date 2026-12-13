@@ -130,7 +130,11 @@ export const runtimeMaterialDefinitionSchema = strict({
 }).superRefine((material, context) => {
   for (const key of ['alphaMode', 'alphaCutoff', 'doubleSided'] as const)
     if (material[key] !== undefined && material.role !== 'engine-3d')
-      context.addIssue({ code: 'custom', path: [key], message: '3D pipeline fields require the Engine3D role.' });
+      context.addIssue({
+        code: 'custom',
+        path: [key],
+        message: '3D pipeline fields require the Engine3D role.',
+      });
 });
 export const shaderMaterialProjectWireSchema = strict({
   schema: z.literal(SHADER_MATERIAL_SCHEMA),
@@ -398,7 +402,11 @@ export async function buildShaderMaterialProject(
       role: resolved.role,
       shader: shaderId,
       ...(resolved.role === 'engine-3d'
-        ? { alphaMode: resolved.alphaMode, alphaCutoff: resolved.alphaCutoff, doubleSided: resolved.doubleSided }
+        ? {
+            alphaMode: resolved.alphaMode,
+            alphaCutoff: resolved.alphaCutoff,
+            doubleSided: resolved.doubleSided,
+          }
         : {}),
       uniforms,
       textures,

@@ -27,7 +27,14 @@ import { withSchemaDocumentation } from './schema-documentation';
 
 export const materialTextureAddressValues = ['clamp', 'repeat'] as const;
 export const materialTextureFilterValues = ['inherit', 'nearest', 'linear'] as const;
-export const materialPreviewGeometryValues = ['quad', 'rounded-rect', 'sprite', 'glyphs', 'cube', 'plane'] as const;
+export const materialPreviewGeometryValues = [
+  'quad',
+  'rounded-rect',
+  'sprite',
+  'glyphs',
+  'cube',
+  'plane',
+] as const;
 export const materialAlphaModeValues = ['opaque', 'mask', 'blend'] as const;
 export const materialPreviewBackgroundValues = ['transparent', 'checker', 'dark', 'light'] as const;
 export type MaterialTextureAddress = (typeof materialTextureAddressValues)[number];

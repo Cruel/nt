@@ -51,7 +51,7 @@
       "evidence": "src/renderer/test/archetype-editor.test.tsx"
     },
     "assets": {
-      "disposition": "native sampling/tags; explicit file and alias operations; local filters and audio audition; atomic audio loop edits; local Model inspection, scene selection and binding/import drafts; manual-save Model binding edits; atomic auto-commit texture extraction and Stage import",
+      "disposition": "native sampling/tags; explicit file and alias operations; local filters and audio audition; atomic audio loop edits; local Model inspection, scene selection, revision-qualified clip audition and binding/import drafts; manual-save Model binding edits; atomic auto-commit texture extraction and Stage import",
       "evidence": "src/renderer/test/asset-editor.test.tsx, src/renderer/test/model-asset-inspector.test.tsx, src/renderer/test/model-stage-import-dialog.test.tsx, src/renderer/test/native-command-store.test.ts"
     },
     "characters": {
@@ -63,7 +63,7 @@
       "evidence": "src/renderer/test/comfyui-workflows-editor.test.tsx"
     },
     "dialogues": {
-      "disposition": "native fields; semantic dialogue graph edits",
+      "disposition": "native fields; semantic dialogue graph edits and atomic Model playback cue Apply",
       "evidence": "src/renderer/test/dialogue-editor.test.tsx"
     },
     "interactables": {
@@ -111,11 +111,11 @@
       "evidence": "src/renderer/test/room-editor.test.tsx"
     },
     "shared": {
-      "disposition": "shared native Scene/Dialogue field controls",
-      "evidence": "src/renderer/test/scene-editor.test.tsx"
+      "disposition": "shared native Scene/Dialogue field controls; local Model playback command drafts with validated atomic owner-scoped Apply",
+      "evidence": "src/renderer/test/scene-editor.test.tsx, src/renderer/test/dialogue-editor.test.tsx"
     },
     "scenes": {
-      "disposition": "native fields and semantic timeline/event operations",
+      "disposition": "native fields and semantic timeline/event operations including atomic Model playback instruction Apply",
       "evidence": "src/renderer/test/scene-editor.test.tsx"
     },
     "scripts": {
@@ -127,7 +127,7 @@
       "evidence": "src/renderer/test/engine-shader-source-editor.test.tsx"
     },
     "stages": {
-      "disposition": "local selection, mode, grid visibility, manipulation tool/axis/orientation, new-node drafts, Composition test inputs and preview space; resident preview-only playhead and timeline playback; speculative timeline retiming and field drafts with atomic native owner-scoped CommandBus commits; Composition Contract drafts applied in one native owner-scoped command; native record-owned node tree and mounted Composition input mutations; speculative native transform with explicit CommandBus release",
+      "disposition": "local selection, mode, grid visibility, manipulation tool/axis/orientation, new-node drafts, Composition test inputs and preview space; resident preview-only playhead, timeline and Model clip audition; speculative timeline retiming and field drafts with atomic native owner-scoped CommandBus commits including Model Node lanes; Composition Contract drafts applied in one native owner-scoped command; native record-owned node tree and mounted Composition input mutations; Model attachment, root ownership, texture/clip/node override and tracked region edits through native owner-scoped commands; speculative native transform with explicit CommandBus release",
       "evidence": "src/renderer/test/stage-editor.test.tsx, src/renderer/test/composition-editor.test.tsx, src/renderer/test/motion-track-timeline.test.tsx"
     },
     "tests": {
@@ -229,8 +229,13 @@
     "assets/ModelAssetInspector.tsx": {
       "onCancel": 1,
       "onChange": 1,
-      "onClick": 8,
+      "onClick": 9,
       "onCommit": 1,
+      "onError": 3,
+      "onFocusedDocumentApplied": 1,
+      "onFocusedDocumentFailure": 1,
+      "onLease": 1,
+      "onPlayingChange": 1,
       "onValueChange": 3
     },
     "assets/ModelStageImportDialog.tsx": {
@@ -260,8 +265,8 @@
     "dialogues/DialogueEditor.tsx": {
       "onChange": 55,
       "onCheckedChange": 23,
-      "onClick": 30,
-      "onCommit": 5,
+      "onClick": 31,
+      "onCommit": 6,
       "onConnectBlocks": 1,
       "onMoveBlock": 1,
       "onSelectBlock": 1,
@@ -492,12 +497,17 @@
       "onCompositionStart": 1,
       "onKeyDown": 1
     },
+    "ModelPlaybackFields.tsx": {
+      "onChange": 15,
+      "onClick": 1,
+      "onCommit": 1
+    },
     "scenes/SceneEditor.tsx": {
       "onBlur": 1,
       "onChange": 71,
       "onCheckedChange": 18,
       "onClick": 22,
-      "onCommit": 6,
+      "onCommit": 7,
       "onValueChange": 71
     },
     "scenes/SceneStageFields.tsx": {
@@ -564,7 +574,7 @@
       "onPointerMove": 1,
       "onPointerUp": 1,
       "onSelect": 2,
-      "onValue": 26,
+      "onValue": 27,
       "onViewChange": 1
     },
     "stages/SpatialNodeActions.tsx": {
@@ -586,14 +596,16 @@
       "onValueChange": 6
     },
     "stages/StageEditor.tsx": {
+      "onAudition": 1,
       "onChange": 6,
-      "onClick": 14,
-      "onCommit": 2,
-      "onError": 6,
+      "onClick": 15,
+      "onCommit": 3,
+      "onError": 7,
       "onFocusedDocumentApplied": 1,
       "onFocusedDocumentFailure": 1,
       "onLease": 1,
       "onPlayingChange": 1,
+      "onRegion": 1,
       "onSelection": 1,
       "onValue": 1
     },
@@ -602,6 +614,11 @@
       "onCommit": 3,
       "onValue": 1,
       "onValueChange": 2
+    },
+    "stages/StageModelInspector.tsx": {
+      "onBlur": 2,
+      "onChange": 17,
+      "onClick": 6
     },
     "stages/StageOwnershipPanel.tsx": {
       "onChange": 1,

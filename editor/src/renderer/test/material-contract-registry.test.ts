@@ -109,10 +109,15 @@ describe('Material contract registry projection', () => {
     expect(role?.reservedInterface.rendererUniforms).toContainEqual(
       expect.objectContaining({ name: 'u_shadowMatrices', arraySize: 3, physicalType: 'mat4' }),
     );
-    const unlit = materialContractRegistry.presets.find((preset) => preset.id === 'engine-3d-unlit');
+    const unlit = materialContractRegistry.presets.find(
+      (preset) => preset.id === 'engine-3d-unlit',
+    );
     expect(unlit?.capabilities).toEqual(
       expect.objectContaining({
-        uniforms: expect.objectContaining({ u_cameraWorldPos: 'disabled', u_uvTransform: 'optional' }),
+        uniforms: expect.objectContaining({
+          u_cameraWorldPos: 'disabled',
+          u_uvTransform: 'optional',
+        }),
         samplers: expect.objectContaining({ s_normal: 'disabled', s_shadowMap0: 'disabled' }),
       }),
     );
