@@ -1,0 +1,11 @@
+id: static-multimaterial
+label: Static multimaterial
+data:
+  kind: model
+  source: {type: project-file, path: assets/models/static-multimaterial.glb}
+  mimeType: model/gltf-binary
+  extension: .glb
+  imageMetadata: null
+  modelBindings:
+    - {bindingKey: repeat-paint, kind: texture, material: {name: Repeat}, image: paint}
+    - {bindingKey: clamp-paint, kind: texture, material: {name: Clamp}, image: paint}

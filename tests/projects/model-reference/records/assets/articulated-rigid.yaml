@@ -1,0 +1,12 @@
+id: articulated-rigid
+label: Articulated rigid model
+data:
+  kind: model
+  source: {type: project-file, path: assets/models/articulated-rigid.glb}
+  mimeType: model/gltf-binary
+  extension: .glb
+  imageMetadata: null
+  modelBindings:
+    - {bindingKey: door-node, kind: node, scene: {name: Main}, path: [{name: Rig}, {name: Door}]}
+    - {bindingKey: slide, kind: clip, clip: {name: Slide}}
+    - {bindingKey: turn, kind: clip, clip: {name: Turn}}

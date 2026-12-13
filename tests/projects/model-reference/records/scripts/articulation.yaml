@@ -1,0 +1,4 @@
+id: articulation
+label: Model articulation controller
+data:
+  source: {kind: project-file, path: scripts/articulation.lua}

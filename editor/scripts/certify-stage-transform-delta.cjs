@@ -23,6 +23,7 @@ const outlineMode = process.argv.includes('--outline-pixels');
 const stageTextParity = process.argv.includes('--stage-text-parity');
 const fixtureDParity = process.argv.includes('--fixture-d-parity');
 const fixtureGParity = process.argv.includes('--fixture-g-parity');
+const modelReferenceParity = process.argv.includes('--model-reference-parity');
 if (fixtureRoot || outlineMode)
   protocol.registerSchemesAsPrivileged([
     {
@@ -459,8 +460,8 @@ async function main() {
     return;
   }
   const win = new BrowserWindow({
-    width: stageTextParity || fixtureDParity || fixtureGParity ? 1280 : 960,
-    height: stageTextParity || fixtureDParity || fixtureGParity ? 720 : 540,
+    width: stageTextParity || fixtureDParity || fixtureGParity || modelReferenceParity ? 1280 : 960,
+    height: stageTextParity || fixtureDParity || fixtureGParity || modelReferenceParity ? 720 : 540,
     useContentSize: true,
     webPreferences: { backgroundThrottling: false },
   });
@@ -1300,9 +1301,16 @@ async function main() {
       win.destroy();
       return;
     }
-    if (fixtureDParity || fixtureGParity) {
+    if (fixtureDParity || fixtureGParity || modelReferenceParity) {
       const gallery = document.recordId === 'gallery';
-      const times = gallery || fixtureGParity ? [0, 1000, 500, 1000, 500] : [1000, 0, 1000];
+      const times = modelReferenceParity
+        ? document.recordId === 'static-multimaterial'
+          ? [0, 0]
+          : [500, 1200, 500]
+        : gallery || fixtureGParity
+          ? [0, 1000, 500, 1000, 500]
+          : [1000, 0, 1000];
+      const fixtureName = modelReferenceParity ? 'Model Reference' : fixtureGParity ? 'G' : 'D';
       const samples = new Map();
       const generation = sequence;
       const foreground = (bitmap, full = false) => {
@@ -1356,14 +1364,14 @@ async function main() {
           if (attempt >= 5 && stable >= 3 && ready) break;
           if (attempt === 239)
             throw new Error(
-              `Fixture ${fixtureGParity ? 'G' : 'D'} ${document.recordId}: unstable ${time} ms sample (${count})`,
+              `Fixture ${fixtureName} ${document.recordId}: unstable ${time} ms sample (${count})`,
             );
         }
         if (gallery && time === 1000) fullCount = foreground(bitmap);
         if (samples.has(time)) {
           assert.ok(
             samples.get(time).equals(bitmap),
-            `Fixture ${fixtureGParity ? 'G' : 'D'} repeated ${time} ms sample changed`,
+            `Fixture ${fixtureName} repeated ${time} ms sample changed`,
           );
         } else {
           samples.set(time, bitmap);

@@ -1,0 +1,46 @@
+# Model Reference
+
+Permanent Model Foundation integration fixture (#786). This Project is separate from Feature Lab
+and contains deliberately simple procedural glTF sources, with an orthographic camera and
+spatially isolated material witnesses. The checked-in GLBs and PNGs can be reproduced with
+`python3 tests/projects/model-reference/generate-assets.py`; `--check` verifies that the
+checked-in bytes match their sources without editing the Project.
+
+The static Stage has an explicit no-default-scene selection, shared geometry in a second
+occurrence, a transparent primitive between two Model layers and an authored Input Region
+behind an opaque Model. Render at 1280×720, locale `fr`, with the fixed authored Camera.
+The named regions are defined by the certification comparator, not inferred from either capture.
+
+The articulated Stage starts disjoint gameplay translation and rotation clips and
+an ambient Dial clip. Its Door region tracks the durable Model Node pose. The
+Controller's `d`, `c`, and `s` keys exercise disposable translation, durable
+transform commit and bounded spawning. A Model Node Motion Track targets Marker.
+The independent Stage-import Asset is intentionally imported into a temporary
+Project by the native test; it has coupled A/B roots, a static C root, an
+independent animated D root, a descendant-only clip and two authored cameras.
+The negative-diagnostics witness mutates copies, never the checked-in Project.
+
+Native validation, selector repair, Stage import and source/clip rejection:
+
+```sh
+python3 tests/native_cli/model_reference.py <native-cli> .
+```
+
+Append `--package` with an Ozz-enabled native CLI and runtime package compiler
+identity to check the reachable Model feature closure.
+
+Static rendering (Linux with Xvfb):
+
+```sh
+xvfb-run -a python3 tests/native_cli/model_reference_wasm.py \
+  --native-only --cli <native-cli> --output <new-report-directory>
+xvfb-run -a python3 tests/native_cli/model_reference_wasm.py \
+  --cli <native-cli> --preparation <noveltea-focused-preparation-certify> \
+  --web <built-web-editor-preview> --output <new-report-directory>
+```
+
+The first command establishes only native semantic pixels, not cross-target
+parity. The second requires independently built WebGL2/WASM output and retains
+both captures and their per-region comparison. See the
+[Model Foundation ledger](../../../docs/architecture/certifications/model-foundation-certification.md)
+for the current certification status and outstanding legs.

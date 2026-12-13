@@ -1,0 +1,9 @@
+id: transparent-green
+label: Transparent green
+data:
+  kind: image
+  source: {type: project-file, path: assets/images/transparent-green.png}
+  mimeType: image/png
+  extension: .png
+  sampling: nearest
+  imageMetadata: {width: 4, height: 4, hasAlpha: true, orientation: 1}

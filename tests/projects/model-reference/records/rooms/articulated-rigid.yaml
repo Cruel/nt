@@ -1,0 +1,11 @@
+id: articulated-rigid
+label: Articulated rigid
+data:
+  displayName: Articulated rigid
+  description: {text: Rigid clip and tracked input witnesses., markup: active-text}
+  stages:
+    - {slotId: rig, stage: articulated-rigid}
+  features:
+    - {id: door, label: Door, traits: [], localProperties: [], defaultProperties: [], inventories: []}
+  exits:
+    - {id: static, label: Static multimaterial, direction: west, target: static-multimaterial}

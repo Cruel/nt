@@ -1,0 +1,9 @@
+id: paint
+label: Paint
+data:
+  kind: image
+  source: {type: project-file, path: assets/images/paint.png}
+  mimeType: image/png
+  extension: .png
+  sampling: nearest
+  imageMetadata: {width: 4, height: 4, hasAlpha: false, orientation: 1}

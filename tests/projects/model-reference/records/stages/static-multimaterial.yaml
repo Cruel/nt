@@ -1,0 +1,29 @@
+id: static-multimaterial
+label: Static multimaterial
+data:
+  space: world-3d
+  nodes:
+    - id: camera
+      transform: {position: [0, 0, 10]}
+      camera: {projection: orthographic-3d, verticalSize: 9, near: 0.1, far: 100}
+    - id: models
+      model:
+        asset: static-multimaterial
+        scene: Main
+        textureOverrides: {repeat-paint: paint, clamp-paint: paint}
+    - id: shared-subtree
+      transform: {position: [0, -4, 0], scale: [0.25, 0.25, 0.25]}
+      model: {asset: static-multimaterial, scene: Alternate, roots: [Shared]}
+    - id: blend-middle
+      transform: {position: [2, 2, 0.5]}
+      mesh: {primitive: plane, size: [2, 2, 1], texture: transparent-green, transparent: true}
+    - id: hidden-region
+      transform: {position: [-6, 2, -1]}
+      inputRegion:
+        shape: box
+        minimum: [-0.4, -0.4, -0.1]
+        maximum: [0.4, 0.4, 0.1]
+        target: {kind: feature, room: static-multimaterial, feature: behind}
+  outputs:
+    - camera: {compositionInstances: [], terminal: [camera]}
+      target: {kind: viewport}

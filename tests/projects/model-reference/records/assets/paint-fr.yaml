@@ -1,0 +1,9 @@
+id: paint-fr
+label: French paint
+data:
+  kind: image
+  source: {type: project-file, path: assets/images/paint-fr.png}
+  mimeType: image/png
+  extension: .png
+  sampling: nearest
+  imageMetadata: {width: 4, height: 4, hasAlpha: false, orientation: 1}

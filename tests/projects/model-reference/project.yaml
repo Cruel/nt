@@ -1,0 +1,41 @@
+schema: noveltea.project.workspace
+schemaVersion: 1
+project:
+  id: model-reference
+  name: Model Reference
+  version: 0.1.0
+settings:
+  display:
+    referenceResolution: {width: 1280, height: 720}
+    worldRasterPolicy: capped
+    barColor: "#000000"
+  app:
+    displayName: Model Reference
+    applicationId: org.noveltea.model-reference
+    saveNamespace: org.noveltea.model-reference
+    versionName: 0.1.0
+  presentation:
+    roomNavigationTransition: {kind: cut, durationMs: 0, color: null, skippable: true}
+export:
+  runtime:
+    id: runtime-default
+    label: Runtime Package
+    kind: runtime
+    outputPath: ""
+    includeChecksums: true
+    stripEditorData: true
+    stripShaderSources: true
+    compileShadersBeforeExport: true
+    shaderVariants: [glsl-330, essl-300, metal]
+    excludeUnusedAssets: true
+    includeShaderSources: false
+    includeTests: false
+    previewAfterExport: false
+    localization: {locales: [en, fr], defaultLocale: en, quality: development}
+  profiles: []
+  assetMemoryPolicies: []
+bootstrapModule: bootstrap
+inventories:
+  - {id: inventory, label: Inventory}
+interactableInstances: {}
+entrypoint: {kind: room, id: static-multimaterial}

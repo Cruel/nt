@@ -1,0 +1,8 @@
+id: stage-import
+label: Stage import source
+data:
+  kind: model
+  source: {type: project-file, path: assets/models/stage-import.glb}
+  mimeType: model/gltf-binary
+  extension: .glb
+  imageMetadata: null

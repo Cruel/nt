@@ -1,0 +1,11 @@
+id: static-multimaterial
+label: Static multimaterial
+data:
+  displayName: Static multimaterial
+  description: {text: Static material and picking witnesses., markup: active-text}
+  stages:
+    - {slotId: static, stage: static-multimaterial}
+  features:
+    - {id: behind, label: Behind opaque model, traits: [], localProperties: [], defaultProperties: [], inventories: []}
+  exits:
+    - {id: rigid, label: Articulated rigid, direction: east, target: articulated-rigid}

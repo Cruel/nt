@@ -300,7 +300,7 @@ Expand NovelTea's hybrid 2.5D/3D and animated-character expressiveness cleanly t
 
 #### Spec 3DA — Model Foundation (`Cruel/nt#777`, `#778`–`#786`)
 
-**Status:** Specified, EGM-reviewed & ticketed (`Cruel/nt#777`, `#778`–`#786`, `ready-for-agent`; Wave 1 `#778` ready now, V2 certification owner `#786`). See [MODEL_FOUNDATION_SPEC.md](MODEL_FOUNDATION_SPEC.md), [proposed ADR 0013](../../adr/0013-prepared-models-and-animation-evaluators.md), and [MODEL_FORMAT_RESEARCH.md](MODEL_FORMAT_RESEARCH.md).
+**Status:** Implementation tickets `#778`–`#785` closed; V2 integration certification `#786` in progress, not passed. See [MODEL_FOUNDATION_SPEC.md](MODEL_FOUNDATION_SPEC.md), [certification ledger](../../architecture/certifications/model-foundation-certification.md), [proposed ADR 0013](../../adr/0013-prepared-models-and-animation-evaluators.md), and [MODEL_FORMAT_RESEARCH.md](MODEL_FORMAT_RESEARCH.md).
 
 - Static glTF 2.0 Model Assets (`.glb` preferred, `.gltf` with resolved dependencies): native import, validation, packaging, typed asset identity, model-local hierarchies, triangle geometry, bounds, UVs/normals/colors, textures, multiple primitives/materials and an unlit baseline.
 - GPU vertex/index/material preparation through `RenderHost`; `AssetManager`, `FeatureContractGraph`, `compiledFeatures`, `MandatoryAssetGate` and `AssetLease<T>` integration. Share persistent geometry between occurrences; preserve 2D-only feature gating.

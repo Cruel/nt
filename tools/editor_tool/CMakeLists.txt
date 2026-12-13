@@ -661,6 +661,12 @@ if(BUILD_TESTING)
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tests/native_cli/gltf_stage_import.py"
             "$<TARGET_FILE:noveltea-native-cli>" "${CMAKE_SOURCE_DIR}" ${_gltf_stage_import_options})
     set_tests_properties(native_cli_gltf_stage_import PROPERTIES TIMEOUT 300)
+    if(NOVELTEA_ENABLE_MODEL_3D)
+        add_test(NAME native_cli_model_reference
+            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tests/native_cli/model_reference.py"
+                "$<TARGET_FILE:noveltea-native-cli>" "${CMAKE_SOURCE_DIR}" ${_gltf_stage_import_options})
+        set_tests_properties(native_cli_model_reference PROPERTIES TIMEOUT 420)
+    endif()
     unset(_gltf_stage_import_options)
     set(_controller_model_options)
     if(NOVELTEA_ENABLE_OZZ_ANIMATION)
