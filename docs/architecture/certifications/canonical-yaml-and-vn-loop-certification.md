@@ -1,7 +1,10 @@
 # Canonical sparse YAML and VN player loop (#794)
 
-**Status: In progress — V2 not certified.** ADR 0014 remains proposed. This
-ledger records partial implementation evidence, not acceptance of #787.
+**Status: Accepted — V2 integration certified 2026-12-13.** ADR 0014 is
+accepted. Integrated implementation revision `484751380d5162b10b9d0cb2134d5eddbf890899`;
+final certification tooling revision `f2fc01abd0753b9edb4afaee81fceeeb2408d546`.
+Individual tested artifact revisions and reused evidence are recorded below.
+V3 release qualification is separate.
 
 ## Initial integration checkpoint
 
@@ -285,7 +288,7 @@ must use the main checkout's standard preset builds. The existing report
 manifests identify the previously tested artifacts and revisions; they are
 not evidence for an unmeasured benchmark.
 
-## Remaining acceptance work
+## Main-checkout performance preparation and interrupted attempts
 
 - The main-checkout benchmark now builds successfully in the standard preset.
   Clean compiled revision `484751380d5162b10b9d0cb2134d5eddbf890899`, SHA-256
@@ -302,15 +305,14 @@ not evidence for an unmeasured benchmark.
   three hash-verified packages remain available; the report-only driver
   `build/reports/issue-794/measure-preserved-packages.py` preserves original
   package/compiler provenance and invokes the unchanged Phase 4 comparator.
-  After competing builds finish, execute from the main checkout:
+  The initial measurement command was:
 
   ```sh
   xvfb-run -a python3 -u build/reports/issue-794/measure-preserved-packages.py
   ```
 
-  The driver refuses dirty builds, mismatched source inputs, package hashes,
-  competing work and existing output directories. It binds the actual
-  compiled revision rather than the later documentation-only ledger commit.
+  The driver refuses dirty builds, mismatched source inputs and package hashes.
+  It binds the actual compiled revision rather than the later ledger commit.
 - Resumed main-checkout measurements under `build/reports/canonical-yaml-vn-loop-2d-parity/`
   now contain five complete profiles (three trials of 300 frames each).
   Static clean p50/p95 medians are 54.673/88.356 ms versus historical
@@ -322,22 +324,75 @@ not evidence for an unmeasured benchmark.
   workload intentionally rebuilds moving batches. Active diagnostic and motion
   measurements include competing compilation and are completion/counter evidence
   only, not timing comparisons. The active-clean attempt was rejected for
-  contention and preserved under `invalid-attempts/`. The existing resumed
-  driver (`main-matched-performance-counters.log`) is waiting for an idle host
-  before measuring the last active-clean profile. No final comparator pass
-  has been recorded yet. Resume only if that process exits without completing:
+  contention and preserved under `invalid-attempts/`. The resumed driver
+  (`main-matched-performance-counters.log`) retained the valid static and
+  counter profiles and repeated active-clean after compilation finished:
 
   ```sh
   xvfb-run -a python3 -u build/reports/issue-794/measure-preserved-packages.py --resume --counters-first
   ```
-- Complete matched-host 2D timing/counter measurements using the standard
-  DevTools-disabled `linux-benchmark-debug` preset. Retain the clean source
-  identity, package hashes, historical baseline provenance and unchanged
-  comparator thresholds. Do not treat package preparation as a timing pass.
-- Review the integrated evidence and any timing failure. The earlier native
-  Debug focused-render timeout and interrupted redundant Feature Lab repeat
-  are explicitly disclosed above; optimized focused rendering and earlier
-  full Feature Lab coverage passed.
-- Only after the applicable acceptance gates are satisfied, record the
-  certified revision, accept ADR 0014, update the spatial roadmap and close
-  the issue. V3 remains separate.
+
+## Final matched-host 2D parity — PASS
+
+All six profiles completed, with 300 measured frames in each of three
+independent trials. Historical baseline revision
+`c1c7a9667812106ca9ae496bea812ad50d6c01b7`; candidate benchmark revision
+`484751380d5162b10b9d0cb2134d5eddbf890899`, clean Linux Debug, GNU 12.2.0,
+DevTools disabled, matching OpenGL/Xvfb graphics metadata. Each of the two
+timed clean profiles recorded 57 host observations with no competing jobs.
+Active diagnostic and motion profiles were collected during other builds
+only for their deterministic completion/counter gates, as in Phase 5A.
+No timing conclusion is drawn from their contended frame times.
+
+| Workload | Historical p50 ms | Candidate p50 ms | Change | Historical p95 ms | Candidate p95 ms | Change |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Static | 59.007 | 54.673 | -7.34% | 93.053 | 88.356 | -5.05% |
+| Active | 59.503 | 54.957 | -7.64% | 94.049 | 88.854 | -5.52% |
+
+The unchanged +5% p50 and +10% p95 thresholds pass. All three workloads
+have at most four spatial passes, zero depth allocations, one color
+allocation, zero unchanged structure rebuilds, and zero idle Controller
+callbacks or transient nodes. Static and active have zero unchanged batch
+rebuilds; the motion workload's intentional moving-batch rebuilds are
+excluded by the existing gate, and its minimum merged quads is 63.
+All required diagnostic counters have 300 snapshots per trial.
+
+The first final comparator invocation rejected the two Dialogue source
+hashes: the canonical benchmark generator had emitted a scalar plain-inline
+TextContent instead of the original nested wrapper. The repaired generator
+restores the historical literal and lets the existing schema adapter perform
+the conversion. For already-measured canonical reports, the comparator
+accepts only the exact historical and canonical template hashes, including
+the unchanged active cue, with the canonical migration mode. Independently
+running the adapter on the original historical static and active Dialogue
+files produced **byte-for-byte identical** prepared candidate files; the
+only converted path was `/data/blocks/0/segments/0/text`. The original
+manifests and package digests were not rewritten. All 13 comparator and
+preparation regression tests passed, including rejection of changed cues
+and missing canonical projection provenance.
+
+The final Phase 4 comparator returned `passed: true, failures: []`.
+Evidence under `build/reports/canonical-yaml-vn-loop-2d-parity/`:
+`manifest.json`, all six raw reports, host observations, preserved
+`invalid-attempts/`, `dialogue-provenance-proof.json`, and
+`phase4-gates.json`. Gate report SHA-256
+`4b5874024bfc12c183ddce5ab7f109eb9bded5535045593b9cada1ec1585ba1a`.
+Supporting logs: `build/reports/issue-794/final-comparator-regression.log`,
+`dialogue-provenance-proof.log`, and `final-matched-comparator.log`.
+
+## V2 disposition
+
+The integrated Phase 5C runtime, canonical YAML, Fixture G, Feature Lab,
+Editor, Web/WASM, Agent Kit, CLI closure, policy and matched-performance
+acceptance evidence is complete. Prior applicable runtime evidence was
+reused rather than repeating the cold Feature Lab suite. The recorded Debug
+focused-render timeout was not a Debug pass; the installed optimized CLI
+completed the identical relocated witness. The corrected full Editor run
+had one Model Asset Inspector synchronization failure; its focused repair
+passed three consecutive runs. No additional all-green full Editor or
+exact-final-revision exhaustive native run is claimed. The final changes
+after the benchmark revision affect only the certification driver/comparator
+and documentation, not the measured engine or authored packages.
+
+Accept ADR 0014 and close #794. Full cross-platform packaged qualification,
+hardware audio soak and human sign-off remain at the V3 boundary.

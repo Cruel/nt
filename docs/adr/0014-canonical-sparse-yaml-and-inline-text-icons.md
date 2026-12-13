@@ -1,6 +1,6 @@
 # Canonical Sparse YAML Projection, Bare Single-Target References, and Inline Text Icons
 
-Status: proposed (2026-12-12; specification: `Cruel/nt#787`; follows ADRs `0007`, `0011`, and `0012`).
+Status: accepted (2026-12-13; specification: `Cruel/nt#787`; V2 integration: `#794`; follows ADRs `0007`, `0011`, and `0012`). See [certification ledger](../architecture/certifications/canonical-yaml-and-vn-loop-certification.md).
 
 ## Decision
 
