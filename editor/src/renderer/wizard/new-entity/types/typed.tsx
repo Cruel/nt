@@ -237,9 +237,9 @@ export const typedWizardDefinitions: NewEntityWizardTypeDefinition[] = [
     category: 'presentation',
     supportLevel: 'typed',
     summary: 'Spatial presentation in a 2D Canvas or 3D World.',
-    currentScope: 'Creates a Stage with a camera and full viewport output.',
+    currentScope: 'Creates a Stage with a camera, full viewport output, and optional 3D lighting.',
     ...visual('stages'),
-    defaultOptions: () => ({ space: 'canvas-2d' }),
+    defaultOptions: () => ({ space: 'canvas-2d', seedLights: true }),
     renderOptions: ({ draft, setOption }) => (
       <div className="space-y-1">
         <Label>Coordinate space</Label>
@@ -250,10 +250,23 @@ export const typedWizardDefinitions: NewEntityWizardTypeDefinition[] = [
           <SelectItem value="canvas-2d">2D Canvas</SelectItem>
           <SelectItem value="world-3d">3D World</SelectItem>
         </Select>
+        {draft.options.space === 'world-3d' && (
+          <label className="flex items-center gap-2 text-sm">
+            <input
+              type="checkbox"
+              checked={draft.options.seedLights !== false}
+              onChange={(event) => setOption('seedLights', event.currentTarget.checked)}
+            />
+            Include default ambient and key lights
+          </label>
+        )}
       </div>
     ),
     buildPayload: ({ draft }) => ({
-      data: defaultStageData(draft.options.space === 'world-3d' ? 'world-3d' : 'canvas-2d'),
+      data: defaultStageData(
+        draft.options.space === 'world-3d' ? 'world-3d' : 'canvas-2d',
+        draft.options.seedLights !== false,
+      ),
     }),
   },
   {

@@ -81,6 +81,23 @@ describe('new entity wizard registry', () => {
     expect(data.outputs).toEqual([
       { camera: { compositionInstances: [], terminal: ['camera'] }, target: { kind: 'viewport' } },
     ]);
+    expect(data.nodes.flatMap((node) => (node.light ? [node.light.kind] : []))).toEqual(
+      space === 'world-3d' ? ['hemisphere', 'directional'] : [],
+    );
+  });
+
+  it('allows a new World3D Stage to opt out of default lighting', () => {
+    const project = createAuthoringProject();
+    const definition = newEntityWizardDefinition('stages');
+    expect(definition.defaultOptions?.(project)).toEqual({ space: 'canvas-2d', seedLights: true });
+    const data = stageDataSchema.parse(
+      definition.buildPayload({
+        project,
+        draft: draft('stages', { space: 'world-3d', seedLights: false }),
+      }).data,
+    );
+    expect(data.nodes).toHaveLength(1);
+    expect(data.nodes[0]?.camera?.projection).toBe('perspective-3d');
   });
 
   it('creates an empty typed Composition for basic node authoring', () => {
