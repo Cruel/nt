@@ -186,8 +186,8 @@ report, PNG and raw Web pixels are retained in
 The authoring CLI and preparation helper hashes match the integrated
 checkpoint above. The pinned #653 historical fixture's current-schema
 conversion, static/active package export and motion package admission all
-passed in `local-final-2d-preparation/`. This is preparation evidence, not
-performance parity. The matched timing comparison remains outstanding.
+passed in `local-final-2d-preparation/`. The subsequent matched timing
+comparison also passed (see below).
 
 Both actual disabled Linux Debug player variants now pass their package
 rejection witnesses. A stale shared vcpkg fingerprint correctly prevented
@@ -216,6 +216,47 @@ The actual package hashes match the integrated checkpoint. Reports are in
 build logs and configuration snapshots under `build/reports/issue-786/`.
 The clean benchmark candidate is now `34b97e26a`, which differs from
 `6c7e3184d` only in the compile-disabled branch above.
+
+### Matched #653 2D performance gate — PASS
+
+The clean candidate `34b97e26a4543afac27ea93d9bfd5ea7f7a0eed0` was
+measured against historical revision
+`c1c7a9667812106ca9ae496bea812ad50d6c01b7` on the same host (`cluster0`),
+using GNU 12.2.0 Debug, devtools OFF, Model/Ozz ON, render counters enabled,
+1280 × 720, fixed-step clock, no vsync, 300 frames and three repeats.
+The unchanged comparator admitted all provenance, configuration and package
+identities. The benchmark executable SHA-256 is
+`eef37bef87536b6cc89d0f2f949dc65b48634a477bab055d605eb085ca76278c`.
+
+The initial run failed static timing under concurrent compilation (p50
+114.14 ms, p95 162.41 ms); active timing and all diagnostic counters passed.
+Retain the original failed report and host observations in
+`local-final-2d-baseline/` and `local-final-2d-host.log`. Only the failed
+static clean timing profile was repeated, using the exact same executable,
+package, configuration and original thresholds. The previously launched CLI
+build process tree was temporarily suspended and resumed after measurement;
+no unrelated build was interrupted. CPU idle was 87–96% immediately before
+measurement and median 69% during the software-rendered benchmark. The
+controlled report retains the three fresh static trials and the original
+passing active, motion and diagnostic reports; it is not a wholly new run
+of every profile.
+
+| Timing metric | Historical (ms) | Candidate (ms) | Limit (ms) |
+| --- | ---: | ---: | ---: |
+| Static p50 | 59.01 | 55.41 | 61.96 |
+| Static p95 | 93.05 | 90.19 | 102.36 |
+| Active p50 | 59.50 | 55.48 | 62.48 |
+| Active p95 | 94.05 | 89.71 | 103.45 |
+
+Every workload retained zero depth allocations, at most one color
+allocation and four spatial passes. Static unchanged structure/batch
+rebuilds were zero; the motion fixture retained at least 63 merged quads.
+The original comparator returned `passed: true` and `failures: []`.
+The final evidence, raw samples, manifest, controlled host measurements
+and rerun command are in `local-final-2d-static-controlled/` under
+`build/reports/issue-786/`. Final `room-stage-gates.json` SHA-256:
+`b3e4b2568e7034d6d19f8debde673ba2081d0b1867fec1917e80adb74bb5607f`.
+No runtime performance code or acceptance threshold was changed.
 
 ## Remaining V2 acceptance
 
@@ -248,13 +289,9 @@ The clean benchmark candidate is now `34b97e26a`, which differs from
   native library grew by 171,504 bytes. See the [first-link admission record](../CXX_RUNTIME_DEPENDENCY_POLICY.md#ozz-first-link-admission-780)
   for configurations, measurements and APK identities. Physical-device playback
   was not tested.
-- Reuse the exact historical #653 same-host report at
-  `build/reports/spatial-phase5a/w5-historical-matched` (revision
-  `c1c7a9667812106ca9ae496bea812ad50d6c01b7`, 300 frames, three repeats)
-  if the comparator admits its configuration, and run the clean matched candidate as defined
-  in [spatial-2d-baseline.md](spatial-2d-baseline.md), retaining
-  `room-stage-gates.json` and requiring p50 <=+5%, p95 <=+10% and zero counter
-  regressions.
+- The matched #653 performance gate passed; see the controlled timing evidence
+  above. No additional local performance measurement remains for this 3DA
+  candidate.
 - The ordinary Feature Lab regression and applicability review passed at the
   integrated checkpoint. Preserve the optional spatial sweep findings separately;
   do not claim that the sweep passed. The failed verbs-and-offers checks are
