@@ -1,10 +1,16 @@
 #include "noveltea/core/compiled_project_codec.hpp"
+#include "noveltea/core/editor_runtime_protocol.hpp"
+#include "noveltea/engine_tooling.hpp"
+#include "noveltea/renderer.hpp"
+#include "noveltea/runtime_preview_controller.hpp"
 #include "noveltea/presentation/room_stage_projection.hpp"
 #include "noveltea/presentation/runtime_presentation_model.hpp"
 #include "noveltea/runtime/runtime_executor.hpp"
 
 #include <catch2/catch_test_macros.hpp>
 #include <nlohmann/json.hpp>
+#include <cstdlib>
+#include <filesystem>
 #include <fstream>
 
 using namespace noveltea;
@@ -151,4 +157,70 @@ TEST_CASE("Detached Room resolution uses initial world and compose without enter
         CHECK(stages.value().snapshot().stages.front().key.owner == source.owner);
     }
     CHECK_FALSE(runtime.state().room_visit());
+}
+
+TEST_CASE("Native interactive Engine3D swatch matches static render",
+          "[.][static-focused-render][material-swatch][gpu]")
+{
+    const auto* directory = std::getenv("NOVELTEA_MATERIAL_FOCUSED");
+    const auto* output = std::getenv("NOVELTEA_MATERIAL_PARITY");
+    REQUIRE(directory);
+    REQUIRE(output);
+    const std::filesystem::path root(directory);
+    std::ifstream input(root / "focused-document.json");
+    REQUIRE(input.good());
+    const auto envelope = nlohmann::json::parse(input);
+    auto decoded = editor::decode_focused_editor_document_request_text(envelope.dump());
+    REQUIRE(decoded);
+    auto request = std::move(decoded).value();
+    REQUIRE(request.kind == editor::FocusedEditorDocumentKind::Stage);
+    REQUIRE(request.material_adapter);
+    REQUIRE_FALSE(request.static_only);
+    const auto revision = request.revision;
+    Engine engine;
+    struct Shutdown {
+        Engine& engine;
+        ~Shutdown() { engine.shutdown(); }
+    } shutdown{engine};
+    const std::filesystem::path runtime_assets{NOVELTEA_TEST_RUNTIME_ASSET_ROOT};
+    REQUIRE(EngineTooling::initialize(engine,
+                                      {.title = "Engine3D Material swatch",
+                                       .width = 1280,
+                                       .height = 720,
+                                       .resizable = false,
+                                       .vsync = false},
+                                      {.system_asset_root = runtime_assets / "system",
+                                       .project_asset_root = root,
+                                       .load_title_screen = false,
+                                       .enable_audio = false},
+                                      {.fixed_delta_seconds = 1.0 / 60.0, .preview_widget = true}));
+    auto& preview = EngineTooling::preview(engine);
+    REQUIRE(preview.apply_focused_editor_document(std::move(request)));
+    for (int frame = 0; frame < 240 && !EngineTooling::focused_stage_view(engine); ++frame)
+        REQUIRE(engine.tick());
+    for (const auto& diagnostic : preview.preview_diagnostics())
+        INFO(diagnostic.code << ": " << diagnostic.message);
+    const auto view = EngineTooling::focused_stage_view(engine);
+    REQUIRE(view);
+    CHECK(view->revision == revision);
+    auto& renderer = EngineTooling::renderer(engine);
+    REQUIRE(renderer.request_screenshot_capture({1, 1280, 720}));
+    std::optional<RendererScreenshotCapture> capture;
+    for (int frame = 0; frame < 30 && !capture; ++frame) {
+        REQUIRE(engine.tick());
+        capture = renderer.take_screenshot_capture();
+    }
+    REQUIRE(capture);
+    REQUIRE(capture->width == 1280);
+    REQUIRE(capture->height == 720);
+    REQUIRE(capture->format == RendererScreenshotPixelFormat::Rgba8);
+    REQUIRE(capture->pixels.size() == capture->pitch * capture->height);
+    std::ofstream pixels(output, std::ios::binary);
+    for (std::uint32_t row = 0; row < capture->height; ++row) {
+        const auto source = capture->yflip ? capture->height - 1 - row : row;
+        pixels.write(
+            reinterpret_cast<const char*>(capture->pixels.data() + source * capture->pitch),
+            capture->width * 4);
+    }
+    REQUIRE(pixels.good());
 }

@@ -339,7 +339,7 @@ int main(int argc, char** argv)
             std::cout << result.dump();
             return 0;
         }
-        if ((argc == 7 || argc == 8 || argc == 10) &&
+        if ((argc == 7 || argc == 8 || argc == 9 || argc == 10) &&
             std::string_view(argv[1]) == "--emit-interactive-witness") {
             Fixture fixture(fs::canonical(argv[2]));
             const auto root = fixture.directory / "project";
@@ -358,6 +358,13 @@ int main(int argc, char** argv)
             options.locale = snapshot.locale;
             options.shader_variant = argc >= 8 ? argv[7] : "essl-300";
             options.context = cli::FocusedPreparationContext::InteractiveEditor;
+            if (argc == 9) {
+                require(options.subject == "material",
+                        "Shape selection requires a Material witness.");
+                options.material_shape = argv[8];
+            }
+            if (options.subject == "material")
+                options.editor_sample_time_ms = 0;
             if (argc == 10) {
                 require(options.subject == "model", "Scene selection requires a Model witness.");
                 options.model_scene = static_cast<std::uint32_t>(std::stoul(argv[8]));

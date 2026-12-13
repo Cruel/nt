@@ -377,6 +377,14 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND TARGET noveltea-stage-engine-worker AN
                 "${CMAKE_SOURCE_DIR}" "$<TARGET_FILE:noveltea-native-cli>")
         set_tests_properties(noveltea_stage_text_live_scrub_cli PROPERTIES
             LABELS "gpu;presentation;stage-text" TIMEOUT 180)
+        add_test(NAME noveltea_material_live_cli_parity
+            COMMAND "${NOVELTEA_STAGE_TEXT_XVFB_RUN}" -a "${Python3_EXECUTABLE}"
+                "${CMAKE_SOURCE_DIR}/tests/native_cli/interactive_material.py"
+                "$<TARGET_FILE:noveltea-focused-preparation-certify>"
+                "$<TARGET_FILE:noveltea_host_tests>"
+                "${CMAKE_SOURCE_DIR}" "$<TARGET_FILE:noveltea-native-cli>")
+        set_tests_properties(noveltea_material_live_cli_parity PROPERTIES
+            LABELS "gpu;presentation;material" TIMEOUT 180)
     endif()
 endif()
 
