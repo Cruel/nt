@@ -68,6 +68,62 @@ def verify_rigid_scrub(call, directory):
     print("Articulated rigid native static scrub: independent pose oracle and repeat passed.")
 
 
+def import_playback_stage(stage):
+    # Import is the source of all Model occurrence transforms. Select the
+    # imported ortho camera and widen its view for the five-object witness;
+    # do not modify any imported Model's owning Stage transform.
+    stage = json.loads(json.dumps(stage))
+    data = stage["data"]
+    clips = {("A", "B"): "Coupled", ("D",): "Independent",
+             ("DescendantOnly",): "ChildOnly"}
+    for node in data["nodes"]:
+        if "model" in node:
+            clip = clips.get(tuple(node["model"]["roots"]))
+            if clip:
+                node["model"]["clips"] = [
+                    {"clip": clip, "clock": "gameplay", "loopMode": "once"}]
+        if node.get("camera", {}).get("projection") == "orthographic-3d":
+            node["camera"]["verticalSize"] = 9
+            data["outputs"][0]["camera"]["terminal"] = [node["id"]]
+    return stage
+
+
+def verify_import_scrub(call, directory, destination, stage):
+    original = destination.read_bytes()
+    stage = import_playback_stage(stage)
+    try:
+        destination.write_text(json.dumps(stage))
+        call("validate")
+        for time_ms in (0, 500, 1200, 2000):
+            output = directory / f"import-{time_ms}.png"
+            call("render", "stage", stage["id"], "--backend", "software",
+                 "--locale", "en", "--width", 1280, "--height", 720,
+                 "--time-ms", time_ms, "--output", output)
+            width, height, pixels = decode_png(output)
+            assert (width, height) == (1280, 720)
+            travel = time_ms / 2000
+            for label, color, x, y in (
+                ("A", (255, 0, 0), travel, 0),
+                ("B", (0, 255, 0), -2 + travel, 0),
+                ("C", (0, 0, 255), 2, 0),
+                ("D", (255, 255, 0), 0, 2 + travel),
+                ("Child", (255, 0, 255), travel, -2),
+            ):
+                observed = color_bounds(pixels, width, height, color, 0, height)
+                expected = (640 + 80 * x, 360 - 80 * y, 64, 64, 4096)
+                assert all(abs(a - b) <= 1.5 for a, b in zip(observed[:2], expected[:2])), (
+                    time_ms, label, observed, expected)
+                # The exact-color interior can lose one antialiased pixel
+                # at each edge of the projected quad.
+                assert all(abs(a - b) <= 3 for a, b in zip(observed[2:4], expected[2:4])), (
+                    time_ms, label, observed, expected)
+                assert .9 * expected[4] <= observed[4] <= 1.04 * expected[4], (
+                    time_ms, label, observed, expected)
+    finally:
+        destination.write_bytes(original)
+    print("Imported Stage: five distinct animated/promoted object readbacks passed.")
+
+
 def witness(cli, source, project, package_export, render=False, preparation=None):
     generator = runpy.run_path(str(source / "generate-assets.py"))
     subprocess.run([sys.executable, str(source / "generate-assets.py"), "--check"], check=True)
@@ -162,6 +218,32 @@ def witness(cli, source, project, package_export, render=False, preparation=None
     rejected("model.import_stage_exists", *base, "generated-stage", "--scene", "Main")
     assert destination.read_bytes() == before
     call("validate")
+    if render:
+        verify_import_scrub(call, project.parent, destination, imported["stage"])
+    # A selected static root under a non-TRS ancestor cannot be promoted.
+    # Keep the glTF itself structurally valid and restore the exact source.
+    import_source = project / "assets/models/stage-import.glb"
+    import_bytes = import_source.read_bytes()
+    size = struct.unpack_from("<I", import_bytes, 12)[0]
+    sheared = json.loads(import_bytes[20:20 + size])
+    c = next(i for i, node in enumerate(sheared["nodes"]) if node["name"] == "C")
+    parent = len(sheared["nodes"])
+    sheared["nodes"].append({
+        "name": "ShearedAncestor", "children": [c],
+        "matrix": [1, 0, 0, 0, .5, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1],
+    })
+    roots = sheared["scenes"][0]["nodes"]
+    roots[roots.index(c)] = parent
+    encoded = json.dumps(sheared, separators=(",", ":")).encode()
+    encoded += b" " * (-len(encoded) % 4)
+    body = (struct.pack("<II", len(encoded), 0x4E4F534A) + encoded
+            + import_bytes[20 + size:])
+    try:
+        import_source.write_bytes(struct.pack("<III", 0x46546C67, 2, 12 + len(body)) + body)
+        rejected("model.import_ancestor_matrix", *base, "invalid-shear", "--scene", "Main",
+                 "--mode", "selected", "--node", c, "--dry-run")
+    finally:
+        import_source.write_bytes(import_bytes)
     # Negative source witnesses live only in the disposable Project. Restore
     # the exact bytes even if a future validation unexpectedly admits one.
     static_path = project / "assets/models/static-multimaterial.glb"
@@ -218,6 +300,21 @@ def witness(cli, source, project, package_export, render=False, preparation=None
             subprocess.run([str(preparation), "--model-package-admission", str(path)],
                            input=json.dumps(request), text=True, check=True, timeout=120)
 
+        # Include the actual imported Stage, with the same authored playback
+        # and camera selection used by the independent readback oracle. This
+        # makes the runtime witness reachable through an ordinary Room exit.
+        destination.write_text(json.dumps(import_playback_stage(imported["stage"])))
+        imported_room = project / "records/rooms/imported-stage.yaml"
+        imported_room.write_text("""id: imported-stage
+label: Imported Stage
+data:
+  displayName: Imported Stage
+  stages:
+    - {slotId: imported, stage: generated-stage}
+""")
+        room = project / "records/rooms/static-multimaterial.yaml"
+        room.write_text(room.read_text() +
+                        "    - {id: imported, label: Imported Stage, direction: north, target: imported-stage}\n")
         package = project.parent / "fixture.ntpkg"
         # French paint is the localized witness. Other messages and images
         # deliberately exercise the development-quality source fallback.
@@ -241,6 +338,7 @@ def witness(cli, source, project, package_export, render=False, preparation=None
         static_stage = project / "records/stages/static-multimaterial.yaml"
         room.write_text(room.read_text().split("  exits:")[0])
         (project / "records/rooms/articulated-rigid.yaml").unlink()
+        imported_room.unlink()
         stage.unlink()
         destination.unlink()
         (project / "records/motion-tracks/marker-motion.yaml").unlink()

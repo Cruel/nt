@@ -203,12 +203,17 @@ def articulated_model(variant="original"):
 def stage_import_model():
     m = Model()
     m.document["extensionsUsed"] = ["KHR_materials_unlit"]
-    mesh = m.quad(m.material("ImportPaint", [1, 0, 0, 1]))
-    a = m.node("A", mesh)
-    b = m.node("B", mesh, translation=[-2, 0, 0])
-    c = m.node("C", mesh, translation=[2, 0, 0])
-    d = m.node("D", mesh, translation=[0, 2, 0])
-    child = m.node("Child", mesh)
+    # Distinct colors and non-overlapping interiors make every imported
+    # primitive independently measurable instead of counting red pixels.
+    def tile(name, color, position):
+        mesh = m.quad(m.material(name + "Paint", color))
+        return m.node(name, mesh, translation=position, scale=[0.4, 0.4, 1])
+
+    a = tile("A", [1, 0, 0, 1], [0, 0, 0])
+    b = tile("B", [0, 1, 0, 1], [-2, 0, 0])
+    c = tile("C", [0, 0, 1, 1], [2, 0, 0])
+    d = tile("D", [1, 1, 0, 1], [0, 2, 0])
+    child = tile("Child", [1, 0, 1, 1], [0, 0, 0])
     parent = m.node("DescendantOnly", children=[child], translation=[0, -2, 0])
     perspective = m.add("cameras", {
         "type": "perspective", "perspective": {"yfov": math.pi / 3, "znear": 0.1},
@@ -223,6 +228,15 @@ def stage_import_model():
     m.document["scenes"] = [{"name": "Main", "nodes": [a, b, c, d, parent, cameras]}]
     m.document["scene"] = 0
     m.clip("Coupled", [a, b], "translation", [0, 0, 0, 1, 0, 0])
+    # The two coupled roots have different rest positions. A shared sampler
+    # would collapse both onto A at the start, concealing a missing draw.
+    coupled = m.document["animations"][-1]
+    coupled["samplers"].append({
+        "input": coupled["samplers"][0]["input"],
+        "output": m.floats([-2, 0, 0, -1, 0, 0], "VEC3"),
+        "interpolation": "LINEAR",
+    })
+    coupled["channels"][1]["sampler"] = 1
     m.clip("Independent", [d], "translation", [0, 2, 0, 0, 3, 0])
     m.clip("ChildOnly", [child], "translation", [0, 0, 0, 1, 0, 0])
     m.clip("CameraMotion", [cameras], "translation", [0, 0, 7, 0, 0, 8])
