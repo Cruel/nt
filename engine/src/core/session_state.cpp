@@ -1505,7 +1505,8 @@ bool SessionState::advance_model_motion_phases(std::chrono::microseconds elapsed
             continue;
         const auto next =
             phase.elapsed_us +
-            std::min(elapsed.count(), std::numeric_limits<std::int64_t>::max() - phase.elapsed_us);
+            std::min<std::int64_t>(elapsed.count(),
+                                   std::numeric_limits<std::int64_t>::max() - phase.elapsed_us);
         changed |= next != phase.elapsed_us;
         phase.elapsed_us = next;
     }

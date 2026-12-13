@@ -64,6 +64,10 @@ void certify(const std::filesystem::path& source)
     Fixture fixture(source);
     const auto policy = fixture.root / "i18n/project.yaml";
     const auto saved_policy = contents(policy);
+    const auto decoded_policy = open_yaml_source(saved_policy);
+    require(decoded_policy.accepted &&
+                !Json::parse(decoded_policy.source_json).contains("sourceLocaleLock"),
+            "Fixture omits the optional Source locale lock in canonical sparse YAML");
     auto initial = validate_project_localization(fixture.root);
     if (!initial.accepted)
         for (const auto& issue : initial.diagnostics)
@@ -661,8 +665,7 @@ void certify(const std::filesystem::path& source)
                 "Lua tracking retains a Message ID after insertion and source-literal edits");
     }
     require(
-        model.at("sourceLocaleLock") == "en" &&
-            contents(policy).find("sourceLocaleLock: null") != std::string::npos,
+        model.at("sourceLocaleLock") == "en" && contents(policy) == saved_policy,
         "Substantive translation work materializes an effective lock without rewriting the source");
     // A dirty gameplay TextContent changes the Message's source contract.
     // The saved French translation must not be validated against disk YAML.
@@ -864,12 +867,11 @@ void certify(const std::filesystem::path& source)
             "An effective sparse Source lock also protects unsaved working source edits");
 
     // Explicitly persist the effective lock before testing subsequent source
-    // changes: the sparse initial fixture deliberately leaves it omitted/null.
+    // changes: the canonical sparse initial fixture deliberately omits it.
     auto locked_policy = saved_policy;
-    const auto lock_position = locked_policy.find("sourceLocaleLock: null");
-    require(lock_position != std::string::npos, "Fixture has a sparse Source locale lock");
-    locked_policy.replace(lock_position, std::string("sourceLocaleLock: null").size(),
-                          "sourceLocaleLock: en");
+    if (!locked_policy.ends_with('\n'))
+        locked_policy += '\n';
+    locked_policy += "sourceLocaleLock: en\n";
     {
         std::ofstream output(policy, std::ios::binary | std::ios::trunc);
         output << locked_policy;
