@@ -65,7 +65,7 @@ describe('authoring scenes', () => {
       sceneRecordSchema.parse(
         decodeSparseRecordYaml('scenes', encodeSparseRecordYaml('scenes', record)),
       ),
-    ).toEqual(record);
+    ).toEqual(sceneRecordSchema.parse(record));
     expect(validateSceneData(project, 'speech', record)).toEqual([]);
     const result = compileAuthoringProjectValue(project);
     if (!result.ok) throw new Error(JSON.stringify(result.diagnostics));

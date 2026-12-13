@@ -182,7 +182,7 @@ const sceneRuntimeWorldOperationSchema = z.discriminatedUnion('kind', [
 ]);
 
 const commonRuntimeStep = {
-  blockRollback: z.boolean().optional(),
+  blockRollback: z.boolean().default(false).optional(),
   ...narrativeRefsField,
   id: entityIdSchema,
   label: z.string().min(1),
@@ -295,7 +295,7 @@ const showTextStepSchema = strict({
   ...commonRuntimeStep,
   ...safePoint,
   type: z.literal('show-text'),
-  seenTracking: z.enum(['normal', 'never']).optional(),
+  seenTracking: z.enum(['normal', 'never']).default('normal').optional(),
   seenKey: z.string().min(1).optional(),
   text: sceneTextContentSchema,
   speaker: sceneCharacterRefSchema.nullable(),
@@ -458,7 +458,7 @@ const conditionalBranchStepSchema = strict({
 });
 const choiceOptionSchema = strict({
   id: entityIdSchema,
-  seenTracking: z.enum(['normal', 'never']).optional(),
+  seenTracking: z.enum(['normal', 'never']).default('normal').optional(),
   seenKey: z.string().min(1).optional(),
   label: sceneTextContentSchema,
   condition: sceneConditionSchema.optional(),

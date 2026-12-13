@@ -313,15 +313,15 @@ const dialogueWindowFields = {
   meta: z.record(z.string().min(1), layoutPersistableValueSchema).optional(),
 };
 const dialogueSeenFields = {
-  seenTracking: z.enum(['normal', 'never']).optional(),
+  seenTracking: z.enum(['normal', 'never']).default('normal').optional(),
   seenKey: z.string().min(1).optional(),
 };
 
 const lineSegmentSchema = strict({
-  blockRollback: z.boolean().optional(),
+  blockRollback: z.boolean().default(false).optional(),
   ...dialogueWindowFields,
   ...dialogueSeenFields,
-  clearWindow: z.boolean().optional(),
+  clearWindow: z.boolean().default(false).optional(),
   ...narrativeRefsField,
   id: entityIdSchema,
   type: z.literal('line'),
@@ -466,9 +466,11 @@ export const dialogueSettingsDataSchema = strict({
 export const dialogueDataSchema = withSchemaDocumentation(
   strict({
     ...dialogueWindowFields,
+    presentationMode: z.string().min(1).default('adv').optional(),
+    windowPolicy: z.enum(['replace', 'append']).default('replace').optional(),
     layout: layoutRefSchema.nullable().optional(),
-    includeChoicesInWindow: z.boolean().optional(),
-    maxWindowEntries: z.number().int().min(1).max(100000).optional(),
+    includeChoicesInWindow: z.boolean().default(false).optional(),
+    maxWindowEntries: z.number().int().min(1).max(100000).default(100).optional(),
     kind: z.literal('dialogue'),
     displayName: z.string(),
     defaultSpeaker: dialogueCharacterRefSchema.nullable(),
