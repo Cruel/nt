@@ -287,6 +287,30 @@ not evidence for an unmeasured benchmark.
 
 ## Remaining acceptance work
 
+- The main-checkout benchmark now builds successfully in the standard preset.
+  Clean compiled revision `484751380d5162b10b9d0cb2134d5eddbf890899`, SHA-256
+  `ff0fb50f930888c9e7f5e4d584b3d636b1a03485f4ca40f565f02e53c38ecedd`;
+  the six existing tracked documentation/configuration edits were briefly
+  stashed for the clean incremental relink, then restored and compared
+  byte-for-byte. The untracked document was untouched. Static clean completed
+  three trials of 300 frames with p50/p95 54.387/88.078 ms (historical
+  59.007/93.053 ms), but 19 of 67 host observations detected another
+  `linux-debug` compilation. **Not admissible as a timing pass.** Retained
+  raw reports under `build/reports/canonical-yaml-vn-loop-2d-parity-contended/`;
+  the next attempt refused to start while compilation remained active.
+  No other user's build was interrupted. The exact clean benchmark and the
+  three hash-verified packages remain available; the report-only driver
+  `build/reports/issue-794/measure-preserved-packages.py` preserves original
+  package/compiler provenance and invokes the unchanged Phase 4 comparator.
+  After competing builds finish, execute from the main checkout:
+
+  ```sh
+  xvfb-run -a python3 -u build/reports/issue-794/measure-preserved-packages.py
+  ```
+
+  The driver refuses dirty builds, mismatched source inputs, package hashes,
+  competing work and existing output directories. It binds the actual
+  compiled revision rather than the later documentation-only ledger commit.
 - Complete matched-host 2D timing/counter measurements using the standard
   DevTools-disabled `linux-benchmark-debug` preset. Retain the clean source
   identity, package hashes, historical baseline provenance and unchanged
