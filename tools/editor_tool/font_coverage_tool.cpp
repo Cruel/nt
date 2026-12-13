@@ -114,8 +114,14 @@ std::vector<FontCoverageCacheEntry> font_coverage_failures;
 // resident entries use content proofs and exclude Message identity/path.
 using ClusterCounts = std::vector<std::pair<std::string, std::size_t>>;
 using ShapeCache = std::map<std::string, ClusterCounts>;
+struct RetainedShape {
+    ClusterCounts gaps;
+    std::uint64_t last_used = 0;
+};
+using RetainedShapeCache = std::map<std::string, RetainedShape>;
 constexpr std::string_view legacy_shape_ledger_prefix = "typography-shape-v1:";
-ShapeCache retained_shape_results;
+RetainedShapeCache retained_shape_results;
+std::uint64_t shape_use_sequence = 0;
 constexpr std::string_view shape_ledger_prefix = "typography-shape-v2:";
 constexpr std::size_t shape_ledger_limit = 512;
 constexpr std::size_t shape_ledger_byte_limit = 512 * 1024;
@@ -702,8 +708,10 @@ validate_font_coverage_request(const nlohmann::json& request,
                 if (!retained_key.empty()) {
                     std::scoped_lock lock(font_coverage_cache_mutex);
                     if (const auto prior = retained_shape_results.find(retained_key);
-                        prior != retained_shape_results.end())
-                        retained = prior->second;
+                        prior != retained_shape_results.end()) {
+                        retained = prior->second.gaps;
+                        prior->second.last_used = ++shape_use_sequence;
+                    }
                 }
                 ClusterCounts gaps;
                 if (retained) {
@@ -825,13 +833,24 @@ std::string font_coverage_ledger()
     // Persist a bounded subset of individual shaping proofs as well. A
     // changed locale projection can reuse these without trusting old Message
     // paths, severity, or source metadata; those are reconstructed per use.
+    // Prefer recently computed/reused shapes over lexical key order: a large
+    // unrelated Project must not monopolize the durable proof budget.
+    std::vector<const RetainedShapeCache::value_type*> recent;
+    recent.reserve(retained_shape_results.size());
+    for (const auto& entry : retained_shape_results)
+        recent.push_back(&entry);
+    std::sort(recent.begin(), recent.end(), [](const auto* left, const auto* right) {
+        return left->second.last_used > right->second.last_used;
+    });
     std::size_t shapes = 0;
     std::size_t bytes = 0;
-    for (const auto& [key, gaps] : retained_shape_results) {
-        const auto response = nlohmann::json(gaps).dump();
-        if (shapes == shape_ledger_limit ||
-            bytes + key.size() + response.size() > shape_ledger_byte_limit)
+    for (const auto* entry : recent) {
+        if (shapes == shape_ledger_limit)
             break;
+        const auto& [key, shape] = *entry;
+        const auto response = nlohmann::json(shape.gaps).dump();
+        if (bytes + key.size() + response.size() > shape_ledger_byte_limit)
+            continue;
         result.push_back({{"request", std::string(shape_ledger_prefix) + key},
                           {"fingerprints", nlohmann::json::array()},
                           {"exitCode", 0},
@@ -850,7 +869,7 @@ bool restore_font_coverage_ledger(std::string_view snapshot)
         if (!value.is_array() || value.size() > 72 + shape_ledger_limit)
             return false;
         std::vector<FontCoverageCacheEntry> successes, failures;
-        ShapeCache shapes;
+        RetainedShapeCache shapes;
         std::size_t shape_bytes = 0;
         for (const auto& item : value) {
             if (!item.is_object() || item.size() != 5 || !item.at("request").is_string() ||
@@ -901,7 +920,10 @@ bool restore_font_coverage_ledger(std::string_view snapshot)
                     else
                         return false;
                 }
-                if (!shapes.emplace(key, std::move(gaps)).second)
+                // The durable array is newest-first. Older lexical-order
+                // ledgers remain valid, with that order as initial priority.
+                const auto last_used = shape_ledger_limit - shapes.size();
+                if (!shapes.emplace(key, RetainedShape{std::move(gaps), last_used}).second)
                     return false;
                 continue;
             }
@@ -936,6 +958,7 @@ bool restore_font_coverage_ledger(std::string_view snapshot)
         font_coverage_cache = std::move(successes);
         font_coverage_failures = std::move(failures);
         retained_shape_results = std::move(shapes);
+        shape_use_sequence = shape_ledger_limit;
         return true;
     } catch (...) {
         return false;
@@ -1102,7 +1125,9 @@ validate_font_coverage(std::string_view request_json,
         std::scoped_lock lock(font_coverage_cache_mutex);
         if (retained_shape_results.size() + pending_shapes.size() > 4096)
             retained_shape_results.clear();
-        retained_shape_results.merge(pending_shapes);
+        for (auto& [key, gaps] : pending_shapes)
+            retained_shape_results.insert_or_assign(
+                key, RetainedShape{std::move(gaps), ++shape_use_sequence});
     }
     for (const auto& item : results)
         if (item.eligible && !item.retained) {

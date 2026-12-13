@@ -190,6 +190,63 @@ TEST_CASE("font coverage separates shared Message uses by resolved face and styl
     CHECK(bold_failed);
 }
 
+TEST_CASE("font coverage ledger retains recently used shapes under capacity pressure")
+{
+    struct RestoreLedger {
+        std::string prior;
+        ~RestoreLedger() { (void)noveltea::tooling::restore_font_coverage_ledger(prior); }
+    } restore{noveltea::tooling::font_coverage_ledger()};
+    REQUIRE(noveltea::tooling::restore_font_coverage_ledger("[]"));
+    auto request = coverage_request();
+    const auto run = [](const nlohmann::json& value) {
+        return nlohmann::json::parse(
+            noveltea::tooling::validate_font_coverage(value.dump()).response_json);
+    };
+    // A large Project can fill the persisted shape budget before the next
+    // Project validates. Lexical ordering must not decide which proofs survive.
+    auto bulk = coverage_request();
+    auto& bulk_locale = bulk["locales"][0];
+    bulk_locale["locale"] = "aa";
+    bulk_locale["messages"] = nlohmann::json::array();
+    for (int i = 0; i < 520; ++i) {
+        const auto suffix = std::to_string(i);
+        bulk_locale["messages"].push_back({{"messageId", "bulk-" + suffix},
+                                           {"sourcePath", "/bulk/" + suffix},
+                                           {"text", "Coverage pressure " + suffix}});
+    }
+    REQUIRE(run(bulk)["work"]["executedShapes"] == 520);
+    // Promote an old shape through a different Message use. The locale
+    // result must miss, but the content-proven shape must hit.
+    auto promoted = bulk;
+    promoted["locales"][0]["messages"] = nlohmann::json::array({bulk_locale["messages"][0]});
+    promoted["locales"][0]["messages"][0]["sourcePath"] = "/promoted";
+    const auto promotion = run(promoted);
+    REQUIRE(promotion["ok"] == true);
+    CHECK(promotion["work"]["executedShapes"] == 0);
+    CHECK(promotion["work"]["reusedShapes"] == 1);
+    auto& messages = request["locales"][0]["messages"];
+    messages[0]["text"] = "Recent coverage one";
+    messages.push_back(
+        {{"messageId", "two"}, {"sourcePath", "/two"}, {"text", "Recent coverage two"}});
+    messages.push_back(
+        {{"messageId", "three"}, {"sourcePath", "/three"}, {"text", "Recent coverage three"}});
+    REQUIRE(run(request)["work"]["executedShapes"] == 3);
+    const auto ledger = noveltea::tooling::font_coverage_ledger();
+    REQUIRE(noveltea::tooling::restore_font_coverage_ledger("[]"));
+    REQUIRE(noveltea::tooling::restore_font_coverage_ledger(ledger));
+    CHECK(noveltea::tooling::font_coverage_ledger() == ledger);
+    promoted["locales"][0]["messages"][0]["sourcePath"] = "/promoted-after-restore";
+    const auto retained = run(promoted);
+    REQUIRE(retained["ok"] == true);
+    CHECK(retained["work"]["executedShapes"] == 0);
+    CHECK(retained["work"]["reusedShapes"] == 1);
+    messages[2]["text"] = "Changed coverage three";
+    const auto changed = run(request);
+    REQUIRE(changed["ok"] == true);
+    CHECK(changed["work"]["executedShapes"] == 1);
+    CHECK(changed["work"]["reusedShapes"] == 2);
+}
+
 TEST_CASE("font coverage invalidates same-size restored-mtime font changes")
 {
     const auto root = std::filesystem::temp_directory_path() /
