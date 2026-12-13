@@ -187,10 +187,29 @@ The authoring CLI and preparation helper hashes match the integrated
 checkpoint above. The pinned #653 historical fixture's current-schema
 conversion, static/active package export and motion package admission all
 passed in `local-final-2d-preparation/`. This is preparation evidence, not
-performance parity. The actual disabled-player builds and full matched timing
-comparison remain outstanding. A stale shared vcpkg fingerprint correctly
-prevented reconfiguration of the old Debug build; a fresh binary directory
-is used for disabled variants.
+performance parity. The matched timing comparison remains outstanding.
+
+Both actual disabled Linux Debug player variants now pass their package
+rejection witnesses. A stale shared vcpkg fingerprint correctly prevented
+reconfiguration of the old Debug build, so a fresh binary directory was
+used. The Model-disabled build initially failed under `-Werror` because the
+Model pointer in Stage preparation was unused in that compile-time branch.
+The one-line correction (`34b97e26a`, integrated as `4f7cc2892`) is confined
+to the Model-disabled branch; enabled runtime behavior is unchanged. Both
+variants reject their actual packages before boot, with exit code 2 and
+an explicit `/package/required_features` diagnostic. Warnings-as-errors
+remain enabled.
+
+| Actual player configuration | Package | Result | Player SHA-256 |
+| --- | --- | --- | --- |
+| Model ON, Ozz OFF | Animated | PASS: missing `model-3d-ozz` | `ff37f584e997aa38df61c20f740677d53fbf597f69e290f0a1332a671f8828e1` |
+| Model OFF, Ozz OFF | Static only | PASS: missing `model-3d` | `340708f4c5b0b7d2c26ae5dfcc1599e6d6749d7bfc1d96a69940a9d038ee8309` |
+
+The actual package hashes match the integrated checkpoint. Reports are in
+`local-final-ozz-off-template/` and `local-final-model-off-template/`, with
+build logs and configuration snapshots under `build/reports/issue-786/`.
+The clean benchmark candidate is now `34b97e26a`, which differs from
+`6c7e3184d` only in the compile-disabled branch above.
 
 ## Remaining V2 acceptance
 
@@ -211,9 +230,10 @@ is used for disabled variants.
 - Recheck the passing mounted Stage import draw/lease and spawn-budget
   negative-diagnostics runtime witnesses on the integrated candidate.
 - Recheck #778 cgltf host-only and #780 optional Ozz admission and mounted/packaged
-  integration, exact configuration, actual disabled templates and link/binary
-  closure. Development package/bootstrap mixed-source, Canvas and primitive-3D
-  closure now pass; prior first-link evidence is not yet requalified.
+  integration, exact configuration and link/binary closure. Both actual
+  disabled-template rejection checks now pass (targeted checkpoint above).
+  Development package/bootstrap mixed-source, Canvas and primitive-3D
+  closure also pass; prior first-link evidence is not yet requalified.
 - Run full native CTest, editor check/test, web-debug and cxx-policy, and
   repository schema/module/CLI link-closure gates. Android Debug Gradle/native
   builds passed with Ozz both enabled and disabled at the integrated revision
