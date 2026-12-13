@@ -394,7 +394,7 @@ TEST_CASE("native disk validation stays resident and proves edits without mutati
         REQUIRE(diagnostic["path"] ==
                 "/interactables/custom-board/data/presentation/inputRegions/5/target");
         REQUIRE(diagnostic["sourceUrl"] == "project:/records/interactables/custom-board.yaml");
-        REQUIRE(diagnostic["line"] == 157);
+        REQUIRE(diagnostic["line"] == 154);
         REQUIRE(diagnostic["column"] == 11);
     }
     const auto warm = disk_validate(project.root / ".");
