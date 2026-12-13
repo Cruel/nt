@@ -11,7 +11,7 @@ Use this entrypoint before changing CMake presets, dependencies, shader compilat
 - `docs/build/LOCAL_BUILD_CACHE.md` documents automatic local compiler caching, Linux Debug artifact optimizations and the host-local dependency store.
 - `docs/build/GRAPHICS_BENCHMARK.md` documents the standalone Linux/Android SDL3/bgfx graphics benchmark, measurement semantics, platform launch/ADB report retrieval, and hardware smoke.
 - `docs/build/COVERAGE.md` describes separate informational native/editor coverage, exclusions, CI artifacts, and local measurement.
-- `docs/build/EXTENDED_QUALIFICATION.md` documents the nightly/on-demand exact-SHA diagnostic workflow, qualification evidence, and cache allocation boundary.
+- `docs/build/EXTENDED_QUALIFICATION.md` covers local sanitizer runs, nightly diagnostics, and qualification evidence.
 - `docs/build/DEVELOPMENT_SNAPSHOTS.md` describes exact-commit master toolchain publication, consumer verification, and retention.
 - `docs/build/RELEASE_CANDIDATES.md` documents the #642 integration-branch candidate manifest, trusted producer/consumer seam, bounded compiler/dependency caching and cache-budget maintenance; it is not yet a completed Build/Release cutover.
 - `docs/build/DEVELOPMENT_EXAMPLES.md` describes the exact public-examples pin, qualification artifact, pin-update PR workflow, and local site preparation contract.
@@ -38,6 +38,10 @@ Use this entrypoint before changing CMake presets, dependencies, shader compilat
 - `package.json` and scripts under `scripts/` may provide Web smoke and helper commands.
 
 ## Agent Rules
+
+For CI scheduling and cache changes, use the [Build workflow](../../.github/workflows/build.yml)
+and the [candidate cache policy](RELEASE_CANDIDATES.md) as the source of truth. Compare cold and
+warm runs at the same revision before changing timeouts.
 
 Keep Linux and Web builds healthy after engine/build changes. Run the smallest relevant build first, then the broader build or smoke check called out by `docs/build/BUILD_AND_VERIFY.md` when the touched area requires it.
 

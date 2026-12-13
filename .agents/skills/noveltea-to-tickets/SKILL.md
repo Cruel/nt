@@ -45,7 +45,7 @@ Use the repository's single-current-contract and migration rules when selecting 
 
 #### Verification ownership
 
-Apply the repository's verification policy: default implementation slices to V1, create or reuse a final V2 certification ticket blocked by all required slices, and reuse existing V3 qualification boundaries where applicable. Assign every acceptance requirement to its owning ticket without duplicating broad verification.
+Apply the repository's verification policy: default implementation slices to V1, create or reuse a final V2 certification ticket blocked by all required slices, and reuse existing V3 qualification boundaries where applicable. Assign every acceptance requirement to its owning ticket without duplicating broad verification. Verification commands must reference the standard CMake presets and build directories in `docs/build/BUILD_AND_VERIFY.md`—never ticket-specific `-B` build directories.
 
 ### 4. Quiz the user
 
@@ -119,4 +119,4 @@ State the verification level, required checks, and the owner of deferred verific
 
 </issue-template>
 
-In either form, avoid specific file paths or code snippets: they go stale fast. Exception: if a prototype produced a snippet that encodes a decision more precisely than prose can (state machine, reducer, schema, type shape), inline it and note briefly that it came from a prototype. Trim to the decision-rich parts, not a working demo, just the important bits.
+In either form, avoid brittle code snippets; concise target file boundaries (`Create` / `Modify` / `Delete`) and runnable standard-preset verification commands are encouraged when they ground the slice against the current tree. Exception for code snippets: if a prototype produced a snippet that encodes a decision more precisely than prose can (state machine, reducer, schema, type shape), inline it and note briefly that it came from a prototype. Trim to the decision-rich parts, not a working demo, just the important bits.

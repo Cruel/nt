@@ -538,6 +538,10 @@ The CLI does not require Electron or an open editor. If an editor is open, its w
 
 ## Build and release
 
+Build the local executable with `pnpm -C editor run noveltea:build`. To exercise native compilation
+with a saved project, run `noveltea --no-daemon --project path/to/project package export --output /tmp/game.ntpkg`
+and inspect the archive with `unzip -t /tmp/game.ntpkg`.
+
 The native C++ build identity, executable hash, engine worker hash and resource
 closure are checked against the actual installed binary, independent of the
 build-time JavaScript schema generator. Tagged releases publish `noveltea-<tag>-linux-x64.tar.gz` and

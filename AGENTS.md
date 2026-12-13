@@ -110,7 +110,11 @@ Keep stable editor behavior documented in the editor docs hierarchy. Do not rein
 
 ## Build and Verification Commands
 
-Follow the verification boundaries in `docs/agents/development.md`: V1 focused implementation verification by default, V2 integrated specification certification, and V3 release qualification. Use the smallest sufficient command set for the touched area, but keep Linux and Web healthy during engine work. Full suites and broad qualification are not routine V1 requirements. `docs/build/BUILD_AND_VERIFY.md` and `docs/build/OVERVIEW.md` are the source of truth for build and verification details.
+Follow the verification boundaries in `docs/agents/development.md`: V1 focused implementation verification by default, V2 integrated specification certification, and V3 release qualification. Use the smallest sufficient command set for the touched area, keeping Linux and Web healthy during engine work and verifying `editor/` directly when changing editor code. Full suites and broad qualification are not routine V1 requirements. `docs/build/BUILD_AND_VERIFY.md` and `docs/build/OVERVIEW.md` are the source of truth for build and verification commands.
+
+For standard builds such as Debug and Release, use the current worktree’s preset directory.
+Do not create separate build directories per ticket, branch, review or agent. See
+[Build and Verify](docs/build/BUILD_AND_VERIFY.md) for exceptions and focused commands.
 
 All local CMake builds must respect the existing `CMAKE_BUILD_PARALLEL_LEVEL` environment variable.
 Do not override it with `cmake --build --parallel`, build-tool arguments such as `-j`, direct `ninja`
@@ -120,55 +124,10 @@ overlapping preset builds can still exhaust memory even when each individual bui
 Run Linux, Web, Android, sanitizer, and policy builds sequentially unless the user explicitly requests
 concurrent execution.
 
-Common engine verification (select targets and tests for V1; broaden at the owning V2/V3 boundary):
-
-```sh
-cmake --preset linux-debug
-cmake --build --preset linux-debug --target "$affected_target"
-ctest --test-dir build/linux-debug --output-on-failure -R '<relevant-test-regex>'
-cmake --preset web-debug
-cmake --build --preset web-debug --target "$affected_target"
-cmake --build --preset web-debug --target cxx-policy
-```
-
-Run the repository-pinned clang-format for touched C/C++ files before final verification. Use the
-CMake targets below rather than an ambient system `clang-format` binary:
-
-```sh
-cmake --build --preset linux-debug --target format-check
-cmake --build --preset linux-debug --target format
-```
-
-Prefer checking first. Use `format` when the touched files need mechanical cleanup, but do not reformat unrelated files as part of a behavior change unless the user explicitly asks for a formatting-only pass.
-
-Run the Linux sandbox when rendering, input, runtime loop, or UI behavior changes:
-
-```sh
-./build/linux-debug/apps/sandbox/noveltea-sandbox
-```
-
-Run the Android build when CMake, SDL3, bgfx, shader, platform, JNI/Gradle, or packaged asset behavior changes and the Android SDK is available:
-
-```sh
-cd android
-./gradlew :app:assembleDebug
-```
-
-When changing code under `editor/`, verify the editor package directly before finishing the task. At V1, use relevant typechecking, focused tests and affected build/smoke checks:
-
-```sh
-pnpm -C editor run typecheck
-pnpm -C editor run test '<relevant-test-file>'
-```
-
-Run the full editor checks and test suite at the owning integration boundary or when a concrete risk requires it:
-
-```sh
-pnpm -C editor run check
-pnpm -C editor run test
-```
-
-Run the editor application or the narrowest relevant UI smoke check when the change affects editor rendering, interaction, routing, or preview behavior. If a verification command cannot run in the current environment, state exactly why and record the closest completed check.
+Use the repository-pinned CMake `format-check` / `format` targets rather than an ambient system
+`clang-format` binary, and do not reformat unrelated files during a behavior change. If a required
+verification command cannot run in the current environment, state why and record the closest
+completed check.
 
 ## Code Comments
 

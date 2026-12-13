@@ -208,3 +208,7 @@ build/cli/linux/noveltea --project tests/projects/feature-lab test run rooms-int
 The Web export checker covers the Devtools Snapshot, debug report, RmlUi Debugger control,
 Console/Trace transport, runtime debug snapshot, debugger mutations, and fast-forward tooling. CI
 runs it against both devtools-off and devtools-on editor-preview builds.
+
+For the standalone Web player, build `noveltea-player` with `web-release-devtools` and run
+`node scripts/web-player-package-smoke.mjs --build-dir build/web-release-devtools --imgui --package /path/to/feature-lab.ntpkg`.
+The smoke checks that F10 shows and hides Dear ImGui.

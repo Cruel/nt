@@ -9,6 +9,8 @@
             "binaryDir": "${sourceDir}/build/linux-debug",
             "cacheVariables": {
                 "CMAKE_BUILD_TYPE": "Debug",
+                "CMAKE_C_FLAGS_DEBUG": "-g1",
+                "CMAKE_CXX_FLAGS_DEBUG": "-g1",
                 "CMAKE_JOB_POOLS": "link_pool=1",
                 "CMAKE_JOB_POOL_LINK": "link_pool",
                 "CMAKE_TOOLCHAIN_FILE": "$env{VCPKG_ROOT}/scripts/buildsystems/vcpkg.cmake",

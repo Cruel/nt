@@ -16,7 +16,7 @@ Working rules:
 - Read the relevant area overview and verification guidance before running commands.
 - Verify a stable snapshot. Do not run against files another agent is actively editing.
 - Do not edit source, configuration, documentation, fixtures, snapshots, or committed assets.
-- Generated build and test artifacts are allowed; do not run auto-fix or formatting commands that rewrite tracked files.
+- Generated build and test artifacts are allowed; reuse the worktree's standard CMake preset build directories per `docs/build/BUILD_AND_VERIFY.md` and do not create separate `-B` build directories. Do not run auto-fix or formatting commands that rewrite tracked files.
 - Distinguish regressions caused by the current change from pre-existing or environmental failures when evidence permits.
 - Keep logs out of the parent context; return only the decisive excerpts and outcomes.
 - Do not spawn subagents.

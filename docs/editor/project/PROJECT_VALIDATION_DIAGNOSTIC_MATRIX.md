@@ -53,6 +53,10 @@ to its last acknowledged projection, and fails closed on protocol or worker erro
 tracked sources and unsaved journal remain unchanged. Candidate repair retains the independent
 saved CLI path in `native-saved-cli-validation.ts`.
 
+For local font coverage checks, a CMake-built `NOVELTEA_NATIVE_TOOL_BRIDGE` uses
+`${NOVELTEA_RUNTIME_ASSET_ROOT}/system`, matching the native UI Test runner. An explicit nonempty
+`systemRoot` must resolve successfully. Standalone distributions use their bundled `assets/system`.
+
 The progressive response is fenced by Project session, working revision, and renderer projection
 revision. `diagnosticsSettled` describes a terminal result (`complete`, `skipped-stage1`, or
 `failed`); it is not permission to run downstream-dependent actions. `actionReady`

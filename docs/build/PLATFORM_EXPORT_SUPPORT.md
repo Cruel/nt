@@ -156,6 +156,34 @@ workflow independently inspects the real artifacts and boots two AAB-derived
 package revisions in the emulator. Publicly trusted release signing remains
 dependent on external private keystore credentials and is not claimed by CI.
 
+## Local Web and Android smoke
+
+Run from the repository root with the target SDK active.
+
+```sh
+./scripts/run-web.sh --project tests/projects/feature-lab
+./scripts/run-android.sh --project tests/projects/feature-lab/project.yaml
+```
+
+The Web helper selects the threaded or single-threaded template from the export profile and
+serves the exported project. See its [usage](../../scripts/run-web.sh) for profile, devtools,
+performance counters, and readback options.
+
+The Android helper selects an ADB target, builds a matching template, then exports, verifies,
+and installs the APK. Use `--device SERIAL` for a specific target. Use `--release` with the
+local debug keystore for an optimized device smoke, or `--release --devtools` for the optimized
+debugger. For surface changes, check launch from the lock screen, Home and return, lock and unlock,
+and repeated surface recreation on a physical device.
+
+To build an Android template directly, use the Gradle project with one ABI per invocation.
+Set `-PnovelteaAbi=x86_64` for an emulator build or `-PnovelteaAbi=arm64-v8a` for ARM64.
+`-PnovelteaOrientation` accepts `landscape` or `portrait`. The
+[Build workflow](../../.github/workflows/build.yml) shows the packaging inputs for
+[`PackageNovelTeaAndroidPlayerTemplate.cmake`](../../cmake/PackageNovelTeaAndroidPlayerTemplate.cmake),
+including the matching `essl-300` shader assets and pinned bundletool.
+
+## Template inputs and compatibility
+
 Current release automation uses Emscripten 6.0.0 and an Android set certified together: Gradle 8.9,
 Android Gradle Plugin 8.7.3, Java 17, API/target/compile SDK 35, build-tools 35.0.0,
 NDK 28.2.13676358 (r28c), CMake 3.31.6, and bundletool 1.18.1. Those are template build inputs,

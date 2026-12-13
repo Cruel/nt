@@ -10,6 +10,31 @@ diagnostics. Required production-target compilation, public/native CLI
 correctness, ordinary CTest, Feature Lab, and package/export correctness remain
 in `Build`.
 
+## Local sanitizer checks
+
+Use `linux-sanitize` for parser, filesystem, callback, and ownership changes. Build and run only
+the affected cases. For example, the rich text parser smoke runs as follows.
+
+```sh
+cmake --preset linux-sanitize
+cmake --build --preset linux-sanitize --target noveltea_fuzz_rich_text
+ASAN_OPTIONS=detect_leaks=1:halt_on_error=1 UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1 \
+  ctest --test-dir build/linux-sanitize --output-on-failure --no-tests=error \
+  -R '^noveltea_fuzz_rich_text_smoke$'
+```
+
+The [Extended workflow](../../.github/workflows/extended-qualification.yml) owns the complete
+target list and selectors, including the `asan-smoke` and `fuzz-smoke` labels. It runs GPU smoke
+separately with leak reporting disabled because Mesa/EGL can retain driver allocations at exit.
+Keep leak detection enabled for parser and authoring tests.
+
+For host/backend lifetime changes, also check the devtools stub using `linux-sanitize`, which
+disables devtools. Build `noveltea_host_tests`, `noveltea_ui_tests`, `noveltea_ui_backend_tests`,
+and `public-header-probes`. Run the affected cases under Xvfb with the same sanitizer options.
+
+For sustained fuzzing, use a separate Clang build with `NOVELTEA_BUILD_FUZZERS=ON` and
+`NOVELTEA_USE_LIBFUZZER=ON`. Run the affected `noveltea_fuzz_*` executable with a corpus directory.
+
 ## Selecting a revision
 
 A manual dispatch accepts an exact lowercase 40-character `sha`; if omitted,
