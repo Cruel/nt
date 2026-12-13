@@ -1046,6 +1046,44 @@ TEST_CASE("Mounted Model Motion Track scrubs mesh and bounds without moving the 
     CHECK(invalid.error().front().code == "motion.model_ambient_tracked_region");
 }
 
+TEST_CASE("Model morph pose composes defaults, clips, overrides, motion and visual-only writes",
+          "[model-ozz]")
+{
+    const ModelMorphChannel a{0, 0}, b{1, 0};
+    Model model{id<AssetId>("prop"), {.scene = 0}, {}, {}};
+    model.playback_catalog = ModelPlaybackCatalog{{}, {}, {true}};
+    model.playback_catalog->morph_channels = {a, b};
+    model.playback_catalog->morph_keys = {{"smile", {a, b}}};
+    model.morph_weights = {{"smile", .5}};
+    const auto occurrence = StageOccurrenceId::from_number(1);
+    StageEvaluationSamples samples;
+    auto input = std::make_shared<ModelPoseInputs>();
+    input->morph_defaults = {{a, 0}, {b, .25f}};
+    input->clip_morphs = {{a, .75f}};
+    input->visual_clip_morphs = ModelMorphPose{{a, .25f}, {b, .5f}};
+    samples.model_pose_inputs[occurrence] = input;
+    auto settled = evaluate_sampled_model_morphs(model, occurrence, samples);
+    REQUIRE(settled);
+    CHECK(settled.value() == ModelMorphPose{{a, .5f}, {b, .5f}});
+    input->morph_weights = {{"smile", 1.0}};
+    samples.model_morph_motion_replace[occurrence]["smile"] = 2;
+    samples.model_morph_motion_additive[occurrence]["smile"] = 3;
+    settled = evaluate_sampled_model_morphs(model, occurrence, samples);
+    REQUIRE(settled);
+    CHECK(settled.value() == ModelMorphPose{{a, 4}, {b, 4}});
+    samples.controllers[occurrence].model_clip_morphs = {{a, .1f}};
+    auto visual = evaluate_sampled_model_morphs(model, occurrence, samples, true);
+    REQUIRE(visual);
+    CHECK(visual.value() == ModelMorphPose{{a, .1f}, {b, 4}});
+    samples.controllers[occurrence].model_morph_weights["smile"] = -2;
+    visual = evaluate_sampled_model_morphs(model, occurrence, samples, true);
+    REQUIRE(visual);
+    CHECK(visual.value() == ModelMorphPose{{a, -2}, {b, -2}});
+    CHECK(evaluate_sampled_model_morphs(model, occurrence, samples).value() == settled.value());
+    samples.controllers[occurrence].model_morph_weights["missing"] = 0;
+    CHECK_FALSE(evaluate_sampled_model_morphs(model, occurrence, samples, true));
+}
+
 TEST_CASE("World output evaluates camera, billboards, draw order and occluded ray hits",
           "[spatial]")
 {

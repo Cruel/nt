@@ -448,6 +448,8 @@ RuntimeSession::RuntimeSession(const core::CompiledProject& project, ScriptInvoc
         m_checkpoint_service.defer_candidate_writes();
     m_kernel->bind_profile(m_profile);
     m_kernel->gateway().bind_services(this);
+    m_kernel->bind_model_playback_source(
+        [this](const core::StageNodeKey& key) { return model_playback_source(key); });
     m_kernel->world().bind_drop_move_source([this]() -> std::optional<DropMoveRequest> {
         if (!m_logical_stage_snapshot || m_pending_operation_publication)
             return std::nullopt;
@@ -636,6 +638,18 @@ core::Diagnostics RuntimeSession::settle_transaction(bool capture_rollback)
 void RuntimeSession::queue_input(core::RuntimeInputMessage input)
 {
     m_script_inputs.push_back(std::move(input));
+}
+
+std::shared_ptr<const core::ModelPoseInputs>
+RuntimeSession::model_playback_source(const core::StageNodeKey& key) const
+{
+    const auto& snapshot = m_stage_occurrences.snapshot();
+    const auto* target = m_stage_occurrences.resolve(key);
+    if (!target)
+        return {};
+    const auto inputs = m_presentation.model_pose_inputs(snapshot);
+    const auto found = inputs.find(target->occurrence);
+    return found == inputs.end() ? nullptr : found->second;
 }
 
 void RuntimeSession::commit_logical_stage_sample()
@@ -1430,8 +1444,11 @@ core::Diagnostics RuntimeSession::execute_deferred_command(const DeferredRuntime
                 auto source_state = m_kernel->state();
                 const auto& previous = source_state.model_playback_state();
                 const auto it = previous.find(payload.key);
+                const auto source =
+                    payload.command.fade_ms ? model_playback_source(payload.key) : nullptr;
                 auto next = core::apply_model_playback_command(
-                    *model, it == previous.end() ? nullptr : &it->second, payload.command);
+                    *model, it == previous.end() ? nullptr : &it->second, payload.command, false,
+                    source.get());
                 if (!next) {
                     diagnostics = std::move(next).error();
                     return;
@@ -4207,8 +4224,11 @@ RuntimeSession::WorkResult RuntimeSession::apply_input(const core::RuntimeInputM
                                     if constexpr (std::is_same_v<Command,
                                                                  core::ControllerModelCommand>)
                                         return RuntimeCommandGateway::
-                                            apply_controller_model_command(m_project, candidate,
-                                                                           *node, item);
+                                            apply_controller_model_command(
+                                                m_project, candidate, *node, item,
+                                                item.command.fade_ms
+                                                    ? model_playback_source(item.key).get()
+                                                    : nullptr);
                                     else if constexpr (std::is_same_v<Command,
                                                                       core::ControllerLightCommand>)
                                         return candidate.set_stage_node_light(m_project, item.key,

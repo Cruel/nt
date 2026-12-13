@@ -521,6 +521,9 @@ Clip commands may select `layer` (0–7). Layer 0 retains disjoint-channel write
 layers have one active clip. Play and set-layer accept `mode` (override/additive),
 `weight` (0–1), and `mask` (an array of Model Node bindings/names, including their
 subtrees). Omitted policy fields retain the current policy, and an empty mask clears it.
+Play with `replace=true` and `fade_ms` (integer 0–10000) crossfades displaced
+writers visually. In-flight fades are disposable: authoritative picking and Save/Load
+use the settled clip, and Semantic Skip snaps to that clip.
 Stop with an explicit layer and no clip stops just that layer. Morph override commands
 use `morph_target` and, for set, `morph_weight` (-4–4). Visibility override commands
 use `node` and, for set, `visible`; false hides the node's mesh subtree without removing

@@ -24,6 +24,7 @@ export type ModelPlaybackFieldsValue = Pick<
   | 'mask'
   | 'morphTarget'
   | 'morphWeight'
+  | 'fadeMs'
   | 'visible'
 >;
 
@@ -63,6 +64,7 @@ function clean(value: ModelPlaybackFieldsValue): ModelPlaybackFieldsValue {
     mask,
     morphTarget,
     morphWeight,
+    fadeMs,
     visible,
   } = value;
   const result: ModelPlaybackFieldsValue = { owner, target, action };
@@ -125,6 +127,9 @@ function clean(value: ModelPlaybackFieldsValue): ModelPlaybackFieldsValue {
       if (rate !== undefined && (!Number.isFinite(rate) || rate <= 0 || rate > 64))
         throw new Error('Playback rate must be in (0, 64].');
       Object.assign(result, { loopMode, clock, rate, paused, replace });
+      if (fadeMs !== undefined && (!Number.isInteger(fadeMs) || fadeMs < 0 || fadeMs > 10000))
+        throw new Error('Fade duration must be an integer from 0 to 10000 ms.');
+      if (fadeMs) result.fadeMs = fadeMs;
     } else if (action === 'seek') {
       if (seconds !== undefined && !Number.isFinite(seconds))
         throw new Error('Enter a finite seek time.');
@@ -160,6 +165,7 @@ export function replaceModelPlayback<T extends ModelPlaybackFieldsValue>(
     mask: _mask,
     morphTarget: _morphTarget,
     morphWeight: _morphWeight,
+    fadeMs: _fadeMs,
     visible: _visible,
     ...rest
   } = current;
@@ -403,6 +409,18 @@ function PlaybackDraft({
       )}
       {draft.action === 'play' && (
         <>
+          <label>
+            Crossfade (ms)
+            <input
+              className={control}
+              type="number"
+              min={0}
+              max={10000}
+              step={1}
+              value={draft.fadeMs ?? 0}
+              onChange={(e) => update({ fadeMs: e.currentTarget.valueAsNumber })}
+            />
+          </label>
           <label>
             Loop
             <select

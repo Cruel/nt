@@ -575,7 +575,10 @@ RuntimeCommandGateway::controller_candidate(std::span<const core::ControllerComm
                     if (!node)
                         return core::Result<void, core::Diagnostics>::failure(
                             gateway_error("model.invalid_target", "Model target is unavailable."));
-                    return apply_controller_model_command(m_project, candidate, *node, item);
+                    return apply_controller_model_command(
+                        m_project, candidate, *node, item,
+                        item.command.fade_ms ? m_services->model_playback_source(item.key).get()
+                                             : nullptr);
                 } else if constexpr (std::is_same_v<T, core::ControllerTransition>) {
                     return core::Result<void, core::Diagnostics>::failure(
                         gateway_error("runtime.controller_transition_not_last",
@@ -593,7 +596,8 @@ RuntimeCommandGateway::controller_candidate(std::span<const core::ControllerComm
 
 core::Result<void, core::Diagnostics> RuntimeCommandGateway::apply_controller_model_command(
     const core::CompiledProject& project, core::SessionState& state,
-    const core::MountedStageNode& node, const core::ControllerModelCommand& command)
+    const core::MountedStageNode& node, const core::ControllerModelCommand& command,
+    const core::ModelPoseInputs* source)
 {
     using Result = core::Result<void, core::Diagnostics>;
     if (node.transient || node.occurrence != command.occurrence || node.key != command.key ||
@@ -612,7 +616,7 @@ core::Result<void, core::Diagnostics> RuntimeCommandGateway::apply_controller_mo
     const auto& previous = state.model_playback_state();
     const auto found = previous.find(node.key);
     auto next = core::apply_model_playback_command(
-        *model, found == previous.end() ? nullptr : &found->second, command.command);
+        *model, found == previous.end() ? nullptr : &found->second, command.command, false, source);
     if (!next)
         return Result::failure(std::move(next).error());
     return state.set_model_playback(project, node.key, std::move(next).value());
@@ -2014,14 +2018,17 @@ RuntimeCommandGateway::apply_model_playback(core::PresentationOwner owner,
     for (const auto& pending : m_commands.pending())
         if (const auto* playback = std::get_if<ApplyModelPlaybackCommand>(&pending.payload);
             playback && playback->occurrence == target->occurrence && playback->key == key) {
+            const auto source =
+                playback->command.fade_ms ? m_services->model_playback_source(key) : nullptr;
             auto next = core::apply_model_playback_command(
-                *model, projected ? &*projected : nullptr, playback->command);
+                *model, projected ? &*projected : nullptr, playback->command, false, source.get());
             if (!next)
                 return Result::failure(next.error());
             projected = std::move(next).value();
         }
-    auto next =
-        core::apply_model_playback_command(*model, projected ? &*projected : nullptr, command);
+    const auto source = command.fade_ms ? m_services->model_playback_source(key) : nullptr;
+    auto next = core::apply_model_playback_command(*model, projected ? &*projected : nullptr,
+                                                   command, false, source.get());
     if (!next)
         return Result::failure(next.error());
     return enqueue(ApplyModelPlaybackCommand{target->occurrence, key, std::move(command)});

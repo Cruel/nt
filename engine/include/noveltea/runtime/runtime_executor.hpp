@@ -241,6 +241,12 @@ public:
     {
         m_scene_event_dependency_checker = std::move(checker);
     }
+    void bind_model_playback_source(
+        std::function<std::shared_ptr<const core::ModelPoseInputs>(const core::StageNodeKey&)>
+            source)
+    {
+        m_model_playback_source = std::move(source);
+    }
     void bind_scene_event_operation_checkers(
         std::function<bool(const core::FlowFrameId&, const core::SceneId&,
                            const core::SceneStepId&)>
@@ -471,6 +477,8 @@ private:
     RuntimeCapabilitySet m_gameplay_capabilities;
     RuntimeCapabilitySet m_expression_capabilities;
     RuntimeCapabilitySet m_room_lifecycle_capabilities;
+    std::function<std::shared_ptr<const core::ModelPoseInputs>(const core::StageNodeKey&)>
+        m_model_playback_source;
     std::function<bool(const core::FlowFrameId&, const core::SceneId&, const core::SceneStepId&)>
         m_scene_event_dependency_checker;
     std::function<bool(const core::FlowFrameId&, const core::SceneId&, const core::SceneStepId&)>

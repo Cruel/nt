@@ -415,6 +415,8 @@ private:
     {
         return m_stage_occurrences.snapshot();
     }
+    [[nodiscard]] std::shared_ptr<const core::ModelPoseInputs>
+    model_playback_source(const core::StageNodeKey& key) const override;
     [[nodiscard]] const core::TypedRuntimeUIViewState& current_view() const noexcept override
     {
         return m_script_view;

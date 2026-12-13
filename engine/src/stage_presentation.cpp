@@ -180,16 +180,14 @@ evaluate_frame_ambient_samples(RealizedStageFrame& frame,
         }
         auto sampled = std::make_shared<core::ModelPoseInputs>(*input->second);
         if (frame.focused_model_sample_clips) {
-            auto clips = playback.sample_clips(*input->second->model, input->second->evaluator);
-            if (!clips)
+            if (!core::sample_model_playback_inputs(*sampled, playback, !focused))
                 return Result::failure(
                     {{"model.pose_invalid", "Model preview pose could not be evaluated."}});
-            sampled->clips = std::move(*clips);
-            sampled->desired = playback.overrides();
-            sampled->node_visibility = playback.node_visibility();
-            sampled->morph_weights = playback.morph_weights();
         } else {
             sampled->clips.clear();
+            sampled->clip_morphs.clear();
+            sampled->visual_clips.reset();
+            sampled->visual_clip_morphs.reset();
             sampled->desired.clear();
             sampled->node_visibility.clear();
             sampled->morph_weights.clear();
@@ -234,6 +232,9 @@ evaluate_frame_ambient_samples(RealizedStageFrame& frame,
         samples.eval.model_motion_replace.clear();
         samples.eval.model_motion_additive.clear();
         samples.eval.model_motion_finite.clear();
+        samples.eval.model_morph_motion_replace.clear();
+        samples.eval.model_morph_motion_additive.clear();
+        samples.eval.model_morph_motion_finite.clear();
     }
     frame.ambient_samples = std::move(samples);
     return Result::success();
@@ -492,22 +493,24 @@ StagePresentationBackend::prepare(std::shared_ptr<const core::StageSnapshot> sna
                     if (!resource)
                         return Result::failure(std::move(resource).error());
                     const auto& asset = resource.value().geometry.asset();
-                    core::ModelClipPose samples;
-                    std::map<std::uint32_t, core::ModelNodeOverride> desired;
-                    std::map<std::uint32_t, bool> node_visibility;
-                    std::map<std::string, double> morph_weights;
+                    auto pin = std::make_shared<assets::AssetLease<assets::ModelAsset>>(
+                        resource.value().geometry);
+                    auto inputs = std::make_shared<core::ModelPoseInputs>(core::ModelPoseInputs{
+                        std::shared_ptr<const core::PreparedModel>(pin, &asset.model),
+                        std::shared_ptr<
+                            const std::vector<std::optional<core::PreparedModelBounds>>>(
+                            pin, &asset.mesh_bounds),
+                        {},
+                        {},
+                        core::default_model_clip_evaluator()});
                     if (const auto playback = candidate->snapshot->model_playback.find(node.key);
                         playback != candidate->snapshot->model_playback.end()) {
-                        auto sampled = playback->second.sample_clips(
-                            asset.model, core::default_model_clip_evaluator());
-                        if (!sampled)
+                        if (!core::sample_model_playback_inputs(*inputs, playback->second,
+                                                                !m_fixed_sample &&
+                                                                    !m_focused_replacement))
                             return failure<std::shared_ptr<RealizedStageFrame>>(
                                 "model.pose_invalid",
                                 "Model playback pose could not be evaluated.");
-                        samples = std::move(*sampled);
-                        desired = playback->second.overrides();
-                        node_visibility = playback->second.node_visibility();
-                        morph_weights = playback->second.morph_weights();
                     } else if (m_focused_replacement && !node.transient &&
                                !model->initial_clips.empty()) {
                         core::ModelPlayback initial;
@@ -517,12 +520,9 @@ StagePresentationBackend::prepare(std::shared_ptr<const core::StageSnapshot> sna
                             if (!started)
                                 return Result::failure({started.error()});
                         }
-                        auto sampled =
-                            initial.sample_clips(asset.model, core::default_model_clip_evaluator());
-                        if (!sampled)
+                        if (!core::sample_model_playback_inputs(*inputs, initial, false))
                             return failure<std::shared_ptr<RealizedStageFrame>>(
                                 "model.pose_invalid", "Initial preview Model pose is unavailable.");
-                        samples = std::move(*sampled);
                         RealizedStageFrame::FocusedModelPlayback preview{
                             node.key, std::move(initial), std::nullopt, std::nullopt};
                         if (previous) {
@@ -544,9 +544,9 @@ StagePresentationBackend::prepare(std::shared_ptr<const core::StageSnapshot> sna
                         candidate->focused_model_playbacks.emplace(node.occurrence,
                                                                    std::move(preview));
                     }
-                    auto pose =
-                        core::evaluate_model_pose(asset.model, asset.mesh_bounds, model->occurrence,
-                                                  core::identity_matrix, samples, desired);
+                    auto pose = core::evaluate_model_pose(asset.model, asset.mesh_bounds,
+                                                          model->occurrence, core::identity_matrix,
+                                                          inputs->clips, inputs->desired);
                     if (!pose)
                         return Result::failure({pose.error()});
                     if (model->active_node_count &&
@@ -589,18 +589,8 @@ StagePresentationBackend::prepare(std::shared_ptr<const core::StageSnapshot> sna
                     }
                     candidate->ambient_samples.eval.models.emplace(node.occurrence,
                                                                    std::move(parts));
-                    auto pin = std::make_shared<assets::AssetLease<assets::ModelAsset>>(
-                        resource.value().geometry);
-                    candidate->ambient_samples.eval.model_pose_inputs.emplace(
-                        node.occurrence,
-                        std::make_shared<core::ModelPoseInputs>(core::ModelPoseInputs{
-                            std::shared_ptr<const core::PreparedModel>(pin, &asset.model),
-                            std::shared_ptr<
-                                const std::vector<std::optional<core::PreparedModelBounds>>>(
-                                pin, &asset.mesh_bounds),
-                            std::move(samples), std::move(desired),
-                            core::default_model_clip_evaluator(), std::move(node_visibility),
-                            std::move(morph_weights)}));
+                    candidate->ambient_samples.eval.model_pose_inputs.emplace(node.occurrence,
+                                                                              std::move(inputs));
                     candidate->models.emplace(node.occurrence, std::move(resource).value());
 #else
                     (void)model;

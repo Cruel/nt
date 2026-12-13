@@ -353,6 +353,12 @@ template<bool Durable> int model_clip_command(lua_State* state)
                 selector = static_cast<std::uint32_t>(lua_tointeger(state, -1));
             else
                 valid = false;
+        } else if (key == "fade_ms") {
+            const auto duration = lua_tointeger(state, -1);
+            if (!lua_isinteger(state, -1) || duration < 0 || duration > 10000)
+                valid = false;
+            else
+                command.fade_ms = static_cast<std::uint32_t>(duration);
         } else if (key == "layer") {
             const auto layer = lua_tointeger(state, -1);
             if (!lua_isinteger(state, -1) || layer < 0 || layer >= core::model_layer_count)
@@ -1660,8 +1666,8 @@ void merge_controller_samples(ControllerSamples& target, const ControllerSamples
             merge_transform(destination.model_nodes[node], transform);
         for (const auto& [node, visible] : value.model_node_visibility)
             destination.model_node_visibility.insert_or_assign(node, visible);
-        for (const auto& [morph, weight] : value.model_morph_weights)
-            destination.model_morph_weights.insert_or_assign(morph, weight);
+        for (const auto& [channel, weight] : value.model_clip_morphs)
+            destination.model_clip_morphs.insert_or_assign(channel, weight);
         destination.model_activity_local |= value.model_activity_local;
         if (value.visible)
             destination.visible = value.visible;
@@ -2408,7 +2414,7 @@ disposable_clip_sample(const core::ModelPlayback& playback, const core::ModelPos
 {
     if (!input.model)
         return std::nullopt;
-    auto pose = playback.sample_clips(*input.model, input.evaluator);
+    auto pose = playback.sample_clips(*input.model, input.evaluator, true);
     if (!pose)
         return std::nullopt;
     std::map<std::uint32_t, core::TransformOverride> result;
@@ -2416,6 +2422,22 @@ disposable_clip_sample(const core::ModelPlayback& playback, const core::ModelPos
         if ((*pose)[i] != core::TransformOverride{})
             result.emplace(i, (*pose)[i]);
     return result;
+}
+
+std::optional<core::ModelMorphPose>
+disposable_morph_sample(const core::ModelPlayback& playback, const core::ModelPoseInputs& input,
+                        const core::ModelPlaybackCatalog& catalog)
+{
+    if (!input.model)
+        return std::nullopt;
+    const auto tracks =
+        input.morph_tracks
+            ? std::span<const std::vector<core::ModelMorphTrack>>(*input.morph_tracks)
+            : std::span<const std::vector<core::ModelMorphTrack>>{};
+    auto morphs = playback.sample_morphs(*input.model, tracks, input.morph_defaults, true);
+    if (!morphs)
+        return std::nullopt;
+    return playback.compose_morph_overrides(catalog, std::move(*morphs));
 }
 } // namespace
 
@@ -2441,11 +2463,14 @@ bool StageControllerContext::disposable_model_command(core::StageOccurrenceId id
         definition.playback_catalog->gameplay_tracked_ancestors.clear();
     const auto previous = m_model_clips.find(id);
     auto candidate = core::apply_model_playback_command(
-        definition, previous == m_model_clips.end() ? nullptr : &previous->second, command);
+        definition, previous == m_model_clips.end() ? nullptr : &previous->second, command, false,
+        input.get());
     if (!candidate)
         return false;
     auto sample = disposable_clip_sample(candidate.value(), *input);
-    if (!sample)
+    auto morphs =
+        disposable_morph_sample(candidate.value(), *input, definition.effective_playback_catalog());
+    if (!sample || !morphs)
         return false;
     auto channels = *sample;
     if (const auto writes = m_writes.find(id); writes != m_writes.end())
@@ -2459,6 +2484,7 @@ bool StageControllerContext::disposable_model_command(core::StageOccurrenceId id
     m_writes[id].model_clip_nodes = std::move(*sample);
     m_writes[id].model_node_visibility = m_model_clips.find(id)->second.node_visibility();
     m_writes[id].model_morph_weights = m_model_clips.find(id)->second.morph_weights();
+    m_writes[id].model_clip_morphs = std::move(*morphs);
     m_writes[id].model_activity_local = activity;
     return true;
 }
@@ -2479,18 +2505,25 @@ void StageControllerContext::advance_model_clips(const core::StageSnapshot& snap
                 sample->second.model_clip_nodes.clear();
                 sample->second.model_node_visibility.clear();
                 sample->second.model_morph_weights.clear();
+                sample->second.model_clip_morphs.clear();
             }
             it = m_model_clips.erase(it);
             continue;
         }
         const auto input = model_pose_input(id, samples);
-        if (input) {
+        const auto* model = attachment<core::Model>(node);
+        if (input && model) {
             auto next = it->second;
-            if (next.advance(gameplay, ambient))
-                if (auto pose = disposable_clip_sample(next, *input)) {
+            if (next.advance(gameplay, ambient)) {
+                auto pose = disposable_clip_sample(next, *input);
+                auto morphs =
+                    disposable_morph_sample(next, *input, model->effective_playback_catalog());
+                if (pose && morphs) {
                     it->second = std::move(next);
                     m_writes[id].model_clip_nodes = std::move(*pose);
+                    m_writes[id].model_clip_morphs = std::move(*morphs);
                 }
+            }
         }
         ++it;
     }

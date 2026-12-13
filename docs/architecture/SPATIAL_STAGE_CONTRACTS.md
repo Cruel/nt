@@ -522,6 +522,18 @@ descendants of the selected Model Nodes. Save V1 records non-default layer setti
 nonzero entry layers, resolved morph channels, logical morph weights and node visibility
 only when present. The scalar morph sampler accepts validated STEP, LINEAR and CUBICSPLINE
 tracks independently of Ozz; the prepared morph payload is supplied by the asset pipeline.
+Timed replacement retains one disposable outgoing blend per incoming writer.
+Layer 0 may crossfade multiple displaced disjoint writers; higher layers retain one
+outgoing source. Interruption samples the instantaneous composed sparse layer and
+replaces the outgoing source with a snapshot, never a chain of old fades. The ramp
+uses the incoming clip's clock, independent of its rate. Save/Restore, Rollback,
+Semantic Skip and static preview sampling use the settled targets. Explicit gameplay
+Input Region matrices are computed without the visual fade.
+The ordered pose step interface can interleave layer sampling with semantic TRS and
+morph overrides. Raw Models compose default morph weights, clip layers, authored and
+durable logical weights, replacement/additive motion samples and disposable controller
+samples in that order. The draw contract carries per-mesh target weights; prepared asset
+decoding and vertex deformation are supplied by their respective pipeline tickets.
 Model node visibility filters draw primitives by subtree without dropping the node's
 evaluated transform or changing explicit tracked Input Region transforms.
 Committed finite Model Node Motion Tracks update only their targeted desired channels.

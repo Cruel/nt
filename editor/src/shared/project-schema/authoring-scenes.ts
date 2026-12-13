@@ -619,6 +619,7 @@ const modelPlaybackStepSchema = strict({
   mask: z.array(z.string().min(1)).max(512).optional(),
   morphTarget: z.string().min(1).optional(),
   morphWeight: z.number().finite().min(-4).max(4).optional(),
+  fadeMs: z.number().int().min(0).max(10000).optional(),
   visible: z.boolean().optional(),
   transform: modelPlaybackTransformSchema.optional(),
   additive: z.boolean().optional(),

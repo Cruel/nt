@@ -225,6 +225,7 @@ function compileDialogueSemanticCue(
       ...(cue.mask !== undefined ? { mask: cue.mask } : {}),
       ...(cue.morphTarget !== undefined ? { morphTarget: cue.morphTarget } : {}),
       ...(cue.morphWeight !== undefined ? { morphWeight: cue.morphWeight } : {}),
+      ...(cue.fadeMs !== undefined && cue.fadeMs !== 0 ? { fadeMs: cue.fadeMs } : {}),
       ...(cue.visible !== undefined ? { visible: cue.visible } : {}),
     };
   }

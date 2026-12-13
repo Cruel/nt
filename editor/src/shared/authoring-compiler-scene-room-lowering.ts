@@ -881,6 +881,7 @@ function compileSceneStep(
         ...(step.mask !== undefined ? { mask: step.mask } : {}),
         ...(step.morphTarget !== undefined ? { morphTarget: step.morphTarget } : {}),
         ...(step.morphWeight !== undefined ? { morphWeight: step.morphWeight } : {}),
+        ...(step.fadeMs !== undefined && step.fadeMs !== 0 ? { fadeMs: step.fadeMs } : {}),
         ...(step.visible !== undefined ? { visible: step.visible } : {}),
       };
     }

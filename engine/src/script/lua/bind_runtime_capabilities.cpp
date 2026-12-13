@@ -2598,6 +2598,13 @@ void bind_runtime_capabilities(lua_State* state, LuaRuntimeBindingState* binding
                 if (!parsed)
                     return invalid_options();
                 (name == "clip" ? command.clip : command.node) = std::move(parsed);
+            } else if (name == "fade_ms") {
+                if (value.get_type() != sol::type::number)
+                    return invalid_options();
+                const auto n = value.as<double>();
+                if (!std::isfinite(n) || std::trunc(n) != n || n < 0 || n > 10000)
+                    return invalid_options();
+                command.fade_ms = static_cast<std::uint32_t>(n);
             } else if (name == "layer") {
                 if (value.get_type() != sol::type::number)
                     return invalid_options();

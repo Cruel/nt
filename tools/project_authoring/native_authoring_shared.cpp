@@ -2228,10 +2228,15 @@ pinned_model_attachment_lowerer(const Json& project, const std::filesystem::path
                     result["nodeVisibility"].push_back({{"node", index}, {"visible", visible}});
                 }
                 // The prepared morph binding catalogue is supplied by #809.
-                // Until then fail closed rather than silently dropping authored weights.
-                if (!object(authored, "morphWeights").empty())
-                    fail("model.morph_unavailable",
-                         "Model has no prepared morph binding catalogue.");
+                // Validate against it rather than silently dropping authored weights.
+                ModelPlayback morph_probe;
+                for (const auto& [key, weight] : object(authored, "morphWeights").items()) {
+                    const auto value = weight.get<double>();
+                    if (!morph_probe.set_morph_weight(catalog, key, value))
+                        fail("model.morph_unavailable",
+                             "Unknown or invalid Model morph override '" + key + "'.");
+                    result["morphWeights"][key] = value;
+                }
                 if (authored.contains("clips")) {
                     ModelPlayback probe;
                     Json lowered_clips = Json::array();

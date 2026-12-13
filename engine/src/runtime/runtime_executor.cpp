@@ -3188,9 +3188,12 @@ core::FlowRunOutcome RuntimeExecutor::run_until_blocked(std::size_t instruction_
                     const core::StageNodeKey key{mount->key, command.target.address};
                     const auto& previous = m_state.model_playback_state();
                     const auto it = previous.find(key);
+                    const auto source = command.fade_ms && !fast_forward && m_model_playback_source
+                                            ? m_model_playback_source(key)
+                                            : nullptr;
                     auto next = core::apply_model_playback_command(
-                        *model, it == previous.end() ? nullptr : &it->second, command,
-                        fast_forward);
+                        *model, it == previous.end() ? nullptr : &it->second, command, fast_forward,
+                        source.get());
                     if (!next)
                         return fault(next.error());
                     const core::SessionState source_state = m_state;

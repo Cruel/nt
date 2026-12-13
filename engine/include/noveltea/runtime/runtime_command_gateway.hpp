@@ -42,6 +42,11 @@ public:
     seek_audio(core::AudioSeekTarget target, std::uint64_t time_ms) = 0;
     [[nodiscard]] virtual const core::TypedRuntimeUIViewState& current_view() const noexcept = 0;
     [[nodiscard]] virtual const core::StageSnapshot& controller_stage_snapshot() const noexcept = 0;
+    [[nodiscard]] virtual std::shared_ptr<const core::ModelPoseInputs>
+    model_playback_source(const core::StageNodeKey&) const
+    {
+        return {};
+    }
     [[nodiscard]] virtual core::Result<void, core::Diagnostics>
     set_gameplay_cursor(std::string name) = 0;
     [[nodiscard]] virtual core::Result<void, core::Diagnostics>
@@ -98,7 +103,8 @@ public:
     [[nodiscard]] static core::Result<void, core::Diagnostics>
     apply_controller_model_command(const core::CompiledProject& project, core::SessionState& state,
                                    const core::MountedStageNode& node,
-                                   const core::ControllerModelCommand& command);
+                                   const core::ControllerModelCommand& command,
+                                   const core::ModelPoseInputs* source = nullptr);
     [[nodiscard]] core::Result<void, core::Diagnostics>
     validate_controller_transition(const core::ControllerTransition& transition,
                                    std::span<const core::ControllerCommand> prior = {}) const;

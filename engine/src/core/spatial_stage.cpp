@@ -2836,7 +2836,8 @@ Result<Model, Diagnostics> select_spawn_model(const ModelSpawnCatalog& catalog,
 
 Result<ModelPlayback, Diagnostics>
 apply_model_playback_command(const Model& model, const ModelPlayback* previous,
-                             const compiled::ModelPlaybackCommand& command, bool skipping)
+                             const compiled::ModelPlaybackCommand& command, bool skipping,
+                             const ModelPoseInputs* source)
 {
     if (!model.playback_catalog)
         return fail<ModelPlayback>("model.invalid_target", "Target has no Model playback catalog.");
@@ -2873,6 +2874,9 @@ apply_model_playback_command(const Model& model, const ModelPlayback* previous,
         return fail<ModelPlayback>("model.invalid_layer", "Model layer must be in [0, 7].");
     const auto entry = clip ? next.find_clip(*clip, layer) : std::nullopt;
     using Action = compiled::ModelPlaybackAction;
+    if (command.fade_ms > 10000 || (command.fade_ms && command.action != Action::Play))
+        return fail<ModelPlayback>("model.invalid_command",
+                                   "Model fade requires play and 0..10000 ms.");
     const bool has_policy = command.mode || command.weight || command.mask;
     if (has_policy && command.action != Action::Play && command.action != Action::SetLayer)
         return fail<ModelPlayback>("model.invalid_command",
@@ -2902,11 +2906,20 @@ apply_model_playback_command(const Model& model, const ModelPlayback* previous,
     switch (command.action) {
     case Action::Play:
         if (clip) {
+            std::optional<ModelPlaybackSampleSource> sample_source;
+            if (source && source->model)
+                sample_source.emplace(ModelPlaybackSampleSource{
+                    *source->model, source->evaluator,
+                    source->morph_tracks
+                        ? std::span<const std::vector<ModelMorphTrack>>(*source->morph_tracks)
+                        : std::span<const std::vector<ModelMorphTrack>>{},
+                    source->morph_defaults});
             auto started =
                 next.play(catalog,
                           {*clip, command.loop, command.clock, command.rate, command.paused, layer,
                            has_policy ? std::optional{settings} : std::nullopt},
-                          command.replace);
+                          command.replace, skipping ? 0u : command.fade_ms,
+                          sample_source ? &*sample_source : nullptr);
             if (!started)
                 return Result<ModelPlayback, Diagnostics>::failure({started.error()});
             accepted = true;
@@ -3449,12 +3462,18 @@ evaluate_world_output(const MountedStage& stage, const StageOutputSnapshot& outp
                 const auto parts = samples.models.find(node.occurrence);
                 std::map<std::uint32_t, Mat4> local_poses;
                 std::set<std::uint32_t> hidden_model_nodes;
+                ModelMorphPose visual_morphs;
                 if (const auto input = samples.model_pose_inputs.find(node.occurrence);
                     input != samples.model_pose_inputs.end()) {
                     if (!input->second || !input->second->model || !input->second->mesh_bounds)
                         return fail<WorldStageOutputFrame>("model.pose_invalid",
                                                            "Missing Model pose inputs.");
                     const auto& source = *input->second;
+                    auto morphs =
+                        evaluate_sampled_model_morphs(*model, node.occurrence, samples, true);
+                    if (!morphs)
+                        return Result::failure({morphs.error()});
+                    visual_morphs = std::move(morphs).value();
                     auto visibility = model->node_visibility;
                     for (const auto& [index, visible] : source.node_visibility)
                         visibility.insert_or_assign(index, visible);
@@ -3539,9 +3558,9 @@ evaluate_world_output(const MountedStage& stage, const StageOutputSnapshot& outp
                         // Never let an editor gesture change gameplay region authority.
                         disposable_picking = false;
                     }
-                    if (!disposable.empty()) {
+                    if (!disposable.empty() || source.visual_clips) {
                         auto evaluated = evaluate_sampled_model_pose(
-                            *model, node.occurrence, samples, identity_matrix, disposable);
+                            *model, node.occurrence, samples, identity_matrix, disposable, true);
                         if (!evaluated)
                             return Result::failure({evaluated.error()});
                         visual_pose = std::move(evaluated).value();
@@ -3591,6 +3610,9 @@ evaluate_world_output(const MountedStage& stage, const StageOutputSnapshot& outp
                         continue;
                     if (const auto pose = local_poses.find(part.node); pose != local_poses.end())
                         part.local = pose->second;
+                    for (const auto& [channel, weight] : visual_morphs)
+                        if (channel.mesh == part.mesh)
+                            part.morph_weights.insert_or_assign(channel.target, weight);
                     const auto& a = part.bounds.min;
                     const auto& b = part.bounds.max;
                     const auto matrix = multiply(*world, part.local);
@@ -3678,10 +3700,9 @@ evaluate_world_output(const MountedStage& stage, const StageOutputSnapshot& outp
     return Result::success(std::move(frame));
 }
 
-DiagnosticResult<PreparedModelStaticPose>
-evaluate_sampled_model_pose(const Model& model, StageOccurrenceId occurrence,
-                            const StageEvaluationSamples& samples, const Mat4& world,
-                            const std::map<std::uint32_t, TransformOverride>& disposable)
+DiagnosticResult<PreparedModelStaticPose> evaluate_sampled_model_pose(
+    const Model& model, StageOccurrenceId occurrence, const StageEvaluationSamples& samples,
+    const Mat4& world, const std::map<std::uint32_t, TransformOverride>& disposable, bool visual)
 {
     const auto input = samples.model_pose_inputs.find(occurrence);
     if (input == samples.model_pose_inputs.end() || !input->second || !input->second->model ||
@@ -3706,31 +3727,126 @@ evaluate_sampled_model_pose(const Model& model, StageOccurrenceId occurrence,
             value.scale = finite.scale;
     }
     return evaluate_model_pose(*source.model, *source.mesh_bounds, model.occurrence, world,
-                               source.clips, source.desired, replace,
-                               layer(samples.model_motion_additive), disposable);
+                               visual && source.visual_clips ? *source.visual_clips : source.clips,
+                               source.desired, replace, layer(samples.model_motion_additive),
+                               disposable);
+}
+
+bool sample_model_playback_inputs(ModelPoseInputs& inputs, const ModelPlayback& playback,
+                                  bool visual)
+{
+    if (!inputs.model)
+        return false;
+    auto clips = playback.sample_clips(*inputs.model, inputs.evaluator);
+    const auto tracks = inputs.morph_tracks
+                            ? std::span<const std::vector<ModelMorphTrack>>(*inputs.morph_tracks)
+                            : std::span<const std::vector<ModelMorphTrack>>{};
+    auto morphs = playback.sample_morphs(*inputs.model, tracks, inputs.morph_defaults);
+    if (!clips || !morphs)
+        return false;
+    std::optional<ModelClipPose> visual_clips;
+    std::optional<ModelMorphPose> visual_morphs;
+    if (visual && !playback.crossfades().empty()) {
+        visual_clips = playback.sample_clips(*inputs.model, inputs.evaluator, true);
+        visual_morphs = playback.sample_morphs(*inputs.model, tracks, inputs.morph_defaults, true);
+        if (!visual_clips || !visual_morphs)
+            return false;
+    }
+    inputs.clips = std::move(*clips);
+    inputs.clip_morphs = std::move(*morphs);
+    inputs.visual_clips = std::move(visual_clips);
+    inputs.visual_clip_morphs = std::move(visual_morphs);
+    inputs.desired = playback.overrides();
+    inputs.node_visibility = playback.node_visibility();
+    inputs.morph_weights = playback.morph_weights();
+    return true;
 }
 
 DiagnosticResult<std::shared_ptr<const ModelPoseInputs>> sample_model_pose_inputs(
     const StageSnapshot& snapshot, const MountedStageNode& node,
     std::shared_ptr<const PreparedModel> model,
     std::shared_ptr<const std::vector<std::optional<PreparedModelBounds>>> bounds,
-    const ModelClipEvaluator& evaluator)
+    const ModelClipEvaluator& evaluator,
+    std::shared_ptr<const std::vector<std::vector<ModelMorphTrack>>> morph_tracks,
+    ModelMorphPose morph_defaults)
 {
     using R = DiagnosticResult<std::shared_ptr<const ModelPoseInputs>>;
     if (!model || !bounds)
         return R::failure({"model.tracked_pose_missing", "Missing prepared Model pose source."});
     ModelPoseInputs inputs{std::move(model), std::move(bounds), {}, {}, evaluator};
+    inputs.morph_tracks = std::move(morph_tracks);
+    inputs.morph_defaults = std::move(morph_defaults);
     if (const auto playback = snapshot.model_playback.find(node.key);
         playback != snapshot.model_playback.end()) {
-        auto clips = playback->second.sample_clips(*inputs.model, evaluator);
-        if (!clips)
-            return R::failure({"model.pose_invalid", "Durable Model Clip sample is unavailable."});
-        inputs.clips = std::move(*clips);
-        inputs.desired = playback->second.overrides();
-        inputs.node_visibility = playback->second.node_visibility();
-        inputs.morph_weights = playback->second.morph_weights();
+        if (!sample_model_playback_inputs(inputs, playback->second))
+            return R::failure({"model.pose_invalid", "Model playback sample is unavailable."});
     }
     return R::success(std::make_shared<const ModelPoseInputs>(std::move(inputs)));
+}
+
+DiagnosticResult<ModelMorphPose>
+evaluate_sampled_model_morphs(const Model& model, StageOccurrenceId occurrence,
+                              const StageEvaluationSamples& samples, bool visual)
+{
+    using R = DiagnosticResult<ModelMorphPose>;
+    const auto found = samples.model_pose_inputs.find(occurrence);
+    if (found == samples.model_pose_inputs.end() || !found->second)
+        return R::failure({"model.pose_invalid", "Missing Model morph pose inputs."});
+    const auto& input = *found->second;
+    auto pose = input.morph_defaults;
+    for (auto& [channel, weight] : pose) {
+        if (!std::isfinite(weight))
+            return R::failure({"model.pose_invalid", "Nonfinite Model morph default."});
+        weight = std::clamp(weight, -4.0f, 4.0f);
+    }
+    const auto apply_channels = [&](const ModelMorphPose& channels) {
+        for (const auto& [channel, weight] : channels) {
+            if (!pose.contains(channel) || !std::isfinite(weight))
+                return false;
+            pose.insert_or_assign(channel, std::clamp(weight, -4.0f, 4.0f));
+        }
+        return true;
+    };
+    const auto apply_keys = [&](const std::map<std::string, double>& weights,
+                                bool additive = false) {
+        if (weights.empty())
+            return true;
+        if (!model.playback_catalog)
+            return false;
+        for (const auto& [key, weight] : weights) {
+            const auto targets = model.playback_catalog->morph_keys.find(key);
+            if (targets == model.playback_catalog->morph_keys.end() || targets->second.empty() ||
+                !std::isfinite(weight))
+                return false;
+            for (const auto channel : targets->second) {
+                const auto current = pose.find(channel);
+                if (current == pose.end())
+                    return false;
+                const auto value = additive ? current->second + weight : weight;
+                current->second = static_cast<float>(std::clamp(value, -4.0, 4.0));
+            }
+        }
+        return true;
+    };
+    const auto apply_motion = [&](const StageEvaluationSamples::ModelMorphMotionSamples& motion,
+                                  bool additive = false) {
+        const auto values = motion.find(occurrence);
+        return values == motion.end() || apply_keys(values->second, additive);
+    };
+    if (!apply_channels(visual && input.visual_clip_morphs ? *input.visual_clip_morphs
+                                                           : input.clip_morphs) ||
+        !apply_keys(model.morph_weights) || !apply_keys(input.morph_weights) ||
+        !apply_motion(samples.model_morph_motion_replace) ||
+        !apply_motion(samples.model_morph_motion_finite) ||
+        !apply_motion(samples.model_morph_motion_additive, true))
+        return R::failure({"model.pose_invalid", "Invalid Model morph pose channels."});
+    if (visual)
+        if (const auto controller = samples.controllers.find(occurrence);
+            controller != samples.controllers.end())
+            if (!apply_channels(controller->second.model_clip_morphs) ||
+                !apply_keys(controller->second.model_morph_weights))
+                return R::failure({"model.pose_invalid", "Invalid disposable Model morph pose."});
+    return R::success(std::move(pose));
 }
 
 StageNodeAddress stage_motion_address(const MotionOperationTarget& target)

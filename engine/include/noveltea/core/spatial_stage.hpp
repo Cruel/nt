@@ -206,9 +206,11 @@ select_spawn_model(const ModelSpawnCatalog& catalog, std::optional<std::string_v
                    const std::map<std::string, AssetId>& textures);
 
 // All durable playback entrypoints share selector resolution and arbitration.
+struct ModelPoseInputs;
 [[nodiscard]] Result<ModelPlayback, Diagnostics>
 apply_model_playback_command(const Model& model, const ModelPlayback* previous,
-                             const compiled::ModelPlaybackCommand& command, bool skipping = false);
+                             const compiled::ModelPlaybackCommand& command, bool skipping = false,
+                             const ModelPoseInputs* source = nullptr);
 
 struct Camera {
     CameraProjection projection;
@@ -907,6 +909,7 @@ struct StageControllerSample {
     bool model_activity_local = false;
     std::map<std::uint32_t, bool> model_node_visibility = {};
     std::map<std::string, double> model_morph_weights = {};
+    ModelMorphPose model_clip_morphs = {};
     bool operator==(const StageControllerSample&) const = default;
 };
 
@@ -919,6 +922,9 @@ struct WorldModelPrimitive {
     bool blended;
     // Populated from effective slot shading by the Model material realization.
     bool unlit = false;
+    // Visual-only, per mesh target. The deformation renderer consumes these
+    // independently of the rigid transform and authoritative picking bounds.
+    std::map<std::uint32_t, float> morph_weights = {};
 };
 
 struct WorldShadowParticipation {
@@ -950,8 +956,19 @@ struct ModelPoseInputs {
     ModelClipEvaluator evaluator = {};
     std::map<std::uint32_t, bool> node_visibility = {};
     std::map<std::string, double> morph_weights = {};
+    std::optional<ModelClipPose> visual_clips = std::nullopt;
+    // #809 supplies these from the immutable prepared asset; no binary cutover here.
+    std::shared_ptr<const std::vector<std::vector<ModelMorphTrack>>> morph_tracks = {};
+    ModelMorphPose morph_defaults = {};
+    ModelMorphPose clip_morphs = {};
+    std::optional<ModelMorphPose> visual_clip_morphs = std::nullopt;
 };
 using ModelPoseInputMap = std::map<StageOccurrenceId, std::shared_ptr<const ModelPoseInputs>>;
+
+// Re-sample both channel families at the durable phase and, optionally, the
+// disposable visual transition phase. Replaces the previous sample atomically.
+[[nodiscard]] bool sample_model_playback_inputs(ModelPoseInputs& inputs,
+                                                const ModelPlayback& playback, bool visual = true);
 
 // Sample durable state from the exact logical snapshot, never from a
 // disposable renderer or controller clock.
@@ -959,7 +976,9 @@ using ModelPoseInputMap = std::map<StageOccurrenceId, std::shared_ptr<const Mode
     const StageSnapshot& snapshot, const MountedStageNode& node,
     std::shared_ptr<const PreparedModel> model,
     std::shared_ptr<const std::vector<std::optional<PreparedModelBounds>>> bounds,
-    const ModelClipEvaluator& evaluator);
+    const ModelClipEvaluator& evaluator,
+    std::shared_ptr<const std::vector<std::vector<ModelMorphTrack>>> morph_tracks = {},
+    ModelMorphPose morph_defaults = {});
 
 struct StageEvaluationSamples {
     std::map<StageOccurrenceId, std::shared_ptr<const std::vector<WorldModelPrimitive>>> models =
@@ -977,6 +996,10 @@ struct StageEvaluationSamples {
     LightMotionSamples light_motion_finite = {};
     LightMotionSamples light_motion_additive = {};
     std::map<StageOccurrenceId, LightOverride> light_source_desired = {};
+    using ModelMorphMotionSamples = std::map<StageOccurrenceId, std::map<std::string, double>>;
+    ModelMorphMotionSamples model_morph_motion_replace = {};
+    ModelMorphMotionSamples model_morph_motion_finite = {};
+    ModelMorphMotionSamples model_morph_motion_additive = {};
     std::map<StageOccurrenceId, TransformOverride> motion_replace = {};
     std::map<StageOccurrenceId, TransformOverride> finite = {};
     std::map<StageOccurrenceId, TransformOverride> motion_additive = {};
@@ -996,7 +1019,11 @@ struct StageEvaluationSamples {
 [[nodiscard]] DiagnosticResult<PreparedModelStaticPose>
 evaluate_sampled_model_pose(const Model& model, StageOccurrenceId occurrence,
                             const StageEvaluationSamples& samples, const Mat4& world,
-                            const std::map<std::uint32_t, TransformOverride>& disposable = {});
+                            const std::map<std::uint32_t, TransformOverride>& disposable = {},
+                            bool visual = false);
+[[nodiscard]] DiagnosticResult<ModelMorphPose>
+evaluate_sampled_model_morphs(const Model& model, StageOccurrenceId occurrence,
+                              const StageEvaluationSamples& samples, bool visual = false);
 
 [[nodiscard]] Result<std::vector<EvaluatedStageNode>, Diagnostics>
 evaluate_stage(const MountedStage& stage, const StageDesiredState& desired,

@@ -21,6 +21,7 @@ struct ModelDrawBuffers {
     bool double_sided;
     std::array<float, 4> uv_transform;
     float rotation;
+    std::map<std::uint32_t, float> morph_weights = {};
 };
 
 struct WorldMeshCommand {

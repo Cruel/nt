@@ -230,8 +230,11 @@ RuntimeSession::advance_dialogue_reveal(const core::AdvanceDialogueRevealInput& 
                 return {diagnostic("model.invalid_target", "Model cue target is not mounted.")};
             const auto& previous = state.model_playback_state();
             const auto it = previous.find(key);
+            const auto source_pose =
+                command.fade_ms && !input.skipping ? model_playback_source(key) : nullptr;
             auto next = core::apply_model_playback_command(
-                *model, it == previous.end() ? nullptr : &it->second, command, input.skipping);
+                *model, it == previous.end() ? nullptr : &it->second, command, input.skipping,
+                source_pose.get());
             if (!next)
                 return std::move(next).error();
             auto source = state;

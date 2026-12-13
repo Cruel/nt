@@ -112,7 +112,8 @@ void rebuild_world(RealizedStageOutput& output, const Sprites& sprites, const St
                                  material.alpha_cutoff,
                                  material.double_sided,
                                  {slot.offset[0], slot.offset[1], slot.scale[0], slot.scale[1]},
-                                 slot.rotation};
+                                 slot.rotation,
+                                 part->morph_weights};
             if (material.base_color_texture) {
                 const auto texture = resource.textures.find(*index);
                 if (texture == resource.textures.end())

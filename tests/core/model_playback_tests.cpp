@@ -81,6 +81,16 @@ TEST_CASE("Model layers preserve sparse channels and blend in layer order", "[mo
     REQUIRE((*pose)[1].rotation);
     CHECK((*pose)[1].rotation->y == Approx(slerp({}, turn, .5f).y));
     CHECK_FALSE((*pose)[2].scale);
+    const ModelPlaybackSampleSource sample_source{model, evaluator};
+    const std::vector<ModelPoseCompositionStep> steps{
+        ModelPoseLayerStep{0},
+        ModelPoseOverrideStep{{{1, ModelNodeOverride{{.position = Vec3{30, 0, 0}}, false}}}, {}},
+        ModelPoseLayerStep{3}, ModelPoseLayerStep{5}};
+    const auto composed = playback.compose_steps(sample_source, steps);
+    REQUIRE(composed);
+    CHECK(composed->trs[1].position == Vec3{32, 0, 0});
+    REQUIRE(composed->trs[1].rotation);
+    CHECK(composed->trs[1].rotation->y == Approx(slerp({}, turn, .5f).y));
     CHECK_FALSE(playback.play(catalog, {.clip = 3, .layer = 3}));
     CHECK_FALSE(playback.play(catalog, {.clip = 3, .layer = 8}, true));
     CHECK_FALSE(playback.set_layer(catalog, 3, {ModelLayerMode::Override, 1.1}));
@@ -141,6 +151,83 @@ TEST_CASE("Model morph layers compose sparse weights without an Ozz evaluator", 
     CHECK(restored.value() == playback);
     CHECK(restored.value().validate(catalog));
     CHECK(restored.value().sample_morphs(model, tracks, defaults) == pose);
+}
+
+TEST_CASE("Model crossfades are visual, sparse, bounded and interruptible", "[model-ozz]")
+{
+    using namespace noveltea;
+    using Catch::Approx;
+    const ModelChannel t{0, ModelProperty::Translation};
+    const ModelChannel r{0, ModelProperty::Rotation};
+    const ModelMorphChannel m{0, 0};
+    ModelPlaybackCatalog catalog{{{2, {t, r}, {m}}, {2, {t}, {m}}, {2, {t}, {m}}}, {}, {true}};
+    catalog.morph_channels = {m};
+    PreparedModel model;
+    model.nodes.resize(1);
+    model.nodes[0].rest_trs = Transform{};
+    model.nodes[0].mesh = 0;
+    model.clips = {{std::byte{0}}, {std::byte{1}}, {std::byte{2}}};
+    const auto rotation = euler_yxz_degrees({0, 90, 0});
+    const ModelClipEvaluator evaluator = [&](auto bytes, auto count, float time) {
+        ModelClipPose pose(count);
+        const auto clip = std::to_integer<int>(bytes.front());
+        pose[0].position = Vec3{10.f * clip + time, 0, 0};
+        if (!clip)
+            pose[0].rotation = rotation;
+        return pose;
+    };
+    const std::vector<std::vector<ModelMorphTrack>> tracks{
+        {{0, 0, ModelMorphInterpolation::Step, {{0, 0}}}},
+        {{0, 0, ModelMorphInterpolation::Step, {{0, 1}}}},
+        {{0, 0, ModelMorphInterpolation::Step, {{0, 2}}}}};
+    const ModelMorphPose defaults{{m, 0}};
+    const ModelPlaybackSampleSource source{model, evaluator, tracks, defaults};
+    for (const auto layer : {std::uint8_t{0}, std::uint8_t{3}}) {
+        ModelPlayback playback;
+        REQUIRE(playback.play(catalog, {.clip = 0, .layer = layer}));
+        REQUIRE(playback.advance(.25, 0));
+        REQUIRE(playback.play(catalog, {.clip = 1, .layer = layer}, true, 1000));
+        REQUIRE(playback.crossfades().size() == 1);
+        REQUIRE(playback.advance(.5, 0));
+        const auto visual = playback.sample_clips(model, evaluator, true);
+        const auto settled = playback.sample_clips(model, evaluator);
+        const auto morph = playback.sample_morphs(model, tracks, defaults, true);
+        REQUIRE(visual);
+        REQUIRE(settled);
+        REQUIRE(morph);
+        CHECK((*visual)[0].position->x == Approx(5.625f));
+        CHECK((*settled)[0].position->x == Approx(10.5f));
+        CHECK((*visual)[0].rotation->y == Approx(slerp(rotation, {}, .5f).y));
+        CHECK_FALSE((*settled)[0].rotation);
+        CHECK(morph->at(m) == Approx(.5f));
+        const auto before = playback.save_snapshot();
+        CHECK_FALSE(playback.play(catalog, {.clip = 2, .layer = layer}, true, 1000));
+        CHECK(playback.save_snapshot() == before);
+        REQUIRE(playback.play(catalog, {.clip = 2, .layer = layer}, true, 1000, &source));
+        REQUIRE(playback.crossfades().size() == 1);
+        CHECK(playback.crossfades().begin()->second.outgoing.empty());
+        CHECK(playback.sample_clips(model, evaluator, true) == visual);
+        CHECK(playback.sample_morphs(model, tracks, defaults, true) == morph);
+        REQUIRE(playback.advance(.5, 0));
+        const auto halfway = playback.sample_clips(model, evaluator, true);
+        REQUIRE(halfway);
+        CHECK((*halfway)[0].position->x == Approx((5.625f + 20.5f) / 2));
+        const auto halfway_morph = playback.sample_morphs(model, tracks, defaults, true);
+        REQUIRE(halfway_morph);
+        CHECK(halfway_morph->at(m) == Approx(1.25f));
+        auto restored = ModelPlayback::restore(playback.save_snapshot());
+        REQUIRE(restored);
+        CHECK(restored.value().crossfades().empty());
+        CHECK(restored.value().sample_clips(model, evaluator, true) ==
+              playback.sample_clips(model, evaluator));
+        auto skipped = playback;
+        CHECK(skipped.skip());
+        CHECK(skipped.crossfades().empty());
+        REQUIRE(playback.advance(.5, 0));
+        CHECK(playback.crossfades().empty());
+        CHECK(playback.sample_clips(model, evaluator, true) ==
+              playback.sample_clips(model, evaluator));
+    }
 }
 
 TEST_CASE("Model playback replaces entire writers atomically and holds terminal poses",

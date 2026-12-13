@@ -502,10 +502,12 @@ Json scene_step(const Json& project, const NativeMessageProjection& messages,
         result.update(material_application(optional(step, "materialApplication")));
     } else if (type == "model-playback") {
         result.update(
-            fields(step, {"owner",  "target",    "action",      "clip",        "loopMode",
-                          "clock",  "rate",      "paused",      "replace",     "seconds",
-                          "node",   "transform", "additive",    "layer",       "mode",
-                          "weight", "mask",      "morphTarget", "morphWeight", "visible"}));
+            fields(step, {"owner",       "target",  "action",  "clip",    "loopMode", "clock",
+                          "rate",        "paused",  "replace", "seconds", "node",     "transform",
+                          "additive",    "layer",   "mode",    "weight",  "mask",     "morphTarget",
+                          "morphWeight", "visible", "fadeMs"}));
+        if (result.value("fadeMs", 0u) == 0)
+            result.erase("fadeMs");
     } else if (type == "set-stage-light") {
         result.update(fields(step, {"owner", "target", "patch"}));
     } else if (type == "set-composition-inputs") {

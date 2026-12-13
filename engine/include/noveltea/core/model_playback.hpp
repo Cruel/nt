@@ -11,6 +11,7 @@
 #include <optional>
 #include <set>
 #include <span>
+#include <variant>
 #include <vector>
 
 namespace noveltea::core {
@@ -96,6 +97,30 @@ using ModelClipPose = std::vector<TransformOverride>;
 using ModelClipEvaluator =
     std::function<std::optional<ModelClipPose>(std::span<const std::byte>, std::uint32_t, float)>;
 
+// Borrowed only during a command/evaluation. Prepared-model binary ownership
+// stays outside the domain; #809 supplies admitted scalar tracks and defaults.
+struct ModelPlaybackSampleSource {
+    const PreparedModel& model;
+    const ModelClipEvaluator& evaluator;
+    std::span<const std::vector<ModelMorphTrack>> morph_tracks = {};
+    ModelMorphPose morph_defaults = {};
+};
+
+// Sparse pose channels before hierarchy evaluation. Semantic Character
+// composition can interleave clip layers and explicit channel overrides.
+struct ModelComposedChannels {
+    ModelClipPose trs;
+    ModelMorphPose morphs;
+};
+struct ModelPoseLayerStep {
+    std::uint8_t layer;
+};
+struct ModelPoseOverrideStep {
+    std::map<std::uint32_t, ModelNodeOverride> nodes;
+    ModelMorphPose morphs;
+};
+using ModelPoseCompositionStep = std::variant<ModelPoseLayerStep, ModelPoseOverrideStep>;
+
 struct ModelClipRequest {
     std::uint32_t clip;
     MotionTrackLoop loop = MotionTrackLoop::Once;
@@ -115,6 +140,22 @@ struct ModelClipEntry {
     double elapsed = 0;
     ModelClipDefinition definition;
     bool operator==(const ModelClipEntry&) const = default;
+};
+
+struct ModelLayerCrossfade {
+    std::uint8_t layer = 0;
+    ModelClock clock = ModelClock::Gameplay;
+    double duration = 0;
+    double elapsed = 0;
+    ModelLayerSettings outgoing_settings;
+    std::vector<ModelClipEntry> outgoing;
+    std::set<ModelChannel> channels;
+    std::set<ModelMorphChannel> morph_channels;
+    // Interruption captures the already blended layer result, not another
+    // transition or an evaluator/resource pointer.
+    std::optional<ModelClipPose> snapshot;
+    std::optional<ModelMorphPose> morph_snapshot;
+    bool operator==(const ModelLayerCrossfade&) const = default;
 };
 
 // Saved entries carry the resolved clip definition so a save is self-contained. The
@@ -140,7 +181,8 @@ struct SavedModelPlayback {
 class ModelPlayback {
 public:
     [[nodiscard]] DiagnosticResult<ModelEntryId>
-    play(const ModelPlaybackCatalog& catalog, ModelClipRequest request, bool replace = false);
+    play(const ModelPlaybackCatalog& catalog, ModelClipRequest request, bool replace = false,
+         std::uint32_t fade_ms = 0, const ModelPlaybackSampleSource* source = nullptr);
     [[nodiscard]] bool set_layer(const ModelPlaybackCatalog& catalog, std::uint8_t layer,
                                  ModelLayerSettings settings);
     [[nodiscard]] bool set_morph_weight(const ModelPlaybackCatalog& catalog, std::string target,
@@ -159,22 +201,28 @@ public:
     // desired channels and their replace/additive semantics.
     [[nodiscard]] bool commit_node_motion(const ModelPlaybackCatalog& catalog, std::uint32_t node,
                                           const TransformOverride& sample, bool additive);
-    [[nodiscard]] std::optional<ModelClipPose>
-    sample_clips(const PreparedModel& model, const ModelClipEvaluator& evaluate) const;
+    [[nodiscard]] std::optional<ModelClipPose> sample_clips(const PreparedModel& model,
+                                                            const ModelClipEvaluator& evaluate,
+                                                            bool visual = false) const;
     // A semantic Character compositor can interleave overrides between layer evaluations.
     [[nodiscard]] std::optional<ModelClipPose>
     compose_clip_layer(const PreparedModel& model, const ModelClipEvaluator& evaluate,
-                       std::uint8_t layer, ModelClipPose lower) const;
+                       std::uint8_t layer, ModelClipPose lower, bool visual = false) const;
     // The Prepared Model decoder supplies admitted tracks and rest/default weights.
-    [[nodiscard]] std::optional<ModelMorphPose> compose_morph_layer(
-        const PreparedModel& model, std::span<const std::vector<ModelMorphTrack>> tracks,
-        const ModelMorphPose& defaults, std::uint8_t layer, ModelMorphPose lower) const;
+    [[nodiscard]] std::optional<ModelMorphPose>
+    compose_morph_layer(const PreparedModel& model,
+                        std::span<const std::vector<ModelMorphTrack>> tracks,
+                        const ModelMorphPose& defaults, std::uint8_t layer, ModelMorphPose lower,
+                        bool visual = false) const;
     [[nodiscard]] std::optional<ModelMorphPose>
     sample_morphs(const PreparedModel& model, std::span<const std::vector<ModelMorphTrack>> tracks,
-                  const ModelMorphPose& defaults) const;
+                  const ModelMorphPose& defaults, bool visual = false) const;
     // Apply durable logical weights after clip layers, resolving every mesh target.
     [[nodiscard]] std::optional<ModelMorphPose>
     compose_morph_overrides(const ModelPlaybackCatalog& catalog, ModelMorphPose lower) const;
+    [[nodiscard]] std::optional<ModelComposedChannels>
+    compose_steps(const ModelPlaybackSampleSource& source,
+                  std::span<const ModelPoseCompositionStep> steps, bool visual = false) const;
     [[nodiscard]] std::optional<double> time(ModelEntryId id) const;
     [[nodiscard]] std::optional<ModelEntryId> find_clip(std::uint32_t clip,
                                                         std::uint8_t layer = 0) const noexcept;
@@ -183,6 +231,8 @@ public:
     [[nodiscard]] const auto& layers() const { return m_layers; }
     [[nodiscard]] const auto& morph_weights() const { return m_morph_weights; }
     [[nodiscard]] const auto& node_visibility() const { return m_node_visibility; }
+    [[nodiscard]] const auto& crossfades() const { return m_crossfades; }
+    void snap_crossfades() noexcept { m_crossfades.clear(); }
     [[nodiscard]] std::uint64_t last_id() const noexcept { return m_last_id; }
     [[nodiscard]] bool empty() const noexcept
     {
@@ -202,6 +252,8 @@ private:
     std::map<std::uint8_t, ModelLayerSettings> m_layers;
     std::map<std::string, double> m_morph_weights;
     std::map<std::uint32_t, bool> m_node_visibility;
+    // Disposable, intentionally absent from SavedModelPlayback.
+    std::map<ModelEntryId, ModelLayerCrossfade> m_crossfades;
 };
 using ModelPlaybackState = std::map<StageNodeKey, ModelPlayback>;
 } // namespace noveltea::core

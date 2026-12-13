@@ -524,6 +524,17 @@ std::optional<ModelPlaybackCommand> decode_model_playback_command(Decoder& decod
     ModelPlaybackCommand cmd{.owner = *owner, .target = std::move(*target), .action = *action};
     cmd.clip = decode_selector("clip", model_limits::clips);
     cmd.node = decode_selector("node", model_limits::scene_nodes);
+    if (const auto it = value.find("fadeMs"); it != value.end()) {
+        const auto duration =
+            decoder.unsigned_integer<std::uint32_t>(*it, pointer_child(pointer, "fadeMs"));
+        if (!duration || *duration > 10000 ||
+            (*duration && cmd.action != ModelPlaybackAction::Play)) {
+            decoder.error(k_code_number, "Model fade requires play and 0..10000 ms.",
+                          pointer_child(pointer, "fadeMs"));
+            return std::nullopt;
+        }
+        cmd.fade_ms = *duration;
+    }
     if (const auto it = value.find("layer"); it != value.end()) {
         const auto layer =
             decoder.unsigned_integer<std::uint8_t>(*it, pointer_child(pointer, "layer"));
@@ -2243,7 +2254,7 @@ decode_scene_instruction(Decoder& decoder, const nlohmann::json& value, std::str
     if (*kind == "model-playback") {
         SCENE_FIELDS("owner", "target", "action", "clip", "loopMode", "clock", "rate", "paused",
                      "replace", "seconds", "node", "transform", "additive", "layer", "mode",
-                     "weight", "mask", "morphTarget", "morphWeight", "visible");
+                     "weight", "mask", "morphTarget", "morphWeight", "visible", "fadeMs");
         auto cmd = decode_model_playback_command(decoder, value, pointer);
         if (!cmd)
             return std::nullopt;

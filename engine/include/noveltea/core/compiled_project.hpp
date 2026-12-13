@@ -2077,6 +2077,7 @@ struct ModelPlaybackCommand {
     std::optional<std::string> morph_target = std::nullopt;
     std::optional<double> morph_weight = std::nullopt;
     std::optional<bool> visible = std::nullopt;
+    std::uint32_t fade_ms = 0;
     bool operator==(const ModelPlaybackCommand&) const = default;
 };
 struct ModelPlaybackInstruction {
