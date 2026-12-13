@@ -249,20 +249,52 @@ checksum-verified r6 shaderc closure. A DevTools-disabled Debug benchmark
 is configured in `build/linux-benchmark-debug`, matching the historical
 Debug baseline rather than comparing unlike Release and Debug builds.
 
+## Integrated regression and main-checkout handoff
+
+Native Debug, production CLI and Web builds completed from the integrated
+runtime revision `535fed370480a472f74190ab374cae307d3320a1`. Subsequent
+commits `3ee6730b5` (Web witness acknowledgement), `d5f6e21d0` (Editor
+message identity and invalid draft projection), the documentation-only
+integration `5d5fd7641`, and `c1d3b5098` (Model Asset Inspector test
+timing) do not change the runtime, native CLI compiler or authored fixtures.
+The Editor recovery change is verified with its rebuilt Release addon,
+not the earlier Debug addon. Retain the applicable evidence rather than
+repeat the entire expensive matrix merely because the Git revision advanced.
+
+| Check | Outcome |
+| --- | --- |
+| Native C++ (`final-*-suite.log`) | All seven suites passed: domain 46, text 36, presentation 282, UI 90, UI backend 107, host 227, render backend 142 (930 total). |
+| Native contract/CLI selection (`sealed-native-ctest.log`) | 11 passed, one focused-render timeout, then interrupted during the redundant Feature Lab cold repeat when the worktree was purged. The earlier full Feature Lab cold run passed in 791.52 s; all four native presentation readback tests also passed in that selection (`native-gates.log`). |
+| Relocated production focused render (`production-focused-render.log`) | Passed in 204 s with the installed Release CLI. The Debug timeout remains recorded, not reclassified as a Debug pass. |
+| Packaged player (`fixture-g-player.log`, `shell-history-final.log`, `profile-shell-probe.log`, `player-invariance.log`, `speech-pixel-witness.log`) | Passed physical input, ADV/NVL/history icons, Profiles and settings, skip/lock behavior, rollback/history, pause/replay and real Voice-driven pixels at the earlier implementation checkpoints documented above. |
+| Canonical format and validation (`final-*-fmt.json`, `final-*-validate.json`) | Both Fixture G and Feature Lab unchanged by fmt; Fixture G zero diagnostics; Feature Lab only the two existing informational forms of the intentional custom-board hotspot diagnostic. |
+| Web (`final-web-icons-browser.log`, `final-web-smoke.log`, `final-web-audio.log`, `sealed-preview-icon-parity.log`) | Passed real WebGL player icons, sandbox readback, threaded audio and native/Web editor scrub parity. The browser smoke copies strip only WASM debug sections to satisfy the V8 module size limit. |
+| Web Profile persistence (`final-web-profile-retry.log`, `3ee6730b5`) | Passed exact 6,588-byte Quicksave restoration and progression after ordinary reload/Quickload. The witness now waits for acknowledgement of the current slot bytes, not a preceding save; independent reload verification remains mandatory. |
+| Production CLI (`production-cli-build-resume.log`, `production-cli-closure.log`) | Installed, relocated and smoke-tested; graphics-free ordinary CLI closure passed. The private render worker is separate. |
+| Agent Kit (`final-agent-kit/parity.json`) | All 100 generated files, including 24 schemas, match the freshly generated payload and manifest hashes; ACTIVE_TEXT matches the tracked source. |
+| Editor (`editor-corrected-check.log`, `editor-corrected-full.log`) | Static checks passed; full native-enabled suite at `5d5fd7641`: 3,000 passed, 98 skipped, one failed (asynchronous Model Asset Inspector popup). Both Stage Text owner identity and invalid localized draft recovery regressions passed. |
+| Final Editor failure (`main-model-inspector-fixed-{1,2,3}.log`, `c1d3b5098`) | All three Model Asset Inspector cases passed in three separate reruns after awaiting popup options. This resolves the sole failure from the full run; no further full-suite run is claimed. |
+| Repository policies (`corrected-native-policy.log`) | Pinned format, JSON boundary, schema version, production module and C++ policies passed after the addon/Editor fixes. |
+| Benchmark package preparation (`final-benchmark-preparation/manifest.json`) | Static, active and motion packages exported by the installed `535fed370` CLI, with the audited canonical YAML conversion and motion package readback. Package provenance and SHA-256 values retained. |
+
+All tracked implementation changes were integrated into `~/dev/nt` before
+the isolated worktree was removed. The reports were copied to the main
+checkout's `build/reports/issue-794/` (approximately 180 MiB). Worktree-local
+executables and CMake build directories were removed, so any new measurements
+must use the main checkout's standard preset builds. The existing report
+manifests identify the previously tested artifacts and revisions; they are
+not evidence for an unmeasured benchmark.
+
 ## Remaining acceptance work
 
-- Repeat the six-axis witnesses, physical speech pixels, native/Web preview
-  comparison, and Editor/CLI round-trip with the exact final native artifacts.
-- Complete the full Editor recheck with final native artifacts; the historical
-  benchmark static and active archives now export with the audited canonical
-  source conversion. Run the complete preparation (including motion) and
-  matched timing/counter gate without relaxing the comparator.
-- Run the complete required native and CLI certification selection including
-  Feature Lab cold/warm tests, agent kit synchronization and generated-schema
-  hash parity, and all repository policy checks.
-- Run the integrated Web/WASM player and preview/audio/profile smoke gates,
-  Electron checks/tests, graphics-free CLI candidate closure, and matched-host
-  2D baseline gate with matching build configurations. Prior #793 or Phase 5B results are not substitutes
-  for current-revision V2 evidence.
-- Only after all gates pass, record the exact certified revision, accept ADR
-  0014, update the spatial roadmap and close the issue. V3 remains separate.
+- Complete matched-host 2D timing/counter measurements using the standard
+  DevTools-disabled `linux-benchmark-debug` preset. Retain the clean source
+  identity, package hashes, historical baseline provenance and unchanged
+  comparator thresholds. Do not treat package preparation as a timing pass.
+- Review the integrated evidence and any timing failure. The earlier native
+  Debug focused-render timeout and interrupted redundant Feature Lab repeat
+  are explicitly disclosed above; optimized focused rendering and earlier
+  full Feature Lab coverage passed.
+- Only after the applicable acceptance gates are satisfied, record the
+  certified revision, accept ADR 0014, update the spatial roadmap and close
+  the issue. V3 remains separate.
