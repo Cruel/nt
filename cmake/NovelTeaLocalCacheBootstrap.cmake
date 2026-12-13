@@ -92,11 +92,12 @@ file(SHA256 "${_vcpkg_root}/vcpkg" _vcpkg_hash)
 cmake_host_system_information(RESULT _host_arch QUERY OS_PLATFORM)
 set(_identity "--identity=vcpkg=${_vcpkg_revision}:${_vcpkg_hash}"
     "--identity=cmake=${CMAKE_VERSION}" "--identity=host=${_host_arch}")
-foreach(_name IN ITEMS CC CXX CFLAGS CXXFLAGS LDFLAGS PATH VCPKG_FEATURE_FLAGS)
-    # PATH chooses the host compiler, assembler and SDK tools. Do not conflate
-    # two incompatible host environments just because the manifest is identical.
+foreach(_name IN ITEMS CC CXX CFLAGS CXXFLAGS LDFLAGS VCPKG_FEATURE_FLAGS)
     list(APPEND _identity "--identity=${_name}=$ENV{${_name}}")
 endforeach()
+include("${CMAKE_CURRENT_LIST_DIR}/NovelTeaLocalToolIdentity.cmake")
+noveltea_local_tool_identity(_tool_identity)
+list(APPEND _identity ${_tool_identity})
 foreach(_lang IN ITEMS C CXX)
     if(CMAKE_${_lang}_COMPILER)
         set(_compiler "${CMAKE_${_lang}_COMPILER}")

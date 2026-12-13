@@ -30,16 +30,31 @@ own launchers. Set `-DNOVELTEA_LOCAL_CCACHE=OFF` to opt out, or supply your own 
 launchers. An empty explicit launcher disables caching for that language. If an older build
 cached the setting as off, reconfigure with `-DNOVELTEA_LOCAL_CCACHE=ON`.
 
-Reuse the same relative preset directory in each worktree. Automatic native Linux Debug builds
-map debug paths relative to the worktree, allowing matching objects and split debug data to hit
-across worktrees. Out-of-tree builds, shared package producers, SDK paths and coverage profiles
-can retain absolute paths. The automatic launcher disables hard links and leaves directory hashing enabled.
+Reuse the same relative preset directory in each worktree. Automatic native Linux and Web Debug
+builds map debug paths relative to the worktree, allowing matching objects to hit across worktrees.
+Start native debugging from the worktree root; use the worktree root for relative Web DWARF
+compilation directories as well. Out-of-tree builds, shared package producers, Android SDK paths and
+coverage profiles can retain absolute paths. The automatic launcher disables hard links and leaves
+directory hashing enabled. It records per-build compiler results in `reports/ccache.stats` unless
+the caller supplies `CCACHE_STATSLOG`. Inspect a preset's independent statistics with:
+
+```sh
+CCACHE_STATSLOG="$PWD/build/linux-debug/reports/ccache.stats" ccache --show-log-stats
+```
 
 ## Shared dependencies
 
 - **Compiled packages** are shared by eligible local Linux Debug builds. Configure resolves them
   and may rebuild them when flags change. Node.js, flock, Ninja and a canonical vcpkg checkout are required.
   Use `-DNOVELTEA_LOCAL_DEPENDENCY_CACHE=OFF` for private compiled dependencies.
+  The vcpkg recipe identifies resolved host tools rather than unrelated PATH entries. Newly produced
+  installations with identical complete file inventories reuse an existing immutable prefix (the
+  vcpkg producer's recorded manifest location alone is immaterial), with
+  recipe aliases and references protecting that prefix from pruning. Existing configured prefixes
+  are not relocated. A fresh configure is required to adopt a changed provider identity.
+  Each package fingerprints its own producer implementation and production helpers, not unrelated
+  cache-management code or other package producers. Actual recipe, input, toolchain and format
+  changes still invalidate the corresponding package.
 - **Pinned source downloads** are shared independently on supported local Linux hosts. Each build
   extracts or clones its own copy into `_deps` and applies its patches there. Mutable refs,
   explicit source overrides, disconnected FetchContent modes and CI use normal acquisition.

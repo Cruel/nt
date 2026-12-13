@@ -84,6 +84,9 @@ file(GENERATE OUTPUT "\${CMAKE_BINARY_DIR}/launchers.txt"
         run('ccache', ['--zero-stats']);
         run('cmake', ['--build', warm]);
         assert.deepEqual(stats(), { hits: 2, misses: 0 });
+        const log = join(warm, 'reports', 'ccache.stats');
+        assert.ok(existsSync(log), 'per-build statistics must be recorded');
+        assert.match(readFileSync(log, 'utf8'), /direct_cache_hit|preprocessed_cache_hit/);
     }
     for (const [name, args, overrides] of [
         ['disabled', ['-DNOVELTEA_LOCAL_CCACHE=OFF'], {}],
@@ -118,9 +121,10 @@ file(GENERATE OUTPUT "\${CMAKE_BINARY_DIR}/launchers.txt"
             run('ccache', ['--zero-stats']);
             run('cmake', ['--build', builds[0]]);
             assert.deepEqual(stats(), { hits: 0, misses: 2 });
-            // Keep the target SDK's debug-source paths intact.
-            const warm = configuration === 'Debug' ? builds[0] : builds[1];
-            if (configuration === 'Debug') run('cmake', ['--build', warm, '--target', 'clean']);
+            // Web debug paths must relocate between worktrees. Android keeps
+            // its SDK debugger's existing absolute source-path contract.
+            const warm = configuration === 'Debug' && name === 'android' ? builds[0] : builds[1];
+            if (warm === builds[0]) run('cmake', ['--build', warm, '--target', 'clean']);
             run('ccache', ['--zero-stats']);
             run('cmake', ['--build', warm]);
             assert.deepEqual(stats(), { hits: 2, misses: 0 });

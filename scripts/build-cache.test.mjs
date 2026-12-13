@@ -68,6 +68,84 @@ test('dependency fingerprints survive worktree relocation and reject recipe/tool
     assert.notEqual(digest(first), digest(second));
 });
 
+test('native tool identity ignores irrelevant PATH entries but detects a replaced tool', {
+    skip: process.platform !== 'linux' || spawnSync('cmake', ['--version']).status !== 0,
+}, t => {
+    const { root } = fixture(t);
+    const empty = join(root, 'empty-bin');
+    const override = join(root, 'override-bin');
+    mkdirSync(empty);
+    mkdirSync(override);
+    writeFileSync(join(override, 'ar'), '#!/bin/sh\nexit 1\n', { mode: 0o755 });
+    const probe = join(root, 'tools.cmake');
+    const module = fileURLToPath(new URL('../cmake/NovelTeaLocalToolIdentity.cmake', import.meta.url));
+    writeFileSync(probe, `cmake_minimum_required(VERSION 3.24)\ninclude("${module}")\nnoveltea_local_tool_identity(identity)\nmessage("\${identity}")\n`);
+    const identity = path => {
+        const result = spawnSync('cmake', ['-P', probe], { encoding: 'utf8',
+            env: { ...process.env, PATH: path } });
+        assert.equal(result.status, 0, result.stderr);
+        return result.stderr;
+    };
+    const original = process.env.PATH;
+    const before = identity(original);
+    assert.equal(identity(`${empty}:${original}:${empty}`), before);
+    assert.notEqual(identity(`${override}:${original}`), before);
+});
+
+test('vcpkg recipe variants with identical installed bytes reuse one immutable prefix', t => {
+    const { root, cache, build } = fixture(t);
+    const source = join(root, 'worktree');
+    const installer = join(root, 'vcpkg');
+    writeFileSync(installer, `#!/bin/sh
+for arg in "$@"; do
+    case "$arg" in --x-install-root=*) prefix="\${arg#*=}";; esac
+done
+mkdir -p "$prefix/vcpkg" "$prefix/include"
+printf '%s' installed > "$prefix/vcpkg/status"
+printf '%s' "$FIXTURE_HEADER" > "$prefix/include/probe.h"
+printf '{"manifest-path":"/fixture/%s/vcpkg.json"}\n' "$FIXTURE_RECIPE" > "$prefix/vcpkg/manifest-info.json"
+`, { mode: 0o755 });
+    const resolve = (identity, header, consumer = build, resolver = script) => {
+        const result = spawnSync(process.execPath, [resolver, 'resolve', '--root', cache,
+            '--source', source, '--build', consumer, '--kind', 'vcpkg', '--vcpkg', installer,
+            '--identity=' + identity], { encoding: 'utf8', env: { ...process.env,
+                FIXTURE_HEADER: header, FIXTURE_RECIPE: identity } });
+        assert.equal(result.status, 0, result.stderr);
+        return result.stdout.trim();
+    };
+    const first = resolve('toolchain-a', 'one');
+    const secondBuild = join(source, 'second-build');
+    mkdirSync(secondBuild);
+    assert.equal(resolve('toolchain-b', 'one', secondBuild), first);
+    assert.equal(resolve('toolchain-b', 'unused', secondBuild), first, 'warm alias must not reinstall');
+    assert.notEqual(resolve('toolchain-c', 'two', secondBuild), first);
+    // Cache-maintenance edits must not invalidate unrelated producer recipes.
+    const alternate = join(root, 'alternate-cache.mjs');
+    const original = readFileSync(script, 'utf8');
+    writeFileSync(alternate, original + '\n// Unrelated maintenance change.\n');
+    assert.equal(resolve('toolchain-b', 'unused', secondBuild, alternate), first);
+    writeFileSync(alternate, original.replace(
+        "throw new Error('vcpkg did not produce an installation database');",
+        "throw new Error('vcpkg did not produce an installation database');\n" +
+        "    writeFileSync(join(path, 'vcpkg_installed', 'producer-marker'), 'changed');"));
+    const changed = resolve('toolchain-b', 'one', secondBuild, alternate);
+    assert.notEqual(changed, first);
+    assert.ok(existsSync(join(changed, 'vcpkg_installed', 'producer-marker')));
+    const key = first.split('/').at(-1);
+    assert.equal(liveReferences(cache, 'vcpkg', key).length, 2);
+    validatePackage(first, 'vcpkg', key, true);
+    const clear = () => spawnSync(process.execPath, [script, 'clear', '--root', cache], { encoding: 'utf8' });
+    assert.equal(clear().status, 0);
+    assert.ok(existsSync(first), 'alias consumers protect the canonical prefix');
+    rmSync(build, { recursive: true });
+    rmSync(secondBuild, { recursive: true });
+    assert.equal(clear().status, 0);
+    assert.ok(!existsSync(first));
+    mkdirSync(secondBuild);
+    const recovered = resolve('toolchain-b', 'one', secondBuild);
+    assert.equal(readFileSync(join(recovered, 'vcpkg_installed', 'include', 'probe.h'), 'utf8'), 'one');
+});
+
 test('editor shaders require opt-in, use a separate cache, and never enter runtime staging', {
     skip: process.platform !== 'linux' || spawnSync('cmake', ['--version']).status !== 0,
 }, t => {

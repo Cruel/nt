@@ -235,74 +235,174 @@ function runLocked(root, kind, key, args, nonblocking = false) {
     return result.status ?? 1;
 }
 
-function producer(path, kind, source, options) {
-    const args = options.option || [];
-    if (kind === 'source-archive') {
-        const [url, digest] = args;
-        if (args.length !== 2 || !/^(SHA256=[a-f0-9]{64}|SHA512=[a-f0-9]{128})$/.test(digest))
-            throw new Error('A source archive requires an origin and SHA-256 or SHA-512 checksum');
-        run(options.cmake || 'cmake', [`-DSOURCE_URL=${url}`, `-DSOURCE_HASH=${digest}`,
-            `-DSOURCE_DESTINATION=${join(path, 'source.tar.gz')}`,
-            '-P', join(source, 'cmake', 'DownloadCachedSource.cmake')], source);
-    } else if (kind === 'source-git') {
-        const [url, revision] = args;
-        if (args.length !== 2 || !/^[a-f0-9]{40}$/.test(revision))
-            throw new Error('A Git source requires an origin and full pinned commit');
-        const repo = join(path, 'repository.git');
-        run('git', ['init', '--bare', '--quiet', repo], source);
-        run('git', ['-C', repo, 'fetch', '--no-tags', '--depth=1', '--', url, revision], source);
-        run('git', ['-C', repo, 'update-ref', 'refs/heads/pinned', revision], source);
-        run('git', ['-C', repo, 'symbolic-ref', 'HEAD', 'refs/heads/pinned'], source);
-    } else if (kind === 'vcpkg') {
-        const vcpkg = options.vcpkg;
-        if (!vcpkg) throw new Error('vcpkg executable is required');
-        // vcpkg owns mutable buildtrees/packages outside the immutable install
-        // prefix. Serialize those installs even when package keys differ.
-        run('flock', [join(options.root, 'locks', 'vcpkg-install.lock'), vcpkg, 'install',
-            `--x-manifest-root=${source}`, `--x-install-root=${join(path, 'vcpkg_installed')}`,
-            ...args], source);
-        if (!existsSync(join(path, 'vcpkg_installed', 'vcpkg', 'status')))
-            throw new Error('vcpkg did not produce an installation database');
-    } else if (kind === 'shaders' || kind === 'editor-shaders') {
-        const editor = kind === 'editor-shaders';
-        if (editor && !args.some(arg => /^-DNOVELTEA_ENABLE_EDITOR_VIEWPORT=(ON|TRUE|1)$/.test(arg)))
-            throw new Error('Editor shader cache requires editor viewport opt-in');
-        run(options.cmake || 'cmake', [...args, `-DNOVELTEA_SHADER_OUTPUT_ROOT=${join(path, 'assets')}`,
-            `-DNOVELTEA_SHADER_SET=${editor ? 'editor' : 'runtime'}`,
-            '-P', join(source, 'cmake', 'CompileNovelTeaShaders.cmake')], source);
-        if (!existsSync(join(path, 'assets', 'shaders')))
-            throw new Error('Shader compilation did not produce assets');
-    } else {
-        const build = join(path, 'build');
-        const cmake = options.cmake || 'cmake';
-        const env = { ...process.env, CMAKE_BUILD_PARALLEL_LEVEL: process.env.CMAKE_BUILD_PARALLEL_LEVEL || '6' };
-        run(cmake, ['-S', source, '-B', build, '-G', 'Ninja',
-            `-DNOVELTEA_LOCAL_CACHE_PRODUCER=${kind}`, '-DNOVELTEA_LOCAL_THIN_ARCHIVES=OFF',
-            `-DNOVELTEA_BUILD_CACHE_ROOT=${options.root}`,
-            '-DCMAKE_EXPORT_COMPILE_COMMANDS=ON', ...args], source, env);
-        run(cmake, ['--build', build, '--target', 'noveltea-cache-package'], source, env);
-        if (!existsSync(join(build, 'noveltea-cache-targets.cmake')))
-            throw new Error('Producer did not export CMake targets');
-        // The archive members must be self-contained. Preserve .dwo files and
-        // sources at their original paths for debugger lookup.
-        const exported = readFileSync(join(build, 'noveltea-cache-targets.cmake'), 'utf8');
-        const exportsObjects = exported.includes('IMPORTED_OBJECTS');
-        for (const file of filesUnder(build)) {
-            if (file.endsWith('.a')) {
-                const fd = openSync(join(build, file), 'r');
-                const bytes = Buffer.alloc(8);
-                try { readSync(fd, bytes, 0, bytes.length, 0); } finally { closeSync(fd); }
-                const header = bytes.toString();
-                if (header !== '!<arch>\n') throw new Error(`Non-self-contained archive: ${file}`);
-            }
-            if (!exportsObjects && file.endsWith('.o'))
-                rmSync(join(build, file));
+// Only vcpkg installations are eligible: other packages retain their producer
+// paths in CMake exports and debug data. Compare every installed member, except
+// vcpkg's known producer-manifest location (shared prefixes never install).
+function vcpkgContentIdentity(path, manifest) {
+    const entries = manifest.files.map(file => {
+        if (file.path === 'vcpkg_installed/vcpkg/manifest-info.json' && file.sha256) {
+            const info = JSON.parse(readFileSync(join(path, file.path), 'utf8'));
+            if (Object.keys(info).length === 1 && typeof info['manifest-path'] === 'string' &&
+                isAbsolute(info['manifest-path']) && info['manifest-path'].endsWith('/vcpkg.json'))
+                return [file.path, 'producer-manifest-location'];
         }
-        // This is a package, not a reusable mutable CMake build. Keep the
-        // export, headers, audited commands and split debug data, but retire
-        // the generated top-level build graph.
-        rmSync(join(build, 'build.ninja'), { force: true });
+        return [file.path, file.bytes ?? null, file.sha256 ?? null, file.link ?? null];
+    });
+    return sha(JSON.stringify(entries.sort((a, b) => a[0].localeCompare(b[0]))));
+}
+
+function vcpkgAliasPath(root, key) {
+    return join(root, 'aliases', 'vcpkg', key);
+}
+
+function reuseVcpkg(root, key, build, digest, nonblocking = false) {
+    return runLocked(root, 'vcpkg', key, ['_reuse-vcpkg', '--root', root, '--key', key,
+        '--build', build, '--identity', digest, ...(nonblocking ? ['--full'] : [])], nonblocking) === 0;
+}
+
+// Called with the recipe lock held. A canonical prefix is protected by its own
+// lock until the consumer reference is registered. Never relocate a published
+// installation or change a recipe's path after an existing build used it.
+function resolveVcpkg(root, key, build, produce) {
+    const alias = vcpkgAliasPath(root, key);
+    if (existsSync(alias)) {
+        const [canonical, digest, ...rest] = readFileSync(alias, 'utf8').trim().split(' ');
+        if (!keyPattern.test(canonical) || !keyPattern.test(digest) || canonical === key || rest.length)
+            throw new Error(`Invalid vcpkg recipe alias: ${alias}`);
+        if (reuseVcpkg(root, canonical, build, digest)) return;
+        // A pruned target is disposable; rebuild the original recipe.
+        rmSync(alias);
     }
+    const path = packagePath(root, 'vcpkg', key);
+    const canCanonicalize = !liveReferences(root, 'vcpkg', key).length;
+    publishPackage(root, 'vcpkg', key, build, produce);
+    if (canCanonicalize) {
+        const digest = vcpkgContentIdentity(path, validatePackage(path, 'vcpkg', key));
+        const candidates = readdirSync(dirname(path), { withFileTypes: true })
+            .filter(entry => entry.isDirectory() && keyPattern.test(entry.name) && entry.name !== key)
+            .flatMap(entry => {
+                const manifestPath = join(dirname(path), entry.name, 'manifest.json');
+                if (existsSync(vcpkgAliasPath(root, entry.name))) return [];
+                try {
+                    const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'));
+                    if (manifest.format !== format || manifest.version !== version ||
+                        manifest.kind !== 'vcpkg' || manifest.key !== entry.name ||
+                        vcpkgContentIdentity(dirname(manifestPath), manifest) !== digest) return [];
+                    return [{ key: entry.name, created: statSync(manifestPath).mtimeMs }];
+                } catch { return []; }
+            }).sort((a, b) => a.created - b.created || a.key.localeCompare(b.key));
+        for (const candidate of candidates) {
+            // Nonblocking avoids nested-lock deadlocks with another producer.
+            if (!reuseVcpkg(root, candidate.key, build, digest, true)) continue;
+            mkdirSync(dirname(alias), { recursive: true });
+            writeFileSync(`${alias}.tmp`, `${candidate.key} ${digest}\n`);
+            renameSync(`${alias}.tmp`, alias);
+            rmSync(join(refDir(root, 'vcpkg', key), sha(resolve(build))), { force: true });
+            if (!liveReferences(root, 'vcpkg', key).length) {
+                rmSync(path, { recursive: true, force: true });
+                rmSync(refDir(root, 'vcpkg', key), { recursive: true, force: true });
+            }
+            return;
+        }
+    }
+    console.log(path);
+}
+
+function produceSourceArchive(path, source, options) {
+    const args = options.option || [];
+    const [url, digest] = args;
+    if (args.length !== 2 || !/^(SHA256=[a-f0-9]{64}|SHA512=[a-f0-9]{128})$/.test(digest))
+        throw new Error('A source archive requires an origin and SHA-256 or SHA-512 checksum');
+    run(options.cmake || 'cmake', [`-DSOURCE_URL=${url}`, `-DSOURCE_HASH=${digest}`,
+        `-DSOURCE_DESTINATION=${join(path, 'source.tar.gz')}`,
+        '-P', join(source, 'cmake', 'DownloadCachedSource.cmake')], source);
+}
+
+function produceSourceGit(path, source, options) {
+    const args = options.option || [];
+    const [url, revision] = args;
+    if (args.length !== 2 || !/^[a-f0-9]{40}$/.test(revision))
+        throw new Error('A Git source requires an origin and full pinned commit');
+    const repo = join(path, 'repository.git');
+    run('git', ['init', '--bare', '--quiet', repo], source);
+    run('git', ['-C', repo, 'fetch', '--no-tags', '--depth=1', '--', url, revision], source);
+    run('git', ['-C', repo, 'update-ref', 'refs/heads/pinned', revision], source);
+    run('git', ['-C', repo, 'symbolic-ref', 'HEAD', 'refs/heads/pinned'], source);
+}
+
+function produceVcpkg(path, source, options) {
+    const vcpkg = options.vcpkg;
+    if (!vcpkg) throw new Error('vcpkg executable is required');
+    // vcpkg owns mutable buildtrees/packages outside the immutable install
+    // prefix. Serialize those installs even when package keys differ.
+    run('flock', [join(options.root, 'locks', 'vcpkg-install.lock'), vcpkg, 'install',
+        `--x-manifest-root=${source}`, `--x-install-root=${join(path, 'vcpkg_installed')}`,
+        ...(options.option || [])], source);
+    if (!existsSync(join(path, 'vcpkg_installed', 'vcpkg', 'status')))
+        throw new Error('vcpkg did not produce an installation database');
+}
+
+function produceShaders(path, source, options) {
+    const args = options.option || [];
+    const editor = options.kind === 'editor-shaders';
+    if (editor && !args.some(arg => /^-DNOVELTEA_ENABLE_EDITOR_VIEWPORT=(ON|TRUE|1)$/.test(arg)))
+        throw new Error('Editor shader cache requires editor viewport opt-in');
+    run(options.cmake || 'cmake', [...args, `-DNOVELTEA_SHADER_OUTPUT_ROOT=${join(path, 'assets')}`,
+        `-DNOVELTEA_SHADER_SET=${editor ? 'editor' : 'runtime'}`,
+        '-P', join(source, 'cmake', 'CompileNovelTeaShaders.cmake')], source);
+    if (!existsSync(join(path, 'assets', 'shaders')))
+        throw new Error('Shader compilation did not produce assets');
+}
+
+function produceCompiledPackage(path, source, options) {
+    const build = join(path, 'build');
+    const cmake = options.cmake || 'cmake';
+    const env = { ...process.env, CMAKE_BUILD_PARALLEL_LEVEL: process.env.CMAKE_BUILD_PARALLEL_LEVEL || '6' };
+    run(cmake, ['-S', source, '-B', build, '-G', 'Ninja',
+        `-DNOVELTEA_LOCAL_CACHE_PRODUCER=${options.kind}`, '-DNOVELTEA_LOCAL_THIN_ARCHIVES=OFF',
+        `-DNOVELTEA_BUILD_CACHE_ROOT=${options.root}`,
+        '-DCMAKE_EXPORT_COMPILE_COMMANDS=ON', ...(options.option || [])], source, env);
+    run(cmake, ['--build', build, '--target', 'noveltea-cache-package'], source, env);
+    if (!existsSync(join(build, 'noveltea-cache-targets.cmake')))
+        throw new Error('Producer did not export CMake targets');
+    // The archive members must be self-contained. Preserve .dwo files and
+    // sources at their original paths for debugger lookup.
+    const exported = readFileSync(join(build, 'noveltea-cache-targets.cmake'), 'utf8');
+    const exportsObjects = exported.includes('IMPORTED_OBJECTS');
+    for (const file of filesUnder(build)) {
+        if (file.endsWith('.a')) {
+            const fd = openSync(join(build, file), 'r');
+            const bytes = Buffer.alloc(8);
+            try { readSync(fd, bytes, 0, bytes.length, 0); } finally { closeSync(fd); }
+            const header = bytes.toString();
+            if (header !== '!<arch>\n') throw new Error(`Non-self-contained archive: ${file}`);
+        }
+        if (!exportsObjects && file.endsWith('.o'))
+            rmSync(join(build, file));
+    }
+    // This is a package, not a reusable mutable CMake build. Keep the
+    // export, headers, audited commands and split debug data, but retire
+    // the generated top-level build graph.
+    rmSync(join(build, 'build.ninja'), { force: true });
+}
+
+function packageProducer(kind) {
+    switch (kind) {
+        case 'source-archive': return produceSourceArchive;
+        case 'source-git': return produceSourceGit;
+        case 'vcpkg': return produceVcpkg;
+        case 'shaders': case 'editor-shaders': return produceShaders;
+        default: return produceCompiledPackage;
+    }
+}
+
+function producerIdentity(kind) {
+    const producer = packageProducer(kind);
+    // Maintenance, locking and other producers do not affect the installed
+    // bytes. Hash the selected producer and its shared production helpers.
+    const functions = [producer, run];
+    if (producer === produceCompiledPackage) functions.push(filesUnder);
+    return sha(JSON.stringify(functions.map(fn => fn.toString())));
 }
 
 function resolutionKey(opts, source) {
@@ -314,7 +414,7 @@ function resolutionKey(opts, source) {
         return `external=${digest}`;
     });
     return fingerprint({ kind: opts.kind, source, inputs: opts.input || [],
-        identity: [...(opts.identity || []), ...(opts.option || []), ...external, hashFile(script)] });
+        identity: [...(opts.identity || []), ...(opts.option || []), ...external, producerIdentity(opts.kind)] });
 }
 
 function main() {
@@ -325,7 +425,7 @@ function main() {
         identity: { type: 'string', multiple: true }, option: { type: 'string', multiple: true },
         vcpkg: { type: 'string' }, cmake: { type: 'string' }, preset: { type: 'string' },
         'external-input': { type: 'string', multiple: true }, output: { type: 'string' },
-        'dry-run': { type: 'boolean' }, 'max-bytes': { type: 'string' },
+        'dry-run': { type: 'boolean' }, 'full': { type: 'boolean' }, 'max-bytes': { type: 'string' },
     } });
     opts.root = resolve(opts.root || defaultRoot());
     const source = realpathSync(opts.source || sourceRoot);
@@ -346,11 +446,22 @@ function main() {
                 throw new Error('Package inputs changed while waiting for or building the package; configure again');
         };
         checkInputs();
-        console.log(publishPackage(opts.root, opts.kind, opts.key, opts.build,
-            path => {
-                producer(path, opts.kind, source, opts);
-                checkInputs();
-            }));
+        const produce = path => {
+            packageProducer(opts.kind)(path, source, opts);
+            checkInputs();
+        };
+        if (opts.kind === 'vcpkg') resolveVcpkg(opts.root, opts.key, opts.build, produce);
+        else console.log(publishPackage(opts.root, opts.kind, opts.key, opts.build, produce));
+    } else if (command === '_reuse-vcpkg') {
+        const path = packagePath(opts.root, 'vcpkg', opts.key);
+        if (!existsSync(join(path, 'manifest.json'))) process.exitCode = 1;
+        else {
+            const manifest = validatePackage(path, 'vcpkg', opts.key, opts.full);
+            if (vcpkgContentIdentity(path, manifest) !== opts.identity?.[0])
+                throw new Error(`Vcpkg alias content changed: ${path}`);
+            registerReference(opts.root, 'vcpkg', opts.key, opts.build);
+            console.log(path);
+        }
     } else if (command === '_remove') {
         if (!removePackage(opts.root, opts.kind, opts.key, opts['dry-run'])) process.exitCode = 1;
     } else if (command === 'prepare') {

@@ -38,10 +38,10 @@ if(_noveltea_in_repo)
     set(_noveltea_ccache_base "${_noveltea_ccache_repo}")
 endif()
 
-# Keep the qualified native Linux Debug source mapping, including sanitizer
-# builds. Cross-target SDK debuggers retain their original source paths.
+# Native Linux and Web Debug use worktree-relative source locations. Android
+# retains its SDK debugger's existing absolute source-path contract.
 cmake_path(IS_PREFIX _noveltea_ccache_base "${CMAKE_BINARY_DIR}" NORMALIZE _noveltea_inside_source)
-if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND NOT CMAKE_CROSSCOMPILING AND
+if(((CMAKE_SYSTEM_NAME STREQUAL "Linux" AND NOT CMAKE_CROSSCOMPILING) OR EMSCRIPTEN) AND
    CMAKE_BUILD_TYPE STREQUAL "Debug" AND _noveltea_inside_source AND
    NOT NOVELTEA_LOCAL_CACHE_PRODUCER AND
    "C;CXX" STREQUAL "${_noveltea_ccache_languages}")
@@ -59,6 +59,10 @@ set(_noveltea_ccache_environment
     --unset=CCACHE_HARDLINK
     "CCACHE_BASEDIR=${_noveltea_ccache_base}"
     CCACHE_NOHARDLINK=1)
+if(NOT DEFINED ENV{CCACHE_STATSLOG})
+    file(MAKE_DIRECTORY "${CMAKE_BINARY_DIR}/reports")
+    list(APPEND _noveltea_ccache_environment "CCACHE_STATSLOG=${CMAKE_BINARY_DIR}/reports/ccache.stats")
+endif()
 if(EMSCRIPTEN)
     # emcc/em++ are wrappers; their file metadata alone does not identify
     # the SDK's actual compiler. Include the Emscripten and clang versions.
