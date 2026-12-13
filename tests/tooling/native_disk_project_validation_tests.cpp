@@ -919,9 +919,10 @@ TEST_CASE("localization projections reuse unchanged records and refresh changed 
     REQUIRE(unchanged == initial);
     REQUIRE(session->localization_record_cache_hits() >= hits + 200);
 
-    const auto previous_key = contents.find("key: feature_lab.empty");
+    const auto previous_key = contents.find("localized: feature_lab.empty");
     REQUIRE(previous_key != std::string::npos);
-    contents.replace(previous_key, std::string("key: feature_lab.empty").size(), "key: lab.sample");
+    contents.replace(previous_key, std::string("localized: feature_lab.empty").size(),
+                     "localized: lab.sample");
     write(room, contents);
     REQUIRE(session->validate_project().valid);
     const auto changed = native_project_localization_view(request, *session, true);
