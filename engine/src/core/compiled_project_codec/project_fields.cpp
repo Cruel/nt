@@ -1709,8 +1709,9 @@ std::optional<AssetResource> decode_asset(Decoder& decoder, const nlohmann::json
         (*kind == AssetKind::Image &&
          (!sampling || !width || !height || *width == 0 || *height == 0)))
         return std::nullopt;
-    auto spawn = *kind == AssetKind::Model && value.contains("modelSpawn")
-                     ? decode_model_spawn_catalog(decoder, value.at("modelSpawn"),
+    const auto* spawn_wire = json_access::member(value, "modelSpawn");
+    auto spawn = *kind == AssetKind::Model && spawn_wire
+                     ? decode_model_spawn_catalog(decoder, *spawn_wire,
                                                   pointer_child(pointer, "modelSpawn"), *id)
                      : nullptr;
     return AssetResource{std::move(*id),        *kind,

@@ -643,10 +643,15 @@ if(BUILD_TESTING)
             "$<TARGET_FILE:noveltea-native-cli>" "${CMAKE_SOURCE_DIR}" ${_gltf_stage_import_options})
     set_tests_properties(native_cli_gltf_stage_import PROPERTIES TIMEOUT 300)
     unset(_gltf_stage_import_options)
+    set(_controller_model_options)
+    if(NOVELTEA_ENABLE_OZZ_ANIMATION)
+        list(APPEND _controller_model_options --model-ozz)
+    endif()
     add_test(NAME native_cli_stage_controller
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tests/native_cli/stage_controller.py"
-            "$<TARGET_FILE:noveltea-native-cli>" "${CMAKE_SOURCE_DIR}" ${_stage_preparation_package})
+            "$<TARGET_FILE:noveltea-native-cli>" "${CMAKE_SOURCE_DIR}" ${_stage_preparation_package} ${_controller_model_options})
     set_tests_properties(native_cli_stage_controller PROPERTIES TIMEOUT 180)
+    unset(_controller_model_options)
     add_test(NAME native_cli_stage_mounts
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tests/native_cli/stage_mounts.py"
             "$<TARGET_FILE:noveltea-native-cli>" "${CMAKE_SOURCE_DIR}" ${_stage_preparation_package})

@@ -2864,7 +2864,6 @@ evaluate_world_output(const MountedStage& stage, const StageOutputSnapshot& outp
                 {node.occurrence, attachment_index, std::move(attachment), *world, shape, blended});
         };
         std::vector<WorldInputTarget> regions;
-        std::map<std::uint32_t, Mat4> transient_model_world;
         for (std::size_t i = 0; i < node.attachments.size(); ++i) {
             const auto& attachment = node.attachments[i];
             if (const auto* visual = std::get_if<Visual>(&attachment)) {
@@ -2904,9 +2903,38 @@ evaluate_world_output(const MountedStage& stage, const StageOutputSnapshot& outp
                                 "model.tracked_region_target",
                                 "Compiled Model ancestry does not match prepared geometry.");
                     }
-                    PreparedModelStaticPose world_pose;
-                    for (const auto& local : pose.value().nodes) {
+                    // All render draws use the disposable layer. Authored gameplay
+                    // picking retains the reconstructible pose, while transient
+                    // and Activity-local regions/bounds follow the visual pose.
+                    std::optional<PreparedModelStaticPose> visual_pose;
+                    bool disposable_picking = false;
+                    if (const auto controller = samples.controllers.find(node.occurrence);
+                        controller != samples.controllers.end() &&
+                        (!controller->second.model_nodes.empty() ||
+                         !controller->second.model_clip_nodes.empty())) {
+                        auto disposable = controller->second.model_clip_nodes;
+                        for (const auto& [index, channels] : controller->second.model_nodes) {
+                            auto& value = disposable[index];
+                            if (channels.position)
+                                value.position = channels.position;
+                            if (channels.rotation)
+                                value.rotation = channels.rotation;
+                            if (channels.scale)
+                                value.scale = channels.scale;
+                        }
+                        auto evaluated = evaluate_sampled_model_pose(
+                            *model, node.occurrence, samples, identity_matrix, disposable);
+                        if (!evaluated)
+                            return Result::failure({evaluated.error()});
+                        visual_pose = std::move(evaluated).value();
+                        disposable_picking =
+                            node.transient || controller->second.model_activity_local;
+                    }
+                    for (const auto& local : (visual_pose ? *visual_pose : pose.value()).nodes)
                         local_poses.emplace(local.node, local.world);
+                    const auto& picking_pose = disposable_picking ? *visual_pose : pose.value();
+                    PreparedModelStaticPose world_pose;
+                    for (const auto& local : picking_pose.nodes) {
                         auto& sample = world_pose.nodes.emplace_back(
                             PreparedModelNodePose{local.node,
                                                   multiply(*world, local.world),
@@ -2938,31 +2966,6 @@ evaluate_world_output(const MountedStage& stage, const StageOutputSnapshot& outp
                         }
                     }
                     frame.model_poses.emplace(node.occurrence, std::move(world_pose));
-                    if (const auto controller = samples.controllers.find(node.occurrence);
-                        controller != samples.controllers.end() &&
-                        (!controller->second.model_nodes.empty() ||
-                         !controller->second.model_clip_nodes.empty())) {
-                        auto disposable = controller->second.model_clip_nodes;
-                        for (const auto& [index, channels] : controller->second.model_nodes) {
-                            auto& value = disposable[index];
-                            if (channels.position)
-                                value.position = channels.position;
-                            if (channels.rotation)
-                                value.rotation = channels.rotation;
-                            if (channels.scale)
-                                value.scale = channels.scale;
-                        }
-                        const auto visual_pose = evaluate_sampled_model_pose(
-                            *model, node.occurrence, samples, identity_matrix, disposable);
-                        if (!visual_pose)
-                            return Result::failure({visual_pose.error()});
-                        for (const auto& local : visual_pose.value().nodes) {
-                            local_poses.insert_or_assign(local.node, local.world);
-                            if (node.transient || controller->second.model_activity_local)
-                                transient_model_world.emplace(local.node,
-                                                              multiply(*world, local.world));
-                        }
-                    }
                 }
                 if (parts == samples.models.end())
                     continue;
@@ -3014,16 +3017,12 @@ evaluate_world_output(const MountedStage& stage, const StageOutputSnapshot& outp
             }
         }
         // Resolve after all attachments, independent of attachment order. These
-        // matrices contain only the authoritative Model pose layers; imported
-        // geometry and its AABB are never promoted to gameplay hit shapes.
+        // matrices are the admitted picking pose (authoritative for authored
+        // gameplay nodes, disposable for transient/Activity-local nodes).
+        // Imported geometry and its AABB never become implicit hit shapes.
         for (auto& region : regions) {
             if (!region.region.model_node)
                 continue;
-            if (const auto visual = transient_model_world.find(*region.region.model_node);
-                visual != transient_model_world.end()) {
-                region.world = visual->second;
-                continue;
-            }
             const auto pose = frame.model_poses.find(node.occurrence);
             if (pose == frame.model_poses.end())
                 return fail<WorldStageOutputFrame>("model.tracked_pose_missing",

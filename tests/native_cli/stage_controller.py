@@ -111,8 +111,13 @@ def main():
             assert "assets/images/controller-image.png" not in paths
             assert "assets/images/dynamic-image.png" in paths
 
-        # An animated Model with no authored occurrence must still derive both
-        # features and include its bound Image plus its literal/explicit roots.
+        # A Model with no authored occurrence must derive the feature closure
+        # and include its bound Image plus its literal/explicit roots. Exercise
+        # Ozz when that optional converter is present in this build.
+        animated = "--model-ozz" in sys.argv[3:]
+        model_features = {"spatial-3d", "model-3d"}
+        if animated:
+            model_features.add("model-3d-ozz")
         image("binding-image")
         model_path = root / "assets/models/door.glb"
         model_path.parent.mkdir(parents=True, exist_ok=True)
@@ -146,6 +151,8 @@ def main():
                             "channels": [{"sampler": 0, "target": {
                                 "node": 0, "path": "translation"}}]}],
         }
+        if not animated:
+            del gltf["animations"]
         payload += b"\x00" * (-len(payload) % 4)
         header = json.dumps(gltf).encode("utf-8")
         header += b" " * (-len(header) % 4)
@@ -174,7 +181,7 @@ data:
             assert controller["inferredDependencies"] == {
                 "assets": [{"kind": "asset", "id": "controller-image"}],
                 "models": [{"kind": "asset", "id": "door"}]}
-            assert set(manifest["required_features"]) == {"spatial-3d", "model-3d", "model-3d-ozz"}
+            assert set(manifest["required_features"]) == model_features
             asset = next(asset for asset in game["resources"]["assets"] if asset["id"] == "door")
             scene = asset["modelSpawn"]["scenes"][0]
             assert scene["model"]["activeNodeCount"] == 2
@@ -196,7 +203,7 @@ data:
             _, controller, manifest, paths = export()
             assert "inferredDependencies" not in controller
             assert controller["dependencies"]["models"] == [{"kind": "asset", "id": "door"}]
-            assert "model-3d-ozz" in manifest["required_features"]
+            assert set(manifest["required_features"]) == model_features
             assert "assets/.prepared-models/door/model.ntpm" in paths
             assert "assets/images/binding-image.png" in paths
             assert "assets/images/controller-image.png" not in paths

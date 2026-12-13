@@ -1,6 +1,9 @@
 #include "host/game_host.hpp"
 #include "host/layout_realizer.hpp"
 #include "host/preview_host.hpp"
+#include "host/stage_controller_host.hpp"
+#include "noveltea/runtime/runtime_command_gateway.hpp"
+#include "noveltea/runtime/runtime_world.hpp"
 #if NOVELTEA_ENABLE_EDITOR_ASSET_PROFILER
 #include "core/editor_asset_profiler_service.hpp"
 #endif
@@ -3228,6 +3231,200 @@ TEST_CASE("GameHost advances only admitted loaded-game runtime work")
     CHECK(host.pending_runtime_inputs().empty());
     REQUIRE(host.runtime_publication());
     CHECK(host.runtime_publication()->revision.number() >= publication_before.number());
+}
+
+TEST_CASE("Model Controllers merge parent-first and keep authored tracked regions authoritative",
+          "[model-controller]")
+{
+    auto document = nlohmann::json::parse(minimal_compiled_project_fixture());
+    document["resources"]["assets"].push_back(nlohmann::json::parse(R"({
+        "id":"model-prop","kind":"model","path":"assets/.prepared-models/model-prop/model.ntpm",
+        "aliases":[]
+    })"));
+    document["stages"].push_back(nlohmann::json::parse(R"({
+        "id":"model-world","space":"world-3d","nodes":[
+            {"id":"camera","camera":{"projection":"perspective-3d"}},
+            {"id":"parent","controller":{"script":{"kind":"script","id":"parent-controller"}},
+             "children":[{"id":"prop","transform":{"position":[0,0,-6]},
+                 "controller":{"script":{"kind":"script","id":"child-controller"}},
+                 "model":{"asset":{"kind":"asset","id":"model-prop"},"scene":0,
+                     "ozzClipCount":0,"structureHash":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                     "nodeKeys":{"door":0},"playbackCatalog":{"nodeCount":1,"writableNodes":[0],
+                     "nodeParents":[null],"clips":[]}},
+                 "inputRegions":[{"id":"handle","modelNode":"door","shape":"rect",
+                     "rect":{"x":-0.25,"y":-0.25,"width":0.5,"height":0.5}}]}]}
+        ],"outputs":[{"camera":{"compositionInstances":[],"terminal":["camera"]},
+                     "target":{"kind":"viewport"}}]
+    })"));
+    const auto module = [&](std::string id, std::string source) {
+        document["resources"]["scripts"].push_back(
+            {{"id", std::move(id)},
+             {"source", {{"kind", "inline-lua"}, {"source", std::move(source)}}}});
+    };
+    module("parent-controller", R"(
+        return {on_update=function(ctx)
+            local prop = assert(ctx:node("prop"))
+            local door = assert(prop:model_node("door"))
+            assert(door:local_matrix()[13] == 0)
+            assert(door:set_position(1,0,0))
+            assert(door:local_matrix()[13] == 1)
+            assert(door:world_matrix()[15] == -6)
+            assert(not door:commit_transform())
+        end}
+    )");
+    module("child-controller", R"(
+        return {on_update=function(ctx)
+            local door = assert(ctx:root():model_node("door"))
+            assert(door:local_matrix()[13] == 1)
+            assert(door:set_position(2,0,0))
+            assert(door:world_matrix()[13] == 2)
+            assert(not door:commit_transform())
+            assert(not ctx:node("../parent"))
+        end}
+    )");
+    const auto decoded = core::decode_compiled_project(document, "model-controller-host");
+    if (!decoded)
+        for (const auto& diagnostic : decoded.error())
+            UNSCOPED_INFO(diagnostic.code + ": " + diagnostic.message);
+    REQUIRE(decoded);
+    const auto& project = decoded.value();
+    auto state = core::SessionState::create(project);
+    REQUIRE(state);
+    runtime::RuntimeWorld world(project, state.value());
+    runtime::RuntimeCommandGateway gateway(project, state.value(), world,
+                                           *runtime::CapabilityGeneration::from_number(1));
+    runtime::RuntimeCapabilityIssuer issuer(gateway, gateway.generation());
+    assets::AssetManager sources;
+    StageControllerHost host;
+    REQUIRE(host.initialize(project, sources));
+    const core::StageMount mount{
+        {core::ShellPresentationOwner{core::ShellPresentationScopeId::from_number(1)},
+         core::StageMountSlotId::create("model").value()},
+        core::StageId::create("model-world").value()};
+    core::StageOccurrences occurrences;
+    REQUIRE(occurrences.recompose(*project.spatial(), {mount}));
+    const auto& snapshot = occurrences.snapshot();
+    const auto& stage = snapshot.stages.front();
+    const auto prop = std::ranges::find_if(
+        stage.nodes, [](const auto& node) { return node.authored.path.back().text() == "prop"; });
+    REQUIRE(prop != stage.nodes.end());
+    auto prepared = std::make_shared<core::PreparedModel>();
+    prepared->scenes = {{"world", {0}}};
+    prepared->nodes.resize(1);
+    prepared->nodes[0].mesh = 0;
+    prepared->meshes.resize(1);
+    const core::PreparedModelBounds box{{-.25f, -.25f, -.25f}, {.25f, .25f, .25f}};
+    auto bounds = std::make_shared<std::vector<std::optional<core::PreparedModelBounds>>>(1, box);
+    core::StageEvaluationSamples samples;
+    samples.model_pose_inputs.emplace(
+        prop->occurrence,
+        std::make_shared<core::ModelPoseInputs>(core::ModelPoseInputs{prepared, bounds, {}, {}}));
+    samples.models.emplace(
+        prop->occurrence,
+        std::make_shared<std::vector<core::WorldModelPrimitive>>(
+            std::vector<core::WorldModelPrimitive>{{0, 0, 0, core::identity_matrix, box, false}}));
+    core::RuntimeClock clock;
+    auto tick = clock.advance(.016, false, false);
+    REQUIRE(tick);
+    auto result = host.advance(snapshot, tick.value(), issuer, samples, true);
+    for (const auto& diagnostic : result.diagnostics)
+        UNSCOPED_INFO(diagnostic.code + ": " + diagnostic.message);
+    REQUIRE(result.diagnostics.empty());
+    CHECK(result.batches.empty());
+    REQUIRE(host.samples().contains(prop->occurrence));
+    CHECK(host.samples().at(prop->occurrence).model_nodes.at(0).position == Vec3{2, 0, 0});
+    samples.controllers = host.samples();
+    auto frame = core::evaluate_world_output(stage, snapshot.outputs.front(), {0, 0, 100, 100},
+                                             snapshot.desired, samples);
+    REQUIRE(frame);
+    REQUIRE(frame.value().draws.size() == 1);
+    REQUIRE(frame.value().regions.size() == 1);
+    CHECK(frame.value().draws.front().world[12] == 2);
+    CHECK(frame.value().regions.front().world[12] == 0);
+    host.retire_unmounted(core::StageSnapshot{});
+    CHECK(host.samples().empty());
+}
+
+TEST_CASE("Transient Model budgets reject before admission and recover after destruction",
+          "[model-controller]")
+{
+    const auto stage_id = core::StageId::create("model-world").value();
+    const auto owner_id = core::StageNodeId::create("owner").value();
+    const auto camera_id = core::StageNodeId::create("camera").value();
+    core::StageNode owner{.id = owner_id};
+    core::StageNode camera{.id = camera_id};
+    camera.attachments.emplace_back(core::Camera{core::Perspective3D{}});
+    core::SpatialDefinitions definitions;
+    definitions.stages.emplace(stage_id,
+                               core::Stage{stage_id,
+                                           core::StageSpace::World3D,
+                                           {owner, camera},
+                                           {{{{}, {camera_id}}, core::ViewportOutput{}}}});
+    std::vector<core::StageMount> mounts;
+    for (unsigned i = 0; i < 5; ++i)
+        mounts.push_back(
+            {{core::ShellPresentationOwner{core::ShellPresentationScopeId::from_number(1)},
+              core::StageMountSlotId::create("mount-" + std::to_string(i)).value()},
+             stage_id});
+    core::StageOccurrences occurrences;
+    REQUIRE(occurrences.recompose(definitions, mounts));
+    const auto& snapshot = occurrences.snapshot();
+    std::vector<core::StageOccurrenceId> owners;
+    for (const auto& mount : mounts) {
+        const auto* node = occurrences.resolve({mount.key, {{}, {owner_id}}});
+        REQUIRE(node);
+        owners.push_back(node->occurrence);
+    }
+    core::StageSnapshot committed = snapshot;
+    std::size_t admissions = 0;
+    script::StageControllerTransientForest forest([&](const core::StageSnapshot& candidate) {
+        ++admissions;
+        committed = candidate;
+        return core::Result<void, core::Diagnostics>::success();
+    });
+    const auto spawn = [&](core::StageOccurrenceId id, std::uint32_t count) {
+        core::StageNode root{.id = core::StageNodeId::create("spawn").value()};
+        core::Model model{core::AssetId::create("model").value(), {}, {}, {}};
+        model.active_node_count = count;
+        root.attachments.emplace_back(std::move(model));
+        return forest.spawn(definitions, snapshot, id, id, std::move(root), 512);
+    };
+    SECTION("Aggregate weighted budget")
+    {
+        std::vector<core::StageOccurrenceId> spawned;
+        for (std::size_t i = 0; i < 4; ++i) {
+            auto result = spawn(owners[i], 512);
+            REQUIRE(result);
+            spawned.push_back(result.value());
+        }
+        const auto before = committed;
+        auto denied = spawn(owners[4], 1);
+        REQUIRE_FALSE(denied);
+        CHECK(denied.error().front().code == "spatial.node_limit");
+        CHECK(admissions == 4);
+        CHECK(committed == before);
+        REQUIRE(forest.destroy(snapshot, owners[0], spawned[0]));
+        REQUIRE(spawn(owners[4], 512));
+        CHECK(admissions == 6);
+    }
+    SECTION("Independent occurrence cap and minimum unit charge")
+    {
+        std::vector<core::StageOccurrenceId> spawned;
+        for (unsigned i = 0; i < 64; ++i) {
+            auto result = spawn(owners[0], 0);
+            REQUIRE(result);
+            spawned.push_back(result.value());
+        }
+        const auto before = committed;
+        auto denied = spawn(owners[0], 0);
+        REQUIRE_FALSE(denied);
+        CHECK(denied.error().front().code == "spatial.node_limit");
+        CHECK(admissions == 64);
+        CHECK(committed == before);
+        REQUIRE(forest.destroy(snapshot, owners[0], spawned.back()));
+        REQUIRE(spawn(owners[0], 1));
+        CHECK(admissions == 66);
+    }
 }
 
 TEST_CASE("GameHost ticks isolated mounted Stage Controllers and quarantines only the fault")
