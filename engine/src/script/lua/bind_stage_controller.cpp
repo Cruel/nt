@@ -2389,6 +2389,7 @@ bool StageControllerContext::commit_model_command(core::StageOccurrenceId id,
         m_snapshot->activity || !target->key.address.composition_instances.empty())
         return false;
     command.target = {target->key.mount.slot, target->key.address};
+    const auto source = m_base_samples ? model_pose_input(id, *m_base_samples) : nullptr;
     std::optional<core::ModelPlayback> projected;
     if (const auto found = m_snapshot->model_playback.find(target->key);
         found != m_snapshot->model_playback.end())
@@ -2397,12 +2398,13 @@ bool StageControllerContext::commit_model_command(core::StageOccurrenceId id,
         if (const auto* item = std::get_if<core::ControllerModelCommand>(&prior);
             item && item->key == target->key && item->occurrence == id) {
             auto next = core::apply_model_playback_command(
-                *model, projected ? &*projected : nullptr, item->command);
+                *model, projected ? &*projected : nullptr, item->command, false, source.get());
             if (!next)
                 return false;
             projected = std::move(next).value();
         }
-    if (!core::apply_model_playback_command(*model, projected ? &*projected : nullptr, command))
+    if (!core::apply_model_playback_command(*model, projected ? &*projected : nullptr, command,
+                                            false, source.get()))
         return false;
     return static_cast<bool>(
         m_batch->append(core::ControllerModelCommand{id, target->key, std::move(command)}));

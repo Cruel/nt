@@ -180,6 +180,38 @@ def verify_model_save_contract():
         compare("model-structure", "saveContract", expected, verified["saveContract"])
     print("model-structure: PASS pinned native/TypeScript Save Contract projection")
 
+    # The layer extension must preserve the exact rigid playback contract.
+    model["structureHash"] = "a" * 64
+    model["playbackCatalog"] = {
+        "nodeCount": 1, "writableNodes": [0],
+        "clips": [{"duration": 1, "channels": [{"node": 0, "property": "translation"}]}],
+    }
+    model["clips"] = [{"clip": 0}]
+    rigid = invoke(binary, "--verify-compiled-stdin", stdin=json.dumps(wire))
+    assert rigid["verified"], rigid.get("diagnostics")
+    compare("model-rigid", "saveContract", "sc2:1e55bd84c01f283a732a24d4a47cf97e",
+            rigid["saveContract"])
+    model["clips"] = [{"clip": 0, "layer": 0, "mode": "override", "weight": 1, "mask": []}]
+    model["nodeVisibility"] = []
+    model["morphWeights"] = {}
+    defaults = invoke(binary, "--verify-compiled-stdin", stdin=json.dumps(wire))
+    assert defaults["verified"], defaults.get("diagnostics")
+    compare("model-layer-defaults", "saveContract", rigid["saveContract"], defaults["saveContract"])
+    model["clips"] = [{"clip": 0, "layer": 2}]
+    layered = invoke(binary, "--verify-compiled-stdin", stdin=json.dumps(wire))
+    assert layered["verified"], layered.get("diagnostics")
+    compare("model-layer", "saveContract", "sc2:7b7fb6dbc6cbaabde04c14eb60d22209",
+            layered["saveContract"])
+    model["nodeVisibility"] = [{"node": 0, "visible": False}]
+    visibility = invoke(binary, "--verify-compiled-stdin", stdin=json.dumps(wire))
+    assert visibility["verified"], visibility.get("diagnostics")
+    compare("model-visibility", "saveContract", "sc2:e30337e0898906f6f2ba94504856b75a",
+            visibility["saveContract"])
+    model["clips"].append({"clip": 0, "layer": 2})
+    invalid = invoke(binary, "--verify-compiled-stdin", stdin=json.dumps(wire))
+    assert not invalid["verified"]
+    print("model-layer-defaults: PASS native Save Contract and writer admission")
+
     # Exercise actual pinned-source lowering, not just synthetic compiled metadata.
     # The authored binding and Stage records remain identical during re-export.
     with tempfile.TemporaryDirectory(prefix="noveltea-model-save-contract-") as temporary:

@@ -4119,6 +4119,23 @@ export function computeCompiledProjectSaveContract(
     }),
   });
   const voiceDucking = project.settings.audio.voiceDucking;
+  const normalizeModelCommand = <T extends { kind: string }>(command: T) => {
+    if (command.kind !== 'model-playback') return command;
+    const { fadeMs, layer, action, ...rest } = command as T & {
+      fadeMs?: number;
+      layer?: number;
+      action: string;
+    };
+    return {
+      ...rest,
+      action,
+      ...(fadeMs ? { fadeMs } : {}),
+      ...(layer !== undefined &&
+      (layer !== 0 || !['play', 'pause', 'resume', 'seek'].includes(action))
+        ? { layer }
+        : {}),
+    };
+  };
   const duckingTimings = {
     ...(voiceDucking.attackMs !== undefined && voiceDucking.attackMs !== 80
       ? { attackMs: voiceDucking.attackMs }
@@ -4140,6 +4157,34 @@ export function computeCompiledProjectSaveContract(
     definitions: {
       ...project.definitions,
       characters: project.definitions.characters.map(normalizeSpeaking),
+      scenes: project.definitions.scenes.map((scene) => ({
+        ...scene,
+        program: {
+          ...scene.program,
+          events: scene.program.events.map((event) => ({
+            ...event,
+            instruction: normalizeModelCommand(event.instruction),
+          })),
+        },
+      })),
+      dialogues: project.definitions.dialogues.map((dialogue) => ({
+        ...dialogue,
+        program: {
+          ...dialogue.program,
+          blocks: dialogue.program.blocks.map((block) =>
+            block.kind === 'sequence'
+              ? {
+                  ...block,
+                  segments: block.segments.map((segment) =>
+                    'cues' in segment
+                      ? { ...segment, cues: segment.cues.map(normalizeModelCommand) }
+                      : segment,
+                  ),
+                }
+              : block,
+          ),
+        },
+      })),
     } as CanonicalJson,
     inventories: project.inventories as CanonicalJson,
     interactableInstances: project.interactableInstances as CanonicalJson,

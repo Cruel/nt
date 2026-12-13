@@ -315,6 +315,29 @@ std::string compiled_project_save_contract(const nlohmann::json& compiled_projec
     };
     for (auto& character : projection["definitions"]["characters"])
         normalize_speaking(character);
+    // Default submission fields have no durable meaning. An explicit layer 0
+    // on stop is different from stopping every layer; policy reset fields
+    // likewise cannot be stripped from a command.
+    const auto normalize_model_command = [](Json& command) {
+        if (command.value("kind", "") != "model-playback")
+            return;
+        if (command.value("fadeMs", 0u) == 0)
+            command.erase("fadeMs");
+        const auto action = command.value("action", "");
+        if (command.value("layer", 0u) == 0 &&
+            (action == "play" || action == "pause" || action == "resume" || action == "seek"))
+            command.erase("layer");
+    };
+    for (auto& scene : projection["definitions"]["scenes"])
+        for (auto& event : scene.at("program").at("events"))
+            normalize_model_command(event.at("instruction"));
+    for (auto& dialogue : projection["definitions"]["dialogues"])
+        for (auto& block : dialogue.at("program").at("blocks"))
+            if (block.value("kind", "") == "sequence")
+                for (auto& segment : block.at("segments"))
+                    if (segment.contains("cues"))
+                        for (auto& cue : segment.at("cues"))
+                            normalize_model_command(cue);
     for (auto& archetype : projection["archetypes"])
         if (archetype.value("instanceKind", "") == "character")
             normalize_speaking(archetype.at("configuration"));

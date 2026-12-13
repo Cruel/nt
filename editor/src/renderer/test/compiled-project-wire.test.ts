@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vite-plus/test';
 import minimalGolden from './fixtures/compiled-project-golden/minimal.json';
 import sceneGolden from './fixtures/compiled-project-golden/scene-program.json';
+import dialogueGolden from './fixtures/compiled-project-golden/dialogue-program.json';
 import vocabularyGolden from './fixtures/compiled-project-golden/canonical-vocabulary.json';
 import {
   compiledDiagnosticSchema,
@@ -248,6 +249,8 @@ it('keeps default Model layer fields sparse in the Save Contract and validates w
       roomStageMounts: { start: [] },
     });
   const baseline = computeCompiledProjectSaveContract(wire({}));
+  // Paired native verifier oracles in tests/native_cli/compiled_project_parity.py.
+  expect(baseline).toBe('sc2:1e55bd84c01f283a732a24d4a47cf97e');
   expect(
     computeCompiledProjectSaveContract(
       wire({
@@ -257,9 +260,14 @@ it('keeps default Model layer fields sparse in the Save Contract and validates w
       }),
     ),
   ).toBe(baseline);
-  expect(computeCompiledProjectSaveContract(wire({ clips: [{ clip: 0, layer: 2 }] }))).not.toBe(
-    baseline,
+  expect(computeCompiledProjectSaveContract(wire({ clips: [{ clip: 0, layer: 2 }] }))).toBe(
+    'sc2:7b7fb6dbc6cbaabde04c14eb60d22209',
   );
+  expect(
+    computeCompiledProjectSaveContract(
+      wire({ clips: [{ clip: 0, layer: 2 }], nodeVisibility: [{ node: 0, visible: false }] }),
+    ),
+  ).toBe('sc2:e30337e0898906f6f2ba94504856b75a');
   expect(
     computeCompiledProjectSaveContract(wire({ nodeVisibility: [{ node: 0, visible: false }] })),
   ).not.toBe(baseline);
@@ -274,6 +282,80 @@ it('keeps default Model layer fields sparse in the Save Contract and validates w
   expect(() => wire({ clips: [{ clip: 0, mask: [1] }] })).toThrow();
   expect(() => wire({ morphWeights: { smile: 1 } })).toThrow();
   expect(() => wire({ clips: [{ clip: 0 }, { clip: 0, layer: 2 }] })).not.toThrow();
+});
+
+it('normalizes default Model command timing without dropping layer policy resets', () => {
+  const command = {
+    kind: 'model-playback',
+    owner: 'invocation',
+    action: 'play',
+    clip: 0,
+    target: { slotId: 'main', address: { compositionInstances: [], terminal: ['prop'] } },
+  };
+  const sceneWire = (fields: Record<string, unknown>) => {
+    const project = structuredClone(sceneGolden);
+    const event = project.definitions.scenes[0]!.program.events[0]!;
+    return parseCompiledProjectWire({
+      ...project,
+      definitions: {
+        ...project.definitions,
+        scenes: [
+          {
+            ...project.definitions.scenes[0]!,
+            program: {
+              events: [{ ...event, instruction: { id: event.id, ...command, ...fields } }],
+            },
+          },
+          ...project.definitions.scenes.slice(1),
+        ],
+      },
+    });
+  };
+  const dialogueWire = (fields: Record<string, unknown>) => {
+    const project = structuredClone(dialogueGolden);
+    const dialogue = project.definitions.dialogues[0]!;
+    const block = dialogue.program.blocks[0]!;
+    if (block.kind !== 'sequence' || !('segments' in block)) throw new Error('Expected sequence');
+    return parseCompiledProjectWire({
+      ...project,
+      definitions: {
+        ...project.definitions,
+        dialogues: [
+          {
+            ...dialogue,
+            program: {
+              ...dialogue.program,
+              blocks: [
+                {
+                  ...block,
+                  segments: [
+                    {
+                      ...block.segments![0],
+                      cues: [
+                        { id: 'fade', position: { offset: 0, order: 0 }, ...command, ...fields },
+                      ],
+                    },
+                    ...block.segments!.slice(1),
+                  ],
+                },
+                ...dialogue.program.blocks.slice(1),
+              ],
+            },
+          },
+          ...project.definitions.dialogues.slice(1),
+        ],
+      },
+    });
+  };
+  for (const wire of [sceneWire, dialogueWire]) {
+    const hash = (fields: Record<string, unknown>) =>
+      computeCompiledProjectSaveContract(wire(fields));
+    expect(hash({ fadeMs: 0, layer: 0 })).toBe(hash({}));
+    expect(hash({ fadeMs: 500 })).not.toBe(hash({}));
+    expect(hash({ layer: 2 })).not.toBe(hash({}));
+    expect(hash({ mode: 'override' })).not.toBe(hash({}));
+    expect(hash({ action: 'stop', layer: 0 })).not.toBe(hash({ action: 'stop' }));
+  }
 });
 
 it('preserves absent Audio Asset loop metadata and hashes explicit markers', () => {

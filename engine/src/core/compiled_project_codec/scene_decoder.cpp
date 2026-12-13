@@ -687,6 +687,20 @@ std::optional<ModelPlaybackCommand> decode_model_playback_command(Decoder& decod
         }
         cmd.transform = tr;
     }
+    using Action = ModelPlaybackAction;
+    const bool layer_action = *action == Action::Play || *action == Action::Pause ||
+                              *action == Action::Resume || *action == Action::Seek ||
+                              *action == Action::Stop || *action == Action::SetLayer;
+    if ((cmd.layer && !layer_action) ||
+        ((cmd.mode || cmd.weight || cmd.mask) && *action != Action::Play &&
+         *action != Action::SetLayer) ||
+        ((cmd.morph_target || cmd.morph_weight) && *action != Action::SetMorphWeight &&
+         *action != Action::ClearMorphWeight) ||
+        (cmd.visible && *action != Action::SetNodeVisibility)) {
+        decoder.error(k_code_type, "Unexpected Model playback action fields.",
+                      std::string(pointer));
+        return std::nullopt;
+    }
     switch (*action) {
     case ModelPlaybackAction::Play:
     case ModelPlaybackAction::Pause:

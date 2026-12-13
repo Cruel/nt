@@ -2886,6 +2886,12 @@ apply_model_playback_command(const Model& model, const ModelPlayback* previous,
         return fail<ModelPlayback>("model.invalid_command", "Unexpected morph override fields.");
     if (command.visible && command.action != Action::SetNodeVisibility)
         return fail<ModelPlayback>("model.invalid_command", "Unexpected Model visibility field.");
+    if (command.layer && command.action != Action::Play && command.action != Action::Pause &&
+        command.action != Action::Resume && command.action != Action::Seek &&
+        command.action != Action::Stop && command.action != Action::SetLayer)
+        return fail<ModelPlayback>("model.invalid_command", "Unexpected Model layer field.");
+    if (command.node && !node)
+        return fail<ModelPlayback>("model.invalid_command", "Unknown Model Node selector.");
     ModelLayerSettings settings;
     if (const auto existing = next.layers().find(layer); existing != next.layers().end())
         settings = existing->second;
@@ -3567,8 +3573,22 @@ evaluate_world_output(const MountedStage& stage, const StageOutputSnapshot& outp
                     }
                     for (const auto& local : (visual_pose ? *visual_pose : pose.value()).nodes)
                         local_poses.emplace(local.node, local.world);
+                    // Activity-local Controller articulation may participate
+                    // in local picking, but a durable crossfade never does.
+                    std::optional<PreparedModelStaticPose> controller_picking_pose;
+                    if (disposable_picking && source.visual_clips && !disposable.empty()) {
+                        auto evaluated = evaluate_sampled_model_pose(
+                            *model, node.occurrence, samples, identity_matrix, disposable);
+                        if (!evaluated)
+                            return Result::failure({evaluated.error()});
+                        controller_picking_pose = std::move(evaluated).value();
+                    }
                     const auto& picking_pose =
-                        disposable_picking && visual_pose ? *visual_pose : pose.value();
+                        controller_picking_pose
+                            ? *controller_picking_pose
+                            : (disposable_picking && visual_pose && !source.visual_clips
+                                   ? *visual_pose
+                                   : pose.value());
                     PreparedModelStaticPose world_pose;
                     for (const auto& local : picking_pose.nodes) {
                         auto& sample = world_pose.nodes.emplace_back(

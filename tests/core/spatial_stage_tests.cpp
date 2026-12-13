@@ -931,7 +931,7 @@ TEST_CASE("Mounted Model Motion Track scrubs mesh and bounds without moving the 
         std::vector<WorldModelPrimitive>{{1, 0, 0, identity_matrix, bounds, false}});
     const auto sample_at = [&](double time, bool articulated = false, bool editor = false,
                                bool hidden = false, bool controller_visible = false,
-                               bool hidden_parent = false) {
+                               bool hidden_parent = false, bool crossfade = false) {
         auto samples = sample_static_stage_motion(snapshot, snapshot.stages.front(), time);
         REQUIRE(samples);
         auto& eval = samples.value().eval;
@@ -940,6 +940,10 @@ TEST_CASE("Mounted Model Motion Track scrubs mesh and bounds without moving the 
             std::make_shared<ModelPoseInputs>(ModelPoseInputs{prepared, mesh_bounds, {}, {}});
         if (hidden)
             pose_inputs->node_visibility[1] = false;
+        if (crossfade) {
+            pose_inputs->visual_clips = ModelClipPose(2);
+            (*pose_inputs->visual_clips)[1].rotation = euler_yxz_degrees({0, 90, 0});
+        }
         eval.model_pose_inputs[key] = pose_inputs;
         if (controller_visible)
             eval.controllers[key].model_node_visibility[1] = true;
@@ -982,6 +986,12 @@ TEST_CASE("Mounted Model Motion Track scrubs mesh and bounds without moving the 
     CHECK(edited.regions.front().world == frame.regions.front().world);
     CHECK(edited.model_poses.at(key).world_bounds == frame.model_poses.at(key).world_bounds);
     CHECK(pick_world_output(edited, {79, 50}));
+    const auto faded = sample_at(500, false, false, false, false, false, true);
+    REQUIRE(faded.draws.size() == 1);
+    CHECK(faded.draws.front().world != frame.draws.front().world);
+    CHECK(faded.regions.front().world == frame.regions.front().world);
+    CHECK(faded.model_poses.at(key).world_bounds == frame.model_poses.at(key).world_bounds);
+    CHECK(pick_world_output(faded, {79, 50}));
     const auto hidden = sample_at(500, false, false, true);
     CHECK(hidden.draws.empty());
     CHECK(hidden.regions.front().world == frame.regions.front().world);

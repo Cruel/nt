@@ -8580,6 +8580,55 @@ TEST_CASE("runtime Lua Model playback commands share ordered durable arbitration
     }
 }
 
+TEST_CASE("Runtime Lua Model fades interrupt atomically and Save Load settles the incoming clip",
+          "[model-ozz]")
+{
+    Fixture fixture("comprehensive.json", {}, [](nlohmann::json& document) {
+        add_model_playback_stage(document);
+        document["sessionStages"] = model_playback_mounts();
+    });
+    bind_test_model_pose_source(fixture.presentation);
+    REQUIRE(dispatch_settled(*fixture.session, core::StartRuntimeInput{}).diagnostics.empty());
+    REQUIRE(
+        dispatch_settled(*fixture.session, core::AdvanceTimeInput{std::chrono::milliseconds{500}})
+            .diagnostics.empty());
+    REQUIRE(execute_session_lua(fixture, R"(
+        local target = {terminal={'prop'}}
+        local function play(fade)
+            return noveltea.models.command('left', target, {
+                owner='session', action='play', clip='open', replace=true,
+                loop_mode='loop', fade_ms=fade
+            })
+        end
+        assert(not play(10001))
+        assert(play(1000))
+        )",
+                                "model-start-fade"));
+    REQUIRE(dispatch_settled(*fixture.session, core::AdvanceTimeInput{}).diagnostics.empty());
+    REQUIRE(playback_at(*fixture.session, "left").crossfades().size() == 1);
+    CHECK(playback_at(*fixture.session, "right").crossfades().empty());
+    REQUIRE(
+        dispatch_settled(*fixture.session, core::AdvanceTimeInput{std::chrono::milliseconds{250}})
+            .diagnostics.empty());
+    REQUIRE(execute_session_lua(fixture, R"(
+        assert(noveltea.models.command('left', {terminal={'prop'}}, {
+            owner='session', action='play', clip='open', replace=true,
+            loop_mode='loop', fade_ms=500
+        }))
+        )",
+                                "model-interrupt-fade"));
+    REQUIRE(dispatch_settled(*fixture.session, core::AdvanceTimeInput{}).diagnostics.empty());
+    const auto& interrupted = playback_at(*fixture.session, "left");
+    REQUIRE(interrupted.crossfades().size() == 1);
+    CHECK(interrupted.crossfades().begin()->second.snapshot.has_value());
+    const auto settled = interrupted.save_snapshot();
+    const auto slot = core::TypedSaveSlotId::manual(1);
+    REQUIRE(dispatch_settled(*fixture.session, core::SaveRuntimeInput{slot}).diagnostics.empty());
+    commit_load_candidate(fixture, slot);
+    CHECK(playback_at(*fixture.session, "left").crossfades().empty());
+    CHECK(playback_at(*fixture.session, "left").save_snapshot() == settled);
+}
+
 TEST_CASE(
     "Inherited Scene Model commands arbitrate on the foreground occurrence and restore checkpoints",
     "[model-ozz][model-motion]")
