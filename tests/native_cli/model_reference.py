@@ -413,6 +413,13 @@ if __name__ == "__main__":
     def run(directory):
         witness(cli, repo / "tests/projects/model-reference", directory / "project",
                 "--package" in sys.argv, "--render" in sys.argv, preparation)
+        if "--player" in sys.argv:
+            assert "--package" in sys.argv and "--render" in sys.argv
+            player = Path(sys.argv[sys.argv.index("--player") + 1]).resolve(strict=True)
+            subprocess.run([sys.executable, str(Path(__file__).with_name("model_reference_player.py")),
+                            "--player", str(player), "--package", str(directory / "fixture.ntpkg"),
+                            "--output", str(directory / "player"), "--scrub-dir", str(directory)],
+                           check=True)
 
     if "--output" in sys.argv:
         output = Path(sys.argv[sys.argv.index("--output") + 1]).resolve()

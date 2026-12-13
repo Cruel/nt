@@ -405,6 +405,8 @@ def run(player, package, output, scrub_dir):
     assert len(admitted) == 4, admitted
     assert admitted == rejected, (admitted, rejected)
     assert prop(before)["geometry"] == prop(after)["geometry"]
+    assert not any(d["code"] == "spatial.node_limit" for d in spawns[32]["diagnostics"])
+    assert any(d["code"] == "spatial.node_limit" for d in spawns[36]["diagnostics"])
     mark("spawn-budget", log="spawn-budget.log")
 
     print("Model Reference actual-player static resource/picking, live pose, "

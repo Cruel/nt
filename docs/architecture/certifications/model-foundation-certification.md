@@ -1,7 +1,9 @@
 # Model Foundation V2 certification (#786)
 
-**Status: incomplete — not a certification pass.** The four-witness fixture is
-under construction. Do not promote ADR 0013 or close #777/#786 on this evidence.
+**Status: incomplete — not a certification pass.** The permanent four-witness
+fixture and development runtime witnesses pass. The clean integrated candidate
+and remaining V2 gates are outstanding. Do not promote ADR 0013 or close
+#777/#786 on this evidence.
 
 ## Candidate evidence
 
@@ -38,6 +40,33 @@ candidate. The reachable imported-Stage package, built from the revised
 five-color fixture, is
 `build/reports/issue-786/import-runtime-package/fixture.ntpkg` (SHA-256
 `a24812bb1716ce4af49425b18039f58b6ddaf89d01d2552bf539554e3791214c`).
+
+Fourth development checkpoint: pre-rebase revision `4a57e87b0` (observer built
+with the working changes subsequently committed at that revision). Linux Debug
+player, Model and Ozz enabled, SHA-256
+`9570ac93a3d673727e5e4c5bf0011fba821e0e85453ed9606a3887cb784ff831`.
+The regenerated package SHA-256 is
+`e95e92cbf2150aeee076cb1d7c9080505884bffd46b569f8dd31d15b84ee98e4`.
+`build/reports/issue-786/live-ready-package.log` records passing native
+binding, scrub, Stage-import and five package-admission probes. The actual
+player driver passed all 19 recorded witnesses, with the incremental JSON
+report and per-schedule observations in
+`build/reports/issue-786/live-player-4/report.json`. This includes all six
+axes at 500 and 1200 ms, static resource sharing/picking, imported Stage
+draw counts, and spawn-budget rejection. The independent 30/60 Hz semantic
+batch replay matches gameplay and ambient pose, Camera, Stage and hit geometry.
+The disposable visual override moves the Door without moving its authoritative
+hit region and is absent after Load; the durable override survives Load.
+The four admitted transient occurrences and geometry/buffer leases remain
+unchanged across a fifth spawn rejected with `spatial.node_limit` (confirmed
+in the observer diagnostics). Removed unrelated Room-description reveals so
+the required checkpoints are admissible at the target phases; Controller
+event schedules account for presentation admission and the single mandatory
+publication tick before comparing logical phases, without relaxing tolerances.
+The permanent native CLI witness now also invokes this driver when configured
+for Linux Debug with player, Model, Ozz and package compiler identity enabled.
+This run predates the rebase onto `e7b1af3e9`; it is development evidence, not
+qualification of the new lighting-integrated revision.
 
 | Gate | Development result |
 | --- | --- |
@@ -79,20 +108,20 @@ oracle unit tests also passed.
 - Repeat the passing Linux native and independent Editor WebGL2/WASM comparator
   on the clean final candidate with all eight regions at <=3/255 per channel
   and >=99.5% matching pixels.
-  Prove shared geometry and sampler identity as well as behind-Model hit
-  behavior, not just matching visible color.
-- Execute the new Debug-only actual player observer/driver for live-ref,
+  Recheck the development-proven shared geometry and sampler identity and
+  behind-Model hit behavior, not just matching visible color.
+- Repeat the passing Debug-only actual player observer/driver for live-ref,
   save-load, static-scrub oracle comparison, 30/60 Hz cadence, pause-clock,
   durable/disposable Controller samples and bounded spawn at 500/1200 ms.
   The driver now includes rollback, semantic-skip and recorded semantic
   replay schedules, and compares retained native scrub pixels against live
   projected draw matrices. Rollback traverses ordinary history seeded by a
   real Save/Load checkpoint at the requested phase, rather than introducing
-  a synthetic arbitrary-tick history capture. These schedules still require
-  execution against the matching Debug player.
+  a synthetic arbitrary-tick history capture. All 19 witnesses passed before
+  rebase; rerun against the clean integrated Debug player.
   Keep authoritative Stage transform and Camera equal across all legs.
-- Complete the remaining exact mounted Stage import draw/lease and
-  negative-diagnostics runtime witnesses.
+- Recheck the passing mounted Stage import draw/lease and spawn-budget
+  negative-diagnostics runtime witnesses on the integrated candidate.
 - Recheck #778 cgltf host-only and #780 optional Ozz admission and mounted/packaged
   integration, exact configuration, actual disabled templates and link/binary
   closure. Development package/bootstrap mixed-source, Canvas and primitive-3D
@@ -102,7 +131,10 @@ oracle unit tests also passed.
   Android admission was explicitly deferred to the maintainer's other host
   in the #780 first-link record; the corresponding V2 evidence is not yet
   available here.
-- Run the historical #653 clean baseline and clean matched candidate as defined
+- Reuse the exact historical #653 same-host report at
+  `build/reports/spatial-phase5a/w5-historical-matched` (revision
+  `c1c7a9667812106ca9ae496bea812ad50d6c01b7`, 300 frames, three repeats)
+  if the comparator admits its configuration, and run the clean matched candidate as defined
   in [spatial-2d-baseline.md](spatial-2d-baseline.md), retaining
   `room-stage-gates.json` and requiring p50 <=+5%, p95 <=+10% and zero counter
   regressions.
