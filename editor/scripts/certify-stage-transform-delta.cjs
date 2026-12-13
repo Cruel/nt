@@ -22,6 +22,7 @@ let fixtureRoot = positional[1] ? path.resolve(positional[1]) : null;
 const outlineMode = process.argv.includes('--outline-pixels');
 const stageTextParity = process.argv.includes('--stage-text-parity');
 const fixtureDParity = process.argv.includes('--fixture-d-parity');
+const fixtureGParity = process.argv.includes('--fixture-g-parity');
 if (fixtureRoot || outlineMode)
   protocol.registerSchemesAsPrivileged([
     {
@@ -458,8 +459,8 @@ async function main() {
     return;
   }
   const win = new BrowserWindow({
-    width: stageTextParity || fixtureDParity ? 1280 : 960,
-    height: stageTextParity || fixtureDParity ? 720 : 540,
+    width: stageTextParity || fixtureDParity || fixtureGParity ? 1280 : 960,
+    height: stageTextParity || fixtureDParity || fixtureGParity ? 720 : 540,
     useContentSize: true,
     webPreferences: { backgroundThrottling: false },
   });
@@ -1137,19 +1138,23 @@ async function main() {
       win.destroy();
       return;
     }
-    if (fixtureDParity) {
+    if (fixtureDParity || fixtureGParity) {
       const gallery = document.recordId === 'gallery';
-      const times = gallery ? [0, 1000, 500, 1000, 500] : [1000, 0, 1000];
+      const times = gallery || fixtureGParity ? [0, 1000, 500, 1000, 500] : [1000, 0, 1000];
       const samples = new Map();
       const generation = sequence;
-      const foreground = (bitmap) => {
+      const foreground = (bitmap, full = false) => {
         let count = 0;
         const box = gallery ? [50, 20, 1100, 90] : [0, 0, 1280, 720];
         for (let y = box[1]; y < box[3]; ++y) {
           for (let x = box[0]; x < box[2]; ++x) {
             const i = (y * 1280 + x) * 4;
             const [b, g, r] = [bitmap[i], bitmap[i + 1], bitmap[i + 2]];
-            if (gallery ? Math.min(r, g, b) > 180 : Math.max(r, g, b) > 180) ++count;
+            if (fixtureGParity) {
+              const channel = document.recordId === 'canvas' ? r : g;
+              const others = document.recordId === 'canvas' ? Math.max(g, b) : Math.max(r, b);
+              if (channel > (full ? 200 : 20) && channel > others * 1.5) ++count;
+            } else if (gallery ? Math.min(r, g, b) > 180 : Math.max(r, g, b) > 180) ++count;
           }
         }
         return count;
@@ -1173,24 +1178,30 @@ async function main() {
           stable = previous?.equals(bitmap) ? stable + 1 : 0;
           previous = bitmap;
           const count = foreground(bitmap);
-          const ready = gallery
+          const ready = fixtureGParity
             ? time === 0
               ? count === 0
               : time === 1000
-                ? count > 100
-                : count > 100 && count < fullCount
-            : count > 100;
+                ? foreground(bitmap, true) > 100
+                : count > 100 && foreground(bitmap, true) === 0
+            : gallery
+              ? time === 0
+                ? count === 0
+                : time === 1000
+                  ? count > 100
+                  : count > 100 && count < fullCount
+              : count > 100;
           if (attempt >= 5 && stable >= 3 && ready) break;
           if (attempt === 239)
             throw new Error(
-              `Fixture D ${document.recordId}: unstable ${time} ms sample (${count})`,
+              `Fixture ${fixtureGParity ? 'G' : 'D'} ${document.recordId}: unstable ${time} ms sample (${count})`,
             );
         }
         if (gallery && time === 1000) fullCount = foreground(bitmap);
         if (samples.has(time)) {
           assert.ok(
             samples.get(time).equals(bitmap),
-            `Fixture D repeated ${time} ms sample changed`,
+            `Fixture ${fixtureGParity ? 'G' : 'D'} repeated ${time} ms sample changed`,
           );
         } else {
           samples.set(time, bitmap);
