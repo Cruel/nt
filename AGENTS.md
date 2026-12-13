@@ -118,11 +118,13 @@ Do not create separate build directories per ticket, branch, review or agent. Se
 
 All local CMake builds must respect the existing `CMAKE_BUILD_PARALLEL_LEVEL` environment variable.
 Do not override it with `cmake --build --parallel`, build-tool arguments such as `-j`, direct `ninja`
-or `make` invocations, or scripts that derive a job count from the host CPU count. Do not run multiple
-CMake builds concurrently: the environment limit applies independently to each build process, so
-overlapping preset builds can still exhaust memory even when each individual build honors the limit.
-Run Linux, Web, Android, sanitizer, and policy builds sequentially unless the user explicitly requests
-concurrent execution.
+or `make` invocations, or scripts that derive a job count from the host CPU count. Do not start
+multiple concurrent CMake builds within your own task: the environment limit applies independently
+to each build process, so overlapping builds can exhaust memory even when each honors the limit.
+Run your Linux, Web, Android, sanitizer, and policy builds sequentially unless the user explicitly
+requests concurrent execution. This is not a host-wide exclusion rule: builds independently
+started by the user or other agents in separate worktrees or build directories do not prevent you
+from starting your own build. Never run overlapping builds against the same build directory.
 
 Use the repository-pinned CMake `format-check` / `format` targets rather than an ambient system
 `clang-format` binary, and do not reformat unrelated files during a behavior change. If a required

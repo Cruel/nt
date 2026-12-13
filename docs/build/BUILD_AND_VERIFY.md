@@ -14,8 +14,11 @@ or V3 release owner unless the ticket or a specific risk requires them earlier.
   directory only for incompatible settings or a required clean comparison, prefer an existing
   variant preset first, and remove any temporary `-B` directory when finished. Keep each worktree’s
   CMake files private. Matching relative paths improve [ccache reuse](LOCAL_BUILD_CACHE.md).
-- Run builds sequentially unless the user explicitly requests concurrency. Inherit
-  `CMAKE_BUILD_PARALLEL_LEVEL`. Never override it with `--parallel`, `-j`, CPU counts or direct Ninja/Make calls.
+- Run builds started by your own task sequentially unless the user explicitly requests concurrency.
+  Independent builds started by the user or other agents in separate worktrees or build directories
+  are not a reason to defer your own build. Never run overlapping builds against the same build
+  directory. Inherit `CMAKE_BUILD_PARALLEL_LEVEL`. Never override it with `--parallel`, `-j`,
+  CPU counts or direct Ninja/Make calls.
 
 ## Linux C++
 
