@@ -8,6 +8,9 @@ from pathlib import Path
 import shutil
 import subprocess
 
+from focused_render import decode_png
+from model_reference import color_bounds
+
 
 def equal(a, b, tolerance=0.003):
     if isinstance(a, dict):
@@ -86,6 +89,43 @@ def live_oracle(output, time_ms):
     assert region["hit"], region
 
 
+def compare_scrub_to_live(output, time_ms, directory):
+    """Compare the actual focused native readback to the live draw matrices."""
+    captures = sorted(directory.glob(f"rigid-{time_ms}-*.png"))
+    assert captures, (time_ms, "missing retained native static-scrub readback", directory)
+    width, height, pixels = decode_png(captures[0])
+    assert (width, height) == (1280, 720)
+    for repeated in captures[1:]:
+        assert decode_png(repeated) == (width, height, pixels)
+
+    def transform(matrix, value):
+        return [sum(matrix[col * 4 + row] * value[col] for col in range(4))
+                for row in range(4)]
+
+    def project(world, x, y):
+        point = transform(output["projection"],
+                          transform(output["view"], transform(world, [x, y, 0, 1])))
+        assert point[3] > 0
+        return ((point[0] / point[3] + 1) * width / 2,
+                (1 - point[1] / point[3]) * height / 2)
+
+    draws = {draw["node"]: draw["world"] for draw in prop(output)["draws"]}
+    for name, color, band in (
+        ("Door", (255, 0, 0), (270, 450)),
+        ("Marker", (0, 255, 0), (120, 270)),
+        ("Lever", (0, 255, 0), (500, 650)),
+        ("Dial", (0, 0, 255), (120, 440)),
+    ):
+        points = [project(draws[name], x, y) for x in (-1, 1) for y in (-1, 1)]
+        xs, ys = zip(*points)
+        expected = ((max(xs) + min(xs)) / 2, (max(ys) + min(ys)) / 2,
+                    max(xs) - min(xs), max(ys) - min(ys))
+        observed = color_bounds(pixels, width, height, color, *band)
+        equal(list(observed[:2]), list(expected[:2]), 1.5)
+        equal(list(observed[2:4]), list(expected[2:4]), 6)
+    return [str(path) for path in captures]
+
+
 def verify_static(output):
     models = {model["node"]: model for model in output["models"]}
     main, shared = models["models"], models["shared-subtree"]
@@ -132,7 +172,7 @@ def verify_imported(observations):
         assert len({model["geometry"] for model in models.values()}) == 1
 
 
-def run(player, package, output):
+def prepare_package(player, package, output):
     output.mkdir(parents=True, exist_ok=False)
     copied_package = output / "fixture.ntpkg"
     shutil.copyfile(package, copied_package)
@@ -149,6 +189,44 @@ def run(player, package, output):
         "accessibility": {"uiScale": {"enabled": True, "minimum": 1, "maximum": 2},
                           "textScale": {"enabled": True, "minimum": 1, "maximum": 2}},
     }))
+    evidence = {
+        "playerSha256": hashlib.sha256(player.read_bytes()).hexdigest(),
+        "packageSha256": hashlib.sha256(copied_package.read_bytes()).hexdigest(),
+        "player": str(player),
+        "package": str(package),
+        "passed": False,
+    }
+    (output / "report.json").write_text(json.dumps(evidence, indent=2) + "\n")
+    return config, evidence
+
+
+def verify_template_rejection(player, package, output, missing_feature):
+    config, evidence = prepare_package(player, package, output)
+    env = {key: value for key, value in os.environ.items()
+           if not key.startswith("NOVELTEA_PLAYER_SMOKE_")}
+    env.update({"NOVELTEA_PLAYER_HEADLESS_ERRORS": "1",
+                "XDG_DATA_HOME": str(output / "profile")})
+    result = subprocess.run([str(player), "--player-config", str(config),
+                             "--smoke-run-runtime"], env=env, capture_output=True,
+                            text=True, timeout=30)
+    log = result.stdout + result.stderr
+    (output / "admission.log").write_text(log)
+    evidence.update({"missingFeature": missing_feature, "exitCode": result.returncode})
+    assert result.returncode == 2, log
+    assert ("/package/required_features: player template does not support compiled feature: "
+            + missing_feature) in log, log
+    evidence["passed"] = True
+    (output / "report.json").write_text(json.dumps(evidence, indent=2) + "\n")
+    print(f"Player template missing {missing_feature} rejected actual package before boot.")
+
+
+def run(player, package, output, scrub_dir):
+    config, evidence = prepare_package(player, package, output)
+    evidence["witnesses"] = {}
+
+    def mark(name, **details):
+        evidence["witnesses"][name] = {"passed": True, **details}
+        (output / "report.json").write_text(json.dumps(evidence, indent=2) + "\n")
 
     def capture(name, actions, end):
         schedule = output / f"{name}.txt"
@@ -180,16 +258,22 @@ def run(player, package, output):
     observe = lambda frames: [(frame, "observe-models") for frame in frames]
     reference = capture("live-ref", enter + observe(range(12, 140)), 141)
     verify_static(output_at(reference, 8, "static-multimaterial"))
+    mark("static-resource-and-hit", log="live-ref.log")
     imported = capture("stage-import-live", [(10, "navigate:imported")] +
                        observe(range(12, 100)), 101)
     verify_imported(imported)
+    mark("stage-import", log="stage-import-live.log")
     slow = capture("cadence-30", [(5, "rate-30")] + enter + observe(range(12, 80)), 81)
+    _, terminal = sample(reference, 2000)
     for time_ms in (500, 1200):
         frame, live = sample(reference, time_ms)
         live_oracle(live, time_ms)
+        captures = compare_scrub_to_live(live, time_ms, scrub_dir)
+        mark(f"axis-static-scrub-{time_ms}", liveFrame=frame, captures=captures)
         _, other = sample(slow, time_ms)
         same_gameplay(live, other)
         equal(prop(live)["pose"]["Dial"], prop(other)["pose"]["Dial"])
+        mark(f"cadence-live-{time_ms}", liveFrame=frame, log="cadence-30.log")
         # Pause after obtaining the target phase. The first tick settles
         # the gateway request, so compare the settled samples.
         paused = capture(f"pause-{time_ms}", enter + [
@@ -201,6 +285,7 @@ def run(player, package, output):
         same_gameplay(live, before)
         assert abs(prop(before)["pose"]["Dial"][13] -
                    prop(after)["pose"]["Dial"][13]) > .1
+        mark(f"axis-pause-clock-{time_ms}", log=f"pause-{time_ms}.log")
         # Save the actual mounted sample, advance away from it, then
         # restore before another tick can change its logical clock.
         restored = capture(f"save-load-{time_ms}", enter + [
@@ -214,6 +299,45 @@ def run(player, package, output):
         assert prop(changed)["motionUs"] > prop(saved)["motionUs"]
         same_gameplay(saved, loaded)
         equal(prop(saved)["pose"]["Dial"], prop(loaded)["pose"]["Dial"])
+        mark(f"save-load-base-{time_ms}", log=f"save-load-{time_ms}.log")
+
+        # Semantic Skip is a runtime command, not a scrub or a controller
+        # seek. It finishes both finite clips while the independent bound
+        # Motion Track and ambient loop retain their own phases.
+        skipped = capture(f"semantic-skip-{time_ms}", enter + [
+            (frame, "observe-models"), (frame, "skip"),
+            (frame + 1, "observe-models")], frame + 3)
+        start = output_at(skipped, frame)
+        end = output_at(skipped, frame + 1)
+        same_gameplay(live, start)
+        same_camera_and_stage(terminal, end)
+        equal(prop(end)["pose"]["Door"], prop(terminal)["pose"]["Door"])
+        equal(door_region(end), door_region(terminal), .25)
+        assert door_region(end)["hit"]
+        for clip in prop(end)["clips"]:
+            if clip["clock"] == "gameplay":
+                equal(clip["sample"], 2, .001)
+        assert prop(end)["motionUs"] < prop(terminal)["motionUs"]
+        mark(f"axis-semantic-skip-{time_ms}", log=f"semantic-skip-{time_ms}.log")
+
+        # Loading a checkpoint seeds the ordinary rollback history at the
+        # requested non-zero phase. Traverse away using a real Room exit,
+        # then back through history (not by issuing another Load command).
+        # This specifically exercises rollback restoration of an existing
+        # authored checkpoint, not automatic capture at arbitrary ticks.
+        rewound = capture(f"rollback-{time_ms}", enter + [
+            (frame, "observe-models"), (frame, "save"),
+            (frame + 8, "load"), (frame + 12, "navigate:static"),
+            (frame + 20, "observe-models"), (frame + 21, "rollback"),
+            (frame + 21, "observe-models")], frame + 24)
+        saved = output_at(rewound, frame)
+        output_at(rewound, frame + 20, "static-multimaterial")
+        back = output_at(rewound, frame + 21)
+        same_gameplay(live, saved)
+        same_gameplay(saved, back)
+        equal(prop(saved)["pose"]["Dial"], prop(back)["pose"]["Dial"])
+        mark(f"axis-rollback-{time_ms}", log=f"rollback-{time_ms}.log",
+             capture="load-seeded ordinary rollback history")
 
         # Key callbacks exercise the actual Stage Controller pose-query API.
         # The disposable transform may change the visual matrix, but must not
@@ -238,6 +362,30 @@ def run(player, package, output):
         equal(door_region(committed)["world"], prop(committed)["pose"]["Door"])
         same_gameplay(committed, reconstructed)
         equal(door_draw(reconstructed), prop(reconstructed)["pose"]["Door"])
+        mark(f"axis-save-load-{time_ms}", logs=[f"save-load-{time_ms}.log",
+             f"disposable-{time_ms}.log", f"durable-{time_ms}.log"])
+
+        # Record a real semantic Controller batch at 60 Hz, restore its
+        # predecessor and dispatch the recorded batch at 30 Hz. Do not send
+        # a second physical key event: its Lua pose query must not rerun.
+        # Compare at the same logical Motion Track phase, not frame index.
+        replay_start = frame + 12
+        replay = capture(f"semantic-replay-{time_ms}", enter + [
+            (frame - 6, "record-begin"), (frame - 4, "save"),
+            (frame - 2, "key:c"), (frame, "observe-models"),
+            (frame, "record-capture"),
+            (replay_start, "load"), (replay_start, "rate-30"),
+            (replay_start, "replay-begin"),
+            (replay_start + 1, "replay-batches"),
+        ] + observe(range(replay_start + 2, replay_start + 6)), replay_start + 7)
+        recorded = output_at(replay, frame)
+        equal(prop(recorded)["pose"]["Door"][13], 1)
+        _, reproduced = sample(
+            {tick: value for tick, value in replay.items() if tick >= replay_start}, time_ms)
+        same_gameplay(recorded, reproduced)
+        equal(door_draw(recorded), door_draw(reproduced))
+        equal(prop(recorded)["pose"]["Dial"], prop(reproduced)["pose"]["Dial"])
+        mark(f"axis-replay-cadence-{time_ms}", log=f"semantic-replay-{time_ms}.log")
 
     spawns = capture("spawn-budget", enter + [(n, "key:s") for n in (20, 23, 26, 29)] +
                      [(32, "observe-models"), (33, "key:s"), (36, "observe-models")], 38)
@@ -249,10 +397,13 @@ def run(player, package, output):
     assert len(admitted) == 4, admitted
     assert admitted == rejected, (admitted, rejected)
     assert prop(before)["geometry"] == prop(after)["geometry"]
+    mark("spawn-budget", log="spawn-budget.log")
 
     print("Model Reference actual-player static resource/picking, live pose, "
-          "import draw-count, 30/60 cadence, pause, Save/Load, Controller "
+          "import draw-count, 30/60 cadence, pause, Save/Load, Skip, Rollback, Controller "
           "disposable/durable and spawn-budget witnesses passed.")
+    evidence["passed"] = True
+    (output / "report.json").write_text(json.dumps(evidence, indent=2) + "\n")
 
 
 if __name__ == "__main__":
@@ -260,5 +411,14 @@ if __name__ == "__main__":
     parser.add_argument("--player", type=Path, required=True)
     parser.add_argument("--package", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--missing-feature", choices=("model-3d", "model-3d-ozz"),
+                        help="Require actual disabled player to reject package at bootstrap")
+    parser.add_argument("--scrub-dir", type=Path,
+                        help="Retained native scrub captures (defaults to package directory)")
     args = parser.parse_args()
-    run(args.player.resolve(strict=True), args.package.resolve(strict=True), args.output.resolve())
+    paths = (args.player.resolve(strict=True), args.package.resolve(strict=True),
+             args.output.resolve())
+    if args.missing_feature:
+        verify_template_rejection(*paths, args.missing_feature)
+    else:
+        run(*paths, (args.scrub_dir or paths[1].parent).resolve(strict=True))

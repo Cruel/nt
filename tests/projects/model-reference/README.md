@@ -58,8 +58,18 @@ authoritative Model and region matrices, normal Stage picking, visual draw
 matrices, resource handles and durable playback phases. The driver checks
 static resource sharing/picking, imported draw counts, live 500/1200 ms pose,
 cadence and pause behavior, save/load, Controller commits and spawn bounds.
-It is under development; a successful static-scrub or package check is not a
-successful live-player run or full semantic Replay/Rollback/Skip witness.
+It also schedules semantic Skip, recorded Controller-batch Replay and actual
+Rollback through Room history seeded by a loaded checkpoint at the requested
+phase. Retain the native scrub PNGs alongside the package, or pass their
+directory via `--scrub-dir`, to compare projected live geometry with the
+independent native readback. The report records each passed witness separately
+and remains failed until all assertions pass. A successful static-scrub or
+package check alone is not a successful live-player run.
+
+To check an actual feature-disabled player template, use the same driver with
+`--missing-feature model-3d` or `--missing-feature model-3d-ozz` and a package
+requiring that feature. This requires rejection at the package feature gate,
+not a later runtime error.
 
 Static rendering (Linux with Xvfb):
 

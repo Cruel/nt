@@ -47,7 +47,10 @@ five-color fixture, is
 | Negative diagnostics | Native truncated glTF, unsupported skin/morph/Draco/lines, valid 513-node scene budget rejection, sheared-ancestor promotion rejection, ambient tracked-ancestry and excluded clip rejection passed. The actual exported Prepared Model rejects a truncated artifact and outer-framed corrupt Ozz clip. Actual package bootstrap with either required Model feature removed rejects at `/package/required_features`. Spawn/lease preservation and actual feature-disabled player binaries still require integrated checks. |
 | Authoring/schema | Native validation, record/manifest schema checks, authoring graph metadata check (9995 fields), Python oracle unit tests (3), JavaScript syntax check and editor typecheck passed. |
 | Animated package and feature closure | Ozz-off export correctly rejected with `model.evaluator_unavailable`. Ozz-on export passed with explicit acknowledgement of expected development localization fallback warnings. Five actual packages (animated, static-only, static root of animated Asset, primitive-only, Canvas-only) passed their expected Model feature closure and player bootstrap verification. 2D/primitive-only packages contain no Prepared Model geometry. Mounted player and actual disabled-binary checks remain open. |
-| Full Editor check/test | `pnpm -C editor run check` failed on pre-existing #607 JSX control-coverage drift in Model Asset, Model Playback, Scene/Dialogue, Stage and Motion Track editors. Full test suite not run. |
+| Full Editor check/test | Full `pnpm -C editor run check` passed after reconciling #607 control coverage and Material formatting (`bc60e4cf9`; 88 modules, 1765 callbacks). Full test run: 2820 passed, 287 skipped, five timed out and one unhandled error. All five affected files passed on a two-worker retry (94 tests). A complete uncontended suite pass is still required. |
+| Feature Lab | Actual `test run --verify-spatial`, pinned FFmpeg 9.0.1: 41 passed, one failed, two errors. `verbs-and-offers-flow`, `verbs-and-offers-builder-ui` and `verbs-and-offers-rebind-ui` reproduce the unreachable-target failures with the older Ozz-disabled CLI as well. This is not a passing regression run. |
+| Disabled runtime template | Actual older Model-enabled/Ozz-disabled player rejected the animated reference package before boot with exit 2 and `/package/required_features` naming `model-3d-ozz`. Player SHA-256 `0c6d8080f749715dbd6b2f70163f5ffd1e0a2809da6997c76be4c16d7f2ebb4c`; see `actual-ozz-off-template/report.json`. This is exploratory, not matched-candidate evidence. |
+| Native dependency policy | The direct Linux Debug dependency compiler-policy script passed for 370 first-party, 416 dependency and 240 fetched RmlUi C++ compile commands (Model and Ozz enabled, `-g1`). Full `cxx-policy` remains required. |
 
 The native readback report produced by
 `tests/native_cli/model_reference_wasm.py --native-only` records the exact
@@ -81,8 +84,12 @@ oracle unit tests also passed.
 - Execute the new Debug-only actual player observer/driver for live-ref,
   save-load, static-scrub oracle comparison, 30/60 Hz cadence, pause-clock,
   durable/disposable Controller samples and bounded spawn at 500/1200 ms.
-  The driver is not yet validated against a matching Debug player; rollback,
-  semantic-skip and recorded semantic replay are still to be completed.
+  The driver now includes rollback, semantic-skip and recorded semantic
+  replay schedules, and compares retained native scrub pixels against live
+  projected draw matrices. Rollback traverses ordinary history seeded by a
+  real Save/Load checkpoint at the requested phase, rather than introducing
+  a synthetic arbitrary-tick history capture. These schedules still require
+  execution against the matching Debug player.
   Keep authoritative Stage transform and Camera equal across all legs.
 - Complete the remaining exact mounted Stage import draw/lease and
   negative-diagnostics runtime witnesses.
@@ -92,6 +99,9 @@ oracle unit tests also passed.
   closure now pass; prior first-link evidence is not yet requalified.
 - Run full native CTest, editor check/test, web-debug and cxx-policy, Android
   debug Gradle/native build and repository schema/module/CLI link-closure gates.
+  Android admission was explicitly deferred to the maintainer's other host
+  in the #780 first-link record; the corresponding V2 evidence is not yet
+  available here.
 - Run the historical #653 clean baseline and clean matched candidate as defined
   in [spatial-2d-baseline.md](spatial-2d-baseline.md), retaining
   `room-stage-gates.json` and requiring p50 <=+5%, p95 <=+10% and zero counter
@@ -99,7 +109,9 @@ oracle unit tests also passed.
 - Feature Lab: this checkpoint adds certification-only automation, not runtime
   behavior, so no new Feature Lab example is required for these changes. The
   Model Foundation specification-wide applicability review and Feature Lab
-  regression remain open; Model Reference is not a substitute.
+  regression remain open; Model Reference is not a substitute. The failed
+  verbs-and-offers checks are retained in `feature-lab-test-pinned.json` and
+  `feature-lab-ozz-off-*.json` under `build/reports/issue-786/`.
 - Publish exact clean candidate revisions, hashes, build configurations and
   results before accepting ADR 0013 or marking the roadmap certified.
 

@@ -92,6 +92,7 @@ std::optional<std::vector<SmokeRuntimeAction>> read_smoke_runtime_actions(const 
         if (action.action != "pause" && action.action != "resume" && action.action != "save" &&
             action.action != "autosave" && action.action != "load" &&
             action.action != "load-autosave" && action.action != "continue" &&
+            action.action != "rollback" && action.action != "rollforward" &&
             action.action != "skip" && action.action != "skip-blocked" &&
             action.action != "observe" && action.action != "observe-stages" &&
             action.action != "observe-resources" && action.action != "observe-models" &&
@@ -211,6 +212,15 @@ bool run_smoke_runtime_action(noveltea::Engine& engine, const SmokeRuntimeAction
                  return saved && saved->outcome.slot == selected &&
                         saved->outcome.status == core::SaveOutcomeStatus::Loaded;
              });
+    } else if (action.action == "rollback" || action.action == "rollforward") {
+        // A history traversal must replace the actual runtime Session, not
+        // merely accept an input or return a cached presentation.
+        const auto previous = preview.runtime_handle();
+        if (action.action == "rollback")
+            (void)dispatch(core::RollbackInput{});
+        else
+            (void)dispatch(core::RollforwardInput{});
+        ok = preview.runtime_handle() != previous;
     } else if (action.action == "continue")
         ok = preview.continue_dialogue();
     else if (action.action == "skip")
