@@ -5,6 +5,7 @@ import type { PreviewHostLease } from '@/preview/preview-host-pool';
 import {
   createInlineTrack,
   easingPresets,
+  initialFrameValue,
   editFrame,
   editSegment,
   normalizeTrack,
@@ -12,6 +13,52 @@ import {
 } from '@/editors/stages/motion-track-editing';
 
 describe('canonical Motion Track edits', () => {
+  it('accepts light hex colors and unclamped numeric channels but rejects mismatched value types', () => {
+    const track = createInlineTrack('light', ['lamp']);
+    const root = track.root;
+    if (root.type !== 'keyframes') throw new Error('Expected keyframes');
+    for (const property of ['lightColor', 'lightGroundColor'] as const) {
+      expect(initialFrameValue(property)).toBe('#ffffff');
+      expect(
+        normalizeTrack({
+          ...track,
+          blend: 'additive',
+          root: {
+            ...root,
+            property,
+            frames: [{ timeMs: 0, value: '#808080' }],
+          },
+        }),
+      ).toMatchObject({ blend: 'additive' });
+      expect(() =>
+        normalizeTrack({
+          ...track,
+          root: { ...root, property, frames: [{ timeMs: 0, value: 1 }] },
+        }),
+      ).toThrow();
+    }
+    for (const property of [
+      'lightIntensity',
+      'lightRange',
+      'lightInnerConeAngle',
+      'lightOuterConeAngle',
+    ] as const) {
+      expect(typeof initialFrameValue(property)).toBe('number');
+      expect(
+        normalizeTrack({
+          ...track,
+          root: { ...root, property, frames: [{ timeMs: 0, value: -10 }] },
+        }),
+      ).toBeDefined();
+      expect(() =>
+        normalizeTrack({
+          ...track,
+          root: { ...root, property, frames: [{ timeMs: 0, value: '#ffffff' }] },
+        }),
+      ).toThrow();
+    }
+  });
+
   it('distinguishes Model Node TRS lanes from their Stage owner and sibling nodes', () => {
     const track = createInlineTrack('move', ['hero']);
     const root = track.root;

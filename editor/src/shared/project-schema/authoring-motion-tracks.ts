@@ -50,6 +50,7 @@ const value = z.union([
   z.tuple([finite, finite, finite]),
   z.tuple([finite, finite, finite, finite]),
   strict({ r: finite, g: finite, b: finite, a: finite }),
+  z.string().regex(/^#[0-9a-fA-F]{6}$/),
 ]);
 const keyframes = strict({
   type: z.literal('keyframes'),
@@ -64,6 +65,12 @@ const keyframes = strict({
     'opacity',
     'textReveal',
     'materialParameter',
+    'lightColor',
+    'lightGroundColor',
+    'lightIntensity',
+    'lightRange',
+    'lightInnerConeAngle',
+    'lightOuterConeAngle',
   ]),
   parameter: z.string().min(1).optional(),
   modelNode: z.string().min(1).optional(),

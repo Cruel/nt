@@ -687,9 +687,11 @@ struct StageLighting {
 };
 
 // Evaluation is Stage-local; callers publish cap diagnostics once per Stage revision.
+struct StageEvaluationSamples;
 [[nodiscard]] StageLighting
 evaluate_stage_lighting(const MountedStage& stage, std::span<const EvaluatedStageNode> transforms,
-                        const std::map<StageOccurrenceId, bool>& visibility = {});
+                        const std::map<StageOccurrenceId, bool>& visibility = {},
+                        const StageEvaluationSamples* samples = nullptr);
 [[nodiscard]] float light_range_attenuation(float distance, float range);
 [[nodiscard]] float light_spot_attenuation(float cosine, float inner_deg, float outer_deg);
 
@@ -896,6 +898,7 @@ struct StageControllerSample {
     std::optional<std::string> text_content = std::nullopt;
     std::optional<float> camera_zoom = std::nullopt;
     std::optional<float> camera_fov = std::nullopt;
+    LightOverride light = {};
     std::map<std::string, compiled::MaterialParameterValue> material_parameters = {};
     std::map<std::uint32_t, TransformOverride> model_nodes = {};
     std::map<std::uint32_t, TransformOverride> model_clip_nodes = {};
@@ -963,6 +966,11 @@ struct StageEvaluationSamples {
     ModelMotionSamples model_motion_additive = {};
     // Editor-only final TRS layer. Never installed in gameplay snapshots.
     ModelMotionSamples model_disposable = {};
+    using LightMotionSamples = std::map<StageOccurrenceId, std::map<MotionProperty, MotionValue>>;
+    LightMotionSamples light_motion_replace = {};
+    LightMotionSamples light_motion_finite = {};
+    LightMotionSamples light_motion_additive = {};
+    std::map<StageOccurrenceId, LightOverride> light_source_desired = {};
     std::map<StageOccurrenceId, TransformOverride> motion_replace = {};
     std::map<StageOccurrenceId, TransformOverride> finite = {};
     std::map<StageOccurrenceId, TransformOverride> motion_additive = {};
@@ -972,6 +980,10 @@ struct StageEvaluationSamples {
     std::map<StageOccurrenceId, float> text_effect_padding = {};
     std::map<StageOccurrenceId, StageControllerSample> controllers = {};
 };
+
+// Evaluate the presentation channels without mutating the authored or desired Light.
+[[nodiscard]] Light evaluate_sampled_light(Light light, StageOccurrenceId occurrence,
+                                           const StageEvaluationSamples& samples);
 
 // Shared pose composition for rendering and controller queries. Callers must
 // explicitly supply disposable channels; authoritative picking leaves them empty.

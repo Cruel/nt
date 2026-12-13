@@ -115,6 +115,8 @@ public:
     void begin(const core::StageSnapshot& snapshot, const core::StageEvaluationSamples& samples,
                std::shared_ptr<runtime::ControllerCommandBatch> batch) noexcept;
     void end() noexcept;
+    // Reset frame-local Light channels independently of retained Controller pose.
+    void clear_light_samples() noexcept;
     void set_motion_sample(const core::StageMotionNodeSamples* samples) noexcept
     {
         m_motion_samples = samples;
@@ -190,6 +192,8 @@ public:
     [[nodiscard]] bool set_region_admission(core::StageOccurrenceId id, std::string_view region,
                                             bool value);
     [[nodiscard]] bool commit_transform(core::StageOccurrenceId id);
+    [[nodiscard]] bool set_light(core::StageOccurrenceId id, const core::LightOverride& patch);
+    [[nodiscard]] bool commit_light(core::StageOccurrenceId id, const core::LightOverride& patch);
     [[nodiscard]] const core::CompositionSignal* signal_contract(std::string_view name) const;
     [[nodiscard]] bool emit_signal(std::string name, core::CompositionInputs payload);
     [[nodiscard]] bool set_cursor(std::string name);

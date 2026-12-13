@@ -167,6 +167,17 @@ They include earlier admitted Controller samples and the caller's own pending wr
 non-decomposable nodes and stage-owned roots reject writes. The handle's
 `commit_transform()` instead queues the evaluated local TRS in the durable Controller batch.
 
+On a mounted authored World3D Light, `node:set_light(patch)` applies sparse,
+frame-local writes after Motion Tracks. Renew the patch on each advancing
+Controller frame; the last sample is retained while that Controller clock is
+paused. `node:commit_light(patch)` queues a durable sparse desired Light update
+in an Ambient Controller batch. It is rejected in preview and read-only Stage
+Activity mode. Neither method can create a Light or change its kind or shadow
+configuration. The patch accepts `enabled`, sRGB hexadecimal `color` and
+`groundColor`, `intensity`, `range`, `innerConeAngleDeg`, and
+`outerConeAngleDeg`, subject to the Light kind. Disposable values are clamped
+after blending; durable values must satisfy the saved Light contract.
+
 `node:model_clip({action="play", clip="open", loop_mode="loop", clock="gameplay"})`
 starts disposable Model Clip playback. The same method accepts `pause`, `resume`, `seek`
 (with `seconds`), and `stop`. `commit_model_clip(options)` queues the corresponding

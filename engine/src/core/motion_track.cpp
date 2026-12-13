@@ -139,7 +139,14 @@ bool valid_channel_value(const MotionChannel& channel, const MotionValue& value)
     case MotionProperty::Visible:
         return std::holds_alternative<bool>(value);
     case MotionProperty::Opacity:
+    case MotionProperty::LightIntensity:
+    case MotionProperty::LightRange:
+    case MotionProperty::LightInnerConeAngle:
+    case MotionProperty::LightOuterConeAngle:
         return std::holds_alternative<double>(value);
+    case MotionProperty::LightColor:
+    case MotionProperty::LightGroundColor:
+        return std::holds_alternative<std::array<double, 3>>(value);
     case MotionProperty::TextReveal:
         if (const auto* reveal = std::get_if<double>(&value))
             return *reveal >= 0 && *reveal <= 1;
@@ -599,7 +606,8 @@ Result<MotionValue, Diagnostics> blend_motion_value(MotionProperty property,
         !valid_channel_value(channel, sample) || !finite_value(base) || !finite_value(sample))
         return invalid();
     if (property != MotionProperty::Opacity && property != MotionProperty::Visible &&
-        property != MotionProperty::TextReveal && property != MotionProperty::MaterialParameter)
+        property != MotionProperty::TextReveal && property != MotionProperty::MaterialParameter &&
+        !is_light_motion_property(property))
         return invalid();
     MotionValue value = sample;
     if (blend == MotionBlend::Additive) {

@@ -41,6 +41,9 @@ Result<void, Diagnostics> validate_text_reveal_targets(const MountedStage& stage
                                                        StageOccurrenceId binding_node,
                                                        MotionTrackRefKind track_kind,
                                                        const MotionTrack& track);
+[[nodiscard]] Result<void, Diagnostics>
+validate_light_motion_targets(const MountedStage& stage, StageOccurrenceId binding_node,
+                              MotionTrackRefKind track_kind, const MotionTrack& track);
 [[nodiscard]] Result<PreparedMotionTrack, Diagnostics>
 prepare_mounted_motion_track(const MountedStage& stage, StageOccurrenceId binding_node,
                              MotionTrackRefKind track_kind, const MotionTrack& track);

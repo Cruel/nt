@@ -237,11 +237,13 @@ function validateTimeline(track: InlineTrack, validTargets?: readonly Target[]) 
         if (
           property === 'visible'
             ? kind !== 'boolean'
-            : property === 'opacity' || property === 'textReveal'
-              ? kind !== 'number'
-              : property === 'materialParameter'
-                ? kind === 'boolean'
-                : kind !== 'vec3'
+            : property === 'lightColor' || property === 'lightGroundColor'
+              ? typeof frame.value !== 'string' || !/^#[0-9a-fA-F]{6}$/.test(frame.value)
+              : property === 'opacity' || property === 'textReveal' || property.startsWith('light')
+                ? kind !== 'number'
+                : property === 'materialParameter'
+                  ? kind === 'boolean' || kind === 'string'
+                  : kind !== 'vec3'
         )
           throw new Error('Keyframe value does not match its property.');
         if (
@@ -288,6 +290,12 @@ export const properties = [
   'opacity',
   'textReveal',
   'materialParameter',
+  'lightColor',
+  'lightGroundColor',
+  'lightIntensity',
+  'lightRange',
+  'lightInnerConeAngle',
+  'lightOuterConeAngle',
 ] as const;
 export const easingPresets = [
   'linear',
@@ -307,6 +315,8 @@ export const easingPresets = [
 
 export function initialFrameValue(property: KeyframeSegment['property']): Frame['value'] {
   if (property === 'visible') return true;
+  if (property === 'lightColor' || property === 'lightGroundColor') return '#ffffff';
+  if (property.startsWith('light')) return property === 'lightRange' ? 10 : 1;
   if (property === 'opacity' || property === 'materialParameter' || property === 'textReveal')
     return 1;
   return property === 'scale' ? [1, 1, 1] : [0, 0, 0];

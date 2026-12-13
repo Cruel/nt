@@ -208,10 +208,41 @@ resolve_model_channel(const MountedStage& stage, StageOccurrenceId binding_node,
 }
 } // namespace
 
+Result<void, Diagnostics> validate_light_motion_targets(const MountedStage& stage,
+                                                        StageOccurrenceId binding_node,
+                                                        MotionTrackRefKind track_kind,
+                                                        const MotionTrack& track)
+{
+    auto channels = motion_track_channels(track);
+    if (!channels)
+        return Result<void, Diagnostics>::failure(channels.error());
+    for (const auto& channel : channels.value()) {
+        if (!is_light_motion_property(channel.property))
+            continue;
+        const auto target =
+            resolve_motion_target_occurrence(stage, binding_node, track_kind, channel.target);
+        const auto found =
+            target ? std::ranges::find(stage.nodes, *target, &MountedStageNode::occurrence)
+                   : stage.nodes.end();
+        if (found == stage.nodes.end() ||
+            std::ranges::none_of(found->attachments, [&](const auto& attachment) {
+                const auto* light = std::get_if<Light>(&attachment);
+                return light && supports_light_motion_property(light->kind, channel.property);
+            }))
+            return Result<void, Diagnostics>::failure(
+                {{"motion.light_target",
+                  "Light Motion Track requires a compatible Light attachment"}});
+    }
+    return Result<void, Diagnostics>::success();
+}
+
 Result<PreparedMotionTrack, Diagnostics>
 prepare_mounted_motion_track(const MountedStage& stage, StageOccurrenceId binding_node,
                              MotionTrackRefKind track_kind, const MotionTrack& track)
 {
+    auto targets = validate_light_motion_targets(stage, binding_node, track_kind, track);
+    if (!targets)
+        return Result<PreparedMotionTrack, Diagnostics>::failure(targets.error());
     return prepare_motion_track(track, [&](const MotionChannel& channel) {
         return resolve_model_channel(stage, binding_node, track_kind, channel);
     });
@@ -320,6 +351,21 @@ void accumulate_motion_track_sample(const MountedStage& stage, StageOccurrenceId
                 {sample.blend, channel.parameter, ch_sample.value});
             continue;
         }
+        if (is_light_motion_property(channel.property)) {
+            auto& layer = sample.blend == MotionBlend::Additive ? out.eval.light_motion_additive
+                          : as_finite                           ? out.eval.light_motion_finite
+                                                                : out.eval.light_motion_replace;
+            auto& channels = layer[occ];
+            const auto existing = channels.find(channel.property);
+            if (sample.blend == MotionBlend::Additive && existing != channels.end()) {
+                auto blended = blend_motion_value(channel.property, existing->second,
+                                                  ch_sample.value, sample.blend);
+                if (blended)
+                    existing->second = std::move(blended).value();
+            } else
+                channels.insert_or_assign(channel.property, ch_sample.value);
+            continue;
+        }
         if (ch_sample.space == MotionSpace::Viewport) {
             auto& osc = out.viewport_oscillation[occ];
             if (channel.property == MotionProperty::Position) {
@@ -380,6 +426,12 @@ void LogicalStageMotionTimeline::reconcile(const StageSnapshot* snapshot,
             const bool model_targeted = std::ranges::any_of(
                 channels.value(), [](const auto& c) { return c.model_node.has_value(); });
             if (retained && !model_targeted) {
+                auto light_targets =
+                    validate_light_motion_targets(stage, node.occurrence, kind, track);
+                if (!light_targets) {
+                    append_diagnostics(m_diagnostics, light_targets.error());
+                    continue;
+                }
                 m_tracks.emplace(node.occurrence, std::move(old->second));
                 continue;
             }

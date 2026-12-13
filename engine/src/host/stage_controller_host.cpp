@@ -451,6 +451,12 @@ StageControllerHost::advance(const core::StageSnapshot& snapshot,
         occurrence.context->advance_model_clips(snapshot, samples, clock);
         if (clock.gameplay_paused && attachment.clock == core::LayoutClockDomain::Gameplay)
             occurrence.context->clear_input();
+        const auto schedule =
+            occurrence.clock.advance(clock, attachment.clock, attachment.fixed_step_ms);
+        // Retain the last sampled value while the Controller clock is paused.
+        // An advancing frame must explicitly renew its disposable Light writes.
+        if (occurrence.mounted && (schedule.frame_delta.count() > 0 || schedule.fixed_steps > 0))
+            occurrence.context->clear_light_samples();
         if (!occurrence.mounted) {
             occurrence.mounted = true;
             if (!invoke(occurrence, node, snapshot, samples, issuer, read_only, "on_mount", {},
@@ -458,8 +464,6 @@ StageControllerHost::advance(const core::StageSnapshot& snapshot,
                 continue;
         }
         const auto before = result.batches.size();
-        const auto schedule =
-            occurrence.clock.advance(clock, attachment.clock, attachment.fixed_step_ms);
         for (std::uint32_t step = 0;
              step < schedule.fixed_steps && !occurrence.faulted && !result.terminal(); ++step)
             (void)invoke(occurrence, node, snapshot, samples, issuer, read_only, "on_fixed_update",

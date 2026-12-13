@@ -3275,13 +3275,18 @@ core::FlowRunOutcome RuntimeExecutor::run_until_blocked(std::size_t instruction_
                         std::ranges::any_of(channels.value(), [](const auto& channel) {
                             return channel.model_node.has_value();
                         });
-                    if (model_targeted) {
+                    const bool light_targeted =
+                        std::ranges::any_of(channels.value(), [](const auto& channel) {
+                            return core::is_light_motion_property(channel.property);
+                        });
+                    if (model_targeted || light_targeted) {
                         const auto physical = resolve_model_playback_mount(
                             m_project, m_state, owner, value.target.slot);
                         if (!spatial || !physical)
-                            return fault(
-                                execution_error("motion.model_target_invalid",
-                                                "Model Motion Track Stage is unavailable."));
+                            return fault(execution_error(light_targeted
+                                                             ? "motion.light_target_invalid"
+                                                             : "motion.model_target_invalid",
+                                                         "Motion Track Stage is unavailable."));
                         if (enclosing_isolated_scene(m_project, m_state) &&
                             std::holds_alternative<core::ContinuousStagePresentationOwner>(
                                 physical->key.owner))
@@ -3289,17 +3294,26 @@ core::FlowRunOutcome RuntimeExecutor::run_until_blocked(std::size_t instruction_
                                 execution_error("execution.scene_continuous_stage_isolated",
                                                 "An isolated Scene cannot mutate the Current "
                                                 "Room's continuous Stage"));
-                        core::StageOccurrences mounted;
-                        auto recomposed =
-                            mounted.recompose(*spatial, {{physical->key, physical->stage}});
+                        core::StageOccurrences empty;
+                        auto recomposed = empty.prepare_with_composition_inputs(
+                            *spatial, {{physical->key, physical->stage}}, {},
+                            m_state.stage_composition_inputs());
                         if (!recomposed)
                             return fault(recomposed.error());
+                        auto mounted = std::move(recomposed).value();
+                        if (light_targeted) {
+                            auto lights_bound =
+                                mounted.bind_desired_lights(m_state.stage_light_state());
+                            if (!lights_bound)
+                                return fault(lights_bound.error());
+                        }
                         const auto* binding =
                             mounted.resolve({physical->key, value.target.address});
                         if (!binding)
-                            return fault(
-                                execution_error("motion.model_target_invalid",
-                                                "Model Motion Track binding is unavailable."));
+                            return fault(execution_error(light_targeted
+                                                             ? "motion.light_target_invalid"
+                                                             : "motion.model_target_invalid",
+                                                         "Motion Track binding is unavailable."));
                         const auto& stage = mounted.snapshot().stages.front();
                         auto prepared = core::prepare_mounted_motion_track(
                             stage, binding->occurrence, value.track->kind, *resolved_track);
@@ -3317,6 +3331,52 @@ core::FlowRunOutcome RuntimeExecutor::run_until_blocked(std::size_t instruction_
                                                                  terminal.value(), true, samples);
                             const bool additive =
                                 terminal.value().blend == core::MotionBlend::Additive;
+                            const auto& light_updates = additive
+                                                            ? samples.eval.light_motion_additive
+                                                            : samples.eval.light_motion_finite;
+                            for (const auto& [occurrence, writes] : light_updates) {
+                                const auto* node = mounted.resolve(occurrence);
+                                const core::Light* light = nullptr;
+                                if (node)
+                                    for (const auto& attachment : node->attachments)
+                                        if (const auto* candidate =
+                                                std::get_if<core::Light>(&attachment))
+                                            light = candidate;
+                                const auto base = light ? core::apply_light_override(
+                                                              *light, node->desired_light,
+                                                              core::LightOverridePolicy::Sampled)
+                                                        : std::nullopt;
+                                if (!base) {
+                                    m_state = source_state;
+                                    return fault(execution_error(
+                                        "motion.light_target_invalid",
+                                        "Light Motion Track target is unavailable."));
+                                }
+                                const auto sampled =
+                                    core::evaluate_sampled_light(*base, occurrence, samples.eval);
+                                core::LightOverride patch;
+                                using P = core::MotionProperty;
+                                if (writes.contains(P::LightColor))
+                                    patch.color = sampled.color;
+                                if (writes.contains(P::LightGroundColor))
+                                    patch.ground_color = sampled.ground_color;
+                                if (writes.contains(P::LightIntensity))
+                                    patch.intensity = sampled.intensity;
+                                if (writes.contains(P::LightRange))
+                                    patch.range = sampled.range;
+                                if (writes.contains(P::LightInnerConeAngle) ||
+                                    sampled.inner_cone_angle_deg != base->inner_cone_angle_deg)
+                                    patch.inner_cone_angle_deg = sampled.inner_cone_angle_deg;
+                                if (writes.contains(P::LightOuterConeAngle))
+                                    patch.outer_cone_angle_deg = sampled.outer_cone_angle_deg;
+                                auto committed = m_state.set_stage_node_light(
+                                    m_project, node->key, patch,
+                                    core::LightOverridePolicy::Sampled);
+                                if (!committed) {
+                                    m_state = source_state;
+                                    return fault(committed.error());
+                                }
+                            }
                             const auto& updates = additive ? samples.eval.model_motion_additive
                                                            : samples.eval.model_motion_finite;
                             for (const auto& [occurrence, writes] : updates) {

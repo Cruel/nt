@@ -2508,7 +2508,8 @@ RuntimeSession::rebind_controller_replay(const core::ControllerCommandBatchInput
             [&](auto& item) {
                 using T = std::decay_t<decltype(item)>;
                 if constexpr (std::is_same_v<T, core::ControllerTransformCommand> ||
-                              std::is_same_v<T, core::ControllerModelCommand>)
+                              std::is_same_v<T, core::ControllerModelCommand> ||
+                              std::is_same_v<T, core::ControllerLightCommand>)
                     return node(item.key, item.occurrence);
                 else if constexpr (std::is_same_v<T, core::MountedCompositionSignal>)
                     return node(item.instance, item.occurrence);
@@ -4174,7 +4175,7 @@ RuntimeSession::WorkResult RuntimeSession::apply_input(const core::RuntimeInputM
                                     return Result::success();
                                 } else {
                                     const auto* node = m_stage_occurrences.resolve(item.occurrence);
-                                    if (!node || node->key != item.key ||
+                                    if (!node || node->transient || node->key != item.key ||
                                         node->key.mount != value.key.mount ||
                                         !node->key.address.composition_instances.empty())
                                         return core::Result<void, core::Diagnostics>::failure(
@@ -4208,6 +4209,10 @@ RuntimeSession::WorkResult RuntimeSession::apply_input(const core::RuntimeInputM
                                         return RuntimeCommandGateway::
                                             apply_controller_model_command(m_project, candidate,
                                                                            *node, item);
+                                    else if constexpr (std::is_same_v<Command,
+                                                                      core::ControllerLightCommand>)
+                                        return candidate.set_stage_node_light(m_project, item.key,
+                                                                              item.patch);
                                     else
                                         return candidate.set_stage_node_transform(
                                             m_project, item.key, item.transform);

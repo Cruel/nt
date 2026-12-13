@@ -28,6 +28,22 @@ TEST_CASE("Controller Model channel arbitration follows owner merge order", "[mo
     CHECK(child.at(occurrence).model_clip_nodes.at(0).position == Vec3{3, 0, 0});
 }
 
+TEST_CASE("Controller Light samples merge sparsely in owner order", "[lighting]")
+{
+    const auto occurrence = core::StageOccurrenceId::from_number(1);
+    script::ControllerSamples parent, child, merged;
+    parent[occurrence].light.intensity = 3.f;
+    parent[occurrence].light.range = 7.f;
+    child[occurrence].light.enabled = false;
+    child[occurrence].light.intensity = 0.f;
+    script::merge_controller_samples(merged, parent);
+    script::merge_controller_samples(merged, child);
+    CHECK(merged.at(occurrence).light.intensity == 0.f);
+    CHECK(merged.at(occurrence).light.range == 7.f);
+    CHECK(merged.at(occurrence).light.enabled == false);
+    CHECK_FALSE(parent.at(occurrence).light.enabled);
+}
+
 TEST_CASE("Stage Controller clock clamps variable updates and bounds fixed-step catch-up")
 {
     StageControllerClock controller;

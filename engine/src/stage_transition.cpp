@@ -417,8 +417,9 @@ void apply_commit_source_desired(const core::MountedStage& current_stage,
                                  core::MotionTrackRefKind track_kind,
                                  const core::MotionTrackSampleView& sample,
                                  core::StageDesiredState& effective_desired,
-                                 core::ModelPoseInputMap& model_inputs)
+                                 core::StageEvaluationSamples& evaluation)
 {
+    auto& model_inputs = evaluation.model_pose_inputs;
     for (const auto& [channel_ptr, ch_sample] : sample.channels) {
         const auto& channel = *channel_ptr;
         if (ch_sample.space != core::MotionSpace::Local)
@@ -426,7 +427,8 @@ void apply_commit_source_desired(const core::MountedStage& current_stage,
         if (channel.property != core::MotionProperty::Position &&
             channel.property != core::MotionProperty::Rotation &&
             channel.property != core::MotionProperty::Scale &&
-            channel.property != core::MotionProperty::Pivot)
+            channel.property != core::MotionProperty::Pivot &&
+            !core::is_light_motion_property(channel.property))
             continue;
         const auto occ = stage_detail::resolve_motion_target_occurrence(current_stage, binding_node,
                                                                         track_kind, channel.target);
@@ -435,6 +437,41 @@ void apply_commit_source_desired(const core::MountedStage& current_stage,
         const auto* current_node = node(current_stage, *occ);
         if (!current_node)
             continue;
+        if (core::is_light_motion_property(channel.property)) {
+            const auto* previous =
+                source_frame ? core::mounted_stage_node(*source_frame->snapshot, current_node->key)
+                             : nullptr;
+            const auto source = previous ? previous->desired_light : core::LightOverride{};
+            auto& desired =
+                evaluation.light_source_desired.try_emplace(*occ, current_node->desired_light)
+                    .first->second;
+            using P = core::MotionProperty;
+            switch (channel.property) {
+            case P::LightColor:
+                desired.color = source.color;
+                break;
+            case P::LightGroundColor:
+                desired.ground_color = source.ground_color;
+                break;
+            case P::LightIntensity:
+                desired.intensity = source.intensity;
+                break;
+            case P::LightRange:
+                desired.range = source.range;
+                break;
+            case P::LightInnerConeAngle:
+                desired.inner_cone_angle_deg = source.inner_cone_angle_deg;
+                break;
+            case P::LightOuterConeAngle:
+                desired.outer_cone_angle_deg = source.outer_cone_angle_deg;
+                // An outer-angle commit may also have clamped the inner angle.
+                desired.inner_cone_angle_deg = source.inner_cone_angle_deg;
+                break;
+            default:
+                break;
+            }
+            continue;
+        }
         if (channel.model_node) {
             const auto current = model_inputs.find(*occ);
             if (current == model_inputs.end())
@@ -1675,7 +1712,7 @@ StageTransitionBackend::compose(core::PresentationSnapshotRevision revision) con
                     apply_commit_source_desired(*current_stage, source_frame,
                                                 target_node->occurrence, stage_motion->track_kind,
                                                 terminal.value(), effective_desired,
-                                                merged_samples.eval.model_pose_inputs);
+                                                merged_samples.eval);
                 }
                 auto evaluated = stage_motion->prepared.sample_at(time_ms);
                 if (!evaluated)

@@ -50,6 +50,19 @@ define the typed domain boundary.
   samples are local to the Model Node. Locked promoted roots and sheared rest
   matrices cannot be animated. A binding and name that resolve to the same node
   share one timeline channel, including overlap validation and terminal holds.
+  Light lanes target a local World3D Light attachment. `lightColor` and
+  `lightGroundColor` take `#rrggbb` values, decoded and interpolated in linear
+  RGB. `lightIntensity`, `lightRange`, `lightInnerConeAngle` and
+  `lightOuterConeAngle` take numeric values (angles in degrees).
+  Ground color requires a hemisphere Light, range requires a point or spot
+  Light, and cone angles require a spot Light. Final composition clamps RGB
+  to its unit interval, intensity to nonnegative, range to at least 0.001,
+  and cone angles to 0 <= inner <= outer < 90. A sampled degenerate spot
+  shadow frustum temporarily disables shadow casting, not the authored flag.
+  A committed terminal sample can retain a collapsed frustum in the desired
+  Light state; shadow participation resumes whenever the evaluated frustum
+  becomes valid again. Explicit authoring and gameplay Light patches continue
+  to reject invalid shadow configurations.
 - `sequence` and `parallel` contain ordered `children`; `stagger` additionally
   requires `stepMs` and may supply an ordered `targets` list with a single leaf.
 - `oscillate` has `kind`, `amplitude`, `periodMs`, optional `phaseOffsetMs`,

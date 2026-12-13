@@ -1448,19 +1448,20 @@ Result<void, Diagnostics> SessionState::set_stage_node_transform(const CompiledP
 }
 
 namespace {
-const StageNode* resolve_authored_world_node(const CompiledProject& project,
-                                             const SessionState& state, const StageNodeKey& key)
+std::optional<StageId> resolve_authored_world_stage(const CompiledProject& project,
+                                                    const SessionState& state,
+                                                    const StageNodeKey& key)
 {
     const auto* spatial = project.spatial();
     if (!spatial || !valid_stage_node_address(key.address))
-        return nullptr;
+        return std::nullopt;
     std::optional<StageId> stage_id;
     if (const auto* mounted = state.mounted_stage(key.mount))
         stage_id = mounted->stage;
     else if (const auto* continuous =
                  std::get_if<ContinuousStagePresentationOwner>(&key.mount.owner)) {
         if (!valid_continuous_stage_node(*spatial, key))
-            return nullptr;
+            return std::nullopt;
         stage_id = continuous->stage;
     } else {
         const auto room = std::visit(
@@ -1488,17 +1489,34 @@ const StageNode* resolve_authored_world_node(const CompiledProject& project,
             }
     }
     if (!stage_id)
-        return nullptr;
+        return std::nullopt;
     const auto stage = spatial->stages.find(*stage_id);
     if (stage == spatial->stages.end() || stage->second.space != StageSpace::World3D)
-        return nullptr;
-    return find_mounted_stage_node(*spatial, RoomStageMount{key.mount.slot, *stage_id},
-                                   key.address);
+        return std::nullopt;
+    return stage_id;
+}
+
+const StageNode* resolve_authored_world_node(const CompiledProject& project,
+                                             const SessionState& state, const StageNodeKey& key)
+{
+    const auto stage_id = resolve_authored_world_stage(project, state, key);
+    return stage_id
+               ? find_mounted_stage_node(*project.spatial(),
+                                         RoomStageMount{key.mount.slot, *stage_id}, key.address)
+               : nullptr;
 }
 } // namespace
 
 Result<void, Diagnostics> SessionState::set_stage_node_light(const CompiledProject& project,
                                                              StageNodeKey key, LightOverride patch)
+{
+    return set_stage_node_light(project, std::move(key), std::move(patch),
+                                LightOverridePolicy::Strict);
+}
+
+Result<void, Diagnostics> SessionState::set_stage_node_light(const CompiledProject& project,
+                                                             StageNodeKey key, LightOverride patch,
+                                                             LightOverridePolicy policy)
 {
     auto owner = validate_presentation_owner(project, key.mount.owner);
     if (!owner)
@@ -1509,12 +1527,32 @@ Result<void, Diagnostics> SessionState::set_stage_node_light(const CompiledProje
     };
     if (!valid_light_override(patch))
         return invalid();
-    const auto* node = resolve_authored_world_node(project, *this, key);
-    if (!node)
+    const auto stage_id = resolve_authored_world_stage(project, *this, key);
+    const auto* spatial = project.spatial();
+    if (!stage_id || !spatial)
         return invalid();
-    const auto attachment = std::ranges::find_if(
-        node->attachments, [](const auto& item) { return std::holds_alternative<Light>(item); });
-    if (attachment == node->attachments.end())
+    std::optional<Light> light;
+    if (key.address.composition_instances.empty()) {
+        const auto* node = find_mounted_stage_node(
+            *spatial, RoomStageMount{key.mount.slot, *stage_id}, key.address);
+        if (node)
+            for (const auto& attachment : node->attachments)
+                if (const auto* candidate = std::get_if<Light>(&attachment))
+                    light = *candidate;
+    } else {
+        // Private Light attachments may have occurrence-local Composition
+        // bindings. Validate the effective bound Light, not the template.
+        StageOccurrences empty;
+        auto expanded = empty.prepare_with_composition_inputs(*spatial, {{key.mount, *stage_id}},
+                                                              {}, m_stage_composition_inputs);
+        if (!expanded)
+            return Result<void, Diagnostics>::failure(expanded.error());
+        if (const auto* node = expanded.value().resolve(key))
+            for (const auto& attachment : node->attachments)
+                if (const auto* candidate = std::get_if<Light>(&attachment))
+                    light = *candidate;
+    }
+    if (!light)
         return invalid();
     if (patch == LightOverride{}) {
         m_stage_lights.erase(key);
@@ -1523,8 +1561,11 @@ Result<void, Diagnostics> SessionState::set_stage_node_light(const CompiledProje
     auto combined = LightOverride{};
     if (const auto found = m_stage_lights.find(key); found != m_stage_lights.end())
         combined = found->second;
+    if (policy == LightOverridePolicy::Strict && !patch.range && !patch.inner_cone_angle_deg &&
+        !patch.outer_cone_angle_deg && !apply_light_override(*light, combined))
+        policy = LightOverridePolicy::Sampled;
     merge_light_override(combined, patch);
-    if (!apply_light_override(std::get<Light>(*attachment), combined))
+    if (!apply_light_override(*light, combined, policy))
         return invalid();
     m_stage_lights.insert_or_assign(std::move(key), combined);
     return Result<void, Diagnostics>::success();

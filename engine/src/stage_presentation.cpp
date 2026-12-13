@@ -623,6 +623,9 @@ StagePresentationBackend::prepare(std::shared_ptr<const core::StageSnapshot> sna
             auto targets = validate_text_reveal_targets(stage, node.occurrence, kind, track);
             if (!targets)
                 return Result::failure(std::move(targets).error());
+            auto lights = core::validate_light_motion_targets(stage, node.occurrence, kind, track);
+            if (!lights)
+                return Result::failure(std::move(lights).error());
             RealizedStageFrame::AmbientMotion entry{stage.key, node.occurrence, std::move(track),
                                                     kind,      std::nullopt,    {}};
             if (previous) {

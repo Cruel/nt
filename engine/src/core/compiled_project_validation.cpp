@@ -5,6 +5,7 @@
 #include "noveltea/core/presentation_contracts.hpp"
 #include "noveltea/core/rich_text.hpp"
 #include "noveltea/core/spatial_stage.hpp"
+#include "noveltea/core/stage_motion.hpp"
 #include "noveltea/core/typography.hpp"
 #include "noveltea/render/material.hpp"
 
@@ -5490,6 +5491,64 @@ private:
                                     error("compiled_project.invalid_stage_motion_loop",
                                           "Finite stage-motion requires a once-mode Motion Track.",
                                           instruction_path + "/track");
+                                else {
+                                    const auto channels =
+                                        motion_track_channels(found_track->second);
+                                    if (channels &&
+                                        std::ranges::any_of(channels.value(), [](const auto& c) {
+                                            return is_light_motion_property(c.property);
+                                        })) {
+                                        // A staged Room has a statically known foreground stack.
+                                        // Inherited/active Room and dynamically mounted targets
+                                        // still require mounted-occurrence validation at runtime.
+                                        std::optional<StageId> stage_id;
+                                        if (instruction.owner ==
+                                            ScenePresentationOwner::Invocation) {
+                                            if (const auto* staged =
+                                                    std::get_if<StagedRoomSceneStage>(
+                                                        &scene.stage)) {
+                                                const auto* mounts = room_configuration_mounts(
+                                                    *spatial, staged->room, room(staged->room));
+                                                if (mounts) {
+                                                    const auto mount = std::ranges::find(
+                                                        *mounts, instruction.target.slot,
+                                                        &RoomStageMount::slot);
+                                                    if (mount != mounts->end())
+                                                        stage_id = mount->stage;
+                                                }
+                                            }
+                                        } else if (instruction.owner ==
+                                                   ScenePresentationOwner::RuntimeSession) {
+                                            const auto mount = std::ranges::find(
+                                                spatial->session_stages, instruction.target.slot,
+                                                &StageMountDeclaration::slot);
+                                            if (mount != spatial->session_stages.end())
+                                                stage_id = mount->stage;
+                                        }
+                                        if (stage_id) {
+                                            StageOccurrences occurrences;
+                                            const StageMountKey mount{
+                                                ShellPresentationOwner{
+                                                    ShellPresentationScopeId::from_number(1)},
+                                                instruction.target.slot};
+                                            const auto expanded = occurrences.recompose(
+                                                *spatial, {{mount, *stage_id}});
+                                            if (expanded) {
+                                                const auto* node = occurrences.resolve(
+                                                    {mount, instruction.target.address});
+                                                if (!node ||
+                                                    !validate_light_motion_targets(
+                                                        occurrences.snapshot().stages.front(),
+                                                        node->occurrence, instruction.track->kind,
+                                                        found_track->second))
+                                                    error("motion.light_target",
+                                                          "Light Motion Track requires a "
+                                                          "compatible Light attachment.",
+                                                          instruction_path + "/target");
+                                            }
+                                        }
+                                    }
+                                }
                             }
                         } else if constexpr (std::is_same_v<T, PostprocessEffectInstruction>) {
                             if (instruction.action == PostprocessEffectAction::Upsert &&

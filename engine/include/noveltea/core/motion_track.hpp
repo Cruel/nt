@@ -6,6 +6,7 @@
 #include "noveltea/core/motion_loop.hpp"
 #include "noveltea/core/motion_policy.hpp"
 #include "noveltea/core/spatial_math.hpp"
+#include "noveltea/core/stage_light.hpp"
 
 #include <map>
 #include <functional>
@@ -70,8 +71,36 @@ enum class MotionProperty {
     Visible,
     Opacity,
     MaterialParameter,
-    TextReveal
+    TextReveal,
+    LightColor,
+    LightGroundColor,
+    LightIntensity,
+    LightRange,
+    LightInnerConeAngle,
+    LightOuterConeAngle
 };
+[[nodiscard]] constexpr bool is_light_motion_property(MotionProperty property)
+{
+    return property >= MotionProperty::LightColor &&
+           property <= MotionProperty::LightOuterConeAngle;
+}
+[[nodiscard]] constexpr bool supports_light_motion_property(LightKind kind, MotionProperty property)
+{
+    switch (property) {
+    case MotionProperty::LightColor:
+    case MotionProperty::LightIntensity:
+        return true;
+    case MotionProperty::LightGroundColor:
+        return kind == LightKind::Hemisphere;
+    case MotionProperty::LightRange:
+        return kind == LightKind::Point || kind == LightKind::Spot;
+    case MotionProperty::LightInnerConeAngle:
+    case MotionProperty::LightOuterConeAngle:
+        return kind == LightKind::Spot;
+    default:
+        return false;
+    }
+}
 enum class MotionSpace {
     Local,
     Viewport

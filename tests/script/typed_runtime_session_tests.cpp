@@ -2821,6 +2821,54 @@ TEST_CASE("Stage Controller Material samples validate declared types and remain 
     CHECK(context->samples().empty());
 }
 
+TEST_CASE("Stage Controller Light patches are sparse and disposable", "[lighting]")
+{
+    Fixture fixture("comprehensive.json");
+    const auto started = dispatch_settled(*fixture.session, core::StartRuntimeInput{});
+    REQUIRE(started.diagnostics.empty());
+    REQUIRE(started.publication);
+    REQUIRE(started.publication->stages);
+    auto snapshot = *started.publication->stages;
+    auto& node = snapshot.stages.front().nodes.front();
+    node.attachments.clear();
+    node.attachments.emplace_back(core::Light{.kind = core::LightKind::Spot});
+    auto context = std::make_shared<StageControllerContext>(node.occurrence, &fixture.project);
+    core::StageEvaluationSamples samples;
+    ScriptRuntime controllers;
+    REQUIRE(controllers.initialize({&fixture.sources}));
+    REQUIRE(controllers.prepare_project_modules(fixture.project));
+    auto environment = controllers.create_controller_environment();
+    REQUIRE(environment);
+    auto& gateway = fixture.session->gateway();
+    runtime::RuntimeCapabilityIssuer issuer(gateway, gateway.generation());
+    auto invoked =
+        controllers.invoke_controller_callback(environment.value(),
+                                               {.source = R"(
+            local node = assert(__nt_controller_ctx:root())
+            assert(node:set_light({intensity=2, range=8, color='#ff0000'}))
+            assert(node:set_light({enabled=false, intensity=-2}))
+            assert(not node:set_light({groundColor='#ffffff'}))
+            assert(not node:set_light({range='5'}))
+            assert(not node:set_light({castShadows=true}))
+            assert(not node:commit_light({intensity=4}))
+        )",
+                                                .chunk_name = "controller-light-test"},
+                                               issuer, std::nullopt, context, &snapshot, &samples);
+    if (!invoked)
+        UNSCOPED_INFO(invoked.error().message);
+    REQUIRE(invoked);
+    CHECK_FALSE(invoked.value().batch);
+    const auto& light = context->samples().at(node.occurrence).light;
+    CHECK(light.intensity == -2.f);
+    CHECK(light.range == 8.f);
+    CHECK(light.enabled == false);
+    CHECK(light.color == Color{1, 0, 0});
+    context->clear_light_samples();
+    CHECK(context->samples().empty());
+    context->retire();
+    CHECK(context->samples().empty());
+}
+
 TEST_CASE("Continue does not consume an active Scene choice blocker")
 {
     auto project = make_localized_lua_scene_choice_project();
@@ -8149,6 +8197,179 @@ TEST_CASE("Runtime Lua Light writes merge in order and survive Save Load", "[lig
                                 "stage-light-clear"));
     REQUIRE(dispatch_settled(*fixture.session, core::AdvanceTimeInput{}).diagnostics.empty());
     CHECK(fixture.session->presentation_state().stage_light_state().empty());
+    commit_load_candidate(fixture, slot);
+    const auto& restored = fixture.session->presentation_state().stage_light_state();
+    REQUIRE(restored.size() == 1);
+    CHECK(restored.begin()->second == expected);
+}
+
+TEST_CASE("Finite Light Motion commits clamp on semantic skip and replay",
+          "[lighting][motion-track]")
+{
+    Fixture fixture("scene-program.json", {}, [](nlohmann::json& document) {
+        document["stages"].push_back(nlohmann::json::parse(R"({
+          "id":"light-world","space":"world-3d","nodes":[
+            {"id":"lamp","light":{"kind":"spot","intensity":4,"range":10,"castShadows":true}},
+            {"id":"camera","camera":{"projection":"perspective-3d"}}
+          ]
+        })"));
+        document["roomStageMounts"]["start"].push_back(nlohmann::json::parse(R"(
+          {"slotId":"lighting","stage":{"kind":"stage","id":"light-world"}}
+        )"));
+        document["motionTracks"] = nlohmann::json::parse(R"([
+          {"id":"dim-lamp","durationMs":1000,"loop":"once","blend":"additive",
+           "root":{"type":"parallel","durationMs":1000,"children":[
+             {"type":"keyframes","durationMs":1000,"target":"self","property":"lightIntensity",
+              "frames":[{"timeMs":0,"value":0},{"timeMs":1000,"value":-5}]},
+             {"type":"keyframes","durationMs":1000,"target":"self","property":"lightRange",
+              "frames":[{"timeMs":0,"value":0},{"timeMs":1000,"value":-20}]}
+           ]}}
+        ])");
+        auto& opening = document["definitions"]["scenes"][1];
+        opening["stage"] = {{"kind", "staged-room"}, {"room", {{"kind", "room"}, {"id", "start"}}}};
+        const auto motion = nlohmann::json::parse(R"({
+            "id":"dim","kind":"stage-motion","mode":"once","owner":"invocation",
+            "target":{"slotId":"lighting","address":{"compositionInstances":[],"terminal":["lamp"]}},
+            "track":{"kind":"record","id":"dim-lamp"},"persistence":"commit",
+            "await":true,"skippable":true,"playbackRate":1,"clock":"gameplay"
+        })");
+        const auto line = [](const char* id) {
+            return nlohmann::json{
+                {"id", id},
+                {"kind", "show-text"},
+                {"autosaveSafePoint", true},
+                {"speaker", nullptr},
+                {"text", {{"markup", "plain"}, {"source", {{"kind", "inline"}, {"text", id}}}}},
+                {"wait", "input"}};
+        };
+        opening["program"]["events"] = scene_events(nlohmann::json::array(
+            {line("first"),
+             {{"id", "delay"},
+              {"kind", "wait-duration"},
+              {"durationMs", 1000},
+              {"skippable", true}},
+             motion,
+             {{"id", "barrier"}, {"kind", "wait-input"}, {"skippable", false}},
+             line("second")}));
+        opening["terminal"] = {{"kind", "complete-game"}};
+        document["flowPrediction"] = nullptr;
+    });
+    const auto check = [](const auto& result) {
+        for (const auto& diagnostic : result.diagnostics)
+            UNSCOPED_INFO(diagnostic.code + ": " + diagnostic.message);
+        REQUIRE(result.diagnostics.empty());
+    };
+    const auto settle = [&](std::uint64_t id) {
+        const auto& history = fixture.session->checkpoint_service().rollback_history();
+        for (unsigned tick = 0; tick < 16 && !history.find(id); ++tick)
+            check(dispatch_settled(*fixture.session, core::AdvanceTimeInput{}));
+        REQUIRE(history.find(id));
+    };
+    const auto terminal_patch = [](const TypedRuntimeSession& session) {
+        const auto& lights = session.presentation_state().stage_light_state();
+        REQUIRE(lights.size() == 1);
+        return lights.begin()->second;
+    };
+    check(dispatch_settled(*fixture.session, core::StartRuntimeInput{}));
+    settle(1);
+    CHECK(fixture.session->presentation_state().stage_light_state().empty());
+    check(dispatch_settled(*fixture.session, core::ContinueInput{}));
+    check(dispatch_settled(*fixture.session, core::FastForwardInput{}));
+    const auto terminal = terminal_patch(*fixture.session);
+    CHECK(terminal.intensity == 0.f);
+    CHECK(terminal.range == .001f);
+    check(dispatch_settled(*fixture.session, core::ContinueInput{}));
+    settle(2);
+    const auto slot = core::TypedSaveSlotId::manual(1);
+    check(dispatch_settled(*fixture.session, core::SaveRuntimeInput{slot}));
+    const auto* target = fixture.session->rollback_target(core::RollbackInput{1});
+    REQUIRE(target);
+    ScriptRuntime replay_runtime;
+    REQUIRE(replay_runtime.initialize({&fixture.sources}));
+    REQUIRE(replay_runtime.execute("function key_label() return 'Key' end", "light-motion-replay"));
+    prepare_project_scripts(replay_runtime, fixture.project);
+    RecordingScriptPort replay_scripts{replay_runtime};
+    FakePresentationRuntime replay_presentation;
+    auto rewound = fixture.session->prepare_rollback_candidate(target->id, replay_scripts,
+                                                               replay_presentation, fixture.saves);
+    REQUIRE(rewound);
+    check(rewound.value()->publish_initial_state());
+    CHECK(rewound.value()->presentation_state().stage_light_state().empty());
+    check(dispatch_settled(*rewound.value(), core::ReplayPlaybackInput{}));
+    check(dispatch_settled(*rewound.value(), core::ContinueInput{}));
+    check(dispatch_settled(*rewound.value(), core::FastForwardInput{}));
+    CHECK(terminal_patch(*rewound.value()) == terminal);
+    check(dispatch_settled(*rewound.value(), core::EndPlaybackInput{}));
+    commit_load_candidate(fixture, slot);
+    CHECK(terminal_patch(*fixture.session) == terminal);
+}
+
+TEST_CASE("Ambient Controller Light commands commit atomically and survive Save Load", "[lighting]")
+{
+    Fixture fixture("comprehensive.json", {}, [](nlohmann::json& document) {
+        document["stages"].push_back(nlohmann::json::parse(R"({
+          "id":"light-world","space":"world-3d","nodes":[
+            {"id":"lamp","light":{"kind":"spot"},
+             "controller":{"script":{"kind":"script","id":"light-controller"}}},
+            {"id":"camera","camera":{"projection":"perspective-3d"}}
+          ]
+        })"));
+        document["sessionStages"] = nlohmann::json::parse(R"([
+          {"slotId":"lighting","stage":{"kind":"stage","id":"light-world"}}
+        ])");
+        document["resources"]["scripts"].push_back(
+            {{"id", "light-controller"},
+             {"source", {{"kind", "inline-lua"}, {"source", "return {}"}}}});
+    });
+    const auto started = dispatch_settled(*fixture.session, core::StartRuntimeInput{});
+    REQUIRE(started.diagnostics.empty());
+    REQUIRE(started.publication);
+    REQUIRE(started.publication->stages);
+    const auto snapshot = started.publication->stages;
+    const auto& lamp = stage_node_named(*snapshot, "lamp");
+    auto context = std::make_shared<StageControllerContext>(lamp.occurrence, &fixture.project);
+    core::StageEvaluationSamples samples;
+    ScriptRuntime controllers;
+    REQUIRE(controllers.initialize({&fixture.sources}));
+    REQUIRE(controllers.prepare_project_modules(fixture.project));
+    auto environment = controllers.create_controller_environment();
+    REQUIRE(environment);
+    auto& gateway = fixture.session->gateway();
+    runtime::RuntimeCapabilityIssuer issuer(gateway, gateway.generation());
+    auto invoked = controllers.invoke_controller_callback(
+        environment.value(),
+        {.source = R"(
+            local lamp = assert(__nt_controller_ctx:root())
+            assert(lamp:commit_light({intensity=3, innerConeAngleDeg=20}))
+            assert(not lamp:commit_light({outerConeAngleDeg=10}))
+            assert(lamp:commit_light({outerConeAngleDeg=30, range=8}))
+            assert(lamp:set_light({intensity=9}))
+        )",
+         .chunk_name = "ambient-light-controller"},
+        issuer, core::ControllerCommandBatchInput{lamp.occurrence, lamp.key, {}}, context,
+        snapshot.get(), &samples);
+    if (!invoked)
+        UNSCOPED_INFO(invoked.error().message);
+    REQUIRE(invoked);
+    REQUIRE(invoked.value().batch);
+    REQUIRE(invoked.value().batch->commands.size() == 2);
+    CHECK(fixture.session->presentation_state().stage_light_state().empty());
+    auto invalid = *invoked.value().batch;
+    invalid.commands.emplace_back(
+        core::ControllerLightCommand{lamp.occurrence, lamp.key, {.range = -1.f}});
+    CHECK(fixture.session->dispatch(invalid).disposition ==
+          runtime::RuntimeInputDisposition::Failed);
+    CHECK(fixture.session->presentation_state().stage_light_state().empty());
+    REQUIRE(dispatch_settled(*fixture.session, *invoked.value().batch).diagnostics.empty());
+    const auto expected = fixture.session->presentation_state().stage_light_state().at(lamp.key);
+    CHECK(expected.intensity == 3.f);
+    CHECK(expected.range == 8.f);
+    CHECK(expected.inner_cone_angle_deg == 20.f);
+    CHECK(expected.outer_cone_angle_deg == 30.f);
+    CHECK(context->samples().at(lamp.occurrence).light.intensity == 9.f);
+    const auto slot = core::TypedSaveSlotId::manual(1);
+    REQUIRE(dispatch_settled(*fixture.session, core::SaveRuntimeInput{slot}).diagnostics.empty());
+    context->retire();
     commit_load_candidate(fixture, slot);
     const auto& restored = fixture.session->presentation_state().stage_light_state();
     REQUIRE(restored.size() == 1);

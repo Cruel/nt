@@ -2530,17 +2530,34 @@ Result<void, Diagnostics> validate_save_state_impl(const CompiledProject& projec
     for (const auto& [key, patch] : save.stage_lights) {
         const auto* spatial = project.spatial();
         const auto stage = saved_stage_id(key);
-        const auto* target =
-            spatial && stage
-                ? find_mounted_stage_node(*spatial, RoomStageMount{key.slot, *stage}, key.address)
-                : nullptr;
-        const Light* light = nullptr;
-        if (target)
-            for (const auto& attachment : target->attachments)
-                if (const auto* candidate = std::get_if<Light>(&attachment))
-                    light = candidate;
+        std::optional<Light> light;
+        if (spatial && stage) {
+            if (key.address.composition_instances.empty()) {
+                const auto* target = find_mounted_stage_node(
+                    *spatial, RoomStageMount{key.slot, *stage}, key.address);
+                if (target)
+                    for (const auto& attachment : target->attachments)
+                        if (const auto* candidate = std::get_if<Light>(&attachment))
+                            light = *candidate;
+            } else {
+                const StageMountKey mount{
+                    SessionPresentationOwner{PresentationSessionId::from_number(1)}, key.slot};
+                CompositionDesiredInputs desired;
+                for (const auto& [input_key, inputs] : save.stage_composition_inputs)
+                    if (input_key.owner == key.owner && input_key.slot == key.slot)
+                        desired.emplace(StageNodeKey{mount, input_key.address}, inputs);
+                StageOccurrences empty;
+                auto expanded =
+                    empty.prepare_with_composition_inputs(*spatial, {{mount, *stage}}, {}, desired);
+                if (expanded)
+                    if (const auto* target = expanded.value().resolve({mount, key.address}))
+                        for (const auto& attachment : target->attachments)
+                            if (const auto* candidate = std::get_if<Light>(&attachment))
+                                light = *candidate;
+            }
+        }
         if (!valid_saved_stage_key(project, save, key) || !light || patch == LightOverride{} ||
-            !apply_light_override(*light, patch))
+            !apply_light_override(*light, patch, LightOverridePolicy::Sampled))
             error("save_codec.invalid_presentation_record",
                   "Light override has a stale owner, target or invalid fields.");
     }

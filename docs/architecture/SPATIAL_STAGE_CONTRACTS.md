@@ -505,6 +505,13 @@ cue uses the ordinary Stage owner, slot and node address with a `patch` object.
 Gameplay patches merge with earlier durable patches and are admitted atomically;
 Room and Stage resolve drafts instead change the derived Light before durable
 overrides are applied. Light kind and shadow configuration are not patchable.
+Composition color, number and boolean inputs may bind compatible private-node
+`light.*` fields; these bindings affect the derived authored value of that
+occurrence only. Motion Tracks then apply replace and additive Light channels
+over the desired Light, followed by disposable Controller patches. Disposable
+patches are excluded from saved state; Ambient Controller Light commands instead
+merge into the same durable sparse override and participate in atomic batch
+admission, Rollback and Replay.
 An optional `modelPlayback` field is present only for a durable clip/override record retaining the entry identity sequence,
 clip policy, phase (including the ping-pong return leg), resolved channel definitions and desired
 Model Node overrides. It must be omitted when no such record exists, preserving model-free saves.

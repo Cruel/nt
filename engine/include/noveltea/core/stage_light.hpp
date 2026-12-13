@@ -47,10 +47,20 @@ struct LightOverride {
 };
 
 [[nodiscard]] bool valid_light_override(const LightOverride& value);
+// Disposable channels may overshoot the durable domain before final blending.
+[[nodiscard]] bool valid_sampled_light_override(LightKind kind, const LightOverride& value);
 void merge_light_override(LightOverride& target, const LightOverride& patch);
 [[nodiscard]] bool valid_light(const Light& light);
+// Sampled desired values may collapse the spot shadow frustum. Retain the
+// authored shadow flag here; final lighting evaluation demotes it as needed.
+enum class LightOverridePolicy {
+    Strict,
+    Sampled
+};
 [[nodiscard]] std::optional<Light> apply_light_override(const Light& light,
                                                         const LightOverride& patch);
+[[nodiscard]] std::optional<Light>
+apply_light_override(const Light& light, const LightOverride& patch, LightOverridePolicy policy);
 [[nodiscard]] std::optional<Color> parse_light_color(std::string_view text);
 
 } // namespace noveltea::core

@@ -415,6 +415,10 @@ public:
     }
     [[nodiscard]] Result<void, Diagnostics>
     set_stage_node_light(const CompiledProject& project, StageNodeKey key, LightOverride patch);
+    [[nodiscard]] Result<void, Diagnostics> set_stage_node_light(const CompiledProject& project,
+                                                                 StageNodeKey key,
+                                                                 LightOverride patch,
+                                                                 LightOverridePolicy policy);
     [[nodiscard]] const ModelPlaybackState& model_playback_state() const noexcept
     {
         return m_model_playback;

@@ -241,6 +241,198 @@ TEST_CASE("Mounted Light patches are sparse, atomic and independently cleared",
     CHECK(evaluate().direct[0].linear_rgb.x == Approx(2));
 }
 
+TEST_CASE("Compiled Light color keyframes decode hexadecimal sRGB into linear RGB",
+          "[spatial][lighting][motion-track]")
+{
+    std::ifstream input(
+        std::string(NOVELTEA_SOURCE_DIR) +
+        "/editor/src/renderer/test/fixtures/compiled-project-golden/scene-program.json");
+    REQUIRE(input.good());
+    auto document = nlohmann::json::parse(input);
+    document["motionTracks"] = nlohmann::json::parse(R"([
+      {"id":"tint","durationMs":1000,"loop":"once",
+       "root":{"type":"keyframes","durationMs":1000,"target":"self","property":"lightColor",
+               "frames":[{"timeMs":0,"value":"#808080"},{"timeMs":1000,"value":"#ffffff"}]}}
+    ])");
+    auto decoded = decode_compiled_project(document, "light-motion.json");
+    REQUIRE(decoded);
+    REQUIRE(decoded.value().spatial());
+    const auto& track = decoded.value().spatial()->motion_tracks.at(id<MotionTrackId>("tint"));
+    const auto middle = evaluate_motion_track(track, 500);
+    REQUIRE(middle);
+    const auto rgb = std::get<std::array<double, 3>>(
+        middle.value().channels.at({{}, MotionProperty::LightColor, {}}).value);
+    CHECK(rgb[0] == Approx((0.2158605 + 1) / 2));
+    CHECK(rgb[0] == rgb[1]);
+    CHECK(rgb[1] == rgb[2]);
+    auto& frames = document["motionTracks"][0]["root"]["frames"];
+    frames[0]["value"] = "#fff";
+    CHECK_FALSE(decode_compiled_project(document, "light-motion-invalid.json"));
+    frames[0]["value"] = nlohmann::json::array({0., 0., 0.});
+    CHECK_FALSE(decode_compiled_project(document, "light-motion-invalid.json"));
+}
+
+TEST_CASE("Light Motion binding rejects non-Light and incompatible Light kinds",
+          "[spatial][lighting][motion-track]")
+{
+    const auto track_id = id<MotionTrackId>("range");
+    const auto stage_id = id<StageId>("world");
+    auto lamp = node("lamp");
+    lamp.attachments.emplace_back(Light{.kind = LightKind::Point});
+    lamp.motion = StageNodeMotionBinding{track_id};
+    auto sun = node("sun");
+    sun.attachments.emplace_back(Light{.kind = LightKind::Directional});
+    auto empty = node("empty");
+    SpatialDefinitions source;
+    source.motion_tracks.emplace(
+        track_id, MotionTrack{track_id,
+                              100,
+                              {100, MotionKeyframes{{{}, MotionProperty::LightRange, {}},
+                                                    {{0, 5.}, {100, 10.}}}}});
+    source.stages.emplace(stage_id, Stage{stage_id, StageSpace::World3D, {lamp, sun, empty}, {}});
+    REQUIRE(FeatureContractGraph::compile(source, {}));
+    const auto mounting = mount(shell(), "main", "world");
+    StageOccurrences occurrences;
+    REQUIRE(occurrences.recompose(source, {mounting}));
+    const auto& stage = occurrences.snapshot().stages.front();
+    const auto& track = source.motion_tracks.at(track_id);
+    const auto& good = *occurrences.resolve({mounting.key, address({"lamp"})});
+    const auto& bad = *occurrences.resolve({mounting.key, address({"sun"})});
+    REQUIRE(
+        prepare_mounted_motion_track(stage, good.occurrence, MotionTrackRefKind::Record, track));
+    CHECK_FALSE(
+        prepare_mounted_motion_track(stage, bad.occurrence, MotionTrackRefKind::Record, track));
+    CHECK_FALSE(occurrences.bind_desired_motion(
+        {{bad.key, BoundStageNodeMotion{{MotionTrackRefKind::Record, track_id}, true, 1.}}}));
+    source.stages.at(stage_id).nodes[1].motion = StageNodeMotionBinding{track_id};
+    auto invalid = FeatureContractGraph::compile(source, {});
+    REQUIRE_FALSE(invalid);
+    CHECK(invalid.error().front().code == "motion.light_target");
+    source.stages.at(stage_id).nodes[1].motion.reset();
+    source.stages.at(stage_id).nodes[2].motion = StageNodeMotionBinding{track_id};
+    invalid = FeatureContractGraph::compile(source, {});
+    REQUIRE_FALSE(invalid);
+    CHECK(invalid.error().front().code == "motion.light_target");
+}
+
+TEST_CASE("Light presentation layers clamp final samples without changing durable state",
+          "[spatial][lighting]")
+{
+    using P = MotionProperty;
+    SpatialDefinitions source;
+    const auto stage_id = id<StageId>("world");
+    auto lamp = node("lamp");
+    lamp.attachments.emplace_back(
+        Light{.kind = LightKind::Spot, .intensity = 2, .cast_shadows = true});
+    source.stages.emplace(stage_id, Stage{stage_id, StageSpace::World3D, {lamp}, {}});
+    StageOccurrences occurrences;
+    const auto mounting = mount(shell(), "main", "world");
+    REQUIRE(occurrences.recompose(source, {mounting}));
+    const StageNodeKey key{mounting.key, address({"lamp"})};
+    REQUIRE(occurrences.bind_desired_lights({{key, {.intensity = 4}}}));
+    const auto occurrence = occurrences.resolve(key)->occurrence;
+    const auto& stage = occurrences.snapshot().stages.front();
+    auto transforms = evaluate_stage(stage, {}, {}, {});
+    REQUIRE(transforms);
+    StageEvaluationSamples samples;
+    samples.light_motion_replace[occurrence][P::LightIntensity] = 6.;
+    samples.light_motion_finite[occurrence][P::LightIntensity] = 8.;
+    samples.light_motion_additive[occurrence][P::LightIntensity] = -3.;
+    samples.light_motion_replace[occurrence][P::LightColor] = std::array<double, 3>{.5, .5, .5};
+    samples.light_motion_additive[occurrence][P::LightRange] = -20.;
+    samples.light_motion_replace[occurrence][P::LightOuterConeAngle] = 100.;
+    samples.light_motion_replace[occurrence][P::LightInnerConeAngle] = 120.;
+    auto frame = evaluate_stage_lighting(stage, transforms.value(), {}, &samples);
+    REQUIRE(frame.direct.size() == 1);
+    CHECK(frame.direct[0].light.intensity == Approx(5));
+    CHECK(frame.direct[0].linear_rgb.x == Approx(2.5));
+    CHECK(frame.direct[0].light.range == Approx(.001));
+    CHECK_FALSE(frame.direct[0].light.cast_shadows);
+    CHECK(frame.direct[0].light.outer_cone_angle_deg < 90);
+    CHECK(frame.direct[0].light.inner_cone_angle_deg == frame.direct[0].light.outer_cone_angle_deg);
+    samples.controllers[occurrence].light.intensity = -2.f;
+    frame = evaluate_stage_lighting(stage, transforms.value(), {}, &samples);
+    REQUIRE(frame.direct.size() == 1);
+    CHECK(frame.direct[0].light.intensity == 0);
+    samples.controllers[occurrence].light.enabled = false;
+    CHECK(evaluate_stage_lighting(stage, transforms.value(), {}, &samples).direct.empty());
+    samples = {};
+    frame = evaluate_stage_lighting(stage, transforms.value(), {}, &samples);
+    REQUIRE(frame.direct.size() == 1);
+    CHECK(frame.direct[0].light.intensity == 4);
+    CHECK(frame.direct[0].light.range == 10);
+    CHECK(frame.direct[0].light.cast_shadows);
+    REQUIRE(occurrences.bind_desired_lights({{key, {.intensity = 4, .range = .001f}}}));
+    frame = evaluate_stage_lighting(occurrences.snapshot().stages.front(), transforms.value());
+    REQUIRE(frame.direct.size() == 1);
+    CHECK_FALSE(frame.direct[0].light.cast_shadows);
+    samples.light_motion_replace[occurrence][P::LightRange] = 10.;
+    frame = evaluate_stage_lighting(occurrences.snapshot().stages.front(), transforms.value(), {},
+                                    &samples);
+    REQUIRE(frame.direct.size() == 1);
+    CHECK(frame.direct[0].light.cast_shadows);
+}
+
+TEST_CASE("Light scrubbing and logical gameplay clocks share a pure sampled output",
+          "[spatial][lighting][motion-track]")
+{
+    const auto stage_id = id<StageId>("world");
+    auto camera = node("camera");
+    camera.attachments.emplace_back(Camera{Perspective3D{}});
+    auto lamp = node("lamp");
+    lamp.attachments.emplace_back(Light{.kind = LightKind::Point});
+    using RGB = std::array<double, 3>;
+    lamp.ambient_motion = MotionTrack{
+        id<MotionTrackId>("fade"),
+        1000,
+        {1000, MotionParallel{{{1000, MotionKeyframes{{{}, MotionProperty::LightColor, {}},
+                                                      {{0, RGB{0, 0, 0}}, {1000, RGB{1, 1, 1}}}}},
+                               {1000, MotionKeyframes{{{}, MotionProperty::LightIntensity, {}},
+                                                      {{0, 0.}, {1000, 4.}}}}}}}};
+    SpatialDefinitions source;
+    source.stages.emplace(stage_id, Stage{stage_id,
+                                          StageSpace::World3D,
+                                          {camera, lamp},
+                                          {{address({"camera"}), ViewportOutput{}}}});
+    StageOccurrences occurrences;
+    REQUIRE(occurrences.recompose(source, {mount(shell(), "main", "world")}));
+    const auto& snapshot = occurrences.snapshot();
+    const auto& stage = snapshot.stages.front();
+    const auto lighting = [&](const StageEvaluationSamples& samples) {
+        auto frame = evaluate_world_output(stage, snapshot.outputs.front(), {0, 0, 100, 100},
+                                           snapshot.desired, samples);
+        REQUIRE(frame);
+        REQUIRE(frame.value().lighting.direct.size() == 1);
+        return frame.value().lighting.direct.front();
+    };
+    const auto scrub = [&](double elapsed) {
+        const auto sampled = sample_static_stage_motion(snapshot, stage, elapsed);
+        REQUIRE(sampled);
+        return lighting(sampled.value().eval);
+    };
+    const auto midpoint = scrub(500);
+    CHECK(midpoint.light.intensity == Approx(2));
+    CHECK(midpoint.linear_rgb.x == Approx(1));
+    CHECK(scrub(1000).light.intensity == Approx(4));
+    CHECK(scrub(0).light.intensity == Approx(0));
+    CHECK(scrub(500).light == midpoint.light);
+
+    LogicalStageMotionTimeline timeline;
+    const LogicalStageMotionClock start{};
+    timeline.reconcile(&snapshot, start);
+    const auto logical = [&](std::chrono::microseconds gameplay,
+                             std::chrono::microseconds unscaled) {
+        auto sampled = timeline.sample(snapshot, {gameplay, unscaled});
+        REQUIRE(sampled);
+        return lighting(sampled.value());
+    };
+    using namespace std::chrono_literals;
+    CHECK(logical(500ms, 500ms).light == midpoint.light);
+    // Pause advances unscaled presentation but freezes gameplay time.
+    CHECK(logical(500ms, 1500ms).light == midpoint.light);
+    CHECK(logical(1000ms, 2000ms).light == scrub(1000).light);
+}
+
 TEST_CASE("World lighting never leaks across Stage mounts or hidden ancestors", "[lighting]")
 {
     SpatialDefinitions source;

@@ -123,6 +123,44 @@ TEST_CASE("Text reveal Motion Track is seekable and replace only", "[motion-trac
     CHECK_FALSE(validate_motion_track(motion));
 }
 
+TEST_CASE("Light Motion Track channels seek and blend without premature clamping",
+          "[motion-track][lighting]")
+{
+    using P = MotionProperty;
+    using RGB = std::array<double, 3>;
+    for (const auto property : {P::LightColor, P::LightGroundColor}) {
+        const MotionChannel channel{{}, property, {}};
+        auto motion =
+            track({100, MotionKeyframes{channel, {{0, RGB{0, 0, 0}}, {100, RGB{1, 1, 1}}}}});
+        REQUIRE(validate_motion_track(motion));
+        for (const auto time : {50, 100, 0, 50}) {
+            const auto sampled = evaluate_motion_track(motion, time);
+            REQUIRE(sampled);
+            CHECK(std::get<RGB>(sampled.value().channels.at(channel).value)[0] ==
+                  Approx(time / 100.));
+        }
+        const auto blended =
+            blend_motion_value(property, RGB{.75, 0, 0}, RGB{.5, 0, 0}, MotionBlend::Additive);
+        REQUIRE(blended);
+        CHECK(std::get<RGB>(blended.value())[0] == Approx(1.25));
+        std::get<MotionKeyframes>(motion.root.body).frames.back().value = 1.;
+        CHECK_FALSE(validate_motion_track(motion));
+    }
+    for (const auto property :
+         {P::LightIntensity, P::LightRange, P::LightInnerConeAngle, P::LightOuterConeAngle}) {
+        const MotionChannel channel{{}, property, {}};
+        auto motion = track({100, MotionKeyframes{channel, {{0, -2.}, {100, 10.}}}});
+        motion.blend = MotionBlend::Additive;
+        REQUIRE(validate_motion_track(motion));
+        const auto sampled = evaluate_motion_track(motion, 50);
+        REQUIRE(sampled);
+        CHECK(std::get<double>(sampled.value().channels.at(channel).value) == Approx(4));
+        const auto blended = blend_motion_value(property, 1., -2., MotionBlend::Additive);
+        REQUIRE(blended);
+        CHECK(std::get<double>(blended.value()) == Approx(-1));
+    }
+}
+
 TEST_CASE("Motion stagger offsets ordered targets without changing the source channel",
           "[motion-track]")
 {

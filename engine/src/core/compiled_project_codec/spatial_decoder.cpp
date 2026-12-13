@@ -4,6 +4,7 @@
 
 #include <limits>
 #include <charconv>
+#include <cmath>
 #include <memory>
 
 namespace noveltea::core::compiled::wire::detail {
@@ -1814,9 +1815,27 @@ std::optional<MotionValue> motion_value(Decoder& decoder, const Json& value,
         return std::nullopt;
     case MotionProperty::Opacity:
     case MotionProperty::TextReveal:
+    case MotionProperty::LightIntensity:
+    case MotionProperty::LightRange:
+    case MotionProperty::LightInnerConeAngle:
+    case MotionProperty::LightOuterConeAngle:
         if (auto v = decoder.finite_number(value, path))
             return *v;
         return std::nullopt;
+    case MotionProperty::LightColor:
+    case MotionProperty::LightGroundColor: {
+        const auto text = decoder.string(value, path);
+        if (text && text->size() == 7) {
+            if (const auto color = parse_light_color(*text)) {
+                const auto linear = [](double c) {
+                    return c <= .04045 ? c / 12.92 : std::pow((c + .055) / 1.055, 2.4);
+                };
+                return std::array<double, 3>{linear(color->r), linear(color->g), linear(color->b)};
+            }
+        }
+        decoder.error(k_code_type, "Expected a Light color in #rrggbb form.", path);
+        return std::nullopt;
+    }
     case MotionProperty::MaterialParameter:
         if (value.is_number()) {
             if (auto v = decoder.finite_number(value, path))
@@ -1915,6 +1934,12 @@ std::optional<MotionSegment> motion_segment(Decoder& decoder, const Json& value,
                                           {"visible", P::Visible},
                                           {"opacity", P::Opacity},
                                           {"textReveal", P::TextReveal},
+                                          {"lightColor", P::LightColor},
+                                          {"lightGroundColor", P::LightGroundColor},
+                                          {"lightIntensity", P::LightIntensity},
+                                          {"lightRange", P::LightRange},
+                                          {"lightInnerConeAngle", P::LightInnerConeAngle},
+                                          {"lightOuterConeAngle", P::LightOuterConeAngle},
                                           {"materialParameter", P::MaterialParameter}})
                 : std::nullopt;
         if (!property || !frames_value)

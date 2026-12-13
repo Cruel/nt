@@ -359,6 +359,19 @@ export function bindingTargets(
     if (input.type === 'string') targets.push('text.content');
     if (input.type === 'number') targets.push('text.reveal');
   }
+  if (node.light) {
+    const kind = node.light.kind;
+    if (input.type === 'boolean') targets.push('light.enabled');
+    if (input.type === 'color') {
+      if (kind === 'hemisphere') targets.push('light.skyColor', 'light.groundColor');
+      else targets.push('light.color');
+    }
+    if (input.type === 'number') {
+      targets.push('light.intensity');
+      if (kind === 'point' || kind === 'spot') targets.push('light.range');
+      if (kind === 'spot') targets.push('light.innerConeAngleDeg', 'light.outerConeAngleDeg');
+    }
+  }
   const nested = node.composition && project.compositions[node.composition.$ref.id];
   if (nested)
     for (const [name, declaration] of Object.entries(nested.data.inputs ?? {}))

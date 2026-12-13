@@ -176,6 +176,54 @@ TEST_CASE("Composition mount binds each occurrence independently", "[composition
     CHECK(reactive_driver_seed(nodes[1].key, 0) != reactive_driver_seed(nodes[3].key, 0));
 }
 
+TEST_CASE("Composition Light bindings are occurrence-local and kind-checked",
+          "[composition][lighting]")
+{
+    SpatialDefinitions definitions;
+    const auto component = id<CompositionId>("lamp");
+    StageNode leaf{.id = id<StageNodeId>("light")};
+    leaf.attachments.emplace_back(Light{.kind = LightKind::Spot});
+    leaf.bindings = {{"light.enabled", "enabled"},         {"light.color", "tint"},
+                     {"light.intensity", "intensity"},     {"light.range", "range"},
+                     {"light.innerConeAngleDeg", "inner"}, {"light.outerConeAngleDeg", "outer"}};
+    Composition composition{component, {leaf}};
+    composition.contract.inputs.emplace("enabled",
+                                        CompositionInput{{CompositionInputKind::Boolean}, true});
+    composition.contract.inputs.emplace(
+        "tint", CompositionInput{{CompositionInputKind::Color}, Color{1, 0, 0}});
+    for (const auto& [name, value] :
+         {std::pair{"intensity", 2.}, {"range", 10.}, {"inner", 10.}, {"outer", 30.}})
+        composition.contract.inputs.emplace(
+            name, CompositionInput{{CompositionInputKind::Number}, value});
+    definitions.compositions.emplace(component, composition);
+    StageNode first{.id = id<StageNodeId>("first"), .composition = component};
+    first.inputs.emplace("intensity", 4.);
+    StageNode second{.id = id<StageNodeId>("second"), .composition = component};
+    second.inputs.emplace("enabled", false);
+    const auto stage = id<StageId>("stage");
+    definitions.stages.emplace(stage, Stage{stage, StageSpace::World3D, {first, second}, {}});
+    StageOccurrences occurrences;
+    const StageMount mount{{ShellPresentationOwner{ShellPresentationScopeId::from_number(1)},
+                            id<StageMountSlotId>("main")},
+                           stage};
+    REQUIRE(occurrences.recompose(definitions, {mount}));
+    const auto& nodes = occurrences.snapshot().stages.front().nodes;
+    REQUIRE(nodes.size() == 4);
+    const auto& a = std::get<Light>(nodes[1].attachments.front());
+    const auto& b = std::get<Light>(nodes[3].attachments.front());
+    CHECK(a.intensity == 4);
+    CHECK(b.intensity == 2);
+    CHECK(a.enabled);
+    CHECK_FALSE(b.enabled);
+    CHECK(a.color == Color{1, 0, 0});
+    CHECK(a.range == 10);
+    CHECK(a.inner_cone_angle_deg == 10);
+    CHECK(a.outer_cone_angle_deg == 30);
+    definitions.compositions.at(component).nodes.front().bindings.emplace("light.groundColor",
+                                                                          "tint");
+    CHECK_FALSE(occurrences.recompose(definitions, {mount}));
+}
+
 TEST_CASE("Stage Text Composition bindings replace content literally and clamp reveal",
           "[composition][stage-text]")
 {

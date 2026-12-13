@@ -606,16 +606,6 @@ Result<SessionState, Diagnostics> FlowExecutor::restore_session(const CompiledPr
         if (!restored)
             return Result<SessionState, Diagnostics>::failure(restored.error());
     }
-    state->m_stage_lights.clear();
-    for (const auto& [key, value] : save.stage_lights) {
-        auto owner = restore_presentation_owner(key.owner, frame_ids, *state);
-        if (!owner)
-            return Result<SessionState, Diagnostics>::failure(owner.error());
-        auto restored = state->set_stage_node_light(
-            project, StageNodeKey{{std::move(owner).value(), key.slot}, key.address}, value);
-        if (!restored)
-            return Result<SessionState, Diagnostics>::failure(restored.error());
-    }
     state->m_stage_motion.clear();
     for (const auto& [key, value] : save.stage_motion) {
         auto owner = restore_presentation_owner(key.owner, frame_ids, *state);
@@ -657,6 +647,19 @@ Result<SessionState, Diagnostics> FlowExecutor::restore_session(const CompiledPr
             return Result<SessionState, Diagnostics>::failure(owner.error());
         auto restored = state->set_stage_composition_inputs(
             project, StageNodeKey{{std::move(owner).value(), key.slot}, key.address}, inputs);
+        if (!restored)
+            return Result<SessionState, Diagnostics>::failure(restored.error());
+    }
+    // Desired Lights on private descendants are validated after restoring
+    // occurrence-local Composition input values.
+    state->m_stage_lights.clear();
+    for (const auto& [key, value] : save.stage_lights) {
+        auto owner = restore_presentation_owner(key.owner, frame_ids, *state);
+        if (!owner)
+            return Result<SessionState, Diagnostics>::failure(owner.error());
+        auto restored = state->set_stage_node_light(
+            project, StageNodeKey{{std::move(owner).value(), key.slot}, key.address}, value,
+            LightOverridePolicy::Sampled);
         if (!restored)
             return Result<SessionState, Diagnostics>::failure(restored.error());
     }

@@ -11,6 +11,7 @@
 #include <charconv>
 #include <cmath>
 #include <iterator>
+#include <limits>
 #include <numeric>
 #include <type_traits>
 
@@ -85,6 +86,22 @@ bool valid_light_override(const LightOverride& value)
             *value.inner_cone_angle_deg <= *value.outer_cone_angle_deg);
 }
 
+bool valid_sampled_light_override(LightKind kind, const LightOverride& value)
+{
+    auto colors = value;
+    colors.intensity.reset();
+    colors.range.reset();
+    colors.inner_cone_angle_deg.reset();
+    colors.outer_cone_angle_deg.reset();
+    const auto finite = [](const auto& field) { return !field || std::isfinite(*field); };
+    return valid_light_override(colors) && (!value.ground_color || kind == LightKind::Hemisphere) &&
+           (!value.range || kind == LightKind::Point || kind == LightKind::Spot) &&
+           (!(value.inner_cone_angle_deg || value.outer_cone_angle_deg) ||
+            kind == LightKind::Spot) &&
+           finite(value.intensity) && finite(value.range) && finite(value.inner_cone_angle_deg) &&
+           finite(value.outer_cone_angle_deg);
+}
+
 void merge_light_override(LightOverride& target, const LightOverride& patch)
 {
     if (patch.enabled)
@@ -104,6 +121,12 @@ void merge_light_override(LightOverride& target, const LightOverride& patch)
 }
 
 std::optional<Light> apply_light_override(const Light& light, const LightOverride& patch)
+{
+    return apply_light_override(light, patch, LightOverridePolicy::Strict);
+}
+
+std::optional<Light> apply_light_override(const Light& light, const LightOverride& patch,
+                                          LightOverridePolicy policy)
 {
     if (!valid_light_override(patch) ||
         (patch.ground_color && light.kind != LightKind::Hemisphere) ||
@@ -126,7 +149,16 @@ std::optional<Light> apply_light_override(const Light& light, const LightOverrid
         result.inner_cone_angle_deg = *patch.inner_cone_angle_deg;
     if (patch.outer_cone_angle_deg)
         result.outer_cone_angle_deg = *patch.outer_cone_angle_deg;
-    return valid_light(result) ? std::optional{result} : std::nullopt;
+    if (valid_light(result))
+        return result;
+    if (policy == LightOverridePolicy::Sampled && result.kind == LightKind::Spot &&
+        result.cast_shadows) {
+        auto direct = result;
+        direct.cast_shadows = false;
+        if (valid_light(direct))
+            return result;
+    }
+    return std::nullopt;
 }
 
 float light_range_attenuation(float distance, float range)
@@ -150,9 +182,105 @@ float light_spot_attenuation(float cosine, float inner_deg, float outer_deg)
     return t * t * (3 - 2 * t);
 }
 
+Light evaluate_sampled_light(Light light, StageOccurrenceId occurrence,
+                             const StageEvaluationSamples& evaluation)
+{
+    const auto* samples = &evaluation;
+    const auto linear = [](float srgb) {
+        return srgb <= .04045f ? srgb / 12.92f : std::pow((srgb + .055f) / 1.055f, 2.4f);
+    };
+    const auto sample_light = [&](Light& light, StageOccurrenceId occurrence) {
+        const auto controller = samples->controllers.find(occurrence);
+        const LightOverride patch =
+            controller == samples->controllers.end() ? LightOverride{} : controller->second.light;
+        if (patch.enabled)
+            light.enabled = *patch.enabled;
+        const auto encode = [](double c) {
+            c = std::clamp(c, 0., 1.);
+            return static_cast<float>(c <= .0031308 ? c * 12.92
+                                                    : 1.055 * std::pow(c, 1. / 2.4) - .055);
+        };
+        const auto linear_color = [&](Color c) {
+            return std::array<double, 3>{linear(c.r), linear(c.g), linear(c.b)};
+        };
+        const auto apply = [&](MotionProperty property, MotionValue base) {
+            for (const auto* layer : {&samples->light_motion_replace, &samples->light_motion_finite,
+                                      &samples->light_motion_additive}) {
+                const auto node = layer->find(occurrence);
+                if (node == layer->end())
+                    continue;
+                const auto value = node->second.find(property);
+                if (value == node->second.end())
+                    continue;
+                auto blended = blend_motion_value(property, base, value->second,
+                                                  layer == &samples->light_motion_additive
+                                                      ? MotionBlend::Additive
+                                                      : MotionBlend::Replace);
+                if (blended)
+                    base = std::move(blended).value();
+            }
+            return base;
+        };
+        const auto color = [&](MotionProperty property, Color base,
+                               const std::optional<Color>& disposable) {
+            if (disposable)
+                return *disposable;
+            const auto v = std::get<std::array<double, 3>>(apply(property, linear_color(base)));
+            return Color{encode(v[0]), encode(v[1]), encode(v[2]), base.a};
+        };
+        const auto number = [&](MotionProperty property, float base,
+                                const std::optional<float>& disposable, double minimum,
+                                double maximum) {
+            const auto v = disposable
+                               ? static_cast<double>(*disposable)
+                               : std::get<double>(apply(property, static_cast<double>(base)));
+            return static_cast<float>(std::clamp(v, minimum, maximum));
+        };
+        const auto has_channel = [&](MotionProperty property) {
+            for (const auto* layer : {&samples->light_motion_replace, &samples->light_motion_finite,
+                                      &samples->light_motion_additive})
+                if (const auto node = layer->find(occurrence);
+                    node != layer->end() && node->second.contains(property))
+                    return true;
+            return false;
+        };
+        const auto ground = light.ground_color.value_or(light.color);
+        if (has_channel(MotionProperty::LightColor) || patch.color)
+            light.color = color(MotionProperty::LightColor, light.color, patch.color);
+        if (light.kind == LightKind::Hemisphere &&
+            (has_channel(MotionProperty::LightGroundColor) || patch.ground_color))
+            light.ground_color =
+                color(MotionProperty::LightGroundColor, ground, patch.ground_color);
+        constexpr double max_float = std::numeric_limits<float>::max();
+        if (has_channel(MotionProperty::LightIntensity) || patch.intensity)
+            light.intensity = number(MotionProperty::LightIntensity, light.intensity,
+                                     patch.intensity, 0, max_float);
+        if ((light.kind == LightKind::Point || light.kind == LightKind::Spot) &&
+            (has_channel(MotionProperty::LightRange) || patch.range))
+            light.range =
+                number(MotionProperty::LightRange, light.range, patch.range, .001, max_float);
+        if (light.kind == LightKind::Spot) {
+            const double max_angle = std::nextafter(90.f, 0.f);
+            if (has_channel(MotionProperty::LightOuterConeAngle) || patch.outer_cone_angle_deg)
+                light.outer_cone_angle_deg =
+                    number(MotionProperty::LightOuterConeAngle, light.outer_cone_angle_deg,
+                           patch.outer_cone_angle_deg, 0, max_angle);
+            light.inner_cone_angle_deg =
+                number(MotionProperty::LightInnerConeAngle, light.inner_cone_angle_deg,
+                       patch.inner_cone_angle_deg, 0, light.outer_cone_angle_deg);
+            if (light.cast_shadows &&
+                (light.outer_cone_angle_deg <= 0 || light.range <= light.shadow_near))
+                light.cast_shadows = false;
+        }
+    };
+    sample_light(light, occurrence);
+    return light;
+}
+
 StageLighting evaluate_stage_lighting(const MountedStage& stage,
                                       std::span<const EvaluatedStageNode> transforms,
-                                      const std::map<StageOccurrenceId, bool>& visibility)
+                                      const std::map<StageOccurrenceId, bool>& visibility,
+                                      const StageEvaluationSamples* samples)
 {
     StageLighting result;
     if (stage.space != StageSpace::World3D)
@@ -184,9 +312,22 @@ StageLighting evaluate_stage_lighting(const MountedStage& stage,
             continue;
         for (const auto& attachment : node.attachments) {
             const auto* authored = std::get_if<Light>(&attachment);
-            const auto light =
-                authored ? apply_light_override(*authored, node.desired_light) : std::nullopt;
-            if (!light || !light->enabled)
+            auto desired = node.desired_light;
+            if (samples)
+                if (const auto source = samples->light_source_desired.find(node.occurrence);
+                    source != samples->light_source_desired.end())
+                    desired = source->second;
+            auto light =
+                authored ? apply_light_override(*authored, desired, LightOverridePolicy::Sampled)
+                         : std::nullopt;
+            if (!light)
+                continue;
+            if (samples)
+                *light = evaluate_sampled_light(*light, node.occurrence, *samples);
+            else if (light->kind == LightKind::Spot &&
+                     (light->outer_cone_angle_deg <= 0 || light->range <= light->shadow_near))
+                light->cast_shadows = false;
+            if (!light->enabled)
                 continue;
             if (light->kind == LightKind::Hemisphere) {
                 add(result.sky, rgb(light->color, light->intensity));
@@ -542,6 +683,44 @@ Result<void, Diagnostics> apply_composition_bindings(StageNode& node,
             const auto field = std::string_view(target).substr(flatten ? 27 : 20);
             if (!application || !bind_material(*application, field, type, value))
                 return reject("Invalid local Material Application binding");
+        } else if (target.starts_with("light.")) {
+            auto it = std::ranges::find_if(node.attachments, [](const auto& attachment) {
+                return std::holds_alternative<Light>(attachment);
+            });
+            if (it == node.attachments.end())
+                return reject("Light binding requires a local Light attachment");
+            auto& light = std::get<Light>(*it);
+            const auto kind = light.kind;
+            if (target == "light.enabled" && type.kind == K::Boolean)
+                light.enabled = std::get<bool>(value);
+            else if (type.kind == K::Color) {
+                if ((target == "light.color" && kind != LightKind::Hemisphere) ||
+                    (target == "light.skyColor" && kind == LightKind::Hemisphere))
+                    light.color = std::get<Color>(value);
+                else if (target == "light.groundColor" && kind == LightKind::Hemisphere)
+                    light.ground_color = std::get<Color>(value);
+                else
+                    return reject("Invalid Light color binding for this kind");
+            } else if (type.kind == K::Number) {
+                const auto v = std::holds_alternative<double>(value)
+                                   ? std::get<double>(value)
+                                   : static_cast<double>(std::get<std::int64_t>(value));
+                if (std::abs(v) > std::numeric_limits<float>::max())
+                    return reject("Light binding number exceeds float range");
+                const auto n = static_cast<float>(v);
+                if (target == "light.intensity")
+                    light.intensity = n;
+                else if (target == "light.range" &&
+                         (kind == LightKind::Point || kind == LightKind::Spot))
+                    light.range = n;
+                else if (target == "light.innerConeAngleDeg" && kind == LightKind::Spot)
+                    light.inner_cone_angle_deg = n;
+                else if (target == "light.outerConeAngleDeg" && kind == LightKind::Spot)
+                    light.outer_cone_angle_deg = n;
+                else
+                    return reject("Invalid Light number binding for this kind");
+            } else
+                return reject("Invalid Light input binding");
         } else if (target.starts_with("text.")) {
             auto it = std::ranges::find_if(node.attachments, [](const auto& attachment) {
                 return std::holds_alternative<StageText>(attachment);
@@ -759,8 +938,21 @@ private:
                                                  "gameplay-tracked ancestry.");
                             }
                 }
-                if (channel.property != MotionProperty::TextReveal)
+                if (channel.property != MotionProperty::TextReveal) {
+                    if (!is_light_motion_property(channel.property))
+                        continue;
+                    const auto target = target_index(channel);
+                    if (!target ||
+                        std::ranges::none_of(m_nodes[*target].effective().attachments,
+                                             [&](const auto& a) {
+                                                 const auto* light = std::get_if<Light>(&a);
+                                                 return light && supports_light_motion_property(
+                                                                     light->kind, channel.property);
+                                             }))
+                        return error("motion.light_target",
+                                     "Light Motion Track requires a compatible Light attachment");
                     continue;
+                }
                 const auto target = target_index(channel);
                 if (!target)
                     return error("motion.text_reveal_target", "textReveal target is missing");
@@ -2430,7 +2622,7 @@ Result<void, Diagnostics> StageOccurrences::bind_desired_lights(const StageLight
             return std::holds_alternative<Light>(attachment);
         });
         if (node->transient || found == node->attachments.end() ||
-            !apply_light_override(std::get<Light>(*found), patch))
+            !apply_light_override(std::get<Light>(*found), patch, LightOverridePolicy::Sampled))
             return fail<void>("spatial.invalid_desired_light",
                               "Invalid Light override target or fields");
     }
@@ -2472,33 +2664,42 @@ StageOccurrences::bind_desired_motion(const StageMotionState& desired_motion)
             return fail<std::vector<StageNodeKey>>("spatial.invalid_desired_motion",
                                                    "Invalid Stage Node motion override");
         if (const auto* bound = std::get_if<BoundStageNodeMotion>(&value)) {
+            const auto stage = std::ranges::find_if(
+                m_snapshot.stages, [&](const auto& s) { return s.key == key.mount; });
+            const MotionTrack* track = nullptr;
             if (bound->track.kind == MotionTrackRefKind::Record) {
-                if (!m_snapshot.motion_tracks.contains(bound->track.id))
+                const auto found = m_snapshot.motion_tracks.find(bound->track.id);
+                if (found == m_snapshot.motion_tracks.end())
                     return fail<std::vector<StageNodeKey>>("motion.missing_track",
                                                            "Unknown standalone Motion Track: " +
                                                                bound->track.id.text());
+                track = &found->second;
             } else {
-                const auto stage = std::ranges::find_if(
-                    m_snapshot.stages, [&](const auto& s) { return s.key == key.mount; });
-                bool found_inline = false;
                 if (stage != m_snapshot.stages.end()) {
+                    const std::vector<MotionTrack>* tracks = nullptr;
                     if (const auto* comp_id = std::get_if<CompositionId>(&node->authored.record)) {
                         if (const auto it = stage->composition_motion_tracks.find(*comp_id);
-                            it != stage->composition_motion_tracks.end()) {
-                            found_inline = std::ranges::any_of(
-                                it->second, [&](const auto& t) { return t.id == bound->track.id; });
-                        }
-                    } else {
-                        found_inline =
-                            std::ranges::any_of(stage->motion_tracks, [&](const auto& t) {
-                                return t.id == bound->track.id;
-                            });
+                            it != stage->composition_motion_tracks.end())
+                            tracks = &it->second;
+                    } else
+                        tracks = &stage->motion_tracks;
+                    if (tracks) {
+                        const auto found =
+                            std::ranges::find(*tracks, bound->track.id, &MotionTrack::id);
+                        if (found != tracks->end())
+                            track = &*found;
                     }
                 }
-                if (!found_inline)
+                if (!track)
                     return fail<std::vector<StageNodeKey>>("motion.missing_track",
                                                            "Unknown inline Motion Track: " +
                                                                bound->track.id.text());
+            }
+            if (stage != m_snapshot.stages.end()) {
+                auto targets = validate_light_motion_targets(*stage, node->occurrence,
+                                                             bound->track.kind, *track);
+                if (!targets)
+                    return Result<std::vector<StageNodeKey>, Diagnostics>::failure(targets.error());
             }
         }
         mounted.emplace(key, value);
@@ -3360,7 +3561,7 @@ evaluate_world_output(const MountedStage& stage, const StageOutputSnapshot& outp
     for (const auto index : sorted.value())
         frame.draws.push_back(std::move(unsorted[index]));
     // Use logical world transforms, not the camera-dependent billboard matrices.
-    frame.lighting = evaluate_stage_lighting(stage, evaluated.value(), visibility);
+    frame.lighting = evaluate_stage_lighting(stage, evaluated.value(), visibility, &samples);
     return Result::success(std::move(frame));
 }
 
