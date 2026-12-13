@@ -85,9 +85,9 @@ test('Feature Lab HUD preserves world input and presents active Dialogue text', 
   assert.doesNotMatch(lua, /Launch fresh/u);
   assert.doesNotMatch(rcss, /border:\s*2px\s+solid\b/u);
 
-  assert.deepEqual(workshop.data.description.source, {
-    kind: 'inline',
+  assert.deepEqual(workshop.data.description, {
     text: 'The bedroom door is locked. Press the wall button, then try the door again.',
+    markup: 'active-text',
   });
   assert.equal(workshop.data.regionBindings.some((binding) => binding.regionId === 'gate-lever-hotspot'), false);
   const doorHotspot = workshop.data.regionBindings.find((binding) => binding.regionId === 'east-gate-control-hotspot');

@@ -8625,8 +8625,12 @@ RoomSessionResult RoomSession::reconcile_disk()
         std::vector<RoomPatch> local_diff;
         std::vector<RoomPatch> external_diff;
         json_delta(&base, &local, "", local_diff);
-        json_delta(&base, &external, "", external_diff);
-        Json merged = local;
+        // A clean owner adopts the exact disk object, including mapping order.
+        // Replaying external additions onto an ordered JSON object appends keys
+        // and can falsely mark a clean source dirty after an external YAML edit.
+        if (!local_diff.empty())
+            json_delta(&base, &external, "", external_diff);
+        Json merged = local_diff.empty() ? external : local;
         std::vector<std::string> collisions;
         for (const auto& change : external_diff) {
             if (std::any_of(local_diff.begin(), local_diff.end(), [&](const RoomPatch& mine) {
@@ -8648,11 +8652,13 @@ RoomSessionResult RoomSession::reconcile_disk()
         disk_source_ = latest_source;
         disk_revision_ = latest_revision;
         disk_json_ = opened.source_json;
-        working_json_ = merged.to_string();
         conflicting_paths_ = std::move(collisions);
         unsaved_patches_.clear();
         std::vector<RoomPatch> remaining;
         json_delta(&external, &merged, "", remaining);
+        // A merge with no remaining local changes must retain the authored
+        // disk representation, not a semantically equivalent reordered map.
+        working_json_ = remaining.empty() ? disk_json_ : merged.to_string();
         unsaved_patches_ = std::move(remaining);
         ++working_revision_;
         auto response = result(true, {}, true);
