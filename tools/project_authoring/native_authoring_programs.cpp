@@ -504,6 +504,8 @@ Json scene_step(const Json& project, const NativeMessageProjection& messages,
         result.update(
             fields(step, {"owner", "target", "action", "clip", "loopMode", "clock", "rate",
                           "paused", "replace", "seconds", "node", "transform", "additive"}));
+    } else if (type == "set-stage-light") {
+        result.update(fields(step, {"owner", "target", "patch"}));
     } else if (type == "set-composition-inputs") {
         result.update(fields(step, {"owner", "target", "set", "clear", "resetAll"}));
         if (!result.contains("set"))

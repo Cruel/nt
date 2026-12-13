@@ -44,6 +44,7 @@ export const nativeOperationCatalog = {
   'spatial.controller': 'refinement',
   'spatial.activity-scope': 'refinement',
   'spatial.light-bounds': 'refinement',
+  'spatial.light-patch': 'refinement',
   'string.trim': 'overwrite',
   'string.utf16-length': 'refinement',
   'trait.definition': 'refinement',

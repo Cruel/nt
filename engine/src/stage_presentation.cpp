@@ -1590,7 +1590,9 @@ StagePresentationBackend::prepare_replacement(SpriteResourceResolver& resources,
         if (!fixed_sprite_sample_ready(frame.sprites, *sample_time_ms))
             return failure<std::unique_ptr<StagePresentationBackend>>(
                 "stage.preview_sample_unready", "Fixed Stage video sample is not ready.");
-        auto diagnostics = candidate->take_diagnostics();
+        // A speculative candidate is not an admitted revision. Cap warnings
+        // are published only when the adopted frame is consumed.
+        auto diagnostics = std::exchange(candidate->m_diagnostics, {});
         if (!diagnostics.empty())
             return Result::failure(std::move(diagnostics));
         candidate->m_fixed_sample = true;
@@ -1815,6 +1817,7 @@ void StagePresentationBackend::retain_only(
         }
         retired.push_back(std::move(it->second));
         m_snapshots.erase(it->first);
+        m_light_cap_reports.erase(it->first);
         it = m_frames.erase(it);
     }
     retire_unreferenced_streams(retired);
@@ -1838,9 +1841,34 @@ void StagePresentationBackend::reset() noexcept
     m_focused_replacement = false;
     m_focused_model_live = false;
     m_diagnostics.clear();
+    m_light_cap_reports.clear();
     m_resources_dirty = false;
     if (m_generation != std::numeric_limits<std::uint64_t>::max())
         ++m_generation;
+}
+
+core::Diagnostics StagePresentationBackend::take_diagnostics()
+{
+    const auto* current = frame();
+    if (current && m_revision)
+        for (const auto& output : current->outputs) {
+            if (!output.world || !output.world->geometry.lighting.cap_exceeded)
+                continue;
+            const auto& key = output.world->geometry.stage;
+            if (!m_light_cap_reports[*m_revision].insert(key).second)
+                continue;
+            const auto stage =
+                std::ranges::find(current->snapshot->stages, key, &core::MountedStage::key);
+            m_diagnostics.push_back(
+                {.code = "spatial.light_cap_exceeded",
+                 .message = "Stage '" +
+                            (stage == current->snapshot->stages.end() ? key.slot.text()
+                                                                      : stage->stage.text()) +
+                            "' exceeds eight direct lights or its shadow-caster budget; excess "
+                            "lights were demoted or omitted.",
+                 .severity = core::ErrorSeverity::Warning});
+        }
+    return std::exchange(m_diagnostics, {});
 }
 
 void StagePresentationBackend::realize(const core::RuntimeClockUpdate& live_clock)

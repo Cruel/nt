@@ -9,6 +9,7 @@
 
 #include <map>
 #include <memory>
+#include <set>
 #include <span>
 
 namespace noveltea {
@@ -325,7 +326,7 @@ public:
                     const core::SpeechSignalFrame& speech = {});
     void reset_reactive() noexcept { m_reactive.clear(); }
     void reset_speech() noexcept;
-    [[nodiscard]] core::Diagnostics take_diagnostics() { return std::exchange(m_diagnostics, {}); }
+    [[nodiscard]] core::Diagnostics take_diagnostics();
 
     [[nodiscard]] const RealizedStageFrame* frame() const noexcept;
     // Tooling samples use the committed resource leases but never replace the
@@ -427,6 +428,7 @@ private:
     std::shared_ptr<const RealizedStageFrame> m_input_sample_resources;
     std::uint64_t m_input_sample_generation = 0;
     core::Diagnostics m_diagnostics;
+    std::map<core::PresentationSnapshotRevision, std::set<core::StageMountKey>> m_light_cap_reports;
     std::uint64_t m_generation = 0;
     std::uint32_t m_retained_structure_rebuilds = 0;
     std::uint32_t m_clock_batch_rebuilds = 0;

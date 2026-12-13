@@ -877,6 +877,14 @@ function compileSceneStep(
         ...(step.additive !== undefined ? { additive: step.additive } : {}),
       };
     }
+    case 'set-stage-light':
+      return {
+        ...base,
+        kind: 'set-stage-light',
+        owner: step.owner,
+        target: step.target,
+        patch: step.patch,
+      };
     case 'set-composition-inputs': {
       const kinds = {
         assets: 'asset',

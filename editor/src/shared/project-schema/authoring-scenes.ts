@@ -52,7 +52,7 @@ import { materialApplicationSchema } from './authoring-material-applications';
 import { withSchemaDocumentation } from './schema-documentation';
 import { resolvedMaterialUsesCustomShader, resolveMaterialData } from './authoring-materials';
 import { isUniformValueCompatible, shaderUniformValueSchema } from './authoring-shaders';
-import { stageMountOptionsShape } from './authoring-spatial';
+import { stageMountOptionsShape, spatialLightPatchSchema } from './authoring-spatial';
 import { luaExplicitDependenciesSchema } from './authoring-lua-analysis';
 
 const strict = <T extends z.ZodRawShape>(shape: T) => z.object(shape).strict();
@@ -85,6 +85,7 @@ export const sceneStepTypeValues = [
   'postprocess-effect',
   'stage-motion',
   'set-composition-inputs',
+  'set-stage-light',
   'model-playback',
   'transition-group',
   'comment',
@@ -625,6 +626,13 @@ const setCompositionInputsStepSchema = strict({
   clear: z.array(z.string().min(1)).default([]),
   resetAll: z.boolean().default(false),
 });
+const setStageLightStepSchema = strict({
+  ...commonRuntimeStep,
+  type: z.literal('set-stage-light'),
+  owner: z.enum(scenePresentationOwnerValues),
+  target: stageMotionTargetSchema,
+  patch: spatialLightPatchSchema,
+});
 const stageMotionStepSchema = z.discriminatedUnion('mode', [
   strict({
     ...commonRuntimeStep,
@@ -736,6 +744,7 @@ export const sceneStepDataSchema = z.discriminatedUnion('type', [
   postprocessEffectStepSchema,
   stageMotionStepSchema,
   setCompositionInputsStepSchema,
+  setStageLightStepSchema,
   modelPlaybackStepSchema,
   transitionGroupStepSchema,
   commentStepSchema,
@@ -1051,6 +1060,14 @@ function buildDefaultSceneStep(type: SceneStepType, label?: string): SceneStepDa
         set: {},
         clear: [],
         resetAll: true,
+      };
+    case 'set-stage-light':
+      return {
+        ...common,
+        type,
+        owner: 'active-room',
+        target: { slotId: 'default', address: { compositionInstances: [], terminal: ['light'] } },
+        patch: { enabled: true },
       };
     case 'model-playback':
       return {

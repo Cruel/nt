@@ -1341,7 +1341,8 @@ Result<SaveState, Diagnostics> decode_save_state_wire_impl(const nlohmann::json&
                   std::move(*saved_frames),
                   std::move(*saved_blocker),
                   std::move(*saved_detached_flows),
-                  std::move(*saved_execution_provenance)});
+                  std::move(*saved_execution_provenance),
+                  std::move(saved_presentation->stage_lights)});
 }
 
 Result<SaveState, Diagnostics> decode_save_state_impl(const CompiledProject& project,

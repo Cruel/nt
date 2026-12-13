@@ -1003,6 +1003,8 @@ void analyze_lua(SourceAnalysis& output, std::string_view source, std::size_t ba
                           "noveltea.gameplay-identity");
             recognize(i, {"noveltea", ".", "presentation", ".", "cursor", ".", "set", "("},
                       "cursor", "noveltea.presentation.cursor.set");
+            recognize(i, {"noveltea", ".", "stages", ".", "set_light", "("}, "stages",
+                      "noveltea.stages.set_light");
             // The Stage ID is the second argument; the slot may be a computed expression.
             // Walk backward across the first argument's balanced delimiters.
             if (i >= 8 && tokens[i - 1].text == "," &&

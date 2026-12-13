@@ -33,34 +33,6 @@ enum class ToneMapping {
     Reinhard,
     None
 };
-enum class LightKind {
-    Hemisphere,
-    Directional,
-    Point,
-    Spot
-};
-
-struct Light {
-    LightKind kind;
-    bool enabled = true;
-    Color color{};
-    std::optional<Color> ground_color = std::nullopt;
-    float intensity = 1;
-    float range = 10;
-    float inner_cone_angle_deg = 0;
-    float outer_cone_angle_deg = 45;
-    bool cast_shadows = false;
-    float shadow_extent = 10;
-    float shadow_near = .1f;
-    float shadow_far = 40;
-    std::uint32_t shadow_resolution = 1024;
-    float shadow_bias = .001f;
-    float shadow_normal_bias = .02f;
-    bool operator==(const Light&) const = default;
-};
-
-[[nodiscard]] bool valid_light(const Light& light);
-
 enum class StageContinuity {
     RoomLocal,
     Continuous
@@ -674,6 +646,7 @@ struct MountedStageNode {
     Vec3 inherited_camera_offset{};
     // Presentation-local occurrence: its synthetic address is never a durable target.
     bool transient = false;
+    LightOverride desired_light = {};
 };
 
 struct MountedStage {
@@ -1289,6 +1262,7 @@ public:
     // Validates the complete evaluated candidate before changing its snapshot.
     [[nodiscard]] Result<std::vector<StageNodeKey>, Diagnostics>
     bind_desired(const StageDesiredState& desired);
+    [[nodiscard]] Result<void, Diagnostics> bind_desired_lights(const StageLightState& desired);
     [[nodiscard]] Result<std::vector<StageNodeKey>, Diagnostics>
     bind_desired_motion(const StageMotionState& desired_motion);
     [[nodiscard]] Result<void, Diagnostics>

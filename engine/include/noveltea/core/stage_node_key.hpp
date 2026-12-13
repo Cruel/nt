@@ -3,6 +3,7 @@
 #include "noveltea/core/composition_value.hpp"
 #include "noveltea/core/feature_state.hpp"
 #include "noveltea/core/spatial_math.hpp"
+#include "noveltea/core/stage_light.hpp"
 
 #include <cmath>
 #include <cstddef>
@@ -38,6 +39,7 @@ struct StageNodeKey {
 };
 
 using StageDesiredState = std::map<StageNodeKey, TransformOverride>;
+using StageLightState = std::map<StageNodeKey, LightOverride>;
 using StageMotionState = std::map<StageNodeKey, DesiredStageNodeMotion>;
 // Only gameplay-clock Model-targeted bound tracks carry durable elapsed phase.
 // Store the binding identity as well as phase so a replacement cannot inherit

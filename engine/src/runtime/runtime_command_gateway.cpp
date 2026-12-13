@@ -186,6 +186,35 @@ RoomCompositionDraftAccess::set_stage_node_position(const core::StageMountSlotId
     return core::Result<void, core::Diagnostics>::success();
 }
 
+core::Result<void, core::Diagnostics>
+RoomCompositionDraftAccess::set_stage_node_light(const std::optional<core::StageMountSlotId>& slot,
+                                                 std::string_view path,
+                                                 const core::LightOverride& patch)
+{
+    auto selected = slot ? slot : m_stage_slot;
+    if (!selected && m_active && m_draft) {
+        for (const auto& stage : m_draft->stage_drafts)
+            if (const auto* node = resolve_draft_node(m_draft, stage.slot, path);
+                node && node->light) {
+                if (selected)
+                    return core::Result<void, core::Diagnostics>::failure(gateway_error(
+                        "stage_resolve.ambiguous_light", "Light path matches more than one Stage"));
+                selected = stage.slot;
+            }
+    }
+    auto* node = m_active && selected && (!m_stage_slot || *m_stage_slot == *selected)
+                     ? resolve_draft_node(m_draft, *selected, path)
+                     : nullptr;
+    auto light =
+        node && node->light ? core::apply_light_override(*node->light, patch) : std::nullopt;
+    if (!light || patch == core::LightOverride{})
+        return core::Result<void, core::Diagnostics>::failure(
+            gateway_error("stage_resolve.invalid_light",
+                          "Light patch requires an admitted Light and valid fields"));
+    node->light = *light;
+    return core::Result<void, core::Diagnostics>::success();
+}
+
 RuntimeCommandGateway::RuntimeCommandGateway(const core::CompiledProject& project,
                                              core::SessionState& state, RuntimeWorld& world,
                                              CapabilityGeneration generation) noexcept
@@ -1867,6 +1896,60 @@ RuntimeCommandGateway::mounted_stage(const core::StageMountKey& key) const
     const auto* found = m_state.mounted_stage(key);
     return core::Result<std::optional<core::DesiredMountedStage>, core::Diagnostics>::success(
         found ? std::optional{*found} : std::nullopt);
+}
+
+core::Result<void, core::Diagnostics>
+RuntimeCommandGateway::set_stage_light(const core::StageId& stage, core::StageNodePath path,
+                                       core::LightOverride patch)
+{
+    using Result = core::Result<void, core::Diagnostics>;
+    const auto bad = [] {
+        return Result::failure(
+            gateway_error("spatial.invalid_light_target",
+                          "Light target must be a unique mounted gameplay Stage Node"));
+    };
+    const core::StageNodeAddress address{{}, std::move(path)};
+    if (!m_services || !core::valid_stage_node_address(address) ||
+        !core::valid_light_override(patch))
+        return bad();
+    const auto& snapshot = m_services->controller_stage_snapshot();
+    const core::MountedStageNode* target = nullptr;
+    for (const auto& mounted : snapshot.stages) {
+        if (mounted.stage != stage || mounted.space != core::StageSpace::World3D ||
+            !m_state.presentation_owner_is_active(mounted.key.owner) ||
+            !require_gameplay_owner(m_project, m_state, mounted.key.owner) ||
+            (snapshot.activity && snapshot.activity->mount == mounted.key))
+            continue;
+        const auto node = std::ranges::find(mounted.nodes, core::StageNodeKey{mounted.key, address},
+                                            &core::MountedStageNode::key);
+        if (node == mounted.nodes.end() || node->transient)
+            continue;
+        if (target)
+            return bad();
+        target = &*node;
+    }
+    if (!target)
+        return bad();
+    if (std::holds_alternative<core::ContinuousStagePresentationOwner>(target->key.mount.owner))
+        for (const auto& flow : m_state.flow_stack()) {
+            const auto* scene = std::get_if<core::SceneFrame>(&flow);
+            const auto* definition = scene ? m_project.find_scene(scene->scene) : nullptr;
+            if (definition &&
+                !std::holds_alternative<core::compiled::InheritedSceneStage>(definition->stage))
+                return bad();
+        }
+    auto candidate = m_state;
+    for (const auto& pending : m_commands.pending())
+        if (const auto* light = std::get_if<SetStageLightCommand>(&pending.payload);
+            light && light->occurrence == target->occurrence && light->key == target->key) {
+            auto changed = candidate.set_stage_node_light(m_project, light->key, light->patch);
+            if (!changed)
+                return changed;
+        }
+    auto checked = candidate.set_stage_node_light(m_project, target->key, patch);
+    if (!checked)
+        return checked;
+    return enqueue(SetStageLightCommand{target->occurrence, target->key, patch});
 }
 
 core::Result<void, core::Diagnostics>

@@ -2561,6 +2561,10 @@ Result<PresentationLoweringDraft, Diagnostics> PresentationProjector::prepare(
             return Result<PresentationLoweringDraft, Diagnostics>::failure(
                 std::move(desired).error());
         auto desired_motion = candidate.value_if()->bind_desired_motion(state.stage_motion_state());
+        auto desired_lights = candidate.value_if()->bind_desired_lights(state.stage_light_state());
+        if (!desired_lights)
+            return Result<PresentationLoweringDraft, Diagnostics>::failure(
+                std::move(desired_lights).error());
         if (!desired_motion)
             return Result<PresentationLoweringDraft, Diagnostics>::failure(
                 std::move(desired_motion).error());

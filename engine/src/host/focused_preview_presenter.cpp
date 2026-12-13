@@ -1069,7 +1069,11 @@ resolve_focused_room(const core::editor::TypedEditorRoomPreviewDocument& documen
                     for (const auto& node : nodes) {
                         auto path = parent;
                         path.push_back(node.id);
-                        draft.nodes.emplace(path, core::StageNodeResolveFields{});
+                        core::StageNodeResolveFields fields;
+                        for (const auto& attachment : node.attachments)
+                            if (const auto* light = std::get_if<core::Light>(&attachment))
+                                fields.light = *light;
+                        draft.nodes.emplace(path, std::move(fields));
                         self(self, node.children, std::move(path));
                     }
                 };

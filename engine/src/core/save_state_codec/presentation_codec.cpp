@@ -2360,10 +2360,81 @@ std::optional<SavedModelPlayback> decode_model_playback(Decoder& d, const nlohma
     return result;
 }
 
+nlohmann::json encode_light_override(const LightOverride& value)
+{
+    auto result = nlohmann::json::object();
+    const auto color = [&](const char* key, const std::optional<Color>& c) {
+        if (c)
+            result[key] = nlohmann::json::array({c->r, c->g, c->b, c->a});
+    };
+    color("color", value.color);
+    color("groundColor", value.ground_color);
+    if (value.enabled)
+        result["enabled"] = *value.enabled;
+    if (value.intensity)
+        result["intensity"] = *value.intensity;
+    if (value.range)
+        result["range"] = *value.range;
+    if (value.inner_cone_angle_deg)
+        result["innerConeAngleDeg"] = *value.inner_cone_angle_deg;
+    if (value.outer_cone_angle_deg)
+        result["outerConeAngleDeg"] = *value.outer_cone_angle_deg;
+    return result;
+}
+
+std::optional<LightOverride> decode_light_override(Decoder& d, const nlohmann::json& value,
+                                                   std::string_view pointer)
+{
+    if (!d.object(value, pointer,
+                  {"enabled", "color", "groundColor", "intensity", "range", "innerConeAngleDeg",
+                   "outerConeAngleDeg"}))
+        return std::nullopt;
+    LightOverride result;
+    const auto color = [&](const char* key, std::optional<Color>& out) {
+        const auto it = value.find(key);
+        if (it == value.end())
+            return true;
+        const auto rgba = decode_stage_vector<4>(d, *it, child(pointer, key));
+        if (!rgba)
+            return false;
+        out = Color{(*rgba)[0], (*rgba)[1], (*rgba)[2], (*rgba)[3]};
+        return true;
+    };
+    const auto number = [&](const char* key, std::optional<float>& out) {
+        const auto it = value.find(key);
+        if (it == value.end())
+            return true;
+        const auto n = d.finite_number(*it, child(pointer, key));
+        if (!n || std::abs(*n) > std::numeric_limits<float>::max()) {
+            d.error(k_value, "Light value is outside finite float range.", child(pointer, key));
+            return false;
+        }
+        out = static_cast<float>(*n);
+        return true;
+    };
+    if (const auto it = value.find("enabled"); it != value.end()) {
+        result.enabled = d.boolean(*it, child(pointer, "enabled"));
+        if (!result.enabled)
+            return std::nullopt;
+    }
+    if (!color("color", result.color) || !color("groundColor", result.ground_color) ||
+        !number("intensity", result.intensity) || !number("range", result.range) ||
+        !number("innerConeAngleDeg", result.inner_cone_angle_deg) ||
+        !number("outerConeAngleDeg", result.outer_cone_angle_deg))
+        return std::nullopt;
+    if (result == LightOverride{} || !valid_light_override(result)) {
+        d.error(k_value, "Invalid or empty desired Light.", std::string(pointer));
+        return std::nullopt;
+    }
+    return result;
+}
+
 nlohmann::json encode_stage_nodes(const SaveState& save)
 {
     std::set<SavedStageNodeKey> keys;
     for (const auto& [key, value] : save.stage_desired)
+        keys.insert(key);
+    for (const auto& [key, value] : save.stage_lights)
         keys.insert(key);
     for (const auto& [key, value] : save.stage_features)
         keys.insert(key);
@@ -2400,6 +2471,8 @@ nlohmann::json encode_stage_nodes(const SaveState& save)
                                        : encode_composition_inputs(inputs->second)}});
         if (playback != save.model_playback.end())
             records.back()["modelPlayback"] = encode_model_playback(playback->second);
+        if (const auto light = save.stage_lights.find(key); light != save.stage_lights.end())
+            records.back()["light"] = encode_light_override(light->second);
         if (phase != save.model_motion_phases.end()) {
             auto encoded = encode_stage_motion(
                 BoundStageNodeMotion{phase->second.track, true, phase->second.playback_rate});
@@ -2417,6 +2490,7 @@ struct SavedStageRecords {
     SavedModelMotionPhases phases;
     SavedModelPlaybackState playback;
     SavedStageCompositionInputs inputs;
+    SavedStageLightState lights;
 };
 
 std::optional<SavedStageRecords> decode_stage_nodes(Decoder& d, const nlohmann::json& value,
@@ -2433,7 +2507,7 @@ std::optional<SavedStageRecords> decode_stage_nodes(Decoder& d, const nlohmann::
         const auto path = child(pointer, std::to_string(i));
         if (!d.object(entry, path,
                       {"owner", "slot", "address", "transform", "feature", "motion",
-                       "modelPlayback", "modelMotionPhase", "compositionInputs"}))
+                       "modelPlayback", "modelMotionPhase", "compositionInputs", "light"}))
             return std::nullopt;
         const auto* owner_value = d.member(entry, "owner", path);
         const auto* slot_value = d.member(entry, "slot", path);
@@ -2444,6 +2518,7 @@ std::optional<SavedStageRecords> decode_stage_nodes(Decoder& d, const nlohmann::
         const auto playback_it = entry.find("modelPlayback");
         const auto* playback_value = playback_it == entry.end() ? nullptr : &*playback_it;
         const auto phase_it = entry.find("modelMotionPhase");
+        const auto light_it = entry.find("light");
         const auto* composition_inputs_value = d.member(entry, "compositionInputs", path);
         if (!owner_value || !slot_value || !address_value || !transform_value || !feature_value ||
             !motion_value || !composition_inputs_value)
@@ -2456,7 +2531,8 @@ std::optional<SavedStageRecords> decode_stage_nodes(Decoder& d, const nlohmann::
         SavedStageNodeKey key{std::move(*owner), std::move(*slot), std::move(*address)};
         if (!keys.insert(key).second ||
             (transform_value->is_null() && feature_value->is_null() && motion_value->is_null() &&
-             !playback_value && phase_it == entry.end() && composition_inputs_value->is_null())) {
+             !playback_value && phase_it == entry.end() && light_it == entry.end() &&
+             composition_inputs_value->is_null())) {
             d.error(k_value, "Duplicate or empty saved Stage Node record.", path);
             return std::nullopt;
         }
@@ -2465,6 +2541,12 @@ std::optional<SavedStageRecords> decode_stage_nodes(Decoder& d, const nlohmann::
             if (!transform)
                 return std::nullopt;
             result.desired.emplace(key, std::move(*transform));
+        }
+        if (light_it != entry.end()) {
+            auto light = decode_light_override(d, *light_it, child(path, "light"));
+            if (!light)
+                return std::nullopt;
+            result.lights.emplace(key, *light);
         }
         if (!feature_value->is_null()) {
             auto feature =
@@ -3337,7 +3419,7 @@ decode_presentation_records(Decoder& d, const nlohmann::json& value, std::string
         std::move(*mounted_stages),         std::move(*layouts),
         std::move(*layout_state_slots),     std::move(*desired_audio),
         std::move(*desired_audio_filters),  std::move(*presented_text),
-        std::move(*active_choice)};
+        std::move(*active_choice),          std::move(stage_records->lights)};
 }
 
 } // namespace noveltea::core::save_state_codec

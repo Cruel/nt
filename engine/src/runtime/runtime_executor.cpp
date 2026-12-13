@@ -3120,6 +3120,37 @@ core::FlowRunOutcome RuntimeExecutor::run_until_blocked(std::size_t instruction_
                     stage_pending_presentation(PendingSpatialCutOperation{}, source_state,
                                                source_room);
                     return core::FlowPresentationBoundaryOutcome{};
+                } else if constexpr (std::is_same_v<T, core::compiled::SetStageLightInstruction>) {
+                    auto owner = resolve_scene_presentation_owner(m_state, *frame, value.owner);
+                    if (!owner)
+                        return fault(owner.error());
+                    const auto mount = resolve_model_playback_mount(
+                        m_project, m_state, *owner.value_if(), value.target.slot);
+                    if (!mount)
+                        return fault(execution_error("spatial.invalid_light_target",
+                                                     "Light Stage mount is unavailable."));
+                    if (enclosing_isolated_scene(m_project, m_state) &&
+                        std::holds_alternative<core::ContinuousStagePresentationOwner>(
+                            mount->key.owner))
+                        return fault(execution_error(
+                            "execution.scene_continuous_stage_isolated",
+                            "An isolated Scene cannot mutate the Current Room's continuous Stage"));
+                    const core::SessionState source_state = m_state;
+                    const auto source_room = m_room_presentation;
+                    auto changed = m_state.set_stage_node_light(
+                        m_project, {mount->key, value.target.address}, value.patch);
+                    if (!changed)
+                        return fault(changed.error());
+                    if (auto advanced =
+                            commit(frame->scene, step, {sequential, core::SceneStepReady{}})) {
+                        m_state = source_state;
+                        return advanced;
+                    }
+                    if (source_state.stage_light_state() == m_state.stage_light_state())
+                        return std::nullopt;
+                    stage_pending_presentation(PendingSpatialCutOperation{}, source_state,
+                                               source_room);
+                    return core::FlowPresentationBoundaryOutcome{};
                 } else if constexpr (std::is_same_v<T, core::compiled::ModelPlaybackInstruction>) {
                     const auto& command = value.command;
                     auto resolved_owner =

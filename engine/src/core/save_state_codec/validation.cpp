@@ -2527,6 +2527,23 @@ Result<void, Diagnostics> validate_save_state_impl(const CompiledProject& projec
         }
         return std::nullopt;
     };
+    for (const auto& [key, patch] : save.stage_lights) {
+        const auto* spatial = project.spatial();
+        const auto stage = saved_stage_id(key);
+        const auto* target =
+            spatial && stage
+                ? find_mounted_stage_node(*spatial, RoomStageMount{key.slot, *stage}, key.address)
+                : nullptr;
+        const Light* light = nullptr;
+        if (target)
+            for (const auto& attachment : target->attachments)
+                if (const auto* candidate = std::get_if<Light>(&attachment))
+                    light = candidate;
+        if (!valid_saved_stage_key(project, save, key) || !light || patch == LightOverride{} ||
+            !apply_light_override(*light, patch))
+            error("save_codec.invalid_presentation_record",
+                  "Light override has a stale owner, target or invalid fields.");
+    }
     const auto aliases_phase_mount = [&](const SavedStageNodeKey& alias,
                                          const SavedStageNodeKey& physical,
                                          const StageId& stage_id) {

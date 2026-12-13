@@ -1069,9 +1069,9 @@ TEST_CASE("Stage resolve drafts precede Room composition and isolate staged Scen
     install_room_scripts(fixture);
     auto document = load_document("comprehensive.json");
     document["stages"] = nlohmann::json::parse(R"([
-      {"id":"shared","space":"canvas-2d","continuity":"continuous","nodes":[
-        {"id":"camera","camera":{"projection":"canvas-2d"}},
-        {"id":"object"}
+      {"id":"shared","space":"world-3d","continuity":"continuous","nodes":[
+        {"id":"camera","camera":{"projection":"perspective-3d"}},
+        {"id":"object","light":{"kind":"point","intensity":1}}
       ]}
     ])");
     document["roomStageMounts"] = nlohmann::json::parse(R"({
@@ -1090,10 +1090,14 @@ TEST_CASE("Stage resolve drafts precede Room composition and isolate staged Scen
                     assert(draft.set_node_position(ctx.slot, 'object', 10, 0, 0))
                     assert(draft.set_node_visible(ctx.slot, 'object', false))
                     assert(not draft.set_node_visible('not-admitted', 'object', true))
+                    assert(draft:set_light('object', {intensity = 2}))
+                    assert(not draft:set_light('object', {range = 0}))
+                    assert(not draft:set_light('camera', {enabled = false}))
                 end,
                 compose = function(ctx, draft)
                     assert(noveltea.stage_presentation.set_node_position('first', 'object', 20, 0, 0))
                     assert(noveltea.stage_presentation.set_node_visible('first', 'object', true))
+                    assert(draft:set_light('first', 'object', {intensity = 3}))
                 end
             }
         )lua"}}}});
@@ -1142,6 +1146,8 @@ TEST_CASE("Stage resolve drafts precede Room composition and isolate staged Scen
     const auto live = occurrences.resolve(key)->occurrence;
     CHECK(occurrences.resolve(key)->authored_transform.position.x == 20);
     CHECK(occurrences.resolve(key)->visible);
+    CHECK(std::get<core::Light>(occurrences.resolve(key)->attachments.front()).intensity == 3);
+    CHECK(kernel->state().stage_light_state().empty());
     REQUIRE(kernel->state().set_stage_node_transform(project, key, {.position = Vec3{30, 0, 0}}));
     project_stages();
     CHECK(occurrences.resolve(key)->occurrence == live);
@@ -1167,6 +1173,8 @@ TEST_CASE("Stage resolve drafts precede Room composition and isolate staged Scen
     CHECK(occurrences.resolve(staged_key)->occurrence != live);
     CHECK(occurrences.resolve(staged_key)->authored_transform.position.x == 10);
     CHECK_FALSE(occurrences.resolve(staged_key)->visible);
+    CHECK(std::get<core::Light>(occurrences.resolve(staged_key)->attachments.front()).intensity ==
+          2);
     CHECK(occurrences.resolve(key)->occurrence == live);
     CHECK(kernel->state().room_visit() == visit);
     CHECK(kernel->state().stage_desired_state().contains(key));

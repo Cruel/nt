@@ -36,6 +36,7 @@ import {
   spatialOutputSchema,
   spatialTransformSchema,
   spatialLightSchema,
+  spatialLightPatchSchema,
   spatialToneMappingSchema,
 } from './authoring-spatial';
 
@@ -2041,6 +2042,19 @@ const sceneInstructionSchema = z.discriminatedUnion('kind', [
       scale: z.tuple([finiteNumber, finiteNumber, finiteNumber]).optional(),
     }).optional(),
     additive: z.boolean().optional(),
+  }),
+  strict({
+    ...sceneInstructionCommon,
+    kind: z.literal('set-stage-light'),
+    owner: z.enum(['invocation', 'active-room', 'runtime-session']),
+    target: strict({
+      slotId: id,
+      address: strict({
+        compositionInstances: z.array(z.array(id).min(1).max(128)).max(16),
+        terminal: z.array(id).min(1).max(128),
+      }),
+    }),
+    patch: spatialLightPatchSchema,
   }),
   strict({
     ...sceneInstructionCommon,

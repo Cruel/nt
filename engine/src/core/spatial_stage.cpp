@@ -8,12 +8,31 @@
 
 #include <algorithm>
 #include <atomic>
+#include <charconv>
 #include <cmath>
 #include <iterator>
 #include <numeric>
 #include <type_traits>
 
 namespace noveltea::core {
+
+std::optional<Color> parse_light_color(std::string_view text)
+{
+    if ((text.size() != 4 && text.size() != 7 && text.size() != 9) || text.front() != '#')
+        return std::nullopt;
+    const auto width = text.size() == 4 ? 1u : 2u;
+    unsigned channels[]{0, 0, 0, 255};
+    for (std::size_t i = 0; i < (text.size() - 1) / width; ++i) {
+        const auto* start = text.data() + 1 + i * width;
+        const auto* end = start + width;
+        const auto parsed = std::from_chars(start, end, channels[i], 16);
+        if (parsed.ec != std::errc{} || parsed.ptr != end)
+            return std::nullopt;
+        if (width == 1)
+            channels[i] *= 17;
+    }
+    return Color::from_rgba8(channels[0], channels[1], channels[2], channels[3]);
+}
 
 bool valid_light(const Light& light)
 {
@@ -45,6 +64,69 @@ bool valid_light(const Light& light)
            light.outer_cone_angle_deg < 90 &&
            (!light.cast_shadows ||
             (light.outer_cone_angle_deg > 0 && light.range > light.shadow_near));
+}
+
+bool valid_light_override(const LightOverride& value)
+{
+    const auto channel = [](float n) { return std::isfinite(n) && n >= 0 && n <= 1; };
+    const auto color = [&](const std::optional<Color>& c) {
+        return !c || (channel(c->r) && channel(c->g) && channel(c->b) && channel(c->a));
+    };
+    const auto nonnegative = [](const std::optional<float>& n) {
+        return !n || (std::isfinite(*n) && *n >= 0);
+    };
+    const auto angle = [&](const std::optional<float>& n) {
+        return nonnegative(n) && (!n || *n < 90);
+    };
+    return color(value.color) && color(value.ground_color) && nonnegative(value.intensity) &&
+           (!value.range || (std::isfinite(*value.range) && *value.range > 0)) &&
+           angle(value.inner_cone_angle_deg) && angle(value.outer_cone_angle_deg) &&
+           (!value.inner_cone_angle_deg || !value.outer_cone_angle_deg ||
+            *value.inner_cone_angle_deg <= *value.outer_cone_angle_deg);
+}
+
+void merge_light_override(LightOverride& target, const LightOverride& patch)
+{
+    if (patch.enabled)
+        target.enabled = patch.enabled;
+    if (patch.color)
+        target.color = patch.color;
+    if (patch.ground_color)
+        target.ground_color = patch.ground_color;
+    if (patch.intensity)
+        target.intensity = patch.intensity;
+    if (patch.range)
+        target.range = patch.range;
+    if (patch.inner_cone_angle_deg)
+        target.inner_cone_angle_deg = patch.inner_cone_angle_deg;
+    if (patch.outer_cone_angle_deg)
+        target.outer_cone_angle_deg = patch.outer_cone_angle_deg;
+}
+
+std::optional<Light> apply_light_override(const Light& light, const LightOverride& patch)
+{
+    if (!valid_light_override(patch) ||
+        (patch.ground_color && light.kind != LightKind::Hemisphere) ||
+        (patch.range && light.kind != LightKind::Point && light.kind != LightKind::Spot) ||
+        ((patch.inner_cone_angle_deg || patch.outer_cone_angle_deg) &&
+         light.kind != LightKind::Spot))
+        return std::nullopt;
+    auto result = light;
+    if (patch.enabled)
+        result.enabled = *patch.enabled;
+    if (patch.color)
+        result.color = *patch.color;
+    if (patch.ground_color)
+        result.ground_color = *patch.ground_color;
+    if (patch.intensity)
+        result.intensity = *patch.intensity;
+    if (patch.range)
+        result.range = *patch.range;
+    if (patch.inner_cone_angle_deg)
+        result.inner_cone_angle_deg = *patch.inner_cone_angle_deg;
+    if (patch.outer_cone_angle_deg)
+        result.outer_cone_angle_deg = *patch.outer_cone_angle_deg;
+    return valid_light(result) ? std::optional{result} : std::nullopt;
 }
 
 float light_range_attenuation(float distance, float range)
@@ -101,8 +183,10 @@ StageLighting evaluate_stage_lighting(const MountedStage& stage,
         if (!shown)
             continue;
         for (const auto& attachment : node.attachments) {
-            const auto* light = std::get_if<Light>(&attachment);
-            if (!light || !light->enabled || !valid_light(*light))
+            const auto* authored = std::get_if<Light>(&attachment);
+            const auto light =
+                authored ? apply_light_override(*authored, node.desired_light) : std::nullopt;
+            if (!light || !light->enabled)
                 continue;
             if (light->kind == LightKind::Hemisphere) {
                 add(result.sky, rgb(light->color, light->intensity));
@@ -2294,6 +2378,38 @@ StageOccurrences::bind_desired(const StageDesiredState& desired)
     }
     m_snapshot.desired = std::move(mounted);
     return Result<std::vector<StageNodeKey>, Diagnostics>::success(std::move(missing));
+}
+
+Result<void, Diagnostics> StageOccurrences::bind_desired_lights(const StageLightState& desired)
+{
+    StageLightState effective;
+    for (const auto& [key, patch] : desired)
+        if (resolve(key))
+            effective.emplace(key, patch);
+    for (const auto& [key, patch] : desired) {
+        const auto alias = m_snapshot.operation_aliases.find(key);
+        if (std::holds_alternative<ScenePresentationOwner>(key.mount.owner) &&
+            alias != m_snapshot.operation_aliases.end() && alias->second != key &&
+            resolve(alias->second))
+            merge_light_override(effective[alias->second], patch);
+    }
+    // Validate the whole candidate before publishing any patch.
+    for (const auto& [key, patch] : effective) {
+        const auto* node = resolve(key);
+        const auto found = std::ranges::find_if(node->attachments, [](const auto& attachment) {
+            return std::holds_alternative<Light>(attachment);
+        });
+        if (node->transient || found == node->attachments.end() ||
+            !apply_light_override(std::get<Light>(*found), patch))
+            return fail<void>("spatial.invalid_desired_light",
+                              "Invalid Light override target or fields");
+    }
+    for (auto& stage : m_snapshot.stages)
+        for (auto& node : stage.nodes) {
+            const auto found = effective.find(node.key);
+            node.desired_light = found == effective.end() ? LightOverride{} : found->second;
+        }
+    return Result<void, Diagnostics>::success();
 }
 
 Result<std::vector<StageNodeKey>, Diagnostics>

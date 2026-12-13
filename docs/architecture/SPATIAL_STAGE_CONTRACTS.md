@@ -22,8 +22,9 @@ Direct light position and direction derive from the logical world transform
 sky and ground contributions sum within the mounted Stage only. Shadow budgets
 are one directional and two spot lights; demoted lights remain eligible for the
 eight-direct-light budget, ordered by shadow participation, directional priority,
-and stable authored traversal order. The evaluated lighting result exposes cap
-overflow for diagnostic publication by the runtime. Stage tone mapping defaults
+and stable authored traversal order. The presentation backend publishes
+`spatial.light_cap_exceeded` once per admitted Stage mount and snapshot revision.
+Stage tone mapping defaults
 to ACES; explicit tone mapping is only legal for World3D. The lighting result
 is backend-neutral and does not itself implement GPU lighting or shadows.
 
@@ -488,6 +489,15 @@ vector, hexadecimal color, or typed resource values (`kind: resource`, `type`, `
 validates the exact authored mount and its contract, including the admitted resource closure,
 before reconstructing the desired state. Only currently mounted keys enter the candidate Stage
 expansion; dormant owners retain their desired values.
+An optional `light` field stores a non-empty sparse Light override independently
+of `transform`. It supports `enabled`, `color`, `groundColor`, `intensity`, `range`,
+`innerConeAngleDeg` and `outerConeAngleDeg`; saved colors are sRGB RGBA float arrays.
+Absent fields inherit the authored or resolve-hook value. An empty gameplay patch
+clears the override; the save field is then omitted. The `set-stage-light` Scene
+cue uses the ordinary Stage owner, slot and node address with a `patch` object.
+Gameplay patches merge with earlier durable patches and are admitted atomically;
+Room and Stage resolve drafts instead change the derived Light before durable
+overrides are applied. Light kind and shadow configuration are not patchable.
 An optional `modelPlayback` field is present only for a durable clip/override record retaining the entry identity sequence,
 clip policy, phase (including the ping-pong return leg), resolved channel definitions and desired
 Model Node overrides. It must be omitted when no such record exists, preserving model-free saves.

@@ -1099,6 +1099,10 @@ RoomStageProjection::prepare(const StageOccurrences& previous, const RoomStageCa
                                         node.visible = *fields->second.visible;
                                     if (fields->second.position)
                                         node.transform.position = *fields->second.position;
+                                    if (fields->second.light)
+                                        for (auto& attachment : node.attachments)
+                                            if (auto* light = std::get_if<Light>(&attachment))
+                                                *light = *fields->second.light;
                                 }
                                 self(self, node.children, std::move(path));
                             }

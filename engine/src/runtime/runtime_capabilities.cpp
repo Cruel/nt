@@ -940,6 +940,19 @@ RuntimeCapabilitySet::mounted_stage(const core::StageMountKey& key) const
 }
 
 core::Result<void, core::Diagnostics>
+RuntimeCapabilitySet::set_stage_light(const core::StageId& stage, core::StageNodePath path,
+                                      core::LightOverride patch) const
+{
+    if (m_profile == RuntimeCapabilityProfile::StageControllerAmbient)
+        return core::Result<void, core::Diagnostics>::failure(
+            {{"spatial.controller_light_unavailable", "Use the Stage Controller Light contract."}});
+    return invoke_checked(require_command(RuntimeCapabilityGroup::Presentation, "Stage Light"),
+                          [&](RuntimeCommandGateway* gateway) {
+                              return gateway->set_stage_light(stage, std::move(path), patch);
+                          });
+}
+
+core::Result<void, core::Diagnostics>
 RuntimeCapabilitySet::apply_model_playback(core::PresentationOwner owner,
                                            core::compiled::ModelPlaybackCommand command) const
 {

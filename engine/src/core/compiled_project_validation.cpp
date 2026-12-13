@@ -5459,6 +5459,12 @@ private:
                                 error("compiled_project.material_parameter_not_interpolable",
                                       "Boolean and integer Material Parameters cannot be tweened.",
                                       instruction_path + "/transition");
+                        } else if constexpr (std::is_same_v<T, SetStageLightInstruction>) {
+                            if (!m_input.spatial ||
+                                !valid_stage_node_address(instruction.target.address) ||
+                                !valid_light_override(instruction.patch))
+                                error("compiled_project.invalid_stage_light",
+                                      "Invalid Stage Light cue target or patch.", instruction_path);
                         } else if constexpr (std::is_same_v<T, StageMotionInstruction>) {
                             if (instruction.track &&
                                 instruction.track->kind == MotionTrackRefKind::Record) {

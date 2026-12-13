@@ -217,7 +217,11 @@ Result<RoomPresentationResolution, Diagnostics> RoomPresentationResolver::resolv
                     for (const auto& node : nodes) {
                         auto path = parent;
                         path.push_back(node.id);
-                        stage_draft.nodes.emplace(path, StageNodeResolveFields{});
+                        StageNodeResolveFields fields;
+                        for (const auto& attachment : node.attachments)
+                            if (const auto* light = std::get_if<Light>(&attachment))
+                                fields.light = *light;
+                        stage_draft.nodes.emplace(path, std::move(fields));
                         self(self, node.children, std::move(path));
                     }
                 };

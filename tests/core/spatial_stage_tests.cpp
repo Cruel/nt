@@ -212,6 +212,35 @@ TEST_CASE("Light validation rejects Canvas, duplicates, and degenerate shadow fr
     CHECK_FALSE(validate_stage_node(lamp, StageSpace::World3D));
 }
 
+TEST_CASE("Mounted Light patches are sparse, atomic and independently cleared",
+          "[spatial][lighting]")
+{
+    SpatialDefinitions source;
+    const auto stage_id = id<StageId>("world");
+    auto lamp = node("lamp");
+    lamp.attachments.emplace_back(Light{.kind = LightKind::Point, .intensity = 2});
+    source.stages.emplace(stage_id, Stage{stage_id, StageSpace::World3D, {lamp}, {}});
+    StageOccurrences occurrences;
+    const auto mounting = mount(shell(), "main", "world");
+    REQUIRE(occurrences.recompose(source, {mounting}));
+    const StageNodeKey key{mounting.key, address({"lamp"})};
+    REQUIRE(occurrences.bind_desired_lights({{key, {.intensity = 4}}}));
+    auto evaluate = [&] {
+        const auto& stage = occurrences.snapshot().stages.front();
+        auto transforms = evaluate_stage(stage, {}, {}, {});
+        REQUIRE(transforms);
+        return evaluate_stage_lighting(stage, transforms.value());
+    };
+    REQUIRE(evaluate().direct.size() == 1);
+    CHECK(evaluate().direct[0].linear_rgb.x == Approx(4));
+    CHECK_FALSE(occurrences.bind_desired_lights({{key, {.range = -1}}}));
+    CHECK(evaluate().direct[0].linear_rgb.x == Approx(4));
+    REQUIRE(occurrences.bind_desired_lights({{key, {.enabled = false}}}));
+    CHECK(evaluate().direct.empty());
+    REQUIRE(occurrences.bind_desired_lights({}));
+    CHECK(evaluate().direct[0].linear_rgb.x == Approx(2));
+}
+
 TEST_CASE("Inline Stage lowering reserves Room-qualified identities", "[spatial]")
 {
     auto spatial = definitions();

@@ -89,6 +89,9 @@ public:
     [[nodiscard]] core::Result<void, core::Diagnostics>
     set_stage_node_position(const core::StageMountSlotId& slot, std::string_view path,
                             Vec3 position);
+    [[nodiscard]] core::Result<void, core::Diagnostics>
+    set_stage_node_light(const std::optional<core::StageMountSlotId>& slot, std::string_view path,
+                         const core::LightOverride& patch);
 
 private:
     core::RoomPresentationDraft* m_draft = nullptr;
@@ -401,6 +404,9 @@ public:
     remove_mounted_stage(core::StageMountKey key) const;
     [[nodiscard]] core::Result<std::optional<core::DesiredMountedStage>, core::Diagnostics>
     mounted_stage(const core::StageMountKey& key) const;
+    [[nodiscard]] core::Result<void, core::Diagnostics>
+    set_stage_light(const core::StageId& stage, core::StageNodePath path,
+                    core::LightOverride patch) const;
     [[nodiscard]] core::Result<void, core::Diagnostics>
     apply_model_playback(core::PresentationOwner owner,
                          core::compiled::ModelPlaybackCommand command) const;

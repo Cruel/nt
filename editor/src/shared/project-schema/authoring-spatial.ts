@@ -107,6 +107,32 @@ export const spatialVisualColorSchema = z
   .string()
   .regex(/^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/u);
 export const spatialToneMappingSchema = z.enum(['aces', 'reinhard', 'none']);
+export const spatialLightPatchSchema = nativeOperation(
+  'spatial.light-patch',
+  z
+    .object({
+      enabled: z.boolean().optional(),
+      color: spatialVisualColorSchema.optional(),
+      groundColor: spatialVisualColorSchema.optional(),
+      intensity: nonnegative.optional(),
+      range: positive.optional(),
+      innerConeAngleDeg: nonnegative.lt(90).optional(),
+      outerConeAngleDeg: nonnegative.lt(90).optional(),
+    })
+    .strict()
+    .superRefine((patch, ctx) => {
+      if (
+        patch.innerConeAngleDeg !== undefined &&
+        patch.outerConeAngleDeg !== undefined &&
+        patch.innerConeAngleDeg > patch.outerConeAngleDeg
+      )
+        ctx.addIssue({
+          code: 'custom',
+          path: ['innerConeAngleDeg'],
+          message: 'Inner cone must not exceed outer cone.',
+        });
+    }),
+);
 const lightCommon = {
   enabled: z.boolean().optional(),
   intensity: nonnegative.optional(),

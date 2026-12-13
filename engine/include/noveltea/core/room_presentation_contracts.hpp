@@ -3,6 +3,7 @@
 #include "noveltea/core/feature_view.hpp"
 #include "noveltea/core/result.hpp"
 #include "noveltea/core/spatial_math.hpp"
+#include "noveltea/core/stage_light.hpp"
 
 #include <functional>
 #include <map>
@@ -28,6 +29,7 @@ using RoomPresentationTextTokenResolver =
 struct StageNodeResolveFields {
     std::optional<bool> visible;
     std::optional<Vec3> position;
+    std::optional<Light> light = std::nullopt;
 };
 
 // Only public authored node paths are admitted. These values are derived on

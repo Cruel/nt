@@ -128,6 +128,7 @@ struct SavedPresentationRecords {
     std::vector<SavedDesiredAudioFilter> desired_audio_filters;
     std::optional<PresentedTextState> presented_text;
     std::optional<ActiveChoiceState> active_choice;
+    SavedStageLightState stage_lights;
 };
 
 nlohmann::json encode_presentation_records(const CompiledProject& project, const SaveState& save);

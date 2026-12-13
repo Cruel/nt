@@ -172,6 +172,7 @@ protected:
     PresentationSessionId m_presentation_session;
     ShellPresentationScopeId m_shell_presentation_scope;
     StageDesiredState m_stage_desired;
+    StageLightState m_stage_lights;
     std::set<StageId> m_continuous_stages;
     std::optional<RoomVisitInstanceId> m_continuous_reset;
     StageFeatureState m_stage_features;
@@ -408,6 +409,12 @@ public:
     {
         return m_stage_motion;
     }
+    [[nodiscard]] const StageLightState& stage_light_state() const noexcept
+    {
+        return m_stage_lights;
+    }
+    [[nodiscard]] Result<void, Diagnostics>
+    set_stage_node_light(const CompiledProject& project, StageNodeKey key, LightOverride patch);
     [[nodiscard]] const ModelPlaybackState& model_playback_state() const noexcept
     {
         return m_model_playback;

@@ -2155,6 +2155,93 @@ decode_scene_instruction(Decoder& decoder, const nlohmann::json& value, std::str
         return SceneInstruction{
             ModelPlaybackInstruction{std::move(*id), std::move(condition), std::move(*cmd)}};
     }
+    if (*kind == "set-stage-light") {
+        SCENE_FIELDS("owner", "target", "patch");
+        const auto* owner_value = decoder.member(value, "owner", pointer);
+        const auto* target = decoder.member(value, "target", pointer);
+        const auto* patch = decoder.member(value, "patch", pointer);
+        auto owner = owner_value ? decode_scene_presentation_owner(decoder, *owner_value,
+                                                                   pointer_child(pointer, "owner"))
+                                 : std::nullopt;
+        const auto target_path = pointer_child(pointer, "target");
+        const auto patch_path = pointer_child(pointer, "patch");
+        if (!owner || !target || !patch ||
+            !decoder.object(*target, target_path, {"slotId", "address"}) ||
+            !decoder.object(*patch, patch_path,
+                            {"enabled", "color", "groundColor", "intensity", "range",
+                             "innerConeAngleDeg", "outerConeAngleDeg"}))
+            return std::nullopt;
+        const auto* slot_value = decoder.member(*target, "slotId", target_path);
+        const auto* address_value = decoder.member(*target, "address", target_path);
+        auto slot = slot_value ? decoder.id<StageMountSlotId>(*slot_value,
+                                                              pointer_child(target_path, "slotId"))
+                               : std::nullopt;
+        const auto address_path = pointer_child(target_path, "address");
+        if (!slot || !address_value ||
+            !decoder.object(*address_value, address_path, {"compositionInstances", "terminal"}))
+            return std::nullopt;
+        const auto path = [&](const nlohmann::json& item, const std::string& p) {
+            return decoder.array<StageNodeId>(item, p, [&](const auto& segment, const auto& sp) {
+                return decoder.id<StageNodeId>(segment, sp);
+            });
+        };
+        const auto* instances =
+            decoder.member(*address_value, "compositionInstances", address_path);
+        const auto* terminal = decoder.member(*address_value, "terminal", address_path);
+        if (!instances || !terminal)
+            return std::nullopt;
+        auto instance_paths = decoder.array<StageNodePath>(
+            *instances, pointer_child(address_path, "compositionInstances"), path);
+        auto terminal_path = path(*terminal, pointer_child(address_path, "terminal"));
+        if (!instance_paths || !terminal_path)
+            return std::nullopt;
+        StageNodeAddress address{std::move(*instance_paths), std::move(*terminal_path)};
+        if (!valid_stage_node_address(address)) {
+            decoder.error(k_code_type, "Invalid Light target address.", address_path);
+            return std::nullopt;
+        }
+        LightOverride fields;
+        const auto color = [&](const char* name, std::optional<Color>& output) {
+            const auto it = patch->find(name);
+            if (it == patch->end())
+                return true;
+            const auto p = pointer_child(patch_path, name);
+            const auto text = decoder.string(*it, p);
+            if (text)
+                output = parse_light_color(*text);
+            if (!output)
+                decoder.error(k_code_type, "Expected hexadecimal RGB or RGBA color.", p);
+            return output.has_value();
+        };
+        const auto number = [&](const char* name, std::optional<float>& output) {
+            const auto it = patch->find(name);
+            if (it == patch->end())
+                return true;
+            const auto p = pointer_child(patch_path, name);
+            auto n = decoder.finite_number(*it, p);
+            if (!n || std::abs(*n) > std::numeric_limits<float>::max()) {
+                decoder.error(k_code_number, "Light field must fit a finite float.", p);
+                return false;
+            }
+            output = static_cast<float>(*n);
+            return true;
+        };
+        if (const auto it = patch->find("enabled"); it != patch->end()) {
+            fields.enabled = decoder.boolean(*it, pointer_child(patch_path, "enabled"));
+            if (!fields.enabled)
+                return std::nullopt;
+        }
+        if (!color("color", fields.color) || !color("groundColor", fields.ground_color) ||
+            !number("intensity", fields.intensity) || !number("range", fields.range) ||
+            !number("innerConeAngleDeg", fields.inner_cone_angle_deg) ||
+            !number("outerConeAngleDeg", fields.outer_cone_angle_deg) ||
+            !valid_light_override(fields)) {
+            decoder.error(k_code_type, "Invalid Light patch.", patch_path);
+            return std::nullopt;
+        }
+        return SceneInstruction{SetStageLightInstruction{
+            std::move(*id), std::move(condition), *owner, {*slot, std::move(address)}, fields}};
+    }
     if (*kind == "set-composition-inputs") {
         SCENE_FIELDS("owner", "target", "set", "clear", "resetAll");
         const auto* owner_value = decoder.member(value, "owner", pointer);

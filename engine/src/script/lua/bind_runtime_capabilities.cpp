@@ -858,6 +858,57 @@ parse_material_parameter_value(const sol::object& object)
                                    "Material vector must have exactly 2, 3, or 4 components"));
 }
 
+std::optional<Color> parse_light_hex_color(const sol::object& value)
+{
+    if (value.get_type() != sol::type::string)
+        return std::nullopt;
+    return core::parse_light_color(value.as<std::string>());
+}
+
+core::Result<core::LightOverride, core::Diagnostics> parse_light_patch(const sol::table& table)
+{
+    using Result = core::Result<core::LightOverride, core::Diagnostics>;
+    const auto bad = [] {
+        return Result::failure(
+            invalid("spatial.invalid_light_patch", "Invalid Light patch fields"));
+    };
+    core::LightOverride result;
+    for (const auto& [key, value] : table) {
+        if (key.get_type() != sol::type::string)
+            return bad();
+        const auto name = key.as<std::string>();
+        if (name == "enabled") {
+            if (value.get_type() != sol::type::boolean)
+                return bad();
+            result.enabled = value.as<bool>();
+        } else if (name == "color" || name == "groundColor") {
+            auto color = parse_light_hex_color(value);
+            if (!color)
+                return bad();
+            (name == "color" ? result.color : result.ground_color) = color;
+        } else {
+            std::optional<float>* field = nullptr;
+            if (name == "intensity")
+                field = &result.intensity;
+            else if (name == "range")
+                field = &result.range;
+            else if (name == "innerConeAngleDeg")
+                field = &result.inner_cone_angle_deg;
+            else if (name == "outerConeAngleDeg")
+                field = &result.outer_cone_angle_deg;
+            if (!field || value.get_type() != sol::type::number)
+                return bad();
+            const auto number = value.as<double>();
+            if (!std::isfinite(number) || std::abs(number) > std::numeric_limits<float>::max())
+                return bad();
+            *field = static_cast<float>(number);
+        }
+    }
+    if (!core::valid_light_override(result))
+        return bad();
+    return Result::success(result);
+}
+
 core::Result<core::MaterialParameterBinding, core::Diagnostics>
 parse_material_parameter_binding(const sol::table& binding)
 {
@@ -1653,6 +1704,51 @@ void bind_runtime_capabilities(lua_State* state, LuaRuntimeBindingState* binding
                     return draft->set_stage_node_position(*parsed.value_if(), path, {x, y, z});
                 }));
         });
+    const auto draft_light = [binding](std::optional<std::string> slot, std::string path,
+                                       sol::table patch, sol::this_state state) -> MutationResult {
+        sol::state_view view(state);
+        using Result = core::Result<void, core::Diagnostics>;
+        std::optional<core::StageMountSlotId> selected;
+        if (slot) {
+            auto parsed = parse_id<core::StageMountSlotId>(*slot);
+            if (!parsed)
+                return mutation(view, Result::failure(parsed.error()));
+            selected = *parsed.value_if();
+        }
+        auto parsed = parse_light_patch(patch);
+        if (!parsed)
+            return mutation(view, Result::failure(parsed.error()));
+        return mutation(view,
+                        with_capabilities(binding, [&](const runtime::RuntimeCapabilitySet& caps) {
+                            auto* draft = caps.room_composition_draft();
+                            if (!draft)
+                                return Result::failure(invalid("stage_resolve.draft_closed",
+                                                               "Stage draft is unavailable"));
+                            return draft->set_stage_node_light(selected, path, *parsed.value_if());
+                        }));
+    };
+    const auto bind_draft_light = [&](sol::table table) {
+        table.set_function(
+            "set_light",
+            sol::overload(
+                [draft_light](std::string path, sol::table patch, sol::this_state state) {
+                    return draft_light(std::nullopt, std::move(path), patch, state);
+                },
+                [draft_light](sol::table, std::string path, sol::table patch,
+                              sol::this_state state) {
+                    return draft_light(std::nullopt, std::move(path), patch, state);
+                },
+                [draft_light](std::string slot, std::string path, sol::table patch,
+                              sol::this_state state) {
+                    return draft_light(std::move(slot), std::move(path), patch, state);
+                },
+                [draft_light](sol::table, std::string slot, std::string path, sol::table patch,
+                              sol::this_state state) {
+                    return draft_light(std::move(slot), std::move(path), patch, state);
+                }));
+    };
+    bind_draft_light(stage_presentation);
+    bind_draft_light(room_presentation);
     noveltea["stage_presentation"] = stage_presentation;
 
     sol::table instances = lua.create_table();
@@ -2303,6 +2399,40 @@ void bind_runtime_capabilities(lua_State* state, LuaRuntimeBindingState* binding
                 object["bounds"] = bounds;
             }
             return {sol::make_object(view, object), nil(view)};
+        });
+    stages.set_function(
+        "set_light",
+        [binding](std::string stage_name, std::string node_path, sol::table patch,
+                  sol::this_state state) -> MutationResult {
+            sol::state_view view(state);
+            using Result = core::Result<void, core::Diagnostics>;
+            auto stage = parse_id<core::StageId>(std::move(stage_name));
+            auto parsed = parse_light_patch(patch);
+            if (!stage)
+                return mutation(view, Result::failure(stage.error()));
+            if (!parsed)
+                return mutation(view, Result::failure(parsed.error()));
+            core::StageNodePath path;
+            std::string_view remaining = node_path;
+            while (!remaining.empty()) {
+                const auto slash = remaining.find('/');
+                auto id = core::StageNodeId::create(std::string(remaining.substr(0, slash)));
+                if (!id || path.size() >= core::max_stage_node_depth)
+                    return mutation(view, Result::failure(invalid("spatial.invalid_light_target",
+                                                                  "Invalid node path")));
+                path.push_back(std::move(id).value());
+                if (slash == std::string_view::npos)
+                    break;
+                remaining.remove_prefix(slash + 1);
+                if (remaining.empty())
+                    return mutation(view, Result::failure(invalid("spatial.invalid_light_target",
+                                                                  "Invalid node path")));
+            }
+            return mutation(
+                view, with_capabilities(binding, [&](const runtime::RuntimeCapabilitySet& caps) {
+                    return caps.set_stage_light(*stage.value_if(), std::move(path),
+                                                *parsed.value_if());
+                }));
         });
     noveltea["stages"] = stages;
 

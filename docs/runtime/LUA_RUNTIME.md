@@ -462,6 +462,16 @@ the pointer, whereas a viewport miss continues to the Stages underneath. Declare
 IDs directly as the second argument; computed Stage IDs must be listed as typed Stage record
 targets in the script record or gameplay Lua step's `additionalDependencies.targets`.
 
+`noveltea.stages.set_light(stageId, nodePath, patch)` queues a durable Light
+override for a unique active gameplay World3D Stage instance. `nodePath` is a
+slash-separated authored node path. Ambiguous or missing targets are rejected.
+The patch accepts `enabled`, `color` and `groundColor` (hex sRGB strings),
+`intensity`, `range`, `innerConeAngleDeg` and `outerConeAngleDeg`, subject to the
+Light kind and its bounds. Omitted fields retain earlier overrides; `{}` clears
+the override. Stage and Room resolve hooks may use `draft:set_light(nodePath,
+patch)` to change the derived Light instead (an optional first slot argument
+disambiguates Room drafts). Resolve changes are recomputed, not saved.
+
 The corresponding authored fields are `sessionStages` in `project.yaml` and `mount-stage` /
 `unmount-stage` Scene instructions. They use `slotId`, `stage`, `order`, `bounds`,
 `visible`, `admitsInput`, and `duringModalActivity`, with the ordinary Scene presentation

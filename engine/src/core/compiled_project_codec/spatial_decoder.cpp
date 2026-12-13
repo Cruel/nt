@@ -69,24 +69,10 @@ std::optional<Color> visual_color(Decoder& decoder, const Json& value, const std
     const auto text = decoder.string(value, path);
     if (!text)
         return std::nullopt;
-    const auto invalid = [&]() -> std::optional<Color> {
+    auto result = parse_light_color(*text);
+    if (!result)
         decoder.error(k_code_type, "Expected a hexadecimal RGB or RGBA color.", path);
-        return std::nullopt;
-    };
-    if ((text->size() != 4 && text->size() != 7 && text->size() != 9) || text->front() != '#')
-        return invalid();
-    const auto width = text->size() == 4 ? 1u : 2u;
-    unsigned channels[]{0, 0, 0, 255};
-    for (std::size_t i = 0; i < (text->size() - 1) / width; ++i) {
-        const auto* start = text->data() + 1 + i * width;
-        const auto* end = start + width;
-        const auto parsed = std::from_chars(start, end, channels[i], 16);
-        if (parsed.ec != std::errc{} || parsed.ptr != end)
-            return invalid();
-        if (width == 1)
-            channels[i] *= 17;
-    }
-    return Color::from_rgba8(channels[0], channels[1], channels[2], channels[3]);
+    return result;
 }
 
 std::optional<Light> decode_light(Decoder& decoder, const Json& value, const std::string& path)

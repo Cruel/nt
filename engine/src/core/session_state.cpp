@@ -1278,6 +1278,8 @@ void SessionState::remove_presentation_owned_by(const PresentationOwner& owner) 
                   [&owner](const auto& mount) { return mount.key.owner == owner; });
     std::erase_if(m_stage_desired,
                   [&owner](const auto& value) { return value.first.mount.owner == owner; });
+    std::erase_if(m_stage_lights,
+                  [&owner](const auto& value) { return value.first.mount.owner == owner; });
     std::erase_if(m_stage_motion,
                   [&owner](const auto& value) { return value.first.mount.owner == owner; });
     std::erase_if(m_model_motion_phases,
@@ -1349,6 +1351,7 @@ Result<void, Diagnostics> SessionState::remove_mounted_stage(const StageMountKey
         return Result<void, Diagnostics>::success();
     std::erase_if(m_desired_mounted_stages, [&](const auto& mount) { return mount.key == key; });
     std::erase_if(m_stage_desired, [&](const auto& entry) { return entry.first.mount == key; });
+    std::erase_if(m_stage_lights, [&](const auto& entry) { return entry.first.mount == key; });
     std::erase_if(m_stage_motion, [&](const auto& entry) { return entry.first.mount == key; });
     std::erase_if(m_model_motion_phases,
                   [&](const auto& entry) { return entry.first.mount == key; });
@@ -1380,6 +1383,8 @@ Result<void, Diagnostics> SessionState::upsert_mounted_stage(const CompiledProje
         if (found->stage != mount.stage) {
             const auto key = mount.key;
             std::erase_if(m_stage_desired,
+                          [&](const auto& entry) { return entry.first.mount == key; });
+            std::erase_if(m_stage_lights,
                           [&](const auto& entry) { return entry.first.mount == key; });
             std::erase_if(m_stage_motion,
                           [&](const auto& entry) { return entry.first.mount == key; });
@@ -1439,6 +1444,79 @@ Result<void, Diagnostics> SessionState::set_stage_node_transform(const CompiledP
         m_stage_desired.erase(key);
     else
         m_stage_desired.insert_or_assign(std::move(key), std::move(value));
+    return Result<void, Diagnostics>::success();
+}
+
+Result<void, Diagnostics> SessionState::set_stage_node_light(const CompiledProject& project,
+                                                             StageNodeKey key, LightOverride patch)
+{
+    auto owner = validate_presentation_owner(project, key.mount.owner);
+    if (!owner)
+        return owner;
+    const auto invalid = [] {
+        return Result<void, Diagnostics>::failure(feature_error(
+            "spatial.invalid_desired_light", "Invalid Light override target or fields"));
+    };
+    const auto* spatial = project.spatial();
+    if (!spatial || !valid_stage_node_address(key.address) || !valid_light_override(patch))
+        return invalid();
+    std::optional<StageId> stage_id;
+    if (const auto* mounted = mounted_stage(key.mount))
+        stage_id = mounted->stage;
+    else if (const auto* continuous =
+                 std::get_if<ContinuousStagePresentationOwner>(&key.mount.owner)) {
+        if (!valid_continuous_stage_node(*spatial, key))
+            return invalid();
+        stage_id = continuous->stage;
+    } else {
+        const auto room = std::visit(
+            [&](const auto& value) -> std::optional<RoomId> {
+                using T = std::decay_t<decltype(value)>;
+                if constexpr (std::is_same_v<T, CurrentRoomPresentationOwner> ||
+                              std::is_same_v<T, RoomPresentationOwner>)
+                    return value.room;
+                else if constexpr (std::is_same_v<T, ScenePresentationOwner>) {
+                    if (const auto* scene = project.find_scene(value.scene))
+                        if (const auto* staged =
+                                std::get_if<compiled::StagedRoomSceneStage>(&scene->stage))
+                            return staged->room;
+                }
+                return std::nullopt;
+            },
+            key.mount.owner);
+        if (room)
+            if (const auto* mounts =
+                    room_configuration_mounts(*spatial, *room, runtime_room(*this, *room))) {
+                const auto mount =
+                    std::ranges::find(*mounts, key.mount.slot, &RoomStageMount::slot);
+                if (mount != mounts->end())
+                    stage_id = mount->stage;
+            }
+    }
+    if (!stage_id)
+        return invalid();
+    const auto stage = spatial->stages.find(*stage_id);
+    if (stage == spatial->stages.end() || stage->second.space != StageSpace::World3D)
+        return invalid();
+    const auto* node =
+        find_mounted_stage_node(*spatial, RoomStageMount{key.mount.slot, *stage_id}, key.address);
+    if (!node)
+        return invalid();
+    const auto attachment = std::ranges::find_if(
+        node->attachments, [](const auto& item) { return std::holds_alternative<Light>(item); });
+    if (attachment == node->attachments.end())
+        return invalid();
+    if (patch == LightOverride{}) {
+        m_stage_lights.erase(key);
+        return Result<void, Diagnostics>::success();
+    }
+    auto combined = LightOverride{};
+    if (const auto found = m_stage_lights.find(key); found != m_stage_lights.end())
+        combined = found->second;
+    merge_light_override(combined, patch);
+    if (!apply_light_override(std::get<Light>(*attachment), combined))
+        return invalid();
+    m_stage_lights.insert_or_assign(std::move(key), combined);
     return Result<void, Diagnostics>::success();
 }
 

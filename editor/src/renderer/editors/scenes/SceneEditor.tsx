@@ -178,6 +178,7 @@ function isPresentationOwnedStep(step: SceneStepData): step is Extract<
       | 'postprocess-effect'
       | 'stage-motion'
       | 'set-composition-inputs'
+      | 'set-stage-light'
       | 'model-playback'
       | 'transition-group';
   }
@@ -192,6 +193,7 @@ function isPresentationOwnedStep(step: SceneStepData): step is Extract<
     step.type === 'postprocess-effect' ||
     step.type === 'stage-motion' ||
     step.type === 'set-composition-inputs' ||
+    step.type === 'set-stage-light' ||
     step.type === 'model-playback' ||
     step.type === 'transition-group'
   );

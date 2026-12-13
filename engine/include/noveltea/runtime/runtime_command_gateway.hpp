@@ -327,6 +327,9 @@ public:
     remove_mounted_stage(core::StageMountKey key);
     [[nodiscard]] core::Result<std::optional<core::DesiredMountedStage>, core::Diagnostics>
     mounted_stage(const core::StageMountKey& key) const;
+    [[nodiscard]] core::Result<void, core::Diagnostics> set_stage_light(const core::StageId& stage,
+                                                                        core::StageNodePath path,
+                                                                        core::LightOverride patch);
     [[nodiscard]] core::Result<void, core::Diagnostics>
     apply_model_playback(core::PresentationOwner owner,
                          core::compiled::ModelPlaybackCommand command);

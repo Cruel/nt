@@ -108,6 +108,7 @@ const std::set<std::string> implemented_operations{"value.default",
                                                    "spatial.controller",
                                                    "spatial.activity-scope",
                                                    "spatial.light-bounds",
+                                                   "spatial.light-patch",
                                                    "layout.contract-input",
                                                    "layout.state-shape",
                                                    "profile.property-default",
@@ -865,6 +866,13 @@ class Validator {
                             }
                         }
                     }
+        } else if (id == "spatial.light-patch") {
+            if (value && value->is_object() && value->contains("innerConeAngleDeg") &&
+                value->contains("outerConeAngleDeg") &&
+                value->at("innerConeAngleDeg").as<double>() >
+                    value->at("outerConeAngleDeg").as<double>())
+                issue(errors, path + "/innerConeAngleDeg", "semantic." + id,
+                      "Inner cone must not exceed outer cone.");
         } else if (id == "spatial.light-bounds") {
             if (!value || !value->is_object())
                 return;

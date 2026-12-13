@@ -24,6 +24,10 @@ import {
   spatialLightSchema,
 } from '../../shared/project-schema/authoring-spatial';
 import { defaultMaterialData } from '../../shared/project-schema/authoring-materials';
+import {
+  defaultSceneStep,
+  sceneStepDataSchema,
+} from '../../shared/project-schema/authoring-scenes';
 import { createAuthoringProject } from '../../shared/project-schema/authoring-project';
 import { compileAuthoringProjectValue } from '../../shared/authoring-compiler-lowering';
 import { lowerSpatialAuthoringProject } from '../../shared/authoring-compiler-shared-lowering';
@@ -64,6 +68,22 @@ it('admits only kind-specific World3D Light fields and valid shadow bounds', () 
       .success,
   ).toBe(false);
   expect(compositionDataSchema.safeParse({ kind: 'composition', nodes }).success).toBe(true);
+});
+
+it('validates sparse Light Scene cue patches, including an explicit reset', () => {
+  const cue = defaultSceneStep('set-stage-light');
+  expect(sceneStepDataSchema.safeParse(cue).success).toBe(true);
+  expect(sceneStepDataSchema.safeParse({ ...cue, patch: {} }).success).toBe(true);
+  expect(sceneStepDataSchema.safeParse({ ...cue, patch: { intensity: -1 } }).success).toBe(false);
+  expect(sceneStepDataSchema.safeParse({ ...cue, patch: { castShadows: true } }).success).toBe(
+    false,
+  );
+  expect(
+    sceneStepDataSchema.safeParse({
+      ...cue,
+      patch: { innerConeAngleDeg: 30, outerConeAngleDeg: 20 },
+    }).success,
+  ).toBe(false);
 });
 
 it('seeds new World3D templates without changing Canvas or opt-out templates', () => {

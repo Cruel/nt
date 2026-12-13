@@ -231,6 +231,64 @@ TEST_CASE("SaveState persists desired Camera View but no finite interpolation pr
     CHECK(restored.value().camera_views().front().view == desired.view);
 }
 
+TEST_CASE("Sparse desired Light overrides survive Save V1 and session restoration",
+          "[lighting][save]")
+{
+    const auto project = load_fixture("minimal.json", [](nlohmann::json& document) {
+        document["stages"].push_back(nlohmann::json::parse(R"({
+            "id":"light-stage","space":"world-3d","nodes":[
+                {"id":"camera","camera":{"projection":"perspective-3d"}},
+                {"id":"lamp","light":{"kind":"spot","castShadows":true}}
+            ]
+        })"));
+        document["sessionStages"] = nlohmann::json::parse(R"([
+            {"slotId":"lighting","stage":{"kind":"stage","id":"light-stage"}}
+        ])");
+    });
+    auto state = make_state(project);
+    FlowExecutor flow(project, state);
+    finish_initial_room_transition(flow);
+    const StageNodeKey key{{state.session_presentation_owner(), id<StageMountSlotId>("lighting")},
+                           {{}, {id<StageNodeId>("lamp")}}};
+    REQUIRE(state.set_stage_node_light(project, key, {.enabled = false, .intensity = 2.5f}));
+    REQUIRE(state.set_stage_node_light(project, key, {.range = 12.f}));
+    CHECK_FALSE(state.set_stage_node_light(project, key, {.outer_cone_angle_deg = 0.f}));
+    CHECK_FALSE(state.set_stage_node_light(project, key, {.ground_color = noveltea::Color{}}));
+    const auto expected = state.stage_light_state().at(key);
+    CHECK(expected.enabled == false);
+    CHECK(expected.intensity == 2.5f);
+    CHECK(expected.range == 12.f);
+    auto snapshot = make_save_state(project, state);
+    REQUIRE(snapshot);
+    CHECK(snapshot.value().stage_desired.empty());
+    REQUIRE(snapshot.value().stage_lights.size() == 1);
+    auto encoded = encode_save_state(project, snapshot.value());
+    REQUIRE(encoded);
+    const auto& records = encoded.value()["presentation"]["stageNodes"];
+    const auto record =
+        std::ranges::find_if(records, [](const auto& row) { return row.contains("light"); });
+    REQUIRE(record != records.end());
+    CHECK((*record)["light"] ==
+          nlohmann::json{{"enabled", false}, {"intensity", 2.5}, {"range", 12}});
+    CHECK((*record)["transform"].is_null());
+    auto decoded = decode_save_state(project, encoded.value(), "light-save.json");
+    REQUIRE(decoded);
+    CHECK(decoded.value().stage_lights == snapshot.value().stage_lights);
+    auto restored = test_support::restore_session(project, decoded.value());
+    REQUIRE(restored);
+    REQUIRE(restored.value().stage_light_state().size() == 1);
+    CHECK(restored.value().stage_light_state().begin()->second == expected);
+    auto malformed = encoded.value();
+    const auto index = static_cast<std::size_t>(record - records.begin());
+    malformed["presentation"]["stageNodes"][index]["light"] = nlohmann::json::object();
+    CHECK_FALSE(decode_save_state_wire(malformed, "empty-light.json"));
+    malformed = encoded.value();
+    malformed["presentation"]["stageNodes"][index]["light"]["range"] = 0;
+    CHECK_FALSE(decode_save_state_wire(malformed, "invalid-light.json"));
+    REQUIRE(state.set_stage_node_light(project, key, {}));
+    CHECK(state.stage_light_state().empty());
+}
+
 TEST_CASE("native SaveState projects all typed Property overrides")
 {
     const auto project = load_fixture("trait-properties-localization.json");
