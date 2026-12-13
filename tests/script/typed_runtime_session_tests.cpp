@@ -8376,6 +8376,97 @@ TEST_CASE("Ambient Controller Light commands commit atomically and survive Save 
     CHECK(restored.begin()->second == expected);
 }
 
+TEST_CASE("Durable Light Controller batches reconstruct through Rollback and Replay", "[lighting]")
+{
+    Fixture fixture("scene-program.json", {}, [](nlohmann::json& document) {
+        document["stages"].push_back(nlohmann::json::parse(R"({
+          "id":"light-world","space":"world-3d","nodes":[
+            {"id":"lamp","light":{"kind":"point"},
+             "controller":{"script":{"kind":"script","id":"light-controller"}}},
+            {"id":"camera","camera":{"projection":"perspective-3d"}}
+          ]
+        })"));
+        document["sessionStages"] = nlohmann::json::parse(R"([
+          {"slotId":"lighting","stage":{"kind":"stage","id":"light-world"}}
+        ])");
+        document["resources"]["scripts"].push_back(
+            {{"id", "light-controller"},
+             {"source", {{"kind", "inline-lua"}, {"source", "return {}"}}}});
+        auto& opening = document["definitions"]["scenes"][1];
+        const auto line = [](const char* id) {
+            return nlohmann::json{
+                {"id", id},
+                {"kind", "show-text"},
+                {"text", {{"markup", "plain"}, {"source", {{"kind", "inline"}, {"text", id}}}}},
+                {"speaker", nullptr},
+                {"autosaveSafePoint", false},
+                {"wait", "input"}};
+        };
+        opening["program"]["events"] =
+            scene_events(nlohmann::json::array({line("first"), line("second"), line("third")}));
+        opening["terminal"] = {{"kind", "complete-game"}};
+        document["flowPrediction"] = nullptr;
+    });
+    const auto check = [](const auto& result) {
+        for (const auto& diagnostic : result.diagnostics)
+            UNSCOPED_INFO(diagnostic.code + ": " + diagnostic.message);
+        REQUIRE(result.diagnostics.empty());
+    };
+    const auto settle = [&](std::uint64_t id) {
+        const auto& history = fixture.session->checkpoint_service().rollback_history();
+        for (unsigned tick = 0; tick < 16 && !history.find(id); ++tick)
+            check(dispatch_settled(*fixture.session, core::AdvanceTimeInput{}));
+        REQUIRE(history.find(id));
+    };
+    const auto started = dispatch_settled(*fixture.session, core::StartRuntimeInput{});
+    check(started);
+    settle(1);
+    REQUIRE(started.publication);
+    REQUIRE(started.publication->stages);
+    const auto& lamp = stage_node_named(*started.publication->stages, "lamp");
+    const auto batch = [&](core::LightOverride patch) {
+        return core::ControllerCommandBatchInput{
+            lamp.occurrence,
+            lamp.key,
+            {core::ControllerLightCommand{lamp.occurrence, lamp.key, patch}}};
+    };
+    const auto light = [](const TypedRuntimeSession& session) {
+        const auto& lights = session.presentation_state().stage_light_state();
+        REQUIRE(lights.size() == 1);
+        return lights.begin()->second;
+    };
+    check(dispatch_settled(*fixture.session, batch({.intensity = 3.f, .range = 8.f})));
+    check(dispatch_settled(*fixture.session, core::ContinueInput{}));
+    settle(2);
+    const auto saved = light(*fixture.session);
+    const auto changed = batch({.enabled = false, .intensity = 6.f});
+    check(dispatch_settled(*fixture.session, changed));
+    check(dispatch_settled(*fixture.session, core::ContinueInput{}));
+    settle(3);
+    const auto terminal = light(*fixture.session);
+    CHECK(terminal != saved);
+    CHECK(terminal.range == saved.range);
+    const auto* target = fixture.session->rollback_target(core::RollbackInput{1});
+    REQUIRE(target);
+    ScriptRuntime rollback_runtime;
+    REQUIRE(rollback_runtime.initialize({&fixture.sources}));
+    prepare_project_scripts(rollback_runtime, fixture.project);
+    RecordingScriptPort rollback_scripts{rollback_runtime};
+    FakePresentationRuntime rollback_presentation;
+    auto rewound = fixture.session->prepare_rollback_candidate(
+        target->id, rollback_scripts, rollback_presentation, fixture.saves);
+    REQUIRE(rewound);
+    check(rewound.value()->publish_initial_state());
+    CHECK(light(*rewound.value()) == saved);
+    check(dispatch_settled(*rewound.value(), core::ReplayPlaybackInput{}));
+    auto replay = changed;
+    replay.replay_ordinal = 0;
+    check(dispatch_settled(*rewound.value(), replay));
+    CHECK(rewound.value()->controller_replay_position() == 1);
+    CHECK(light(*rewound.value()) == terminal);
+    check(dispatch_settled(*rewound.value(), core::EndPlaybackInput{}));
+}
+
 TEST_CASE("runtime Lua Model playback commands share ordered durable arbitration", "[model-ozz]")
 {
     Fixture fixture("comprehensive.json", {}, [](nlohmann::json& document) {
