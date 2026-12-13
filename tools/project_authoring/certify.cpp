@@ -1,5 +1,7 @@
 #include "contracts.hpp"
 
+#include <jsoncons/json.hpp>
+
 #include <iostream>
 #include <iterator>
 #include <string>
@@ -34,6 +36,31 @@ int main(int argc, char** argv)
                 R"({"lua":"return 'hi'"})" ||
             validate_yaml_source("StageTextContent", R"({"lua":"return 'hi'"})").accepted) {
             std::cerr << "Only ordinary TextContent accepts Lua expressions.\n";
+            return 1;
+        }
+        const auto sparse_scene = noveltea::authoring::validate_scene_source(
+            R"({"id":"scene","label":"Scene","data":{"stage":{"kind":"inherited"},"events":[{"id":"first","type":"run-lua","source":"return","timeline":{"startMs":12}}],"terminal":{"kind":"return","outcome":null}}})");
+        const auto explicit_scene = noveltea::authoring::validate_scene_source(
+            R"({"id":"scene","label":"Scene","data":{"stage":{"kind":"inherited"},"events":[{"id":"first","label":"first","type":"run-lua","source":"return","timeline":{"trackId":"main","startMs":12,"durationMs":0}}],"terminal":{"kind":"return","outcome":null}}})");
+        if (!sparse_scene.accepted || !explicit_scene.accepted ||
+            jsoncons::json::parse(sparse_scene.effective_json) !=
+                jsoncons::json::parse(explicit_scene.effective_json)) {
+            std::cerr << "Scene sibling labels and partial timelines must expand identically.\n"
+                      << noveltea::authoring::validation_result_json(sparse_scene) << '\n'
+                      << noveltea::authoring::validation_result_json(explicit_scene) << '\n';
+            return 1;
+        }
+        const auto sparse_dialogue = noveltea::authoring::validate_dialogue_source(
+            R"({"id":"dialogue","label":"Dialogue","data":{"entryBlockId":"start","blocks":[{"id":"start","type":"sequence","segments":[{"id":"line","type":"line","text":"Hello","cues":[{"id":"voice","kind":"voice","asset":"voice"},{"id":"sound","kind":"sound-effect","asset":"sound","position":{"offset":2},"skipBehavior":"stop"}]}]}],"completion":{"kind":"end"}}})");
+        const auto explicit_dialogue = noveltea::authoring::validate_dialogue_source(
+            R"({"id":"dialogue","label":"Dialogue","data":{"entryBlockId":"start","blocks":[{"id":"start","label":"start","type":"sequence","segments":[{"id":"line","type":"line","text":"Hello","cues":[{"id":"voice","kind":"voice","asset":"voice","position":{"offset":0,"order":0},"skipBehavior":"stop"},{"id":"sound","kind":"sound-effect","asset":"sound","position":{"offset":2,"order":0},"skipBehavior":"stop"}]}]}],"completion":{"kind":"end"}}})");
+        if (!sparse_dialogue.accepted || !explicit_dialogue.accepted ||
+            jsoncons::json::parse(sparse_dialogue.effective_json) !=
+                jsoncons::json::parse(explicit_dialogue.effective_json)) {
+            std::cerr
+                << "Dialogue cue-kind defaults and partial positions must expand identically.\n"
+                << noveltea::authoring::validation_result_json(sparse_dialogue) << '\n'
+                << noveltea::authoring::validation_result_json(explicit_dialogue) << '\n';
             return 1;
         }
         const auto valid = noveltea::authoring::validate_record(

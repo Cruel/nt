@@ -344,6 +344,31 @@ int main(int argc, char** argv)
                 R"({"camera":{"referenceSize":[1920,1080],"containment":{"x":0,"y":0},"zoom":1.5},"next":"retained"})",
         "appending an optional camera field after a flow container preserves ordered source "
         "identity");
+    const std::string narrative_sequence = "events:\n"
+                                           "  # Author's first Event\n"
+                                           "  - id: first\n"
+                                           "    label: first # explicit default\n"
+                                           "  - id: last\n"
+                                           "    label: Last\n"
+                                           "terminal: done # untouched\n";
+    YamlValueEdit insert_event{"/events/0", R"({"id":"new"})"};
+    insert_event.operation = YamlEditOperation::Add;
+    const auto inserted = edit_yaml_source(narrative_sequence, {insert_event});
+    require(
+        inserted.accepted &&
+            inserted.source_json ==
+                R"({"events":[{"id":"new"},{"id":"first","label":"first"},{"id":"last","label":"Last"}],"terminal":"done"})" &&
+            inserted.source.find("  # Author's first Event\n  - id: first\n"
+                                 "    label: first # explicit default\n") != std::string::npos &&
+            inserted.source.ends_with("terminal: done # untouched\n"),
+        "inserting a sparse Event preserves the existing annotated Event and sibling source");
+    if (inserted.accepted) {
+        YamlValueEdit remove_event{"/events/0", ""};
+        remove_event.operation = YamlEditOperation::Remove;
+        const auto restored = edit_yaml_source(inserted.source, {remove_event});
+        require(restored.accepted && restored.source == narrative_sequence,
+                "removing an inserted Event restores the original annotated source");
+    }
     YamlValueEdit remove_only{"/data/only", ""};
     remove_only.operation = YamlEditOperation::Remove;
     const auto empty_flow =

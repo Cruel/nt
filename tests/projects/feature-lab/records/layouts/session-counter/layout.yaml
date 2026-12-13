@@ -86,7 +86,6 @@ data:
       caption: Session panel
       scope: session
   script:
-    enabled: true
     namespace: layout_counter_ui
 id: session-counter
 label: Session counter

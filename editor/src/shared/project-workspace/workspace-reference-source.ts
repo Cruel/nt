@@ -20,5 +20,15 @@ export function assertWorkspaceYamlReferences(path: string, source: unknown): vo
   else if (path === 'typography.yaml') schema = authoringTypographySchema;
   else if (path === 'i18n/project.yaml') schema = authoringLocalizationSchema;
   else if (/^i18n\/assets\/[^/]+\.yaml$/.test(path)) schema = localizedAssets;
-  if (schema) convertYamlReferences(schema, source, 'read');
+  if (schema)
+    convertYamlReferences(
+      schema,
+      source,
+      'read',
+      path === 'project.yaml' || path === 'typography.yaml'
+        ? path
+        : path.startsWith('i18n/assets/')
+          ? 'i18n/assets/*.yaml'
+          : 'root',
+    );
 }

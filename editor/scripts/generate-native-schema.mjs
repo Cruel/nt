@@ -217,6 +217,8 @@ const files = new Map([
       singleTargetReferences,
       textContentNodes: Object.fromEntries([...textContentNodes].map((id) => [id, true])),
       sourceDefaults: {
+        assets: sparseRecordYamlSourceDefaults('assets'),
+        scripts: sparseRecordYamlSourceDefaults('scripts'),
         rooms: sparseRecordYamlSourceDefaults('rooms'),
         stages: sparseRecordYamlSourceDefaults('stages'),
         compositions: sparseRecordYamlSourceDefaults('compositions'),
@@ -238,7 +240,9 @@ const files = new Map([
             .map(([key, value]) => [`data.${key}`, value]),
         ),
         variables: { 'data.nullable': false, 'data.scope': 'global' },
-        'project.yaml': { entrypoint: null, undefinedInteractionProgram: null },
+        'project.yaml': sparseRecordYamlSourceDefaults('project.yaml'),
+        'typography.yaml': sparseRecordYamlSourceDefaults('typography.yaml'),
+        'i18n/assets/*.yaml': sparseRecordYamlSourceDefaults('i18n/assets/*.yaml'),
         'i18n/project.yaml': { sourceLocaleLock: null },
         'editor.yaml': {
           'chapters.records': {},

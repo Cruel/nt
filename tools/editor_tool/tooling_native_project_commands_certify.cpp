@@ -874,19 +874,18 @@ void certify(const std::filesystem::path& source)
                 "Asset audit remains available when an unrelated Room is malformed.");
         const auto malformed_validation = disk_validate({{"projectRoot", root}});
         require(malformed_validation.value("ok", false) &&
-                    std::any_of(malformed_validation.at("cliDiagnostics").begin(),
-                                malformed_validation.at("cliDiagnostics").end(),
-                                [](const Json& issue) {
-                                    return issue.value("code", std::string{}) ==
-                                               "WORKSPACE_SOURCE_READ" &&
-                                           issue.value("path", std::string{}) ==
-                                               "/records/rooms/active-text-finish.yaml" &&
-                                           issue.value("message", std::string{}).find(
-                                               "Quote numeric or ambiguous YAML mapping keys.") !=
-                                               std::string::npos &&
-                                           issue.value("line", 0) == 4 &&
-                                           issue.value("column", 0) == 5;
-                                }),
+                    std::any_of(
+                        malformed_validation.at("cliDiagnostics").begin(),
+                        malformed_validation.at("cliDiagnostics").end(),
+                        [](const Json& issue) {
+                            return issue.value("code", std::string{}) == "WORKSPACE_SOURCE_READ" &&
+                                   issue.value("path", std::string{}) ==
+                                       "/records/rooms/active-text-finish.yaml" &&
+                                   issue.value("message", std::string{})
+                                           .find("Quote numeric or ambiguous YAML mapping keys.") !=
+                                       std::string::npos &&
+                                   issue.value("line", 0) == 4 && issue.value("column", 0) == 5;
+                        }),
                 "Native public validation reports invalid Room YAML as a physical workspace "
                 "read failure, not a semantic record finding.");
         {
@@ -1191,6 +1190,38 @@ void certify(const std::filesystem::path& source)
                 read(variable_path).find("scope:") == std::string::npos,
             "Variable compaction commits via the same revision-checked semantic writer: " +
                 variable_commit.dump());
+
+    const auto typography_path = fixture.root / "typography.yaml";
+    auto typography_source = read(typography_path);
+    const std::string font_key = "    regular: dejavusans\n";
+    const auto font = typography_source.find(font_key);
+    require(font != std::string::npos, "Typography fixture has a DejaVu font family.");
+    typography_source.insert(font + font_key.size(), "    syntheticStyles: true\n");
+    {
+        std::ofstream output(typography_path, std::ios::binary | std::ios::trunc);
+        output << typography_source;
+    }
+    const auto typography_fmt = command({{"action", "fmt"},
+                                         {"projectRoot", root},
+                                         {"path", "typography.yaml"},
+                                         {"check", true},
+                                         {"stripDefaults", true}});
+    require(typography_fmt.value("ok", false) && typography_fmt.value("changed", false) &&
+                typography_fmt.at("removedDefaults").get<std::size_t>() >= 1 &&
+                read(typography_path) == typography_source,
+            "Typography default check must be read-only: " + typography_fmt.dump());
+    const auto typography_commit =
+        command({{"action", "fmt"},
+                 {"projectRoot", root},
+                 {"path", "typography.yaml"},
+                 {"check", false},
+                 {"stripDefaults", true},
+                 {"diskPreconditions", typography_fmt.at("diskPreconditions")}});
+    require(typography_commit.value("ok", false) &&
+                read(typography_path).find("syntheticStyles: true") == std::string::npos &&
+                read(typography_path).find("regular: dejavusans") != std::string::npos,
+            "Typography default compaction preserves the authored font reference: " +
+                typography_commit.dump());
 
     const auto locale_file = fixture.root / "i18n/locales/ja.yaml";
     const std::string message_id = "25700000-0000-4000-8000-000000000002";

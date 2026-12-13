@@ -43,6 +43,7 @@ output conventions matter.
 
 `typography.yaml` owns **Font Families** (regular and optional bold/italic Asset faces) and
 reusable **Text Styles**. Default and fallback stacks reference families, not font Assets.
+Font faces use bare Asset IDs in YAML. Declared typography defaults may be omitted.
 Text Styles can inherit other styles and override appearance by locale. Inline ActiveText spans
 can select a named family or style; Stage Text uses the same formatting without dialogue pacing
 or object links. Typography is separate from `project.yaml`; `settings.text` is not a current field.

@@ -5,39 +5,32 @@ data:
   defaultSpeaker: pilot-guide
   stageSlots:
     - id: left
-      label: left
       initial:
         character: studio-guide
         profileId: stage
         poseId: standing
         expressionId: neutral
-        appearanceId: null
         position: left
         offset:
           x: 0
           "y": 0
         scale: 0.65
-        visible: true
     - id: right
-      label: right
       speakerSync: false
       initial:
         character: studio-guide
         profileId: stage
         poseId: standing
         expressionId: neutral
-        appearanceId: null
         position: right
         offset:
           x: 0
           "y": 0
         scale: 0.65
-        visible: true
   entryBlockId: studio
   blocks:
     - id: studio
       type: sequence
-      label: studio
       segments:
         - id: baseline
           type: line
@@ -63,9 +56,6 @@ data:
           cues:
             - id: lean
               kind: stage
-              position:
-                offset: 0
-                order: 0
               mutation:
                 slotId: left
                 action: update
@@ -76,9 +66,6 @@ data:
           cues:
             - id: smile
               kind: stage
-              position:
-                offset: 0
-                order: 0
               mutation:
                 slotId: left
                 action: update
@@ -89,9 +76,6 @@ data:
           cues:
             - id: hide-badge
               kind: stage
-              position:
-                offset: 0
-                order: 0
               mutation:
                 slotId: left
                 action: update
@@ -102,9 +86,6 @@ data:
           cues:
             - id: restore-badge
               kind: stage
-              position:
-                offset: 0
-                order: 0
               mutation:
                 slotId: left
                 action: update
@@ -115,9 +96,6 @@ data:
           cues:
             - id: portrait
               kind: stage
-              position:
-                offset: 0
-                order: 0
               mutation:
                 slotId: left
                 action: update
@@ -128,9 +106,6 @@ data:
           cues:
             - id: wave
               kind: gesture
-              position:
-                offset: 0
-                order: 0
               slotId: left
               gestureId: wave
               waitForCompletion: true
@@ -143,7 +118,6 @@ data:
               kind: gesture
               position:
                 offset: 25
-                order: 0
               slotId: left
               gestureId: wave
         - id: cancel-gesture
@@ -152,9 +126,6 @@ data:
           cues:
             - id: cancel-wave
               kind: gesture
-              position:
-                offset: 0
-                order: 0
               slotId: left
               gestureId: wave
         - id: clear-target
@@ -163,9 +134,6 @@ data:
           cues:
             - id: clear-left
               kind: stage
-              position:
-                offset: 0
-                order: 0
               mutation:
                 slotId: left
                 action: clear

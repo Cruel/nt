@@ -1,5 +1,4 @@
 data:
-  contract: {}
   dependencies:
     data: []
     fonts:
@@ -7,8 +6,6 @@ data:
       - ipag
     images:
       - ui-pattern
-    scripts: []
-    stylesheets: []
   lua:
     sourceMode: file
   rcss:
@@ -16,7 +13,6 @@ data:
   rml:
     sourceMode: file
   script:
-    enabled: true
     namespace: language_board
 id: language-board
 label: Language board

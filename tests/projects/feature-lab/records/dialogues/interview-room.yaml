@@ -9,7 +9,6 @@ data:
   blocks:
     - id: intro
       type: sequence
-      label: intro
       segments:
         - id: interview-room-line
           type: line

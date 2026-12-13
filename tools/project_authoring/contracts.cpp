@@ -1477,6 +1477,29 @@ class SparseSourceProjection {
                 if (value->contains(child.key()))
                     member = value->at(child.key());
                 path.emplace_back(child.key());
+                if (!member) {
+                    const auto declared = fallback(path);
+                    if (declared && declared->is_object()) {
+                        if (declared->contains("$sibling")) {
+                            const auto sibling = declared->at("$sibling").as<std::string>();
+                            if (value->contains(sibling))
+                                value->insert_or_assign(child.key(), value->at(sibling));
+                            path.pop_back();
+                            continue;
+                        }
+                        if (declared->contains("$variant")) {
+                            const auto tag = declared->at("$variant").as<std::string>();
+                            const auto& cases = declared->at("values");
+                            if (value->contains(tag) && value->at(tag).is_string()) {
+                                const auto selected = value->at(tag).as<std::string>();
+                                if (cases.contains(selected))
+                                    value->insert_or_assign(child.key(), cases.at(selected));
+                            }
+                            path.pop_back();
+                            continue;
+                        }
+                    }
+                }
                 project(member, child.value().as<std::string>(), path, depth + 1,
                         location + "/" + pointer_token(child.key()));
                 path.pop_back();
@@ -1611,6 +1634,110 @@ public:
         rewrite(source, root_id_, path, 0, false);
         return source;
     }
+
+    // Only new physical mapping members are eligible. An already authored
+    // member may carry a comment or deliberately spell out its default.
+    void omit_new_defaults(Json& value, const Json* previous, const std::string& id,
+                           std::vector<std::string>& path, unsigned int depth) const
+    {
+        if (depth > 128 || value.is_null())
+            return;
+        const auto& current = node(id);
+        const auto kind = current.at("type").as<std::string>();
+        const auto& children = current.at("children");
+        if (kind == "lazy" || kind == "optional" || kind == "nullable" || kind == "default") {
+            omit_new_defaults(value, previous, children.at("inner").as<std::string>(), path,
+                              depth + 1);
+        } else if (kind == "pipe") {
+            omit_new_defaults(value, previous, children.at("in").as<std::string>(), path,
+                              depth + 1);
+        } else if (kind == "union") {
+            if (const auto branch = union_choice(current, value, path, depth, ""))
+                omit_new_defaults(value, previous, *branch, path, depth + 1);
+        } else if (kind == "object" && value.is_object() && id != text_id_ &&
+                   id != stage_text_id_ && !reference_target(id)) {
+            for (const auto& child : children.object_range()) {
+                if (child.key() == "$catchall" || !value.contains(child.key()))
+                    continue;
+                const auto* prior =
+                    previous && previous->is_object() && previous->contains(child.key())
+                        ? &previous->at(child.key())
+                        : nullptr;
+                const auto child_id = child.value().as<std::string>();
+                path.emplace_back(child.key());
+                auto declared = fallback(path);
+                if (declared && declared->is_object() && declared->contains("$sibling")) {
+                    const auto sibling = declared->at("$sibling").as<std::string>();
+                    declared = value.contains(sibling) ? Value{value.at(sibling)} : std::nullopt;
+                } else if (declared && declared->is_object() && declared->contains("$variant")) {
+                    const auto tag = declared->at("$variant").as<std::string>();
+                    const auto cases = declared->at("values");
+                    declared = value.contains(tag) && value.at(tag).is_string() &&
+                                       cases.contains(value.at(tag).as<std::string>())
+                                   ? Value{cases.at(value.at(tag).as<std::string>())}
+                                   : std::nullopt;
+                }
+                if (!prior && declared && child.key() != "id" && child.key() != "type" &&
+                    child.key() != "kind") {
+                    rewrite(*declared, child_id, path, depth + 1, false);
+                    if (jsoncons::json::parse(declared->to_string()) ==
+                        jsoncons::json::parse(value.at(child.key()).to_string())) {
+                        value.erase(child.key());
+                        path.pop_back();
+                        continue;
+                    }
+                }
+                omit_new_defaults(value.at(child.key()), prior, child_id, path, depth + 1);
+                path.pop_back();
+            }
+        } else if (kind == "array" && value.is_array()) {
+            path.emplace_back("*");
+            std::size_t index = 0;
+            for (auto& member : value.array_range()) {
+                const Json* prior = nullptr;
+                if (previous && previous->is_array()) {
+                    if (member.is_object() && member.contains("id")) {
+                        for (const auto& entry : previous->array_range()) {
+                            if (entry.is_object() && entry.contains("id") &&
+                                entry.at("id") == member.at("id")) {
+                                prior = &entry;
+                                break;
+                            }
+                        }
+                        // A positional identity edit is indistinguishable from
+                        // a replacement here. Prefer preserving authored fields
+                        // (including possible comments) in that ambiguous case.
+                        if (!prior && previous->size() == value.size())
+                            prior = &previous->at(index);
+                    } else if (index < previous->size()) {
+                        prior = &previous->at(index);
+                    }
+                }
+                omit_new_defaults(member, prior, children.at("element").as<std::string>(), path,
+                                  depth + 1);
+                ++index;
+            }
+            path.pop_back();
+        } else if (kind == "record" && value.is_object()) {
+            path.emplace_back("*");
+            for (auto& member : value.object_range()) {
+                const auto* prior =
+                    previous && previous->is_object() && previous->contains(member.key())
+                        ? &previous->at(member.key())
+                        : nullptr;
+                omit_new_defaults(member.value(), prior, children.at("value").as<std::string>(),
+                                  path, depth + 1);
+            }
+            path.pop_back();
+        }
+    }
+
+    Json compact_defaults(Json source, const Json* previous) const
+    {
+        std::vector<std::string> path;
+        omit_new_defaults(source, previous, root_id_, path, 0);
+        return source;
+    }
 };
 } // namespace
 
@@ -1685,6 +1812,10 @@ ValidationResult validate_yaml_source(std::string_view contract, std::string_vie
                                       std::string_view family)
 {
     try {
+        if (family.empty() && contract == "WorkspaceTypography")
+            family = "typography.yaml";
+        if (family.empty() && contract == "WorkspaceManifest")
+            family = "project.yaml";
         const auto& contracts = shared_contracts();
         return validate_record(contract, SparseSourceProjection(contracts, family, contract, "")
                                              .project(Json::parse(source_json))
@@ -1703,6 +1834,32 @@ std::string compact_yaml_references(std::string_view contract, std::string_view 
     return SparseSourceProjection(contracts, family, contract, "", true)
         .compact(Json::parse(source_json))
         .to_string();
+}
+
+std::string normalize_effective_source_defaults(std::string_view contract, std::string_view family,
+                                                std::string_view effective_json)
+{
+    return SparseSourceProjection(shared_contracts(), family, contract, "", true)
+        .project(Json::parse(effective_json))
+        .to_string();
+}
+
+std::string compact_new_yaml_defaults(std::string_view contract, std::string_view family,
+                                      std::string_view source_json,
+                                      std::string_view previous_source_json)
+{
+    const auto before = normalize_compaction_source(family, source_json);
+    if (!before.accepted)
+        return std::string(source_json);
+    const auto previous = Json::parse(previous_source_json);
+    auto candidate = SparseSourceProjection(shared_contracts(), family, contract, "", true)
+                         .compact_defaults(Json::parse(source_json), &previous)
+                         .to_string();
+    const auto after = normalize_compaction_source(family, candidate);
+    if (after.accepted &&
+        jsoncons::json::parse(before.effective_json) == jsoncons::json::parse(after.effective_json))
+        return candidate;
+    return std::string(source_json);
 }
 
 ValidationResult validate_record(std::string_view contract, std::string_view source_json)
@@ -2538,6 +2695,8 @@ std::optional<std::string> source_omission_defaults_json(std::string_view family
 {
     const auto& contracts = shared_contracts();
     const auto& families = contracts.document.at("sourceDefaults");
+    if (family.starts_with("i18n/assets/") && family.ends_with(".yaml"))
+        family = "i18n/assets/*.yaml";
     if (!families.contains(family))
         return std::nullopt;
     // The formatter compares defaults against physical YAML values.
@@ -2558,6 +2717,11 @@ ValidationResult normalize_compaction_source(std::string_view family, std::strin
     }
     if (family == "project.yaml")
         return validate_yaml_source("WorkspaceManifest", source_json, family);
+    if (family == "typography.yaml")
+        return validate_yaml_source("WorkspaceTypography", source_json, family);
+    if (family.starts_with("i18n/assets/") && family.ends_with(".yaml"))
+        return validate_yaml_source("WorkspaceLocalizationAssets", source_json,
+                                    "i18n/assets/*.yaml");
     if (family == "editor.yaml")
         return validate_record("WorkspaceTrackedEditor", source_json);
     if (family == "i18n/project.yaml")
@@ -2579,6 +2743,15 @@ ValidationResult normalize_compaction_source(std::string_view family, std::strin
         return validate_archetype_source(source_json);
     if (family == "animations")
         return validate_animation_source(source_json);
+    if (family == "assets")
+        return validate_asset_source(source_json);
+    if (family == "scripts") {
+        auto source = Json::parse(source_json);
+        if (source.is_object() && source.contains("data") && source.at("data").is_object() &&
+            !source.at("data").contains("kind"))
+            source["data"].insert_or_assign("kind", "script-module");
+        return validate_yaml_source(record_contracts().at("scripts"), source.to_string(), family);
+    }
     if (family == "materials")
         return validate_material_source(source_json);
     if (family == "interactables")

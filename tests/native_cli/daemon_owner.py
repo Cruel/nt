@@ -11,6 +11,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from sparse_fixture import with_distribution_notice
 
 
 binary = Path(sys.argv[1]).resolve()
@@ -306,8 +307,8 @@ with tempfile.TemporaryDirectory(prefix='nt-549-') as temporary:
         hits_before = daemon_status()['engineeringCounters']['exactResultHits']
         assert project_command('validate', expected=4) == invalid
         assert daemon_status()['engineeringCounters']['exactResultHits'] > hits_before
-        missing_notice_source = invalid_source.replace(
-            'distributionNotices: []', 'distributionNotices:\n    - path: notes/DOESNOTEXIST.md')
+        missing_notice_source = with_distribution_notice(
+            invalid_source, 'notes/DOESNOTEXIST.md')
         assert missing_notice_source != invalid_source
         config.write_text(missing_notice_source, encoding='utf-8')
         mixed = project_command('validate', expected=4)

@@ -6,14 +6,7 @@ data:
     kind: inherited
   events:
     - id: credits
-      label: credits
-      timeline:
-        trackId: main
-        startMs: 0
-        durationMs: 0
       type: show-text
       text: "Credits: Continue explicitly completes this playthrough and returns to the title screen."
-      speaker: null
-      wait: input
   terminal:
     kind: complete-game

@@ -12,24 +12,52 @@ data:
           - id: camera
             camera:
               projection: canvas-2d
-              referenceSize: [1920, 1080]
-              containment: {x: 0, "y": 0, width: 1920, height: 1080}
+              referenceSize: [
+                1920,
+                1080
+                ]
+              containment: {
+                  x: 0,
+                  "y": 0,
+                  width: 1920,
+                  height: 1080
+                }
           - id: background-color
             plane: world-background
             visualColor: "#1b2731"
-            bounds: {x: 0, "y": 0, width: 1920, height: 1080}
+            bounds: {
+                x: 0,
+                "y": 0,
+                width: 1920,
+                height: 1080
+              }
           - id: container
-            transform: {position: [844.8, 475.2, 0]}
-            bounds: {x: 0, "y": 0, width: 230.4, height: 194.4}
+            transform: {
+                position: [
+                  844.8,
+                  475.2,
+                  0
+                ]
+              }
+            bounds: {
+                x: 0,
+                "y": 0,
+                width: 230.4,
+                height: 194.4
+              }
             painterOrder: 10
       slotClaims:
-        - node: [container]
+        - node: [
+            container
+            ]
           placementId: container
           label: Delivered container
           occupants:
             - id: container
               interactable: workbench-container
-              condition: {kind: always}
+              condition: {
+                  kind: always
+                }
   description: The filled container is moved here while its direct child remains in the container Inventory.
   exits:
     - id: return-workbench

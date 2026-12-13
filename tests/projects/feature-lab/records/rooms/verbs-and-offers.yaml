@@ -12,164 +12,379 @@ data:
           - id: camera
             camera:
               projection: canvas-2d
-              referenceSize: [1920, 1080]
-              containment: {x: 0, "y": 0, width: 1920, height: 1080}
+              referenceSize: [
+                1920,
+                1080
+                ]
+              containment: {
+                  x: 0,
+                  "y": 0,
+                  width: 1920,
+                  height: 1080
+                }
           - id: background-color
             plane: world-background
             visualColor: "#15212a"
-            bounds: {x: 0, "y": 0, width: 1920, height: 1080}
+            bounds: {
+                x: 0,
+                "y": 0,
+                width: 1920,
+                height: 1080
+              }
           - id: guide
-            transform: {position: [1574.4, 237.6, 0]}
-            bounds: {x: 0, "y": 0, width: 268.8, height: 626.4}
+            transform: {
+                position: [
+                  1574.4,
+                  237.6,
+                  0
+                ]
+              }
+            bounds: {
+                x: 0,
+                "y": 0,
+                width: 268.8,
+                height: 626.4
+              }
             painterOrder: 5
             children:
               - id: actor-anchor
-                transform: {position: [134.4, 626.4, 0]}
+                transform: {
+                    position: [
+                      134.4,
+                      626.4,
+                      0
+                    ]
+                  }
                 painterOrder: 5
           - id: primary
-            transform: {position: [76.8, 129.6, 0]}
-            bounds: {x: 0, "y": 0, width: 134.4, height: 118.8}
+            transform: {
+                position: [
+                  76.8,
+                  129.6,
+                  0
+                ]
+              }
+            bounds: {
+                x: 0,
+                "y": 0,
+                width: 134.4,
+                height: 118.8
+              }
             painterOrder: 10
           - id: menu
-            transform: {position: [9.6, 129.6, 0]}
-            bounds: {x: 0, "y": 0, width: 134.4, height: 118.8}
+            transform: {
+                position: [
+                  9.6,
+                  129.6,
+                  0
+                ]
+              }
+            bounds: {
+                x: 0,
+                "y": 0,
+                width: 134.4,
+                height: 118.8
+              }
             painterOrder: 11
           - id: ambiguous
-            transform: {position: [422.4, 129.6, 0]}
-            bounds: {x: 0, "y": 0, width: 134.4, height: 118.8}
+            transform: {
+                position: [
+                  422.4,
+                  129.6,
+                  0
+                ]
+              }
+            bounds: {
+                x: 0,
+                "y": 0,
+                width: 134.4,
+                height: 118.8
+              }
             painterOrder: 12
           - id: exact
-            transform: {position: [76.8, 388.8, 0]}
-            bounds: {x: 0, "y": 0, width: 134.4, height: 118.8}
+            transform: {
+                position: [
+                  76.8,
+                  388.8,
+                  0
+                ]
+              }
+            bounds: {
+                x: 0,
+                "y": 0,
+                width: 134.4,
+                height: 118.8
+              }
             painterOrder: 20
           - id: prefix
-            transform: {position: [249.6, 388.8, 0]}
-            bounds: {x: 0, "y": 0, width: 134.4, height: 118.8}
+            transform: {
+                position: [
+                  249.6,
+                  388.8,
+                  0
+                ]
+              }
+            bounds: {
+                x: 0,
+                "y": 0,
+                width: 134.4,
+                height: 118.8
+              }
             painterOrder: 21
           - id: trait
-            transform: {position: [422.4, 388.8, 0]}
-            bounds: {x: 0, "y": 0, width: 134.4, height: 118.8}
+            transform: {
+                position: [
+                  422.4,
+                  388.8,
+                  0
+                ]
+              }
+            bounds: {
+                x: 0,
+                "y": 0,
+                width: 134.4,
+                height: 118.8
+              }
             painterOrder: 22
           - id: definition
-            transform: {position: [595.2, 388.8, 0]}
-            bounds: {x: 0, "y": 0, width: 134.4, height: 118.8}
+            transform: {
+                position: [
+                  595.2,
+                  388.8,
+                  0
+                ]
+              }
+            bounds: {
+                x: 0,
+                "y": 0,
+                width: 134.4,
+                height: 118.8
+              }
             painterOrder: 23
           - id: feature
-            transform: {position: [768, 388.8, 0]}
-            bounds: {x: 0, "y": 0, width: 134.4, height: 118.8}
+            transform: {
+                position: [
+                  768,
+                  388.8,
+                  0
+                ]
+              }
+            bounds: {
+                x: 0,
+                "y": 0,
+                width: 134.4,
+                height: 118.8
+              }
             painterOrder: 24
           - id: rank
-            transform: {position: [940.8, 388.8, 0]}
-            bounds: {x: 0, "y": 0, width: 134.4, height: 118.8}
+            transform: {
+                position: [
+                  940.8,
+                  388.8,
+                  0
+                ]
+              }
+            bounds: {
+                x: 0,
+                "y": 0,
+                width: 134.4,
+                height: 118.8
+              }
             painterOrder: 25
           - id: rule-derived
-            transform: {position: [1113.6, 388.8, 0]}
-            bounds: {x: 0, "y": 0, width: 134.4, height: 118.8}
+            transform: {
+                position: [
+                  1113.6,
+                  388.8,
+                  0
+                ]
+              }
+            bounds: {
+                x: 0,
+                "y": 0,
+                width: 134.4,
+                height: 118.8
+              }
             painterOrder: 26
           - id: suppressed
-            transform: {position: [1286.4, 388.8, 0]}
-            bounds: {x: 0, "y": 0, width: 134.4, height: 118.8}
+            transform: {
+                position: [
+                  1286.4,
+                  388.8,
+                  0
+                ]
+              }
+            bounds: {
+                x: 0,
+                "y": 0,
+                width: 134.4,
+                height: 118.8
+              }
             painterOrder: 27
           - id: self-parcel
-            transform: {position: [691.2, 702, 0]}
-            bounds: {x: 0, "y": 0, width: 172.8, height: 151.2}
+            transform: {
+                position: [
+                  691.2,
+                  702,
+                  0
+                ]
+              }
+            bounds: {
+                x: 0,
+                "y": 0,
+                width: 172.8,
+                height: 151.2
+              }
             painterOrder: 30
         cast:
           - id: guide
-            node: [guide, actor-anchor]
+            node: [
+              guide,
+              actor-anchor
+              ]
             character: verbs-recipient
             condition: always
             profileId: stage
             poseId: standing
             expressionId: neutral
       slotClaims:
-        - node: [guide]
+        - node: [
+            guide
+            ]
           placementId: guide
           label: Recipient
-        - node: [primary]
+        - node: [
+            primary
+            ]
           placementId: primary
           label: Primary
           occupants:
             - id: primary
               interactable: primary-target
-              condition: {kind: always}
-        - node: [menu]
+              condition: {
+                  kind: always
+                }
+        - node: [
+            menu
+            ]
           placementId: menu
           label: Menu
           occupants:
             - id: menu
               interactable: menu-target
-              condition: {kind: always}
-        - node: [ambiguous]
+              condition: {
+                  kind: always
+                }
+        - node: [
+            ambiguous
+            ]
           placementId: ambiguous
           label: Ambiguous
           occupants:
             - id: ambiguous
               interactable: ambiguous-target
-              condition: {kind: always}
-        - node: [exact]
+              condition: {
+                  kind: always
+                }
+        - node: [
+            exact
+            ]
           placementId: exact
           label: Exact
           occupants:
             - id: exact
               interactable: offer-exact
-              condition: {kind: always}
-        - node: [prefix]
+              condition: {
+                  kind: always
+                }
+        - node: [
+            prefix
+            ]
           placementId: prefix
           label: Prefix
           occupants:
             - id: prefix
               interactable: offer-prefix-one
-              condition: {kind: always}
-        - node: [trait]
+              condition: {
+                  kind: always
+                }
+        - node: [
+            trait
+            ]
           placementId: trait
           label: Trait
           occupants:
             - id: trait
               interactable: offer-trait
-              condition: {kind: always}
-        - node: [definition]
+              condition: {
+                  kind: always
+                }
+        - node: [
+            definition
+            ]
           placementId: definition
           label: Definition
           occupants:
             - id: definition
               interactable: offer-definition
-              condition: {kind: always}
-        - node: [feature]
+              condition: {
+                  kind: always
+                }
+        - node: [
+            feature
+            ]
           placementId: feature
           label: Feature owner
           occupants:
             - id: feature
               interactable: offer-feature-owner
-              condition: {kind: always}
-        - node: [rank]
+              condition: {
+                  kind: always
+                }
+        - node: [
+            rank
+            ]
           placementId: rank
           label: Rank
           occupants:
             - id: rank
               interactable: offer-ranked
-              condition: {kind: always}
-        - node: [rule-derived]
+              condition: {
+                  kind: always
+                }
+        - node: [
+            rule-derived
+            ]
           placementId: rule-derived
           label: Rule Offer
           occupants:
             - id: rule-derived
               interactable: offer-rule-derived
-              condition: {kind: always}
-        - node: [suppressed]
+              condition: {
+                  kind: always
+                }
+        - node: [
+            suppressed
+            ]
           placementId: suppressed
           label: Suppressed
           occupants:
             - id: suppressed
               interactable: offer-suppressed
-              condition: {kind: always}
-        - node: [self-parcel]
+              condition: {
+                  kind: always
+                }
+        - node: [
+            self-parcel
+            ]
           placementId: self-parcel
           label: Builder parcel
           occupants:
             - id: self-parcel
               interactable: builder-self-parcel
-              condition: {kind: always}
+              condition: {
+                  kind: always
+                }
   description:
     text: Exercise Primary Activate, explicit and rule-derived Offers, specificity/rank suppression, and the named-slot Command Builder.
     markup: active-text

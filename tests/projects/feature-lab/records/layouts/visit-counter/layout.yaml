@@ -86,7 +86,6 @@ data:
       caption: Visit panel
       scope: visit
   script:
-    enabled: true
     namespace: layout_counter_ui
 id: visit-counter
 label: Visit counter

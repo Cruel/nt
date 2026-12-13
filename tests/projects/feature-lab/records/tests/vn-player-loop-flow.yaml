@@ -9,7 +9,9 @@ data:
       label: Start with an isolated Profile
       input: set-profile-state
       setProfileState:
-        unlocks: [vn-signal]
+        unlocks: [
+          vn-signal
+          ]
         properties:
           vn-visits: 1
     - id: navigate

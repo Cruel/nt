@@ -561,6 +561,25 @@ void source_diff(const Json* before, const Json* after, const std::string& point
                         edits);
         return;
     }
+    // For a pure insertion retain the source-backed entries and their comments.
+    // Only edit the sequence as a whole when its existing order cannot be retained.
+    if (before && after && before->is_array() && after->is_array() && !before->empty() &&
+        before->size() < after->size()) {
+        std::vector<std::size_t> inserted;
+        std::size_t prior = 0;
+        for (std::size_t i = 0; i < after->size(); ++i) {
+            if (prior < before->size() && before->at(prior) == after->at(i))
+                ++prior;
+            else
+                inserted.push_back(i);
+        }
+        if (prior == before->size()) {
+            for (const auto i : inserted)
+                source_diff(nullptr, &after->at(i), pointer + "/" + std::to_string(i), patches,
+                            edits);
+            return;
+        }
+    }
     if (pointer.empty())
         throw std::runtime_error("Cannot replace the Room document root.");
     YamlValueEdit edit{pointer, after ? after->to_string() : ""};
@@ -815,7 +834,8 @@ void projected_authored_delta(const Json* base, const Json* next, const std::str
 // normalized defaults into the authored source, and fail closed when the
 // requested parent is not a known implicit object or array.
 void materialize_implicit_parents(Json& working, const Json& effective, const RoomPatch& operation,
-                                  std::vector<RoomPatch>& resolved)
+                                  std::vector<RoomPatch>& resolved,
+                                  bool copy_default_parent = false)
 {
     const auto parent_end = operation.path.rfind('/');
     for (std::size_t end = operation.path.find('/', 1);
@@ -830,9 +850,9 @@ void materialize_implicit_parents(Json& working, const Json& effective, const Ro
         // Creating only shells would leave an omitted default text unencodable.
         const bool text = normalized_text_value(*normalized);
         RoomPatch create{RoomPatch::Operation::Add, path,
-                         text                     ? normalized->to_string()
-                         : normalized->is_array() ? "[]"
-                                                  : "{}",
+                         (text || copy_default_parent) ? normalized->to_string()
+                         : normalized->is_array()      ? "[]"
+                                                       : "{}",
                          operation.comments};
         apply_patch(working, create);
         resolved.push_back(std::move(create));
@@ -1410,6 +1430,10 @@ RoomSession::stage_new_record(const std::filesystem::path& project_root, std::st
         }
         value = Json::parse(
             compact_yaml_references(record_contracts().at(family), value.to_string(), family));
+        const bool narrative = family == "dialogues" || family == "scenes";
+        if (converted_effective_record && narrative)
+            value = Json::parse(compact_new_yaml_defaults(record_contracts().at(family), family,
+                                                          value.to_string(), "{}"));
         auto result = std::unique_ptr<RoomSession>(new RoomSession(path, id, "", "{}"));
         result->disk_revision_ = "absent";
         result->working_json_ = value.to_string();
@@ -1421,7 +1445,10 @@ RoomSession::stage_new_record(const std::filesystem::path& project_root, std::st
         const auto staged_snapshot = result->snapshot();
         if (converted_effective_record && staged_snapshot.valid &&
             jsoncons::json::parse(staged_snapshot.normalized_json) !=
-                jsoncons::json::parse(logical_value.to_string()))
+                jsoncons::json::parse(narrative ? normalize_effective_source_defaults(
+                                                      record_contracts().at(family), family,
+                                                      logical_value.to_string())
+                                                : logical_value.to_string()))
             throw std::runtime_error("New record source projection changes the requested value.");
         // Asset imports stage metadata before their source bytes are
         // published. This one attributable missing-file diagnostic is an
@@ -7511,10 +7538,14 @@ ProjectSession::patch(std::uint64_t revision, const std::vector<RoomPatch>& patc
                         it->second->disk_revision_ != "absent" &&
                         !staged_deletions.contains(destination->owner))
                         throw std::runtime_error("Localization source already exists.");
-                    const auto replacement = Json::parse(compact_yaml_references(
+                    auto replacement = Json::parse(compact_yaml_references(
                         it->second->validation_contract_, operation.value_json));
                     if (!replacement.is_object())
                         throw std::runtime_error("Localization fragment must be an object.");
+                    if (typography_edit)
+                        replacement = Json::parse(compact_new_yaml_defaults(
+                            it->second->validation_contract_, "typography.yaml",
+                            replacement.to_string(), it->second->working_json_));
                     if (staged_deletions.contains(destination->owner))
                         staged_deletions.erase(destination->owner);
                     if (Json::parse(it->second->working_json_) != replacement) {
@@ -8431,13 +8462,14 @@ RoomSessionResult RoomSession::patch(std::uint64_t expected_working_revision,
                     concrete.operation = RoomPatch::Operation::Replace;
                 }
             }
-            if (concrete.operation == RoomPatch::Operation::Add && !is_project_) {
+            if (concrete.operation == RoomPatch::Operation::Add) {
                 if (is_editor_)
                     materialize_editor_metadata_parents(next, concrete, resolved);
                 const auto current_validation = validate_source(physical_json());
                 if (current_validation.accepted)
-                    materialize_implicit_parents(
-                        next, Json::parse(current_validation.effective_json), concrete, resolved);
+                    materialize_implicit_parents(next,
+                                                 Json::parse(current_validation.effective_json),
+                                                 concrete, resolved, is_project_);
             }
             // Whole-data editor commands carry the normalized discriminator,
             // but physical record YAML must omit this inferred field. Project
@@ -8471,9 +8503,9 @@ RoomSessionResult RoomSession::patch(std::uint64_t expected_working_revision,
                     // schema-default container. Materialize only its proven
                     // parent shells, as for an Add, before projecting the
                     // authored child into sparse YAML.
-                    if (!is_project_ && !at_pointer(next, parent_path))
+                    if (!at_pointer(next, parent_path))
                         materialize_implicit_parents(next, Json::parse(previous.normalized_json),
-                                                     concrete, resolved);
+                                                     concrete, resolved, is_project_);
                     if (!at_pointer(next, parent_path))
                         throw std::runtime_error(
                             "Normalized patch requires unsupported source parent projection.");
@@ -8533,6 +8565,21 @@ RoomSessionResult RoomSession::patch(std::uint64_t expected_working_revision,
             for (auto& patch : resolved)
                 patch.path = physical_text_pointer(next, patch.path);
         }
+        const bool composite_write =
+            projected_effective_data ||
+            std::any_of(operations.begin(), operations.end(), [](const RoomPatch& patch) {
+                return patch.operation != RoomPatch::Operation::Remove &&
+                       (patch.value_json.starts_with("{") || patch.value_json.starts_with("["));
+            });
+        if (composite_write && (record_family_ == "dialogues" || record_family_ == "scenes"))
+            next = Json::parse(compact_new_yaml_defaults(contract, record_family_, next.to_string(),
+                                                         working_json_));
+        else if (is_project_ && (composite_write || resolved.size() > operations.size()))
+            next = Json::parse(compact_new_yaml_defaults(contract, "project.yaml", next.to_string(),
+                                                         working_json_));
+        else if (is_typography_ && composite_write)
+            next = Json::parse(compact_new_yaml_defaults(contract, "typography.yaml",
+                                                         next.to_string(), working_json_));
         if (next.to_string() == working_json_)
             return result(true);
         // No structural/semantic validity gate here: representable invalid working

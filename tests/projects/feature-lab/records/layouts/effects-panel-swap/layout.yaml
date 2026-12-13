@@ -1,11 +1,6 @@
 data:
   dependencies:
     data: []
-    fonts: []
-    images: []
-    materials: []
-    scripts: []
-    stylesheets: []
   lua:
     sourceMode: none
   rcss:

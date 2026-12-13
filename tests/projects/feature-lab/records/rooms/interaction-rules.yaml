@@ -12,155 +12,363 @@ data:
           - id: camera
             camera:
               projection: canvas-2d
-              referenceSize: [1920, 1080]
-              containment: {x: 0, "y": 0, width: 1920, height: 1080}
+              referenceSize: [
+                1920,
+                1080
+                ]
+              containment: {
+                  x: 0,
+                  "y": 0,
+                  width: 1920,
+                  height: 1080
+                }
           - id: background-color
             plane: world-background
             visualColor: "#211a2b"
-            bounds: {x: 0, "y": 0, width: 1920, height: 1080}
+            bounds: {
+                x: 0,
+                "y": 0,
+                width: 1920,
+                height: 1080
+              }
           - id: guide
-            transform: {position: [1574.4, 237.6, 0]}
-            bounds: {x: 0, "y": 0, width: 268.8, height: 626.4}
+            transform: {
+                position: [
+                  1574.4,
+                  237.6,
+                  0
+                ]
+              }
+            bounds: {
+                x: 0,
+                "y": 0,
+                width: 268.8,
+                height: 626.4
+              }
             painterOrder: 5
             children:
               - id: actor-anchor
-                transform: {position: [134.4, 626.4, 0]}
+                transform: {
+                    position: [
+                      134.4,
+                      626.4,
+                      0
+                    ]
+                  }
                 painterOrder: 5
           - id: definition
-            transform: {position: [76.8, 129.6, 0]}
-            bounds: {x: 0, "y": 0, width: 134.4, height: 118.8}
+            transform: {
+                position: [
+                  76.8,
+                  129.6,
+                  0
+                ]
+              }
+            bounds: {
+                x: 0,
+                "y": 0,
+                width: 134.4,
+                height: 118.8
+              }
             painterOrder: 10
           - id: trait
-            transform: {position: [249.6, 129.6, 0]}
-            bounds: {x: 0, "y": 0, width: 134.4, height: 118.8}
+            transform: {
+                position: [
+                  249.6,
+                  129.6,
+                  0
+                ]
+              }
+            bounds: {
+                x: 0,
+                "y": 0,
+                width: 134.4,
+                height: 118.8
+              }
             painterOrder: 11
           - id: feature
-            transform: {position: [422.4, 129.6, 0]}
-            bounds: {x: 0, "y": 0, width: 134.4, height: 118.8}
+            transform: {
+                position: [
+                  422.4,
+                  129.6,
+                  0
+                ]
+              }
+            bounds: {
+                x: 0,
+                "y": 0,
+                width: 134.4,
+                height: 118.8
+              }
             painterOrder: 12
           - id: exact
-            transform: {position: [595.2, 129.6, 0]}
-            bounds: {x: 0, "y": 0, width: 134.4, height: 118.8}
+            transform: {
+                position: [
+                  595.2,
+                  129.6,
+                  0
+                ]
+              }
+            bounds: {
+                x: 0,
+                "y": 0,
+                width: 134.4,
+                height: 118.8
+              }
             painterOrder: 13
           - id: guard
-            transform: {position: [76.8, 410.4, 0]}
-            bounds: {x: 0, "y": 0, width: 134.4, height: 118.8}
+            transform: {
+                position: [
+                  76.8,
+                  410.4,
+                  0
+                ]
+              }
+            bounds: {
+                x: 0,
+                "y": 0,
+                width: 134.4,
+                height: 118.8
+              }
             painterOrder: 20
           - id: guard-toggle
-            transform: {position: [249.6, 410.4, 0]}
-            bounds: {x: 0, "y": 0, width: 134.4, height: 118.8}
+            transform: {
+                position: [
+                  249.6,
+                  410.4,
+                  0
+                ]
+              }
+            bounds: {
+                x: 0,
+                "y": 0,
+                width: 134.4,
+                height: 118.8
+              }
             painterOrder: 21
           - id: fallback
-            transform: {position: [76.8, 712.8, 0]}
-            bounds: {x: 0, "y": 0, width: 134.4, height: 118.8}
+            transform: {
+                position: [
+                  76.8,
+                  712.8,
+                  0
+                ]
+              }
+            bounds: {
+                x: 0,
+                "y": 0,
+                width: 134.4,
+                height: 118.8
+              }
             painterOrder: 30
           - id: atomic
-            transform: {position: [249.6, 712.8, 0]}
-            bounds: {x: 0, "y": 0, width: 134.4, height: 118.8}
+            transform: {
+                position: [
+                  249.6,
+                  712.8,
+                  0
+                ]
+              }
+            bounds: {
+                x: 0,
+                "y": 0,
+                width: 134.4,
+                height: 118.8
+              }
             painterOrder: 31
           - id: boundary
-            transform: {position: [422.4, 712.8, 0]}
-            bounds: {x: 0, "y": 0, width: 134.4, height: 118.8}
+            transform: {
+                position: [
+                  422.4,
+                  712.8,
+                  0
+                ]
+              }
+            bounds: {
+                x: 0,
+                "y": 0,
+                width: 134.4,
+                height: 118.8
+              }
             painterOrder: 32
           - id: verify
-            transform: {position: [595.2, 712.8, 0]}
-            bounds: {x: 0, "y": 0, width: 134.4, height: 118.8}
+            transform: {
+                position: [
+                  595.2,
+                  712.8,
+                  0
+                ]
+              }
+            bounds: {
+                x: 0,
+                "y": 0,
+                width: 134.4,
+                height: 118.8
+              }
             painterOrder: 33
           - id: runtime-fallback
-            transform: {position: [1056, 680.4, 0]}
-            bounds: {x: 0, "y": 0, width: 153.6, height: 129.6}
+            transform: {
+                position: [
+                  1056,
+                  680.4,
+                  0
+                ]
+              }
+            bounds: {
+                x: 0,
+                "y": 0,
+                width: 153.6,
+                height: 129.6
+              }
             painterOrder: 0
             dropSurface:
               kind: canvas-region
-              bounds: {x: 75.8, "y": 63.8, width: 2, height: 2}
+              bounds: {
+                  x: 75.8,
+                  "y": 63.8,
+                  width: 2,
+                  height: 2
+                }
         cast:
           - id: guide
-            node: [guide, actor-anchor]
+            node: [
+              guide,
+              actor-anchor
+              ]
             character: rules-recipient
             condition: always
             profileId: stage
             poseId: standing
             expressionId: neutral
       slotClaims:
-        - node: [guide]
+        - node: [
+            guide
+            ]
           placementId: guide
           label: Character
-        - node: [definition]
+        - node: [
+            definition
+            ]
           placementId: definition
           label: Definition
           occupants:
             - id: definition
               interactable: rule-definition-target
-              condition: {kind: always}
-        - node: [trait]
+              condition: {
+                  kind: always
+                }
+        - node: [
+            trait
+            ]
           placementId: trait
           label: Trait
           occupants:
             - id: trait
               interactable: rule-trait-target
-              condition: {kind: always}
-        - node: [feature]
+              condition: {
+                  kind: always
+                }
+        - node: [
+            feature
+            ]
           placementId: feature
           label: Feature
           occupants:
             - id: feature
               interactable: rule-feature-owner
-              condition: {kind: always}
-        - node: [exact]
+              condition: {
+                  kind: always
+                }
+        - node: [
+            exact
+            ]
           placementId: exact
           label: Exact
           occupants:
             - id: exact
               interactable: rule-exact-target
-              condition: {kind: always}
-        - node: [guard]
+              condition: {
+                  kind: always
+                }
+        - node: [
+            guard
+            ]
           placementId: guard
           label: Guard tier
           occupants:
             - id: guard
               interactable: guard-target
-              condition: {kind: always}
-        - node: [guard-toggle]
+              condition: {
+                  kind: always
+                }
+        - node: [
+            guard-toggle
+            ]
           placementId: guard-toggle
           label: Enable guard
           occupants:
             - id: guard-toggle
               interactable: guard-toggle-target
-              condition: {kind: always}
-        - node: [fallback]
+              condition: {
+                  kind: always
+                }
+        - node: [
+            fallback
+            ]
           placementId: fallback
           label: Fallback
           occupants:
             - id: fallback
               interactable: fallback-target
-              condition: {kind: always}
-        - node: [atomic]
+              condition: {
+                  kind: always
+                }
+        - node: [
+            atomic
+            ]
           placementId: atomic
           label: Atomic failure
           occupants:
             - id: atomic
               interactable: atomic-target
-              condition: {kind: always}
-        - node: [boundary]
+              condition: {
+                  kind: always
+                }
+        - node: [
+            boundary
+            ]
           placementId: boundary
           label: Boundary failure
           occupants:
             - id: boundary
               interactable: boundary-target
-              condition: {kind: always}
-        - node: [verify]
+              condition: {
+                  kind: always
+                }
+        - node: [
+            verify
+            ]
           placementId: verify
           label: Verify markers
           occupants:
             - id: verify
               interactable: verify-target
-              condition: {kind: always}
-        - node: [runtime-fallback]
+              condition: {
+                  kind: always
+                }
+        - node: [
+            runtime-fallback
+            ]
           placementId: runtime-fallback
           label: Runtime-created parcel
   dropSurfaces:
     - slotId: default
-      node: {compositionInstances: [], terminal: [runtime-fallback]}
+      node: {
+          compositionInstances: [],
+          terminal: [
+            runtime-fallback
+          ]
+        }
   description:
     text: Resolve selector families and Guard tiers, then inspect fallback and transaction boundaries. Deliberate fault controls keep their real diagnostics visible.
     markup: active-text

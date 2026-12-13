@@ -72,11 +72,12 @@ import {
 import {
   decodeSparseRecordYaml,
   encodeSparseRecordYaml,
+  type RootSparseYamlFamily,
   type SparseRecordFamily,
 } from '../project-workspace/sparse-record-yaml-source';
 import { defaultRoomData } from './authoring-rooms';
-import { stageNodeSchema } from './authoring-spatial';
-import { motionSegmentSchema } from './authoring-motion-tracks';
+import { defaultCompositionData, defaultStageData, stageNodeSchema } from './authoring-spatial';
+import { defaultMotionTrackData, motionSegmentSchema } from './authoring-motion-tracks';
 import { defaultMapData } from './authoring-maps';
 import { defaultCharacterData } from './authoring-characters';
 import { defaultInteractableData } from './authoring-interactables';
@@ -262,7 +263,11 @@ function schemaTitle(relativePath: string): string {
   return `${words.charAt(0).toUpperCase()}${words.slice(1)} record`;
 }
 
-function sourceFamily(relativePath: string): SparseRecordFamily | 'layouts' | undefined {
+function sourceFamily(
+  relativePath: string,
+): SparseRecordFamily | 'layouts' | RootSparseYamlFamily | undefined {
+  if (relativePath === 'project.schema.json') return 'project.yaml';
+  if (relativePath === 'typography.schema.json') return 'typography.yaml';
   if (!relativePath.startsWith('records/') || relativePath === 'records/variables.schema.json')
     return undefined;
   return relativePath.slice('records/'.length).replace('.schema.json', '') as
@@ -573,18 +578,14 @@ export function createNovelTeaCompactReferenceFiles(): Readonly<Record<string, s
         'dialogues',
         'scenes',
         'tests',
+        'stages',
+        'compositions',
+        'motion-tracks',
       ].some((family) => document.id === `records/${family}`)
     ) {
       const family = document.id.slice('records/'.length) as Exclude<
         SparseRecordFamily,
-        | 'assets'
-        | 'animations'
-        | 'materials'
-        | 'archetypes'
-        | 'scripts'
-        | 'stages'
-        | 'compositions'
-        | 'motion-tracks'
+        'assets' | 'animations' | 'materials' | 'archetypes' | 'scripts'
       >;
       const label = {
         rooms: 'Example Room',
@@ -596,6 +597,9 @@ export function createNovelTeaCompactReferenceFiles(): Readonly<Record<string, s
         dialogues: 'Example Dialogue',
         scenes: 'Example Scene',
         tests: 'Example Test',
+        stages: 'Example Stage',
+        compositions: 'Example Composition',
+        'motion-tracks': 'Example Motion Track',
       }[family];
       const data = {
         rooms: () => defaultRoomData(label),
@@ -607,6 +611,9 @@ export function createNovelTeaCompactReferenceFiles(): Readonly<Record<string, s
         dialogues: () => defaultDialogueData(label),
         scenes: () => defaultSceneData(label),
         tests: () => defaultTestData(label),
+        stages: () => defaultStageData(),
+        compositions: () => defaultCompositionData(),
+        'motion-tracks': () => defaultMotionTrackData(),
       }[family]();
       const example = encodeSparseRecordYaml(family, {
         id: `example-${family.slice(0, -1)}`,

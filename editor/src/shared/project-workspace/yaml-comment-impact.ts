@@ -122,7 +122,7 @@ export function yamlCommentImpacts(beforeText: string, afterText?: string): Yaml
 }
 
 /** Physical YAML source paths with attached notes, including notes on mapping keys. */
-export function annotatedYamlPaths(text: string): ReadonlySet<string> {
+export function annotatedYamlPaths(text: string, exactSequencePaths = false): ReadonlySet<string> {
   const doc = parseRestrictedYamlDocument(text);
   const paths = new Set<string>();
   const visit = (node: Node | null | undefined, path: string) => {
@@ -136,7 +136,8 @@ export function annotatedYamlPaths(text: string): ReadonlySet<string> {
         visit(pair.value as Node, childPath);
       }
     } else if (isSeq(node)) {
-      for (const item of node.items) visit(item as Node, `${path}.*`);
+      for (const [index, item] of node.items.entries())
+        visit(item as Node, `${path}.${exactSequencePaths ? index : '*'}`);
     }
   };
   visit(doc.contents, '');

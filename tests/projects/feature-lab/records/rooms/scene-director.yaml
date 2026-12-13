@@ -8,28 +8,69 @@ data:
           - id: camera
             camera:
               projection: canvas-2d
-              referenceSize: [1920, 1080]
-              containment: {x: 0, "y": 0, width: 1920, height: 1080}
+              referenceSize: [
+                1920,
+                1080
+                ]
+              containment: {
+                  x: 0,
+                  "y": 0,
+                  width: 1920,
+                  height: 1080
+                }
           - id: background-color
             plane: world-background
             visualColor: "#151827"
-            bounds: {x: 0, "y": 0, width: 1920, height: 1080}
+            bounds: {
+                x: 0,
+                "y": 0,
+                width: 1920,
+                height: 1080
+              }
           - id: background
             plane: world-background
-            visual: {kind: image, image: pilot-room-backdrop}
-            bounds: {x: 0, "y": 0, width: 1920, height: 1080}
-            sourceUv: {x: 0.01111111111111113, "y": 0, width: 0.9777777777777777, height: 1}
+            visual: {
+                kind: image,
+                image: pilot-room-backdrop
+              }
+            bounds: {
+                x: 0,
+                "y": 0,
+                width: 1920,
+                height: 1080
+              }
+            sourceUv: {
+                x: 0.01111111111111113,
+                "y": 0,
+                width: 0.9777777777777777,
+                height: 1
+              }
           - id: director-gate-lever-placement
-            transform: {position: [1574.4, 777.6, 0]}
-            bounds: {x: 0, "y": 0, width: 153.6, height: 151.2}
+            transform: {
+                position: [
+                  1574.4,
+                  777.6,
+                  0
+                ]
+              }
+            bounds: {
+                x: 0,
+                "y": 0,
+                width: 153.6,
+                height: 151.2
+              }
             painterOrder: 10
       slotClaims:
-        - node: [director-gate-lever-placement]
+        - node: [
+            director-gate-lever-placement
+            ]
           placementId: director-gate-lever-placement
           occupants:
             - id: director-gate-lever
               interactable: gate-lever-1
-              condition: {kind: always}
+              condition: {
+                  kind: always
+                }
   description: Follow the Scene captions. Reopen Feature Lab for acceptance instructions.
   lifecycle:
     afterEnter:

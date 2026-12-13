@@ -1104,9 +1104,13 @@ YamlTransactionService::prepare(const std::vector<YamlTransactionTarget>& target
                         target.path.ends_with("/layout.yaml") &&
                         target.path.substr(prefix.size(), target.path.size() - prefix.size() - 12)
                                 .find('/') == std::string::npos;
-                    const bool non_record = (family == "project.yaml" || family == "editor.yaml" ||
-                                             family == "i18n/project.yaml") &&
-                                            target.path == family;
+                    const bool non_record =
+                        (family == "project.yaml" || family == "editor.yaml" ||
+                         family == "typography.yaml" || family == "i18n/project.yaml" ||
+                         (family.starts_with("i18n/assets/") && family.ends_with(".yaml") &&
+                          family.substr(std::string_view("i18n/assets/").size()).find('/') ==
+                              std::string::npos)) &&
+                        target.path == family;
                     if (!flat_record && !layout_record && !non_record)
                         throw std::runtime_error(
                             "Semantic compaction is not a canonical tracked source owner.");

@@ -17,152 +17,352 @@ data:
           - id: camera
             camera:
               projection: canvas-2d
-              referenceSize: [1920, 1080]
-              containment: {x: 0, "y": 0, width: 1920, height: 1080}
+              referenceSize: [
+                1920,
+                1080
+                ]
+              containment: {
+                  x: 0,
+                  "y": 0,
+                  width: 1920,
+                  height: 1080
+                }
           - id: background-color
             plane: world-background
             visualColor: "#161c2b"
-            bounds: {x: 0, "y": 0, width: 1920, height: 1080}
+            bounds: {
+                x: 0,
+                "y": 0,
+                width: 1920,
+                height: 1080
+              }
           - id: state-witness
-            transform: {position: [1344, 324, 0]}
-            bounds: {x: 0, "y": 0, width: 384, height: 594}
+            transform: {
+                position: [
+                  1344,
+                  324,
+                  0
+                ]
+              }
+            bounds: {
+                x: 0,
+                "y": 0,
+                width: 384,
+                height: 594
+              }
             painterOrder: 5
             children:
               - id: actor-anchor
-                transform: {position: [192, 594, 0]}
+                transform: {
+                    position: [
+                      192,
+                      594,
+                      0
+                    ]
+                  }
                 painterOrder: 5
           - id: typed-control
-            transform: {position: [96, 129.6, 0]}
-            bounds: {x: 0, "y": 0, width: 153.6, height: 129.6}
+            transform: {
+                position: [
+                  96,
+                  129.6,
+                  0
+                ]
+              }
+            bounds: {
+                x: 0,
+                "y": 0,
+                width: 153.6,
+                height: 129.6
+              }
             painterOrder: 10
           - id: owner-control
-            transform: {position: [307.2, 129.6, 0]}
-            bounds: {x: 0, "y": 0, width: 153.6, height: 129.6}
+            transform: {
+                position: [
+                  307.2,
+                  129.6,
+                  0
+                ]
+              }
+            bounds: {
+                x: 0,
+                "y": 0,
+                width: 153.6,
+                height: 129.6
+              }
             painterOrder: 11
           - id: precedence-control
-            transform: {position: [518.4, 129.6, 0]}
-            bounds: {x: 0, "y": 0, width: 153.6, height: 129.6}
+            transform: {
+                position: [
+                  518.4,
+                  129.6,
+                  0
+                ]
+              }
+            bounds: {
+                x: 0,
+                "y": 0,
+                width: 153.6,
+                height: 129.6
+              }
             painterOrder: 12
           - id: dynamic-control
-            transform: {position: [729.6, 129.6, 0]}
-            bounds: {x: 0, "y": 0, width: 153.6, height: 129.6}
+            transform: {
+                position: [
+                  729.6,
+                  129.6,
+                  0
+                ]
+              }
+            bounds: {
+                x: 0,
+                "y": 0,
+                width: 153.6,
+                height: 129.6
+              }
             painterOrder: 13
           - id: trait-control
-            transform: {position: [940.8, 129.6, 0]}
-            bounds: {x: 0, "y": 0, width: 153.6, height: 129.6}
+            transform: {
+                position: [
+                  940.8,
+                  129.6,
+                  0
+                ]
+              }
+            bounds: {
+                x: 0,
+                "y": 0,
+                width: 153.6,
+                height: 129.6
+              }
             painterOrder: 14
           - id: condition-control
-            transform: {position: [1152, 129.6, 0]}
-            bounds: {x: 0, "y": 0, width: 153.6, height: 129.6}
+            transform: {
+                position: [
+                  1152,
+                  129.6,
+                  0
+                ]
+              }
+            bounds: {
+                x: 0,
+                "y": 0,
+                width: 153.6,
+                height: 129.6
+              }
             painterOrder: 15
           - id: instance-layer
-            transform: {position: [115.2, 626.4, 0]}
-            bounds: {x: 0, "y": 0, width: 153.6, height: 129.6}
+            transform: {
+                position: [
+                  115.2,
+                  626.4,
+                  0
+                ]
+              }
+            bounds: {
+                x: 0,
+                "y": 0,
+                width: 153.6,
+                height: 129.6
+              }
             painterOrder: 30
           - id: definition-layer
-            transform: {position: [326.4, 626.4, 0]}
-            bounds: {x: 0, "y": 0, width: 153.6, height: 129.6}
+            transform: {
+                position: [
+                  326.4,
+                  626.4,
+                  0
+                ]
+              }
+            bounds: {
+                x: 0,
+                "y": 0,
+                width: 153.6,
+                height: 129.6
+              }
             painterOrder: 31
           - id: archetype-layer
-            transform: {position: [537.6, 626.4, 0]}
-            bounds: {x: 0, "y": 0, width: 153.6, height: 129.6}
+            transform: {
+                position: [
+                  537.6,
+                  626.4,
+                  0
+                ]
+              }
+            bounds: {
+                x: 0,
+                "y": 0,
+                width: 153.6,
+                height: 129.6
+              }
             painterOrder: 32
           - id: trait-layer
-            transform: {position: [748.8, 626.4, 0]}
-            bounds: {x: 0, "y": 0, width: 153.6, height: 129.6}
+            transform: {
+                position: [
+                  748.8,
+                  626.4,
+                  0
+                ]
+              }
+            bounds: {
+                x: 0,
+                "y": 0,
+                width: 153.6,
+                height: 129.6
+              }
             painterOrder: 33
           - id: dynamic-specimen
-            transform: {position: [960, 626.4, 0]}
-            bounds: {x: 0, "y": 0, width: 153.6, height: 129.6}
+            transform: {
+                position: [
+                  960,
+                  626.4,
+                  0
+                ]
+              }
+            bounds: {
+                x: 0,
+                "y": 0,
+                width: 153.6,
+                height: 129.6
+              }
             painterOrder: 34
         cast:
           - id: state-witness
-            node: [state-witness, actor-anchor]
+            node: [
+              state-witness,
+              actor-anchor
+              ]
             character: state-witness
             condition: always
             profileId: stage
             poseId: standing
             expressionId: neutral
       slotClaims:
-        - node: [state-witness]
+        - node: [
+            state-witness
+            ]
           placementId: state-witness
-        - node: [typed-control]
+        - node: [
+            typed-control
+            ]
           placementId: typed-control
           label: Typed values
           occupants:
             - id: typed-control
               interactable: state-typed-control
-              condition: {kind: always}
-        - node: [owner-control]
+              condition: {
+                  kind: always
+                }
+        - node: [
+            owner-control
+            ]
           placementId: owner-control
           label: Owner-local
           occupants:
             - id: owner-control
               interactable: state-owner-control
-              condition: {kind: always}
-        - node: [precedence-control]
+              condition: {
+                  kind: always
+                }
+        - node: [
+            precedence-control
+            ]
           placementId: precedence-control
           label: Precedence
           occupants:
             - id: precedence-control
               interactable: state-precedence-control
-              condition: {kind: always}
-        - node: [dynamic-control]
+              condition: {
+                  kind: always
+                }
+        - node: [
+            dynamic-control
+            ]
           placementId: dynamic-control
           label: Dynamic
           occupants:
             - id: dynamic-control
               interactable: state-dynamic-control
-              condition: {kind: always}
-        - node: [trait-control]
+              condition: {
+                  kind: always
+                }
+        - node: [
+            trait-control
+            ]
           placementId: trait-control
           label: Traits
           occupants:
             - id: trait-control
               interactable: state-trait-control
-              condition: {kind: always}
-        - node: [condition-control]
+              condition: {
+                  kind: always
+                }
+        - node: [
+            condition-control
+            ]
           placementId: condition-control
           label: Recursive Condition
           occupants:
             - id: condition-control
               interactable: state-condition-control
-              condition: {kind: always}
-        - node: [instance-layer]
+              condition: {
+                  kind: always
+                }
+        - node: [
+            instance-layer
+            ]
           placementId: instance-layer
           label: Instance
           occupants:
             - id: instance-layer
               interactable: state-specimen-instance
-              condition: {kind: always}
-        - node: [definition-layer]
+              condition: {
+                  kind: always
+                }
+        - node: [
+            definition-layer
+            ]
           placementId: definition-layer
           label: Definition
           occupants:
             - id: definition-layer
               interactable: state-definition-instance
-              condition: {kind: always}
-        - node: [archetype-layer]
+              condition: {
+                  kind: always
+                }
+        - node: [
+            archetype-layer
+            ]
           placementId: archetype-layer
           label: Archetype
           occupants:
             - id: archetype-layer
               interactable: state-archetype-instance
-              condition: {kind: always}
-        - node: [trait-layer]
+              condition: {
+                  kind: always
+                }
+        - node: [
+            trait-layer
+            ]
           placementId: trait-layer
           label: Trait
           occupants:
             - id: trait-layer
               interactable: state-trait-instance
-              condition: {kind: always}
-        - node: [dynamic-specimen]
+              condition: {
+                  kind: always
+                }
+        - node: [
+            dynamic-specimen
+            ]
           placementId: dynamic-specimen
           label: Dynamic specimen
           occupants:
             - id: dynamic-specimen
               interactable: state-dynamic-instance
-              condition: {kind: always}
+              condition: {
+                  kind: always
+                }
   description:
     text: Configure the specimen with typed values, owner-local keys, fallback layers, dynamic Properties, live Traits, and one recursive Condition.
     markup: active-text

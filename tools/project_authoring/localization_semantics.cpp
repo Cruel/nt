@@ -1077,7 +1077,15 @@ dialogue_cue_contracts(const std::filesystem::path& root, const Json& localizati
         auto record = working_record(root, record_overlays, "dialogues", id);
         if (!record || !record->contains("data"))
             return;
-        expand_yaml_text_fields(*record, "dialogues");
+        // Cue placement is semantic data, not a physical YAML field inventory.
+        // Expand omitted positions and orders through the same generated
+        // contract used by the editor/compiler, including when the source is
+        // supplied as a working overlay. Invalid records have their own
+        // structural diagnostics and cannot establish a translation contract.
+        const auto normalized = validate_dialogue_source(record->to_string());
+        if (!normalized.accepted)
+            return;
+        record = Json::parse(normalized.effective_json);
         const auto& data = record->at("data");
         if (!data.contains("blocks") || !data.at("blocks").is_array())
             return;

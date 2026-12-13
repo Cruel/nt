@@ -2,13 +2,17 @@ import { spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vite-plus/test';
-import { roomRecordSchema } from '../../shared/project-schema/authoring-records';
+import {
+  authoringRecordSchemas,
+  roomRecordSchema,
+} from '../../shared/project-schema/authoring-records';
 import { parseRestrictedYamlDocument } from '../../shared/project-workspace/restricted-yaml-source';
 import {
   BareYamlReferenceError,
   convertYamlReferences,
   decodeSparseRecordYaml,
   encodeSparseRecordYaml,
+  stripSparseRecordYamlDefaults,
 } from '../../shared/project-workspace/sparse-record-yaml-source';
 import { stageTextSchema } from '../../shared/project-schema/authoring-spatial';
 import {
@@ -40,6 +44,101 @@ const runNative = (input: string, args: string[] = ['--open']) => {
     locations?: { path: string; begin: number; end: number; line: number; column: number }[];
   };
 };
+
+describe('canonical sparse narrative YAML', () => {
+  it('omits only matching nested labels and default timeline fields, preserving comments', () => {
+    const source = `id: scene
+label: scene
+data:
+  stage:
+    kind: inherited
+  inputs:
+    - id: name
+      label: name
+      type: string
+      nullable: false
+  outcomes:
+    - id: end
+      label: end # keep this label
+  events:
+    - id: first
+      label: first
+      type: wait
+      waitKind: input
+      timeline:
+        trackId: main
+        startMs: 12
+        durationMs: 0
+    - id: second
+      label: Second
+      type: run-lua
+      source: return
+      timeline:
+        trackId: main
+        startMs: 0
+        durationMs: 0
+  terminal:
+    kind: return
+    outcome: null
+`;
+    const schema = authoringRecordSchemas.scenes;
+    const before = schema.parse(decodeSparseRecordYaml('scenes', source));
+    const compact = stripSparseRecordYamlDefaults('scenes', source);
+    expect(compact).not.toContain('label: first');
+    expect(compact).not.toContain('label: name');
+    expect(compact).toContain('label: end # keep this label');
+    expect(compact).toContain('label: Second');
+    expect(compact).not.toContain('trackId: main');
+    expect(compact).not.toContain('durationMs: 0');
+    expect(compact).toContain('startMs: 12');
+    expect(schema.parse(decodeSparseRecordYaml('scenes', compact))).toEqual(before);
+    expect(stripSparseRecordYamlDefaults('scenes', compact)).toBe(compact);
+    expect(encodeSparseRecordYaml('scenes', before, source)).toBe(source);
+  });
+
+  it('projects structured cues using the selected kind and preserves non-default cue offsets', () => {
+    const source = `id: dialogue
+label: dialogue
+data:
+  entryBlockId: start
+  blocks:
+    - id: start
+      label: start
+      type: sequence
+      segments:
+        - id: line
+          type: line
+          text: Hello
+          cues:
+            - id: voice
+              kind: voice
+              asset: voice
+              position:
+                offset: 0
+                order: 0
+              skipBehavior: stop
+            - id: sound
+              kind: sound-effect
+              asset: sound
+              position:
+                offset: 2
+                order: 0
+              skipBehavior: stop
+  completion:
+    kind: end
+`;
+    const schema = authoringRecordSchemas.dialogues;
+    const before = schema.parse(decodeSparseRecordYaml('dialogues', source));
+    const compact = stripSparseRecordYamlDefaults('dialogues', source);
+    expect(compact).not.toContain('label: start');
+    expect(compact).not.toContain('order: 0');
+    expect(compact).toContain('offset: 2');
+    expect(compact.match(/skipBehavior: stop/g)).toHaveLength(1);
+    expect(compact).toContain('cues:');
+    expect(schema.parse(decodeSparseRecordYaml('dialogues', compact))).toEqual(before);
+    expect(stripSparseRecordYamlDefaults('dialogues', compact)).toBe(compact);
+  });
+});
 
 describe('flat YAML text content', () => {
   it('rejects nested wrappers, ambiguous plain text, mixed variants and Stage Lua', () => {

@@ -1,12 +1,9 @@
 data:
-  contract: {}
   dependencies:
     data:
       - notice-board-data
     fonts:
       - dejavusans
-    images: []
-    scripts: []
   layoutKind: fragment
   lua:
     sourceMode: none

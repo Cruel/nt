@@ -86,7 +86,6 @@ data:
       caption: Room panel
       scope: room
   script:
-    enabled: true
     namespace: layout_counter_ui
 id: room-counter
 label: Room counter

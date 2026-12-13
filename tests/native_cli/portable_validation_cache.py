@@ -10,6 +10,7 @@ import subprocess
 import sys
 from tempfile import TemporaryDirectory
 from zipfile import ZipFile
+from sparse_fixture import with_distribution_notice
 
 
 cli = Path(sys.argv[1]).resolve()
@@ -401,11 +402,8 @@ with private_daemon_fixture() as root:
     notice = project / "assets/notices/legal.txt"
     notice.parent.mkdir(parents=True, exist_ok=True)
     notice.write_text("A valid distribution notice.\n")
-    manifest.write_text(manifest.read_text().replace(
-        "  distributionNotices: []",
-        "  distributionNotices:\n"
-        "    - path: assets/notices/legal.txt\n"
-        "      displayName: Legal notice"))
+    manifest.write_text(with_distribution_notice(
+        manifest.read_text(), "assets/notices/legal.txt", "Legal notice"))
     configured = validate()
     assert_changed_notice_success(configured)
     assert work(validate(), "noticeValidationReuses") == 1

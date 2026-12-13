@@ -650,9 +650,15 @@ TEST_CASE("downstream validation aggregates independent failures and retains exa
     const auto manifest_text = read(manifest);
     auto missing_notice = manifest_text;
     const auto notices = missing_notice.find("distributionNotices: []");
-    REQUIRE(notices != std::string::npos);
-    missing_notice.replace(notices, std::string("distributionNotices: []").size(),
-                           "distributionNotices:\n    - path: notes/missing.md");
+    if (notices != std::string::npos) {
+        missing_notice.replace(notices, std::string("distributionNotices: []").size(),
+                               "distributionNotices:\n    - path: notes/missing.md");
+    } else {
+        const auto settings = missing_notice.find("\nsettings:\n");
+        REQUIRE(settings != std::string::npos);
+        missing_notice.insert(settings + std::string("\nsettings:\n").size(),
+                              "  distributionNotices:\n    - path: notes/missing.md\n");
+    }
     const auto clean = validate();
     INFO(clean.dump());
     REQUIRE(clean.at("semanticValid") == true);

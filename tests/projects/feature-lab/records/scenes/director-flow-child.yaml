@@ -6,11 +6,6 @@ data:
     kind: inherited
   events:
     - id: input-call
-      label: input-call
-      timeline:
-        trackId: main
-        startMs: 0
-        durationMs: 0
       type: call-scene
       scene: director-input-child
       inputs:
@@ -23,54 +18,20 @@ data:
         - inputId: optional
           value: null
     - id: conversation
-      label: conversation
-      timeline:
-        trackId: main
-        startMs: 0
-        durationMs: 0
       type: call-dialogue
       dialogue: director-handoff
       startBlockId: null
     - id: first-handoff
-      label: first-handoff
-      timeline:
-        trackId: main
-        startMs: 0
-        durationMs: 0
       type: show-text
       text: First Handoff returned to this Scene. Continue to resume the same Dialogue.
-      speaker: null
-      wait: input
     - id: resume-one
-      label: resume-one
-      timeline:
-        trackId: main
-        startMs: 0
-        durationMs: 0
       type: resume-dialogue
     - id: second-handoff
-      label: second-handoff
-      timeline:
-        trackId: main
-        startMs: 0
-        durationMs: 0
       type: show-text
       text: Second Handoff returned here. Continue to resume the retained third conversation part.
-      speaker: null
-      wait: input
     - id: resume-two
-      label: resume-two
-      timeline:
-        trackId: main
-        startMs: 0
-        durationMs: 0
       type: resume-dialogue
     - id: batch
-      label: batch
-      timeline:
-        trackId: main
-        startMs: 0
-        durationMs: 0
       type: gameplay-effect-batch
       operations:
         - id: move-button
@@ -88,11 +49,6 @@ data:
           variable: director-color
           value: blue play complete
     - id: interaction
-      label: interaction
-      timeline:
-        trackId: main
-        startMs: 0
-        durationMs: 0
       type: call-interaction
       verb: use
       bindings:
@@ -101,11 +57,6 @@ data:
             kind: interactable
             interactable: gate-lever-1
     - id: structure
-      label: structure
-      timeline:
-        trackId: main
-        startMs: 0
-        durationMs: 0
       type: runtime-world-transaction
       operations:
         - kind: retarget-room-exit
@@ -113,42 +64,18 @@ data:
           exitId: finish
           target: director-finish
     - id: relocate
-      label: relocate
-      timeline:
-        trackId: main
-        startMs: 0
-        durationMs: 0
       type: directed-room-change
       room: director-annex
     - id: annex
-      label: annex
-      timeline:
-        trackId: main
-        startMs: 0
-        durationMs: 0
       type: show-text
       text: The effect batch moved the exact button and the ordinary Interaction unlocked the gate. A structural transaction updated the annex Exit; directed Room Change kept this Scene alive. Continue to navigate.
-      speaker: null
-      wait: input
     - id: navigate
-      label: navigate
-      timeline:
-        trackId: main
-        startMs: 0
-        durationMs: 0
       type: navigation-attempt
       room: director-finish
       exitId: finish
     - id: done
-      label: done
-      timeline:
-        trackId: main
-        startMs: 0
-        durationMs: 0
       type: show-text
       text: Navigation returned to the same Scene in the finish Room. Continue to release to exploration. Use its exits for explicit Continue Scene/Dialogue, Complete Game, or waits/signal demos.
-      speaker: null
-      wait: input
   terminal:
     kind: return
     outcome: null

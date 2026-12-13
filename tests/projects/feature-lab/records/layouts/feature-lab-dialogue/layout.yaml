@@ -4,7 +4,6 @@ data:
     sourceMode: none
   mount:
     defaultParent: nt-layout-preview-mount
-    scopedStyles: true
   rcss:
     sourceMode: file
   rml:

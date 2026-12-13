@@ -37,6 +37,12 @@ or current visual position. Owner-qualified references matter whenever a nested 
 unique. Renaming a label is presentation; changing a stable ID changes identity and must repair every
 reference that names it.
 
+Tracked YAML uses bare IDs for statically typed collection and registry references, and qualified
+references only where the value is polymorphic. Stable record IDs and top-level labels remain
+explicit. Nested Dialogue and Scene labels may be omitted when equal to their IDs. Declared
+semantic defaults expand on read; explicit defaults remain valid. The default-stripping formatter
+preserves commented fields and requires equivalent normalized semantics before writing.
+
 ## Definitions, instances, and occurrences
 
 NovelTea uses these terms deliberately:

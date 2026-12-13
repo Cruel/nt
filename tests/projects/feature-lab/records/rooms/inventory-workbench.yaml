@@ -12,211 +12,494 @@ data:
           - id: camera
             camera:
               projection: canvas-2d
-              referenceSize: [1920, 1080]
-              containment: {x: 0, "y": 0, width: 1920, height: 1080}
+              referenceSize: [
+                1920,
+                1080
+                ]
+              containment: {
+                  x: 0,
+                  "y": 0,
+                  width: 1920,
+                  height: 1080
+                }
           - id: background-color
             plane: world-background
             visualColor: "#12202b"
-            bounds: {x: 0, "y": 0, width: 1920, height: 1080}
+            bounds: {
+                x: 0,
+                "y": 0,
+                width: 1920,
+                height: 1080
+              }
           - id: identity-control
-            transform: {position: [96, 129.6, 0]}
-            bounds: {x: 0, "y": 0, width: 134.4, height: 118.8}
+            transform: {
+                position: [
+                  96,
+                  129.6,
+                  0
+                ]
+              }
+            bounds: {
+                x: 0,
+                "y": 0,
+                width: 134.4,
+                height: 118.8
+              }
             painterOrder: 10
           - id: inventory-control
-            transform: {position: [268.8, 129.6, 0]}
-            bounds: {x: 0, "y": 0, width: 134.4, height: 118.8}
+            transform: {
+                position: [
+                  268.8,
+                  129.6,
+                  0
+                ]
+              }
+            bounds: {
+                x: 0,
+                "y": 0,
+                width: 134.4,
+                height: 118.8
+              }
             painterOrder: 11
           - id: containment-control
-            transform: {position: [441.6, 129.6, 0]}
-            bounds: {x: 0, "y": 0, width: 134.4, height: 118.8}
+            transform: {
+                position: [
+                  441.6,
+                  129.6,
+                  0
+                ]
+              }
+            bounds: {
+                x: 0,
+                "y": 0,
+                width: 134.4,
+                height: 118.8
+              }
             painterOrder: 12
           - id: state-control
-            transform: {position: [614.4, 129.6, 0]}
-            bounds: {x: 0, "y": 0, width: 134.4, height: 118.8}
+            transform: {
+                position: [
+                  614.4,
+                  129.6,
+                  0
+                ]
+              }
+            bounds: {
+                x: 0,
+                "y": 0,
+                width: 134.4,
+                height: 118.8
+              }
             painterOrder: 13
           - id: create-control
-            transform: {position: [787.2, 129.6, 0]}
-            bounds: {x: 0, "y": 0, width: 134.4, height: 118.8}
+            transform: {
+                position: [
+                  787.2,
+                  129.6,
+                  0
+                ]
+              }
+            bounds: {
+                x: 0,
+                "y": 0,
+                width: 134.4,
+                height: 118.8
+              }
             painterOrder: 14
           - id: split-control
-            transform: {position: [960, 129.6, 0]}
-            bounds: {x: 0, "y": 0, width: 134.4, height: 118.8}
+            transform: {
+                position: [
+                  960,
+                  129.6,
+                  0
+                ]
+              }
+            bounds: {
+                x: 0,
+                "y": 0,
+                width: 134.4,
+                height: 118.8
+              }
             painterOrder: 15
           - id: transfer-control
-            transform: {position: [1132.8, 129.6, 0]}
-            bounds: {x: 0, "y": 0, width: 134.4, height: 118.8}
+            transform: {
+                position: [
+                  1132.8,
+                  129.6,
+                  0
+                ]
+              }
+            bounds: {
+                x: 0,
+                "y": 0,
+                width: 134.4,
+                height: 118.8
+              }
             painterOrder: 16
           - id: aggregate-control
-            transform: {position: [1305.6, 129.6, 0]}
-            bounds: {x: 0, "y": 0, width: 134.4, height: 118.8}
+            transform: {
+                position: [
+                  1305.6,
+                  129.6,
+                  0
+                ]
+              }
+            bounds: {
+                x: 0,
+                "y": 0,
+                width: 134.4,
+                height: 118.8
+              }
             painterOrder: 17
           - id: rejection-control
-            transform: {position: [1478.4, 129.6, 0]}
-            bounds: {x: 0, "y": 0, width: 134.4, height: 118.8}
+            transform: {
+                position: [
+                  1478.4,
+                  129.6,
+                  0
+                ]
+              }
+            bounds: {
+                x: 0,
+                "y": 0,
+                width: 134.4,
+                height: 118.8
+              }
             painterOrder: 18
           - id: feature-control
-            transform: {position: [1651.2, 129.6, 0]}
-            bounds: {x: 0, "y": 0, width: 134.4, height: 118.8}
+            transform: {
+                position: [
+                  1651.2,
+                  129.6,
+                  0
+                ]
+              }
+            bounds: {
+                x: 0,
+                "y": 0,
+                width: 134.4,
+                height: 118.8
+              }
             painterOrder: 19
           - id: object-a
-            transform: {position: [153.6, 626.4, 0]}
-            bounds: {x: 0, "y": 0, width: 172.8, height: 151.2}
+            transform: {
+                position: [
+                  153.6,
+                  626.4,
+                  0
+                ]
+              }
+            bounds: {
+                x: 0,
+                "y": 0,
+                width: 172.8,
+                height: 151.2
+              }
             painterOrder: 30
           - id: object-b
-            transform: {position: [384, 626.4, 0]}
-            bounds: {x: 0, "y": 0, width: 172.8, height: 151.2}
+            transform: {
+                position: [
+                  384,
+                  626.4,
+                  0
+                ]
+              }
+            bounds: {
+                x: 0,
+                "y": 0,
+                width: 172.8,
+                height: 151.2
+              }
             painterOrder: 31
           - id: container
-            transform: {position: [652.8, 626.4, 0]}
-            bounds: {x: 0, "y": 0, width: 211.2, height: 172.8}
+            transform: {
+                position: [
+                  652.8,
+                  626.4,
+                  0
+                ]
+              }
+            bounds: {
+                x: 0,
+                "y": 0,
+                width: 211.2,
+                height: 172.8
+              }
             painterOrder: 32
           - id: aggregate-bin
-            transform: {position: [921.6, 626.4, 0]}
-            bounds: {x: 0, "y": 0, width: 192, height: 162}
+            transform: {
+                position: [
+                  921.6,
+                  626.4,
+                  0
+                ]
+              }
+            bounds: {
+                x: 0,
+                "y": 0,
+                width: 192,
+                height: 162
+              }
             painterOrder: 33
           - id: split-stack
-            transform: {position: [1152, 626.4, 0]}
-            bounds: {x: 0, "y": 0, width: 134.4, height: 129.6}
+            transform: {
+                position: [
+                  1152,
+                  626.4,
+                  0
+                ]
+              }
+            bounds: {
+                x: 0,
+                "y": 0,
+                width: 134.4,
+                height: 129.6
+              }
             painterOrder: 34
           - id: transfer-whole
-            transform: {position: [1324.8, 626.4, 0]}
-            bounds: {x: 0, "y": 0, width: 134.4, height: 129.6}
+            transform: {
+                position: [
+                  1324.8,
+                  626.4,
+                  0
+                ]
+              }
+            bounds: {
+                x: 0,
+                "y": 0,
+                width: 134.4,
+                height: 129.6
+              }
             painterOrder: 35
           - id: transfer-partial
-            transform: {position: [1497.6, 626.4, 0]}
-            bounds: {x: 0, "y": 0, width: 134.4, height: 129.6}
+            transform: {
+                position: [
+                  1497.6,
+                  626.4,
+                  0
+                ]
+              }
+            bounds: {
+                x: 0,
+                "y": 0,
+                width: 134.4,
+                height: 129.6
+              }
             painterOrder: 36
           - id: reject-stack
-            transform: {position: [1670.4, 626.4, 0]}
-            bounds: {x: 0, "y": 0, width: 134.4, height: 129.6}
+            transform: {
+                position: [
+                  1670.4,
+                  626.4,
+                  0
+                ]
+              }
+            bounds: {
+                x: 0,
+                "y": 0,
+                width: 134.4,
+                height: 129.6
+              }
             painterOrder: 37
       slotClaims:
-        - node: [identity-control]
+        - node: [
+            identity-control
+            ]
           placementId: identity-control
           label: Identity
           occupants:
             - id: identity-control
               interactable: workbench-identity-control
-              condition: {kind: always}
-        - node: [inventory-control]
+              condition: {
+                  kind: always
+                }
+        - node: [
+            inventory-control
+            ]
           placementId: inventory-control
           label: Inventories
           occupants:
             - id: inventory-control
               interactable: workbench-inventory-control
-              condition: {kind: always}
-        - node: [containment-control]
+              condition: {
+                  kind: always
+                }
+        - node: [
+            containment-control
+            ]
           placementId: containment-control
           label: Containment
           occupants:
             - id: containment-control
               interactable: workbench-containment-control
-              condition: {kind: always}
-        - node: [state-control]
+              condition: {
+                  kind: always
+                }
+        - node: [
+            state-control
+            ]
           placementId: state-control
           label: Enabled / visible
           occupants:
             - id: state-control
               interactable: workbench-state-control
-              condition: {kind: always}
-        - node: [create-control]
+              condition: {
+                  kind: always
+                }
+        - node: [
+            create-control
+            ]
           placementId: create-control
           label: Create quantity
           occupants:
             - id: create-control
               interactable: workbench-create-control
-              condition: {kind: always}
-        - node: [split-control]
+              condition: {
+                  kind: always
+                }
+        - node: [
+            split-control
+            ]
           placementId: split-control
           label: Split / merge
           occupants:
             - id: split-control
               interactable: workbench-split-control
-              condition: {kind: always}
-        - node: [transfer-control]
+              condition: {
+                  kind: always
+                }
+        - node: [
+            transfer-control
+            ]
           placementId: transfer-control
           label: Exact transfer
           occupants:
             - id: transfer-control
               interactable: workbench-transfer-control
-              condition: {kind: always}
-        - node: [aggregate-control]
+              condition: {
+                  kind: always
+                }
+        - node: [
+            aggregate-control
+            ]
           placementId: aggregate-control
           label: Aggregate
           occupants:
             - id: aggregate-control
               interactable: workbench-aggregate-control
-              condition: {kind: always}
-        - node: [rejection-control]
+              condition: {
+                  kind: always
+                }
+        - node: [
+            rejection-control
+            ]
           placementId: rejection-control
           label: Rejections
           occupants:
             - id: rejection-control
               interactable: workbench-rejection-control
-              condition: {kind: always}
-        - node: [feature-control]
+              condition: {
+                  kind: always
+                }
+        - node: [
+            feature-control
+            ]
           placementId: feature-control
           label: Feature owners
           occupants:
             - id: feature-control
               interactable: workbench-feature-control
-              condition: {kind: always}
-        - node: [object-a]
+              condition: {
+                  kind: always
+                }
+        - node: [
+            object-a
+            ]
           placementId: object-a
           label: Specimen A
           occupants:
             - id: object-a
               interactable: workbench-object-a
-              condition: {kind: always}
-        - node: [object-b]
+              condition: {
+                  kind: always
+                }
+        - node: [
+            object-b
+            ]
           placementId: object-b
           label: Specimen B
           occupants:
             - id: object-b
               interactable: workbench-object-b
-              condition: {kind: always}
-        - node: [container]
+              condition: {
+                  kind: always
+                }
+        - node: [
+            container
+            ]
           placementId: container
           label: Filled container
           occupants:
             - id: container
               interactable: workbench-container
-              condition: {kind: always}
-        - node: [aggregate-bin]
+              condition: {
+                  kind: always
+                }
+        - node: [
+            aggregate-bin
+            ]
           placementId: aggregate-bin
           label: Aggregate bin
           occupants:
             - id: aggregate-bin
               interactable: workbench-aggregate-bin
-              condition: {kind: always}
-        - node: [split-stack]
+              condition: {
+                  kind: always
+                }
+        - node: [
+            split-stack
+            ]
           placementId: split-stack
           label: Split stack
           occupants:
             - id: split-stack
               interactable: supply-split-stack
-              condition: {kind: always}
-        - node: [transfer-whole]
+              condition: {
+                  kind: always
+                }
+        - node: [
+            transfer-whole
+            ]
           placementId: transfer-whole
           label: Whole stack
           occupants:
             - id: transfer-whole
               interactable: supply-transfer-whole
-              condition: {kind: always}
-        - node: [transfer-partial]
+              condition: {
+                  kind: always
+                }
+        - node: [
+            transfer-partial
+            ]
           placementId: transfer-partial
           label: Partial stack
           occupants:
             - id: transfer-partial
               interactable: supply-transfer-partial
-              condition: {kind: always}
-        - node: [reject-stack]
+              condition: {
+                  kind: always
+                }
+        - node: [
+            reject-stack
+            ]
           placementId: reject-stack
           label: Reject stack
           occupants:
             - id: reject-stack
               interactable: supply-reject
-              condition: {kind: always}
+              condition: {
+                  kind: always
+                }
   description:
     text: Pack the two labeled specimens, inspect owner-qualified inventories, then exercise the stack controls from left to right.
     markup: active-text

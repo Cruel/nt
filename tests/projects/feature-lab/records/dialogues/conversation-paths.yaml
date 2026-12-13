@@ -5,34 +5,28 @@ data:
   defaultSpeaker: pilot-guide
   stageSlots:
     - id: left
-      label: left
       initial:
         character: studio-guide
         profileId: stage
         poseId: standing
         expressionId: neutral
-        appearanceId: null
         position: left
         offset:
           x: 0
           "y": 0
         scale: 0.65
-        visible: true
     - id: right
-      label: right
       speakerSync: false
       initial:
         character: studio-guide
         profileId: stage
         poseId: standing
         expressionId: neutral
-        appearanceId: null
         position: right
         offset:
           x: 0
           "y": 0
         scale: 0.65
-        visible: true
   mediaSlots:
     - id: notice
       label: Notice media
@@ -43,7 +37,6 @@ data:
   blocks:
     - id: intro
       type: sequence
-      label: intro
       segments:
         - id: welcome
           type: line
@@ -71,7 +64,6 @@ data:
           text: Presentation tour is chosen separately so show-once revisits stay compact.
     - id: presentation
       type: sequence
-      label: presentation
       defaultSpeaker: studio-guide
       segments:
         - id: speaker-default
@@ -87,9 +79,6 @@ data:
           cues:
             - id: hide-left
               kind: stage
-              position:
-                offset: 0
-                order: 0
               mutation:
                 slotId: left
                 action: hide
@@ -99,9 +88,6 @@ data:
           cues:
             - id: show-left
               kind: stage
-              position:
-                offset: 0
-                order: 0
               mutation:
                 slotId: left
                 action: show
@@ -111,9 +97,6 @@ data:
           cues:
             - id: left-smile
               kind: stage
-              position:
-                offset: 0
-                order: 0
               mutation:
                 slotId: left
                 action: update
@@ -121,7 +104,6 @@ data:
             - id: left-lean
               kind: stage
               position:
-                offset: 0
                 order: 1
               mutation:
                 slotId: left
@@ -133,9 +115,6 @@ data:
           cues:
             - id: left-portrait
               kind: stage
-              position:
-                offset: 0
-                order: 0
               mutation:
                 slotId: left
                 action: update
@@ -146,9 +125,6 @@ data:
           cues:
             - id: left-radio
               kind: stage
-              position:
-                offset: 0
-                order: 0
               mutation:
                 slotId: left
                 action: update
@@ -159,9 +135,6 @@ data:
           cues:
             - id: slot-clear-left
               kind: stage
-              position:
-                offset: 0
-                order: 0
               mutation:
                 slotId: left
                 action: clear
@@ -171,9 +144,6 @@ data:
           cues:
             - id: slot-rebuild-left
               kind: stage
-              position:
-                offset: 0
-                order: 0
               mutation:
                 slotId: left
                 action: update
@@ -186,7 +156,6 @@ data:
               kind: speaker-expression
               position:
                 offset: 20
-                order: 0
               expressionId: smile
             - id: skip-neutral
               kind: speaker-expression
@@ -198,19 +167,13 @@ data:
               kind: sound-effect
               position:
                 offset: 40
-                order: 0
               asset: pilot-cue-audio
               pausePolicy: owner
               gain: 0.4
-              pan: 0
-              causality: disposable
-              synchronized: false
-              skipBehavior: suppress
             - id: skip-barrier
               kind: gesture
               position:
                 offset: 75
-                order: 0
               slotId: left
               gestureId: wave
               waitForCompletion: true
@@ -224,14 +187,12 @@ data:
       targetBlockId: intro
     - id: unlock
       type: sequence
-      label: unlock
       segments:
         - id: unlocked
           type: line
           text: "The topic is unlocked. Revisit now: no second first greeting; the conditional line is shown."
     - id: topic
       type: sequence
-      label: topic
       segments:
         - id: topic-answer
           type: line
@@ -278,7 +239,6 @@ data:
                   value: locked
     - id: receipt
       type: sequence
-      label: receipt
       segments:
         - id: receipt
           type: line
@@ -286,7 +246,6 @@ data:
             lua: 'return "Interview notes: " .. tostring(Game.prop("interview-notes")) .. "; receipt: " .. Game.prop("interview-receipt")'
     - id: children
       type: sequence
-      label: children
       segments:
         - id: before-children
           type: line
@@ -306,14 +265,12 @@ data:
           text: Preserved child returned once. Continue to the menu.
     - id: finish
       type: sequence
-      label: finish
       segments:
         - id: finish-line
           type: line
           text: Continue into the hidden-choice/logging conversation.
     - id: media
       type: sequence
-      label: media
       segments:
         - id: media-initial
           type: line
@@ -324,9 +281,6 @@ data:
           cues:
             - id: media-replace-cue
               kind: media
-              position:
-                offset: 0
-                order: 0
               mutation:
                 slotId: notice
                 action: update
@@ -343,9 +297,6 @@ data:
           cues:
             - id: media-hide-cue
               kind: media
-              position:
-                offset: 0
-                order: 0
               mutation:
                 slotId: notice
                 action: hide
@@ -355,9 +306,6 @@ data:
           cues:
             - id: media-show-cue
               kind: media
-              position:
-                offset: 0
-                order: 0
               mutation:
                 slotId: notice
                 action: show
@@ -367,9 +315,6 @@ data:
           cues:
             - id: media-clear-cue
               kind: media
-              position:
-                offset: 0
-                order: 0
               mutation:
                 slotId: notice
                 action: clear

@@ -1,11 +1,6 @@
 data:
-  contract: {}
   dependencies:
     data: []
-    fonts: []
-    images: []
-    scripts: []
-    stylesheets: []
   displayName: scale-inherit
   lua:
     sourceMode: file
@@ -17,7 +12,6 @@ data:
     text: inherit
     ui: inherit
   script:
-    enabled: true
     namespace: scale_inherit
 id: scale-inherit
 label: scale-inherit

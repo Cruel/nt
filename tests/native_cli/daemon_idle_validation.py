@@ -9,6 +9,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from sparse_fixture import with_distribution_notice
 if os.name != "nt":
     import fcntl
 
@@ -188,9 +189,7 @@ with tempfile.TemporaryDirectory(prefix="nt-600-") as directory:
         # daemon has already consumed its semantic generation at idle.
         # Old portable/notice projections must not be stamped with that
         # new generation even though the previous watched files still exist.
-        missing_notice = authored.replace(
-            "distributionNotices: []",
-            "distributionNotices:\n    - path: notices/missing.txt")
+        missing_notice = with_distribution_notice(authored, "notices/missing.txt")
         assert missing_notice != authored
         before = publications()
         config.write_text(missing_notice, encoding="utf-8")

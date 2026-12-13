@@ -7,14 +7,8 @@ data:
   events:
     - id: acknowledge
       label: Acknowledge child
-      timeline:
-        trackId: main
-        startMs: 0
-        durationMs: 0
       type: show-text
       text: Acknowledge the child Flow; the parent Interaction resumes at its nested command cursor.
-      speaker: null
-      wait: input
   terminal:
     kind: return
     outcome: null

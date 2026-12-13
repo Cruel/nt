@@ -6,11 +6,6 @@ data:
     kind: inherited
   events:
     - id: choose
-      label: choose
-      timeline:
-        trackId: main
-        startMs: 0
-        durationMs: 0
       type: choice
       prompt: "STRESS ONLY: not a performance benchmark. One workload per fresh session. Long text: 96 logged lines, first line 16 pages. Subjects: 128 Hotspots + 128 runtime Inventory Instances. Owners: 32 detached waits + 8 mounts + 8 one-shots. Images: 3 x 2048² RGBA, 16 MiB each before mips. Restart/Feature Lab always provide exit. Select explicitly:"
       options:
@@ -53,14 +48,7 @@ data:
           label: "Cancel: no workload"
           targetStepId: done
     - id: done
-      label: done
-      timeline:
-        trackId: main
-        startMs: 0
-        durationMs: 0
       type: show-text
       text: Check the stated result. Continue to exploration. Use Restart before another destructive check, or Feature Lab to leave. No success is inferred from reaching this caption.
-      speaker: null
-      wait: input
   terminal:
     kind: release-to-exploration

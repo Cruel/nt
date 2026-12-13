@@ -11,6 +11,7 @@
 #include <iterator>
 #include <map>
 #include <optional>
+#include <set>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -56,8 +57,11 @@ std::vector<std::string> tokens(std::string_view path)
     return parts;
 }
 
-std::optional<Json> omission_default(const Json& metadata, const std::vector<std::string>& parts)
+std::optional<Json> omission_default(const Json& metadata, const Json& source,
+                                     const std::vector<std::string>& parts)
 {
+    if (parts.empty() || parts.back() == "id" || parts.back() == "kind" || parts.back() == "type")
+        return std::nullopt;
     for (std::size_t prefix = parts.size(); prefix > 0; --prefix) {
         std::string key;
         for (std::size_t index = 0; index < prefix; ++index) {
@@ -70,13 +74,25 @@ std::optional<Json> omission_default(const Json& metadata, const std::vector<std
                 });
             key += index_segment ? "*" : part;
         }
-        // The editor's record-metadata maps use arbitrary collection and
-        // record IDs. Their omissions are declared with explicit wildcard
-        // slots rather than inferred from the user-supplied identity.
-        if (!metadata.contains(key) && prefix >= 2 && parts[0] == "recordMetadata") {
-            key = "recordMetadata";
-            for (std::size_t index = 1; index < prefix; ++index)
-                key += index <= 2 ? ".*" : "." + parts[index];
+        if (!metadata.contains(key)) {
+            // Record maps (e.g. fontFamilies and recordMetadata) declare
+            // wildcard slots just like arrays. Match only registered paths.
+            for (auto it = metadata.begin(); it != metadata.end(); ++it) {
+                const auto& pattern = it.key();
+                std::size_t start = 0;
+                std::size_t index = 0;
+                for (; index < prefix && start <= pattern.size(); ++index) {
+                    const auto end = pattern.find('.', start);
+                    const auto segment = pattern.substr(start, end - start);
+                    if (segment != "*" && segment != parts[index])
+                        break;
+                    start = end == std::string::npos ? pattern.size() + 1 : end + 1;
+                }
+                if (index == prefix && start > pattern.size()) {
+                    key = pattern;
+                    break;
+                }
+            }
         }
         if (!metadata.contains(key))
             continue;
@@ -89,6 +105,31 @@ std::optional<Json> omission_default(const Json& metadata, const std::vector<std
             }
             value = value.at(parts[index]);
         }
+        if (complete && value.is_object() &&
+            (value.contains("$sibling") || value.contains("$variant"))) {
+            const Json* owner = &source;
+            for (std::size_t index = 0; index + 1 < parts.size(); ++index) {
+                if (owner->is_array())
+                    owner = &owner->at(std::stoul(parts[index]));
+                else
+                    owner = &owner->at(parts[index]);
+            }
+            if (!owner->is_object())
+                return std::nullopt;
+            if (value.contains("$sibling")) {
+                const auto sibling = value.at("$sibling").get<std::string>();
+                if (owner->contains(sibling))
+                    return std::optional<Json>{std::in_place, owner->at(sibling)};
+                return std::nullopt;
+            }
+            const auto tag = value.at("$variant").get<std::string>();
+            if (!owner->contains(tag) || !owner->at(tag).is_string())
+                return std::nullopt;
+            const auto selected = owner->at(tag).get<std::string>();
+            const auto& cases = value.at("values");
+            return cases.contains(selected) ? std::optional<Json>{cases.at(selected)}
+                                            : std::nullopt;
+        }
         if (complete)
             return value;
     }
@@ -98,6 +139,21 @@ std::optional<Json> omission_default(const Json& metadata, const std::vector<std
 ValidationResult normalize(std::string_view family, std::string_view json)
 {
     return normalize_compaction_source(family, json);
+}
+
+// A partially authored default object (including {}) may already expand to
+// the whole default. The per-edit normalized proof below is authoritative.
+bool matches_omission(const Json& authored, const Json& expected)
+{
+    if (authored == expected)
+        return true;
+    if (!authored.is_object() || !expected.is_object())
+        return false;
+    for (auto member = authored.begin(); member != authored.end(); ++member)
+        if (!expected.contains(member.key()) ||
+            !matches_omission(member.value(), expected.at(member.key())))
+            return false;
+    return true;
 }
 
 struct SparseCompaction {
@@ -122,49 +178,97 @@ SparseCompaction compact_record(std::string_view family, std::string_view baseli
         result.error = opened.error;
         return result;
     }
+    const auto defaults = Json::parse(*defaults_json);
+    if (defaults.empty()) {
+        result.accepted = true;
+        return result;
+    }
+    const auto explicit_data = Json::parse(opened.source_json);
+    std::set<std::string> annotated;
+    for (const auto& location : opened.locations) {
+        if (!location.has_comment)
+            continue;
+        auto path = location.path;
+        while (!path.empty()) {
+            annotated.insert(path);
+            path.resize(path.rfind('/'));
+        }
+    }
+    struct Candidate {
+        std::string path;
+        Json value;
+        std::size_t depth;
+    };
+    std::vector<Candidate> candidates;
+    for (const auto& location : opened.locations) {
+        if (location.path.empty() || annotated.contains(location.path))
+            continue;
+        const auto parts = tokens(location.path);
+        const auto value = omission_default(defaults, explicit_data, parts);
+        const auto pointer = Json::json_pointer(location.path);
+        if (value && explicit_data.contains(pointer) &&
+            matches_omission(explicit_data.at(pointer), *value))
+            candidates.push_back({location.path, *value, parts.size()});
+    }
+    if (candidates.empty()) {
+        // The caller has already validated the Project, and no semantic edit
+        // is possible. Avoid per-record schema proofs on an idempotent check.
+        result.accepted = true;
+        return result;
+    }
+    std::stable_sort(candidates.begin(), candidates.end(),
+                     [](const auto& left, const auto& right) { return left.depth < right.depth; });
     const auto first = normalize(family, opened.source_json);
     if (!first.accepted) {
         result.error = "Native default stripping requires a valid semantic record.";
         return result;
     }
-    const auto explicit_data = Json::parse(opened.source_json);
-    const auto defaults = Json::parse(*defaults_json);
-    auto locations = opened.locations;
-    std::stable_sort(locations.begin(), locations.end(), [](const auto& left, const auto& right) {
-        return tokens(left.path).size() > tokens(right.path).size();
-    });
-    for (const auto& location : locations) {
-        if (location.path.empty() || location.has_comment ||
-            std::any_of(locations.begin(), locations.end(), [&](const auto& descendant) {
-                return descendant.has_comment && descendant.path.starts_with(location.path + "/");
-            }))
-            continue;
-        const auto parts = tokens(location.path);
-        const auto value = omission_default(defaults, parts);
-        if (!value || !explicit_data.contains(Json::json_pointer(location.path)) ||
-            explicit_data.at(Json::json_pointer(location.path)) != *value)
-            continue;
-        const auto current = open_yaml_source(result.candidate);
-        if (!current.accepted ||
-            !Json::parse(current.source_json).contains(Json::json_pointer(location.path)))
-            continue;
-        YamlValueEdit edit;
-        edit.path = location.path;
-        edit.value_json = value->dump();
-        edit.omission_default_json = value->dump();
-        const auto compacted = edit_yaml_source(result.candidate, {edit});
-        if (!compacted.accepted || compacted.source == result.candidate)
-            continue;
-        const auto projected = normalize(family, compacted.source_json);
-        if (!projected.accepted ||
-            Json::parse(projected.effective_json) != Json::parse(first.effective_json))
-            continue;
-        result.candidate = compacted.source;
-        result.edits.push_back(std::move(edit));
+    const auto expected = Json::parse(first.effective_json);
+    const auto equivalent = [&](const std::string& source_json) {
+        const auto normalized = normalize(family, source_json);
+        return normalized.accepted && Json::parse(normalized.effective_json) == expected;
+    };
+    // Prove a complete set of omissions once on the common path. If any
+    // combination is not equivalent, replay conservatively with individual proofs.
+    const auto compact = [&](bool prove_each) {
+        auto current_data = explicit_data;
+        for (const auto& candidate : candidates) {
+            const auto pointer = Json::json_pointer(candidate.path);
+            if (!current_data.contains(pointer) ||
+                !matches_omission(current_data.at(pointer), candidate.value))
+                continue;
+            YamlValueEdit edit;
+            edit.path = candidate.path;
+            edit.value_json = current_data.at(pointer).dump();
+            edit.omission_default_json = edit.value_json;
+            auto compacted = edit_yaml_source(result.candidate, {edit});
+            if (!compacted.accepted && current_data.at(pointer).is_object()) {
+                // Block mappings may not be removed through scalar omission.
+                // The comment and normalized equivalence checks also govern this
+                // explicit whole-field removal.
+                edit.operation = YamlEditOperation::Remove;
+                edit.value_json.clear();
+                edit.omission_default_json.reset();
+                compacted = edit_yaml_source(result.candidate, {edit});
+            }
+            if (!compacted.accepted || compacted.source == result.candidate)
+                continue;
+            if (prove_each && !equivalent(compacted.source_json))
+                continue;
+            result.candidate = compacted.source;
+            current_data = Json::parse(compacted.source_json);
+            result.edits.push_back(std::move(edit));
+        }
+    };
+    compact(false);
+    auto after = open_yaml_source(result.candidate);
+    if (!after.accepted || !equivalent(after.source_json)) {
+        result.candidate = std::string(baseline);
+        result.edits.clear();
+        compact(true);
+        after = open_yaml_source(result.candidate);
     }
-    const auto after = open_yaml_source(result.candidate);
-    const auto final = after.accepted ? normalize(family, after.source_json) : ValidationResult{};
-    if (!final.accepted || Json::parse(final.effective_json) != Json::parse(first.effective_json)) {
+    if (!after.accepted || !equivalent(after.source_json)) {
         result.error = "Native sparse formatting changed effective Project semantics.";
         return result;
     }
@@ -172,16 +276,8 @@ SparseCompaction compact_record(std::string_view family, std::string_view baseli
     // Report the actual number of eligible default fields removed rather
     // than the number of edit calls used to express the compaction.
     const auto final_source = Json::parse(after.source_json);
-    for (const auto& location : locations) {
-        if (location.path.empty() || location.has_comment ||
-            std::any_of(locations.begin(), locations.end(), [&](const auto& descendant) {
-                return descendant.has_comment && descendant.path.starts_with(location.path + "/");
-            }))
-            continue;
-        const auto pointer = Json::json_pointer(location.path);
-        const auto default_value = omission_default(defaults, tokens(location.path));
-        if (default_value && explicit_data.contains(pointer) &&
-            explicit_data.at(pointer) == *default_value && !final_source.contains(pointer))
+    for (const auto& candidate : candidates) {
+        if (!final_source.contains(Json::json_pointer(candidate.path)))
             ++result.removed_defaults;
     }
     result.accepted = true;

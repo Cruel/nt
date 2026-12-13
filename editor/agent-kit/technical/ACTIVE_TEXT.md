@@ -19,7 +19,7 @@ Message interpolation arguments are literal, not additional markup.
 | `[color=#8fd8ff]…[/color]`               | RGB or RGBA hex (3, 6, or 8 digits)                                                                         |
 | `[fx=material-id parameter=value]…[/fx]` | ActiveText Material, optional declared non-renderer-bound parameter operands; inner Material replaces outer |
 
-Font Family IDs are not Font Asset IDs. Declare families with Asset references to regular and
+Font Family IDs are not Font Asset IDs. Declare families with bare Asset IDs for regular and
 optional bold/italic/boldItalic faces. Use `[b]` and `[i]` for variants. For example:
 
 ```yaml

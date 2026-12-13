@@ -499,7 +499,7 @@ bool is_first_root_key(fy_node* root, fy_node* parent, fy_node* key)
 // Reject edits that change any other field, container type, or array length.
 // This protects against valid YAML that accidentally reparses with different structure.
 bool same_outside_path(const Json& before, const Json& after, const std::vector<std::string>& parts,
-                       bool removing_sequence_item, std::size_t depth = 0)
+                       YamlEditOperation operation, std::size_t depth = 0)
 {
     if (depth == parts.size())
         return true;
@@ -516,8 +516,8 @@ bool same_outside_path(const Json& before, const Json& after, const std::vector<
         if (depth + 1 == parts.size())
             return true;
         return before.contains(selected) && after.contains(selected) &&
-               same_outside_path(before.at(selected), after.at(selected), parts,
-                                 removing_sequence_item, depth + 1);
+               same_outside_path(before.at(selected), after.at(selected), parts, operation,
+                                 depth + 1);
     }
     if (before.is_array() && after.is_array()) {
         if (selected.empty() || (selected.size() > 1 && selected.front() == '0') ||
@@ -525,9 +525,16 @@ bool same_outside_path(const Json& before, const Json& after, const std::vector<
                          [](unsigned char c) { return std::isdigit(c); }))
             return false;
         const auto index = std::stoull(selected);
+        if (operation == YamlEditOperation::Add && depth + 1 == parts.size() &&
+            index <= before.size() && after.size() == before.size() + 1) {
+            for (std::size_t i = 0; i < before.size(); ++i)
+                if (before.at(i) != after.at(i < index ? i : i + 1))
+                    return false;
+            return true;
+        }
         if (index >= before.size())
             return false;
-        if (removing_sequence_item && depth + 1 == parts.size() &&
+        if (operation == YamlEditOperation::Remove && depth + 1 == parts.size() &&
             before.size() == after.size() + 1) {
             for (std::size_t i = 0; i < after.size(); ++i)
                 if (after.at(i) != before.at(i < index ? i : i + 1))
@@ -540,8 +547,7 @@ bool same_outside_path(const Json& before, const Json& after, const std::vector<
             if (i != index && before.at(i) != after.at(i))
                 return false;
         return depth + 1 == parts.size() ||
-               same_outside_path(before.at(index), after.at(index), parts, removing_sequence_item,
-                                 depth + 1);
+               same_outside_path(before.at(index), after.at(index), parts, operation, depth + 1);
     }
     return false;
 }
@@ -683,6 +689,69 @@ std::string apply_one(std::string_view source, const YamlValueEdit& edit)
     const auto default_value = edit.omission_default_json
                                    ? std::optional<Json>(Json::parse(*edit.omission_default_json))
                                    : std::nullopt;
+    if (edit.operation == YamlEditOperation::Add && parent && fy_node_is_sequence(parent)) {
+        const auto raw_index = std::stoull(parts.back());
+        const auto count = static_cast<std::size_t>(fy_node_sequence_item_count(parent));
+        if (raw_index > count)
+            throw SourceFailure("YAML sequence insertion index is out of range.");
+        const auto index = static_cast<std::size_t>(raw_index);
+        if (fy_node_get_style(parent) == FYNS_FLOW) {
+            if (contains_comment(parent))
+                throw SourceFailure("Cannot insert into a commented flow sequence.");
+            auto* array = find_node(parsed.root(), parent_path);
+            const auto start = mark_offset(fy_node_get_start_token(array));
+            const auto end = mark_offset(fy_node_get_end_token(array), true);
+            if (!start || !end || *end > source.size() || *start >= *end)
+                throw SourceFailure("Cannot locate YAML flow sequence.");
+            Json values = Json::array();
+            void* cursor = nullptr;
+            std::size_t i = 0;
+            while (auto* item = fy_node_sequence_iterate(parent, &cursor)) {
+                if (i++ == index)
+                    values.push_back(replacement);
+                std::vector<YamlSourceLocation> ignored;
+                values.push_back(visit(item, "", ignored));
+            }
+            if (index == count)
+                values.push_back(replacement);
+            std::string result(source);
+            result.replace(*start, *end - *start, values.to_string());
+            return result;
+        }
+        if (count == 0)
+            throw SourceFailure("Cannot locate an empty block sequence.");
+        void* cursor = nullptr;
+        fy_node* anchor = nullptr;
+        for (std::size_t i = 0; i <= std::min(index, count - 1); ++i)
+            anchor = fy_node_sequence_iterate(parent, &cursor);
+        const auto head = mark_offset(fy_node_get_start_token(anchor));
+        if (!head)
+            throw SourceFailure("Cannot locate YAML sequence insertion anchor.");
+        const auto line = start_of_line(source, *head);
+        const auto dash = source.find_first_not_of(' ', line);
+        if (dash == std::string_view::npos || dash >= source.size() || source[dash] != '-' ||
+            dash > *head ||
+            (dash + 1 < source.size() && source[dash + 1] != ' ' && source[dash + 1] != '\n'))
+            throw SourceFailure("Cannot locate YAML sequence item marker.");
+        const auto indent = dash - line;
+        auto at = annotation_start(source, dash, true);
+        if (index == count) {
+            at = after_line(source, *head);
+            while (at < source.size()) {
+                const auto next = source.find_first_not_of(' ', at);
+                if (next == std::string_view::npos || next - at <= indent)
+                    break;
+                at = after_line(source, at);
+            }
+        }
+        std::string inserted(indent, ' ');
+        inserted += "- " + emit_source_value(replacement, nullptr) + "\n";
+        if (at == source.size() && !source.empty() && source.back() != '\n')
+            inserted.insert(0, "\n");
+        std::string result(source);
+        result.insert(at, inserted);
+        return result;
+    }
     if (!node) {
         if (edit.operation == YamlEditOperation::Remove ||
             edit.operation == YamlEditOperation::Replace)
@@ -732,8 +801,6 @@ std::string apply_one(std::string_view source, const YamlValueEdit& edit)
         result.insert(at, added);
         return result;
     }
-    if (edit.operation == YamlEditOperation::Add && parent && fy_node_is_sequence(parent))
-        throw SourceFailure("YAML sequence insertion needs structural reconciliation.");
     Json previous = before;
     for (const auto& part : parts) {
         if (previous.is_object() && previous.contains(part)) {
@@ -1045,8 +1112,7 @@ YamlSourceResult edit_yaml_source(std::string_view source, const std::vector<Yam
             const auto parts = split_pointer(edit.path);
             const auto old_json = Json::parse(before.source_json);
             const auto new_json = Json::parse(checked.source_json);
-            if (!same_outside_path(old_json, new_json, parts,
-                                   edit.operation == YamlEditOperation::Remove))
+            if (!same_outside_path(old_json, new_json, parts, edit.operation))
                 throw SourceFailure("YAML edit changed an unrelated value or container type.");
             const auto replacement = edit.operation == YamlEditOperation::Remove
                                          ? Json::null()

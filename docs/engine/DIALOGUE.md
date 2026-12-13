@@ -59,6 +59,11 @@ replace those positions per locale while preserving the exact required Cue IDs a
 translations with missing, duplicate, reordered, or out-of-range placements remain editable but
 cannot be Reviewed.
 
+Physical Dialogue YAML stores a structured `cues:` sequence. A cue position defaults to
+`{ offset: 0, order: 0 }`; default members can be omitted independently. Block, Stage Slot and
+Media Slot labels default to their stable IDs. The Dialogue-level presentation defaults are
+`adv` and `replace`; omitted Block and Line presentation overrides continue to inherit.
+
 The cue stream has distinct typed classes for ActiveText presentation tokens and semantic Dialogue
 cues. Semantic cues cover speaker Expression changes, Stage mutations, Media mutations, Character
 Gestures, Voice, Sound Effects, Audio Filters, and modest Camera emphasis (`shake`, `punch`, and `flash`). Voice and
@@ -66,12 +71,13 @@ Sound Effect cues carry semantic audio policy rather than mixer-channel state; G
 cues carry explicit wait/skippable policy. Structured editor controls and markup source are two views
 over this same cue array; neither owns a parallel presentation blob.
 
-Inline source markup uses ordinary ActiveText tags for text presentation plus `[nt-cue ...]`
+The editor's inline source markup view uses ordinary ActiveText tags for text presentation plus `[nt-cue ...]`
 authoring tags for semantic cues. Source parsing strips both classes from the stored plain text and
 places them at shared cue positions. Compilation reconstructs only ActiveText presentation tags into
 the runtime text source and emits semantic cues separately as typed compiled records. Consequently,
 semantic authoring tags never reach the runtime rich-text parser and cannot become a gameplay-command
-language. Malformed semantic markup is retained as an explicit invalid authoring cue so source edits
+language. The editor-only cue tokens are not serialized into Dialogue YAML or localized Messages.
+Malformed semantic markup is retained as an explicit invalid authoring cue so source edits
 round-trip losslessly and validation can report the exact problem.
 
 An `audio-filter` semantic cue has the same action, target, filter kind, parameters and fade

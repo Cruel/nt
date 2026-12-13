@@ -10,7 +10,6 @@ data:
   blocks:
     - id: intro
       type: sequence
-      label: intro
       segments:
         - id: log-tools-line
           type: line
@@ -20,21 +19,18 @@ data:
       label: History tools
     - id: appended
       type: sequence
-      label: appended
       segments:
         - id: appended-line
           type: line
           text: System receipt appended. Open History before continuing.
     - id: cleared
       type: sequence
-      label: cleared
       segments:
         - id: cleared-line
           type: line
           text: History cleared. This conversation uses logMode Nothing, so the log stays empty.
     - id: end
       type: sequence
-      label: end
       segments:
         - id: end-line
           type: line

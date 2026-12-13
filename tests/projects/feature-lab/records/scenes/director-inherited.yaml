@@ -6,15 +6,8 @@ data:
     kind: inherited
   events:
     - id: inherited
-      label: inherited
-      timeline:
-        trackId: main
-        startMs: 0
-        durationMs: 0
       type: show-text
       text: "Inherited Stage: the bedroom remains visible. Continue to the staged child."
-      speaker: null
-      wait: input
   terminal:
     kind: return
     outcome: null

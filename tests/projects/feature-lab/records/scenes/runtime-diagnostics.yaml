@@ -6,11 +6,6 @@ data:
     kind: inherited
   events:
     - id: choose
-      label: choose
-      timeline:
-        trackId: main
-        startMs: 0
-        durationMs: 0
       type: choice
       prompt: "WARNING: deliberate runtime errors. Select ONE check, inspect attributed diagnostics and state, then Restart. Ordinary launch does not fail."
       options:
@@ -81,14 +76,7 @@ data:
           label: "Cancel: no fault"
           targetStepId: done
     - id: done
-      label: done
-      timeline:
-        trackId: main
-        startMs: 0
-        durationMs: 0
       type: show-text
       text: Check the stated result. Continue to exploration. Use Restart before another destructive check, or Feature Lab to leave. No success is inferred from reaching this caption.
-      speaker: null
-      wait: input
   terminal:
     kind: release-to-exploration

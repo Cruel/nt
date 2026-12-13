@@ -9,59 +9,148 @@ data:
           - id: camera
             camera:
               projection: canvas-2d
-              referenceSize: [1920, 1080]
-              containment: {x: 0, "y": 0, width: 1920, height: 1080}
+              referenceSize: [
+                1920,
+                1080
+                ]
+              containment: {
+                  x: 0,
+                  "y": 0,
+                  width: 1920,
+                  height: 1080
+                }
           - id: background-color
             plane: world-background
             visualColor: "#151827"
-            bounds: {x: 0, "y": 0, width: 1920, height: 1080}
+            bounds: {
+                x: 0,
+                "y": 0,
+                width: 1920,
+                height: 1080
+              }
           - id: background
             plane: world-background
-            visual: {kind: image, image: pilot-room-backdrop}
-            bounds: {x: 0, "y": 0, width: 1920, height: 1080}
-            sourceUv: {x: 0.01111111111111113, "y": 0, width: 0.9777777777777777, height: 1}
+            visual: {
+                kind: image,
+                image: pilot-room-backdrop
+              }
+            bounds: {
+                x: 0,
+                "y": 0,
+                width: 1920,
+                height: 1080
+              }
+            sourceUv: {
+                x: 0.01111111111111113,
+                "y": 0,
+                width: 0.9777777777777777,
+                height: 1
+              }
             inputRegions:
               - id: room-feature
                 shape: rect
-                rect: {x: 672, "y": 788.4, width: 460.8, height: 75.6}
+                rect: {
+                    x: 672,
+                    "y": 788.4,
+                    width: 460.8,
+                    height: 75.6
+                  }
                 inputOrder: 15
-                highlight: {kind: default}
+                highlight: {
+                    kind: default
+                  }
               - id: exit
                 shape: rect
-                rect: {x: 1248, "y": 788.4, width: 460.8, height: 75.6}
+                rect: {
+                    x: 1248,
+                    "y": 788.4,
+                    width: 460.8,
+                    height: 75.6
+                  }
                 inputOrder: 15
-                highlight: {kind: default}
-                cursor: {cursor: pointer, kind: system}
+                highlight: {
+                    kind: default
+                  }
+                cursor: {
+                    cursor: pointer,
+                    kind: system
+                  }
           - id: alpha-board
-            transform: {position: [672, 453.6, 0]}
-            bounds: {x: 0, "y": 0, width: 460.8, height: 302.4}
+            transform: {
+                position: [
+                  672,
+                  453.6,
+                  0
+                ]
+              }
+            bounds: {
+                x: 0,
+                "y": 0,
+                width: 460.8,
+                height: 302.4
+              }
             painterOrder: 5
           - id: custom-board
-            transform: {position: [1248, 453.6, 0]}
-            bounds: {x: 0, "y": 0, width: 460.8, height: 302.4}
+            transform: {
+                position: [
+                  1248,
+                  453.6,
+                  0
+                ]
+              }
+            bounds: {
+                x: 0,
+                "y": 0,
+                width: 460.8,
+                height: 302.4
+              }
             painterOrder: 10
       slotClaims:
-        - node: [alpha-board]
+        - node: [
+            alpha-board
+            ]
           placementId: alpha-board
           occupants:
             - id: alpha-board
               interactable: alpha-board
-              condition: {kind: always}
-        - node: [custom-board]
+              condition: {
+                  kind: always
+                }
+        - node: [
+            custom-board
+            ]
           placementId: custom-board
           occupants:
             - id: custom-board
               interactable: custom-board
-              condition: {kind: always}
+              condition: {
+                  kind: always
+                }
   regionBindings:
     - slotId: default
-      node: {compositionInstances: [], terminal: [background]}
+      node: {
+          compositionInstances: [],
+          terminal: [
+            background
+          ]
+        }
       regionId: room-feature
-      target: {featureId: board-label, kind: owner-feature}
+      target: {
+          featureId: board-label,
+          kind: owner-feature
+        }
     - slotId: default
-      node: {compositionInstances: [], terminal: [background]}
+      node: {
+          compositionInstances: [],
+          terminal: [
+            background
+          ]
+        }
       regionId: exit
-      target: {exitId: leave, kind: exit}
+      target: {
+          exitId: leave,
+          kind: exit
+        }
   description: Compare alpha and custom board regions. Pick a board to open trigger-anchored Inventory, then compare its captured geometry with the pointer-less Scene panel.
   lifecycle:
     afterEnter:

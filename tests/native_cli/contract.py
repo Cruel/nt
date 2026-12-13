@@ -8,6 +8,7 @@ import subprocess
 import sys
 import tempfile
 import zipfile
+from sparse_fixture import with_distribution_notice
 
 binary, source = map(Path, sys.argv[1:3])
 compiler_identity = os.environ.get('NOVELTEA_TEST_COMPILER_IDENTITY', '')
@@ -984,9 +985,7 @@ with tempfile.TemporaryDirectory(prefix='noveltea-native-cli-') as temporary:
     # Portable-source and entrypoint failures must not suppress font coverage.
     coverage_manifest = coverage_root / 'project.yaml'
     coverage_text = coverage_manifest.read_text()
-    missing_portable = coverage_text.replace(
-        'distributionNotices: []',
-        'distributionNotices:\n    - path: notes/DOESNOTEXIST.md')
+    missing_portable = with_distribution_notice(coverage_text, 'notes/DOESNOTEXIST.md')
     assert missing_portable != coverage_text
     for manifest_text, has_entrypoint in (
             (missing_portable, True),
@@ -1005,9 +1004,7 @@ with tempfile.TemporaryDirectory(prefix='noveltea-native-cli-') as temporary:
     notices = root / 'missing-notice'
     shutil.copytree(created, notices, ignore=shutil.ignore_patterns('.noveltea'))
     manifest = notices / 'project.yaml'
-    manifest.write_text(manifest.read_text().replace(
-        'distributionNotices: []',
-        'distributionNotices:\n    - path: notes/DOESNOTEXIST.md'))
+    manifest.write_text(with_distribution_notice(manifest.read_text(), 'notes/DOESNOTEXIST.md'))
     missing_notice = envelope('--project', str(notices), 'validate', code=4)
     assert any(d['code'] == 'authoring.distribution-notice.invalid'
                for d in missing_notice['diagnostics']), missing_notice
@@ -1103,9 +1100,8 @@ with tempfile.TemporaryDirectory(prefix='noveltea-native-cli-') as temporary:
 
     shader_manifest = shader_root / 'project.yaml'
     original_shader_manifest = shader_manifest.read_text()
-    shader_manifest.write_text(original_shader_manifest.replace(
-        'distributionNotices: []',
-        'distributionNotices:\n    - path: notes/DOESNOTEXIST.md'))
+    shader_manifest.write_text(with_distribution_notice(
+        original_shader_manifest, 'notes/DOESNOTEXIST.md'))
     mixed_shader = envelope('--project', str(shader_root), 'validate', code=6, timeout=180)
     assert {'WORKSPACE_SOURCE_READ', 'authoring.distribution-notice.invalid',
             'native.shader.contract_violation'} <= {

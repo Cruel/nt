@@ -341,7 +341,7 @@ describe('compact schema reference', () => {
 
     const project = files['project.md']!;
     expect(project).toContain('LayoutStateShape');
-    expect(project).toContain('worldRasterPolicy: "capped" | "native"');
+    expect(project).toContain('worldRasterPolicy?: "capped" | "native" = "capped"');
     expect(project).toContain('width: integer >= 1');
     expect(project).toContain(
       'inclusive range [minimum, maximum] must contain the default scale 1',

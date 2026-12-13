@@ -968,9 +968,15 @@ Json roundtrip(const std::filesystem::path& fixture, bool verify)
     write(temp.root / "notes" / "scratch.txt", "Untracked note.\n");
     auto before = read(file);
     const auto notices = before.find("distributionNotices: []");
-    require(notices != std::string::npos, "Fixture needs explicit distribution notices");
-    before.replace(notices, std::strlen("distributionNotices: []"),
-                   "distributionNotices:\n    - path: notes/LICENSE.md");
+    if (notices != std::string::npos) {
+        before.replace(notices, std::strlen("distributionNotices: []"),
+                       "distributionNotices:\n    - path: notes/LICENSE.md");
+    } else {
+        const auto settings = before.find("\nsettings:\n");
+        require(settings != std::string::npos, "Fixture needs Project settings");
+        before.insert(settings + std::strlen("\nsettings:\n"),
+                      "  distributionNotices:\n    - path: notes/LICENSE.md\n");
+    }
     const auto original = "  name: Feature Lab\n";
     const auto at = before.find(original);
     require(at != std::string::npos, "Cannot annotate source manifest");
@@ -2519,7 +2525,7 @@ void typography_roundtrip(const std::filesystem::path& fixture)
     auto added = project->patch(
         project->working_revision(),
         {{RoomPatch::Operation::Add, "/typography",
-          R"({"defaultStyle":"body","styles":{"body":{"fontFamily":"sys","size":24}}})"}});
+          R"({"defaultStyle":"body","styles":{"body":{"fontFamily":"sys","size":24}},"fallbackFontStack":[],"fontFamilies":{}})"}});
     require(added.accepted && added.snapshot.valid, "Typography add failed: " + added.error);
     require(!std::filesystem::exists(file), "Working Typography edit must not write disk");
     require(prepare().at("typography").at("defaultStyle") == "body",
@@ -2531,6 +2537,9 @@ void typography_roundtrip(const std::filesystem::path& fixture)
     };
     save();
     require(std::filesystem::is_regular_file(file), "Typography source created atomically");
+    require(read(file).find("fallbackFontStack:") == std::string::npos &&
+                read(file).find("fontFamilies:") == std::string::npos,
+            "New Typography source omits its default containers");
     project = ProjectSession::open(temp.root, error);
     require(project != nullptr, "Cannot reopen Typography: " + error);
     require(prepare().at("typography").at("styles").at("body").at("size") == 24,

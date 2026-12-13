@@ -35,6 +35,13 @@ ValidationResult validate_yaml_source(std::string_view contract, std::string_vie
 // The input may contain already-sparse values; invalid values remain diagnosable.
 std::string compact_yaml_references(std::string_view contract, std::string_view source_json,
                                     std::string_view family = {});
+// Compare effective editor inputs in the same default-expanded coordinate space.
+std::string normalize_effective_source_defaults(std::string_view contract, std::string_view family,
+                                                std::string_view effective_json);
+// Strip newly authored default members only, with a normalized equivalence proof.
+std::string compact_new_yaml_defaults(std::string_view contract, std::string_view family,
+                                      std::string_view source_json,
+                                      std::string_view previous_source_json);
 // Scoped disk callers admit Project identity without unrelated manifest domains.
 ValidationResult validate_workspace_project_identity(std::string_view source_json);
 ValidationResult validate_workspace_export_settings(std::string_view source_json);

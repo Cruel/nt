@@ -10,7 +10,6 @@ data:
   blocks:
     - id: intro
       type: sequence
-      label: intro
       segments:
         - id: hidden-policy
           type: line
@@ -20,7 +19,6 @@ data:
       label: Hidden choices
     - id: done
       type: sequence
-      label: done
       segments:
         - id: done-line
           type: line

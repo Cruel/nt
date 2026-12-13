@@ -7,7 +7,6 @@ data:
   blocks:
     - id: notice
       type: sequence
-      label: notice
       segments:
         - id: styled-spans
           type: line

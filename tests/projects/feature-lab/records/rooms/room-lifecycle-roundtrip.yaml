@@ -12,22 +12,51 @@ data:
           - id: camera
             camera:
               projection: canvas-2d
-              referenceSize: [1920, 1080]
-              containment: {x: 0, "y": 0, width: 1920, height: 1080}
+              referenceSize: [
+                1920,
+                1080
+                ]
+              containment: {
+                  x: 0,
+                  "y": 0,
+                  width: 1920,
+                  height: 1080
+                }
           - id: background-color
             plane: world-background
             visualColor: "#10212a"
-            bounds: {x: 0, "y": 0, width: 1920, height: 1080}
+            bounds: {
+                x: 0,
+                "y": 0,
+                width: 1920,
+                height: 1080
+              }
           - id: background
             plane: world-background
-            visual: {kind: image, image: pilot-room-backdrop}
-            bounds: {x: 0, "y": 12, width: 1920, height: 1056}
+            visual: {
+                kind: image,
+                image: pilot-room-backdrop
+              }
+            bounds: {
+                x: 0,
+                "y": 12,
+                width: 1920,
+                height: 1056
+              }
           - id: guide
-            transform: {position: [960, 972, 0]}
+            transform: {
+                position: [
+                  960,
+                  972,
+                  0
+                ]
+              }
             painterOrder: 10
         cast:
           - id: guide
-            node: [guide]
+            node: [
+              guide
+              ]
             character: pilot-guide
             condition: always
             profileId: stage

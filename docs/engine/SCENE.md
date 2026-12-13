@@ -33,6 +33,11 @@ explicit start and duration values, and zero or more completion dependencies on 
 runtime Events. Each operation contains only fields valid for its variant, including condition, wait,
 and safe-point data where meaningful.
 
+In physical Scene YAML, Event, Input and Outcome labels default to their own IDs. Event timelines
+default to `{ trackId: main, startMs: 0, durationMs: 0 }`; authors may omit the whole timeline or
+any default member. Stable IDs and operation discriminators stay explicit, as do non-default
+gameplay policies. The normalized model retains the expanded labels and timeline values.
+
 ### Audio Filter
 
 An `audio-filter` Event declares or clears one owner-scoped filter on an Audio Purpose bus

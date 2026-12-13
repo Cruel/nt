@@ -1,5 +1,4 @@
 data:
-  contract: {}
   dependencies:
     data:
       - notice-board-data
@@ -7,7 +6,6 @@ data:
       - dejavusans
     images:
       - ui-pattern
-    scripts: []
   layoutKind: fragment
   lua:
     sourceMode: file

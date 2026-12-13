@@ -103,7 +103,11 @@ tracked YAML owner, use `noveltea fmt records/<collection>/<id>.yaml`. Formattin
 syntactically valid YAML even while related Project records are being edited.
 When compact source is explicitly desired, use `noveltea fmt --strip-defaults` (optionally
 combined with `--check` or a selected source path). This removes only proven, uncommented
-source defaults; ordinary `fmt`, editor saves, and `validate` never strip authored defaults.
+source defaults; ordinary `fmt`, editor saves, and `validate` never strip existing authored defaults.
+Scene Event timelines and Dialogue cue positions can omit their default members. Nested Dialogue
+Block/Stage Slot/Media Slot and Scene Event/Input/Outcome labels default to their IDs; top-level
+record labels, stable IDs and union discriminators remain explicit. Dialogue cues are structured
+`cues:` entries, not `[nt-cue ...]` tokens in YAML or localized Messages.
 
 ## Resolve diagnostics and verify behavior
 

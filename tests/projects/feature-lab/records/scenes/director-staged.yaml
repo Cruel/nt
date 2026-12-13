@@ -7,15 +7,8 @@ data:
     room: dialogue-presentation-stage
   events:
     - id: staged
-      label: staged
-      timeline:
-        trackId: main
-        startMs: 0
-        durationMs: 0
       type: show-text
       text: "Staged Room: only presentation changes. Current Room remains Scene Director. Continue to the blank child."
-      speaker: null
-      wait: input
   terminal:
     kind: return
     outcome: null

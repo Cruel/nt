@@ -31,6 +31,7 @@ export function encodeNativeCreationTemplate(project: AuthoringProject): Record<
           interactableInstances: project.interactableInstances,
         },
         'write',
+        'project.yaml',
       ),
     ),
     'traits.yaml': encodeStructuredYaml(project.traits),

@@ -12,15 +12,8 @@ data:
     layout: null
   events:
     - id: blank
-      label: blank
-      timeline:
-        trackId: main
-        startMs: 0
-        durationMs: 0
       type: show-text
       text: "Blank Stage: this blue background belongs to the child. Continue to restore the caller and choose."
-      speaker: null
-      wait: input
   terminal:
     kind: return
     outcome: null

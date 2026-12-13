@@ -25,6 +25,13 @@ Curator-only provenance is tracked in `editor/agent-kit-provenance.json`, delibe
 
 ### Schema semantics and checked examples
 
+Source omissions are defined by the workspace defaults registry in
+`editor/src/shared/project-workspace/sparse-record-yaml-source.ts` and generated into native
+contracts by `editor/scripts/generate-native-schema.mjs`. Source reference generation uses these
+rules for nested labels, partial timelines and cue positions, and variant-specific defaults.
+`noveltea fmt --strip-defaults` uses normalized-equivalence and comment-preservation checks;
+`noveltea agent sync` publishes the corresponding source reference, not normalized wrappers.
+
 Use `withSchemaDocumentation` from `schema-documentation.ts` beside canonical Zod definitions for
 non-obvious public semantics: descriptions, semantic/cross-field constraints, lifecycle, status,
 related concepts, and examples. Obvious fields need no annotation. Metadata uses Zod's supported

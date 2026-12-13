@@ -8,1941 +8,5167 @@ data:
           - id: camera
             camera:
               projection: canvas-2d
-              referenceSize: [1920, 1080]
-              containment: {x: 0, "y": 0, width: 1920, height: 1080}
+              referenceSize: [
+                1920,
+                1080
+                ]
+              containment: {
+                  x: 0,
+                  "y": 0,
+                  width: 1920,
+                  height: 1080
+                }
           - id: background-color
             plane: world-background
             visualColor: "#151827"
-            bounds: {x: 0, "y": 0, width: 1920, height: 1080}
+            bounds: {
+                x: 0,
+                "y": 0,
+                width: 1920,
+                height: 1080
+              }
           - id: background
             plane: world-background
-            visual: {kind: image, image: ui-pattern}
-            bounds: {x: 0, "y": 0, width: 1920, height: 1080}
-            sourceUv: {x: 0, "y": 0.078125, width: 1, height: 0.84375}
+            visual: {
+                kind: image,
+                image: ui-pattern
+              }
+            bounds: {
+                x: 0,
+                "y": 0,
+                width: 1920,
+                height: 1080
+              }
+            sourceUv: {
+                x: 0,
+                "y": 0.078125,
+                width: 1,
+                height: 0.84375
+              }
             inputRegions:
               - id: cell-001
                 shape: rect
-                rect: {x: 691.2, "y": 194.4, width: 55.68, height: 59.4}
-                highlight: {kind: default}
+                rect: {
+                    x: 691.2,
+                    "y": 194.4,
+                    width: 55.68,
+                    height: 59.4
+                  }
+                highlight: {
+                    kind: default
+                  }
               - id: cell-002
                 shape: rect
-                rect: {x: 760.32, "y": 194.4, width: 55.68, height: 59.4}
-                highlight: {kind: default}
+                rect: {
+                    x: 760.32,
+                    "y": 194.4,
+                    width: 55.68,
+                    height: 59.4
+                  }
+                highlight: {
+                    kind: default
+                  }
               - id: cell-003
                 shape: rect
-                rect: {x: 829.44, "y": 194.4, width: 55.68, height: 59.4}
-                highlight: {kind: default}
+                rect: {
+                    x: 829.44,
+                    "y": 194.4,
+                    width: 55.68,
+                    height: 59.4
+                  }
+                highlight: {
+                    kind: default
+                  }
               - id: cell-004
                 shape: rect
-                rect: {x: 898.56, "y": 194.4, width: 55.68, height: 59.4}
-                highlight: {kind: default}
+                rect: {
+                    x: 898.56,
+                    "y": 194.4,
+                    width: 55.68,
+                    height: 59.4
+                  }
+                highlight: {
+                    kind: default
+                  }
               - id: cell-005
                 shape: rect
-                rect: {x: 967.68, "y": 194.4, width: 55.68, height: 59.4}
-                highlight: {kind: default}
+                rect: {
+                    x: 967.68,
+                    "y": 194.4,
+                    width: 55.68,
+                    height: 59.4
+                  }
+                highlight: {
+                    kind: default
+                  }
               - id: cell-006
                 shape: rect
-                rect: {x: 1036.8, "y": 194.4, width: 55.68, height: 59.4}
-                highlight: {kind: default}
+                rect: {
+                    x: 1036.8,
+                    "y": 194.4,
+                    width: 55.68,
+                    height: 59.4
+                  }
+                highlight: {
+                    kind: default
+                  }
               - id: cell-007
                 shape: rect
-                rect: {x: 1105.92, "y": 194.4, width: 55.68, height: 59.4}
-                highlight: {kind: default}
+                rect: {
+                    x: 1105.92,
+                    "y": 194.4,
+                    width: 55.68,
+                    height: 59.4
+                  }
+                highlight: {
+                    kind: default
+                  }
               - id: cell-008
                 shape: rect
-                rect: {x: 1175.04, "y": 194.4, width: 55.68, height: 59.4}
-                highlight: {kind: default}
+                rect: {
+                    x: 1175.04,
+                    "y": 194.4,
+                    width: 55.68,
+                    height: 59.4
+                  }
+                highlight: {
+                    kind: default
+                  }
               - id: cell-009
                 shape: rect
-                rect: {x: 1244.16, "y": 194.4, width: 55.68, height: 59.4}
-                highlight: {kind: default}
+                rect: {
+                    x: 1244.16,
+                    "y": 194.4,
+                    width: 55.68,
+                    height: 59.4
+                  }
+                highlight: {
+                    kind: default
+                  }
               - id: cell-010
                 shape: rect
-                rect: {x: 1313.28, "y": 194.4, width: 55.68, height: 59.4}
-                highlight: {kind: default}
+                rect: {
+                    x: 1313.28,
+                    "y": 194.4,
+                    width: 55.68,
+                    height: 59.4
+                  }
+                highlight: {
+                    kind: default
+                  }
               - id: cell-011
                 shape: rect
-                rect: {x: 1382.4, "y": 194.4, width: 55.68, height: 59.4}
-                highlight: {kind: default}
+                rect: {
+                    x: 1382.4,
+                    "y": 194.4,
+                    width: 55.68,
+                    height: 59.4
+                  }
+                highlight: {
+                    kind: default
+                  }
               - id: cell-012
                 shape: rect
-                rect: {x: 1451.52, "y": 194.4, width: 55.68, height: 59.4}
-                highlight: {kind: default}
+                rect: {
+                    x: 1451.52,
+                    "y": 194.4,
+                    width: 55.68,
+                    height: 59.4
+                  }
+                highlight: {
+                    kind: default
+                  }
               - id: cell-013
                 shape: rect
-                rect: {x: 1520.64, "y": 194.4, width: 55.68, height: 59.4}
-                highlight: {kind: default}
+                rect: {
+                    x: 1520.64,
+                    "y": 194.4,
+                    width: 55.68,
+                    height: 59.4
+                  }
+                highlight: {
+                    kind: default
+                  }
               - id: cell-014
                 shape: rect
-                rect: {x: 1589.76, "y": 194.4, width: 55.68, height: 59.4}
-                highlight: {kind: default}
+                rect: {
+                    x: 1589.76,
+                    "y": 194.4,
+                    width: 55.68,
+                    height: 59.4
+                  }
+                highlight: {
+                    kind: default
+                  }
               - id: cell-015
                 shape: rect
-                rect: {x: 1658.88, "y": 194.4, width: 55.68, height: 59.4}
-                highlight: {kind: default}
+                rect: {
+                    x: 1658.88,
+                    "y": 194.4,
+                    width: 55.68,
+                    height: 59.4
+                  }
+                highlight: {
+                    kind: default
+                  }
               - id: cell-016
                 shape: rect
-                rect: {x: 1728, "y": 194.4, width: 55.68, height: 59.4}
-                highlight: {kind: default}
+                rect: {
+                    x: 1728,
+                    "y": 194.4,
+                    width: 55.68,
+                    height: 59.4
+                  }
+                highlight: {
+                    kind: default
+                  }
               - id: cell-017
                 shape: rect
-                rect: {x: 691.2, "y": 280.8, width: 55.68, height: 59.4}
-                highlight: {kind: default}
+                rect: {
+                    x: 691.2,
+                    "y": 280.8,
+                    width: 55.68,
+                    height: 59.4
+                  }
+                highlight: {
+                    kind: default
+                  }
               - id: cell-018
                 shape: rect
-                rect: {x: 760.32, "y": 280.8, width: 55.68, height: 59.4}
-                highlight: {kind: default}
+                rect: {
+                    x: 760.32,
+                    "y": 280.8,
+                    width: 55.68,
+                    height: 59.4
+                  }
+                highlight: {
+                    kind: default
+                  }
               - id: cell-019
                 shape: rect
-                rect: {x: 829.44, "y": 280.8, width: 55.68, height: 59.4}
-                highlight: {kind: default}
+                rect: {
+                    x: 829.44,
+                    "y": 280.8,
+                    width: 55.68,
+                    height: 59.4
+                  }
+                highlight: {
+                    kind: default
+                  }
               - id: cell-020
                 shape: rect
-                rect: {x: 898.56, "y": 280.8, width: 55.68, height: 59.4}
-                highlight: {kind: default}
+                rect: {
+                    x: 898.56,
+                    "y": 280.8,
+                    width: 55.68,
+                    height: 59.4
+                  }
+                highlight: {
+                    kind: default
+                  }
               - id: cell-021
                 shape: rect
-                rect: {x: 967.68, "y": 280.8, width: 55.68, height: 59.4}
-                highlight: {kind: default}
+                rect: {
+                    x: 967.68,
+                    "y": 280.8,
+                    width: 55.68,
+                    height: 59.4
+                  }
+                highlight: {
+                    kind: default
+                  }
               - id: cell-022
                 shape: rect
-                rect: {x: 1036.8, "y": 280.8, width: 55.68, height: 59.4}
-                highlight: {kind: default}
+                rect: {
+                    x: 1036.8,
+                    "y": 280.8,
+                    width: 55.68,
+                    height: 59.4
+                  }
+                highlight: {
+                    kind: default
+                  }
               - id: cell-023
                 shape: rect
-                rect: {x: 1105.92, "y": 280.8, width: 55.68, height: 59.4}
-                highlight: {kind: default}
+                rect: {
+                    x: 1105.92,
+                    "y": 280.8,
+                    width: 55.68,
+                    height: 59.4
+                  }
+                highlight: {
+                    kind: default
+                  }
               - id: cell-024
                 shape: rect
-                rect: {x: 1175.04, "y": 280.8, width: 55.68, height: 59.4}
-                highlight: {kind: default}
+                rect: {
+                    x: 1175.04,
+                    "y": 280.8,
+                    width: 55.68,
+                    height: 59.4
+                  }
+                highlight: {
+                    kind: default
+                  }
               - id: cell-025
                 shape: rect
-                rect: {x: 1244.16, "y": 280.8, width: 55.68, height: 59.4}
-                highlight: {kind: default}
+                rect: {
+                    x: 1244.16,
+                    "y": 280.8,
+                    width: 55.68,
+                    height: 59.4
+                  }
+                highlight: {
+                    kind: default
+                  }
               - id: cell-026
                 shape: rect
-                rect: {x: 1313.28, "y": 280.8, width: 55.68, height: 59.4}
-                highlight: {kind: default}
+                rect: {
+                    x: 1313.28,
+                    "y": 280.8,
+                    width: 55.68,
+                    height: 59.4
+                  }
+                highlight: {
+                    kind: default
+                  }
               - id: cell-027
                 shape: rect
-                rect: {x: 1382.4, "y": 280.8, width: 55.68, height: 59.4}
-                highlight: {kind: default}
+                rect: {
+                    x: 1382.4,
+                    "y": 280.8,
+                    width: 55.68,
+                    height: 59.4
+                  }
+                highlight: {
+                    kind: default
+                  }
               - id: cell-028
                 shape: rect
-                rect: {x: 1451.52, "y": 280.8, width: 55.68, height: 59.4}
-                highlight: {kind: default}
+                rect: {
+                    x: 1451.52,
+                    "y": 280.8,
+                    width: 55.68,
+                    height: 59.4
+                  }
+                highlight: {
+                    kind: default
+                  }
               - id: cell-029
                 shape: rect
-                rect: {x: 1520.64, "y": 280.8, width: 55.68, height: 59.4}
-                highlight: {kind: default}
+                rect: {
+                    x: 1520.64,
+                    "y": 280.8,
+                    width: 55.68,
+                    height: 59.4
+                  }
+                highlight: {
+                    kind: default
+                  }
               - id: cell-030
                 shape: rect
-                rect: {x: 1589.76, "y": 280.8, width: 55.68, height: 59.4}
-                highlight: {kind: default}
+                rect: {
+                    x: 1589.76,
+                    "y": 280.8,
+                    width: 55.68,
+                    height: 59.4
+                  }
+                highlight: {
+                    kind: default
+                  }
               - id: cell-031
                 shape: rect
-                rect: {x: 1658.88, "y": 280.8, width: 55.68, height: 59.4}
-                highlight: {kind: default}
+                rect: {
+                    x: 1658.88,
+                    "y": 280.8,
+                    width: 55.68,
+                    height: 59.4
+                  }
+                highlight: {
+                    kind: default
+                  }
               - id: cell-032
                 shape: rect
-                rect: {x: 1728, "y": 280.8, width: 55.68, height: 59.4}
-                highlight: {kind: default}
+                rect: {
+                    x: 1728,
+                    "y": 280.8,
+                    width: 55.68,
+                    height: 59.4
+                  }
+                highlight: {
+                    kind: default
+                  }
               - id: cell-033
                 shape: rect
-                rect: {x: 691.2, "y": 367.2, width: 55.68, height: 59.4}
-                highlight: {kind: default}
+                rect: {
+                    x: 691.2,
+                    "y": 367.2,
+                    width: 55.68,
+                    height: 59.4
+                  }
+                highlight: {
+                    kind: default
+                  }
               - id: cell-034
                 shape: rect
-                rect: {x: 760.32, "y": 367.2, width: 55.68, height: 59.4}
-                highlight: {kind: default}
+                rect: {
+                    x: 760.32,
+                    "y": 367.2,
+                    width: 55.68,
+                    height: 59.4
+                  }
+                highlight: {
+                    kind: default
+                  }
               - id: cell-035
                 shape: rect
-                rect: {x: 829.44, "y": 367.2, width: 55.68, height: 59.4}
-                highlight: {kind: default}
+                rect: {
+                    x: 829.44,
+                    "y": 367.2,
+                    width: 55.68,
+                    height: 59.4
+                  }
+                highlight: {
+                    kind: default
+                  }
               - id: cell-036
                 shape: rect
-                rect: {x: 898.56, "y": 367.2, width: 55.68, height: 59.4}
-                highlight: {kind: default}
+                rect: {
+                    x: 898.56,
+                    "y": 367.2,
+                    width: 55.68,
+                    height: 59.4
+                  }
+                highlight: {
+                    kind: default
+                  }
               - id: cell-037
                 shape: rect
-                rect: {x: 967.68, "y": 367.2, width: 55.68, height: 59.4}
-                highlight: {kind: default}
+                rect: {
+                    x: 967.68,
+                    "y": 367.2,
+                    width: 55.68,
+                    height: 59.4
+                  }
+                highlight: {
+                    kind: default
+                  }
               - id: cell-038
                 shape: rect
-                rect: {x: 1036.8, "y": 367.2, width: 55.68, height: 59.4}
-                highlight: {kind: default}
+                rect: {
+                    x: 1036.8,
+                    "y": 367.2,
+                    width: 55.68,
+                    height: 59.4
+                  }
+                highlight: {
+                    kind: default
+                  }
               - id: cell-039
                 shape: rect
-                rect: {x: 1105.92, "y": 367.2, width: 55.68, height: 59.4}
-                highlight: {kind: default}
+                rect: {
+                    x: 1105.92,
+                    "y": 367.2,
+                    width: 55.68,
+                    height: 59.4
+                  }
+                highlight: {
+                    kind: default
+                  }
               - id: cell-040
                 shape: rect
-                rect: {x: 1175.04, "y": 367.2, width: 55.68, height: 59.4}
-                highlight: {kind: default}
+                rect: {
+                    x: 1175.04,
+                    "y": 367.2,
+                    width: 55.68,
+                    height: 59.4
+                  }
+                highlight: {
+                    kind: default
+                  }
               - id: cell-041
                 shape: rect
-                rect: {x: 1244.16, "y": 367.2, width: 55.68, height: 59.4}
-                highlight: {kind: default}
+                rect: {
+                    x: 1244.16,
+                    "y": 367.2,
+                    width: 55.68,
+                    height: 59.4
+                  }
+                highlight: {
+                    kind: default
+                  }
               - id: cell-042
                 shape: rect
-                rect: {x: 1313.28, "y": 367.2, width: 55.68, height: 59.4}
-                highlight: {kind: default}
+                rect: {
+                    x: 1313.28,
+                    "y": 367.2,
+                    width: 55.68,
+                    height: 59.4
+                  }
+                highlight: {
+                    kind: default
+                  }
               - id: cell-043
                 shape: rect
-                rect: {x: 1382.4, "y": 367.2, width: 55.68, height: 59.4}
-                highlight: {kind: default}
+                rect: {
+                    x: 1382.4,
+                    "y": 367.2,
+                    width: 55.68,
+                    height: 59.4
+                  }
+                highlight: {
+                    kind: default
+                  }
               - id: cell-044
                 shape: rect
-                rect: {x: 1451.52, "y": 367.2, width: 55.68, height: 59.4}
-                highlight: {kind: default}
+                rect: {
+                    x: 1451.52,
+                    "y": 367.2,
+                    width: 55.68,
+                    height: 59.4
+                  }
+                highlight: {
+                    kind: default
+                  }
               - id: cell-045
                 shape: rect
-                rect: {x: 1520.64, "y": 367.2, width: 55.68, height: 59.4}
-                highlight: {kind: default}
+                rect: {
+                    x: 1520.64,
+                    "y": 367.2,
+                    width: 55.68,
+                    height: 59.4
+                  }
+                highlight: {
+                    kind: default
+                  }
               - id: cell-046
                 shape: rect
-                rect: {x: 1589.76, "y": 367.2, width: 55.68, height: 59.4}
-                highlight: {kind: default}
+                rect: {
+                    x: 1589.76,
+                    "y": 367.2,
+                    width: 55.68,
+                    height: 59.4
+                  }
+                highlight: {
+                    kind: default
+                  }
               - id: cell-047
                 shape: rect
-                rect: {x: 1658.88, "y": 367.2, width: 55.68, height: 59.4}
-                highlight: {kind: default}
+                rect: {
+                    x: 1658.88,
+                    "y": 367.2,
+                    width: 55.68,
+                    height: 59.4
+                  }
+                highlight: {
+                    kind: default
+                  }
               - id: cell-048
                 shape: rect
-                rect: {x: 1728, "y": 367.2, width: 55.68, height: 59.4}
-                highlight: {kind: default}
+                rect: {
+                    x: 1728,
+                    "y": 367.2,
+                    width: 55.68,
+                    height: 59.4
+                  }
+                highlight: {
+                    kind: default
+                  }
               - id: cell-049
                 shape: rect
-                rect: {x: 691.2, "y": 453.6, width: 55.68, height: 59.4}
-                highlight: {kind: default}
+                rect: {
+                    x: 691.2,
+                    "y": 453.6,
+                    width: 55.68,
+                    height: 59.4
+                  }
+                highlight: {
+                    kind: default
+                  }
               - id: cell-050
                 shape: rect
-                rect: {x: 760.32, "y": 453.6, width: 55.68, height: 59.4}
-                highlight: {kind: default}
+                rect: {
+                    x: 760.32,
+                    "y": 453.6,
+                    width: 55.68,
+                    height: 59.4
+                  }
+                highlight: {
+                    kind: default
+                  }
               - id: cell-051
                 shape: rect
-                rect: {x: 829.44, "y": 453.6, width: 55.68, height: 59.4}
-                highlight: {kind: default}
+                rect: {
+                    x: 829.44,
+                    "y": 453.6,
+                    width: 55.68,
+                    height: 59.4
+                  }
+                highlight: {
+                    kind: default
+                  }
               - id: cell-052
                 shape: rect
-                rect: {x: 898.56, "y": 453.6, width: 55.68, height: 59.4}
-                highlight: {kind: default}
+                rect: {
+                    x: 898.56,
+                    "y": 453.6,
+                    width: 55.68,
+                    height: 59.4
+                  }
+                highlight: {
+                    kind: default
+                  }
               - id: cell-053
                 shape: rect
-                rect: {x: 967.68, "y": 453.6, width: 55.68, height: 59.4}
-                highlight: {kind: default}
+                rect: {
+                    x: 967.68,
+                    "y": 453.6,
+                    width: 55.68,
+                    height: 59.4
+                  }
+                highlight: {
+                    kind: default
+                  }
               - id: cell-054
                 shape: rect
-                rect: {x: 1036.8, "y": 453.6, width: 55.68, height: 59.4}
-                highlight: {kind: default}
+                rect: {
+                    x: 1036.8,
+                    "y": 453.6,
+                    width: 55.68,
+                    height: 59.4
+                  }
+                highlight: {
+                    kind: default
+                  }
               - id: cell-055
                 shape: rect
-                rect: {x: 1105.92, "y": 453.6, width: 55.68, height: 59.4}
-                highlight: {kind: default}
+                rect: {
+                    x: 1105.92,
+                    "y": 453.6,
+                    width: 55.68,
+                    height: 59.4
+                  }
+                highlight: {
+                    kind: default
+                  }
               - id: cell-056
                 shape: rect
-                rect: {x: 1175.04, "y": 453.6, width: 55.68, height: 59.4}
-                highlight: {kind: default}
+                rect: {
+                    x: 1175.04,
+                    "y": 453.6,
+                    width: 55.68,
+                    height: 59.4
+                  }
+                highlight: {
+                    kind: default
+                  }
               - id: cell-057
                 shape: rect
-                rect: {x: 1244.16, "y": 453.6, width: 55.68, height: 59.4}
-                highlight: {kind: default}
+                rect: {
+                    x: 1244.16,
+                    "y": 453.6,
+                    width: 55.68,
+                    height: 59.4
+                  }
+                highlight: {
+                    kind: default
+                  }
               - id: cell-058
                 shape: rect
-                rect: {x: 1313.28, "y": 453.6, width: 55.68, height: 59.4}
-                highlight: {kind: default}
+                rect: {
+                    x: 1313.28,
+                    "y": 453.6,
+                    width: 55.68,
+                    height: 59.4
+                  }
+                highlight: {
+                    kind: default
+                  }
               - id: cell-059
                 shape: rect
-                rect: {x: 1382.4, "y": 453.6, width: 55.68, height: 59.4}
-                highlight: {kind: default}
+                rect: {
+                    x: 1382.4,
+                    "y": 453.6,
+                    width: 55.68,
+                    height: 59.4
+                  }
+                highlight: {
+                    kind: default
+                  }
               - id: cell-060
                 shape: rect
-                rect: {x: 1451.52, "y": 453.6, width: 55.68, height: 59.4}
-                highlight: {kind: default}
+                rect: {
+                    x: 1451.52,
+                    "y": 453.6,
+                    width: 55.68,
+                    height: 59.4
+                  }
+                highlight: {
+                    kind: default
+                  }
               - id: cell-061
                 shape: rect
-                rect: {x: 1520.64, "y": 453.6, width: 55.68, height: 59.4}
-                highlight: {kind: default}
+                rect: {
+                    x: 1520.64,
+                    "y": 453.6,
+                    width: 55.68,
+                    height: 59.4
+                  }
+                highlight: {
+                    kind: default
+                  }
               - id: cell-062
                 shape: rect
-                rect: {x: 1589.76, "y": 453.6, width: 55.68, height: 59.4}
-                highlight: {kind: default}
+                rect: {
+                    x: 1589.76,
+                    "y": 453.6,
+                    width: 55.68,
+                    height: 59.4
+                  }
+                highlight: {
+                    kind: default
+                  }
               - id: cell-063
                 shape: rect
-                rect: {x: 1658.88, "y": 453.6, width: 55.68, height: 59.4}
-                highlight: {kind: default}
+                rect: {
+                    x: 1658.88,
+                    "y": 453.6,
+                    width: 55.68,
+                    height: 59.4
+                  }
+                highlight: {
+                    kind: default
+                  }
               - id: cell-064
                 shape: rect
-                rect: {x: 1728, "y": 453.6, width: 55.68, height: 59.4}
-                highlight: {kind: default}
+                rect: {
+                    x: 1728,
+                    "y": 453.6,
+                    width: 55.68,
+                    height: 59.4
+                  }
+                highlight: {
+                    kind: default
+                  }
               - id: cell-065
                 shape: rect
-                rect: {x: 691.2, "y": 540, width: 55.68, height: 59.4}
-                highlight: {kind: default}
+                rect: {
+                    x: 691.2,
+                    "y": 540,
+                    width: 55.68,
+                    height: 59.4
+                  }
+                highlight: {
+                    kind: default
+                  }
               - id: cell-066
                 shape: rect
-                rect: {x: 760.32, "y": 540, width: 55.68, height: 59.4}
-                highlight: {kind: default}
+                rect: {
+                    x: 760.32,
+                    "y": 540,
+                    width: 55.68,
+                    height: 59.4
+                  }
+                highlight: {
+                    kind: default
+                  }
               - id: cell-067
                 shape: rect
-                rect: {x: 829.44, "y": 540, width: 55.68, height: 59.4}
-                highlight: {kind: default}
+                rect: {
+                    x: 829.44,
+                    "y": 540,
+                    width: 55.68,
+                    height: 59.4
+                  }
+                highlight: {
+                    kind: default
+                  }
               - id: cell-068
                 shape: rect
-                rect: {x: 898.56, "y": 540, width: 55.68, height: 59.4}
-                highlight: {kind: default}
+                rect: {
+                    x: 898.56,
+                    "y": 540,
+                    width: 55.68,
+                    height: 59.4
+                  }
+                highlight: {
+                    kind: default
+                  }
               - id: cell-069
                 shape: rect
-                rect: {x: 967.68, "y": 540, width: 55.68, height: 59.4}
-                highlight: {kind: default}
+                rect: {
+                    x: 967.68,
+                    "y": 540,
+                    width: 55.68,
+                    height: 59.4
+                  }
+                highlight: {
+                    kind: default
+                  }
               - id: cell-070
                 shape: rect
-                rect: {x: 1036.8, "y": 540, width: 55.68, height: 59.4}
-                highlight: {kind: default}
+                rect: {
+                    x: 1036.8,
+                    "y": 540,
+                    width: 55.68,
+                    height: 59.4
+                  }
+                highlight: {
+                    kind: default
+                  }
               - id: cell-071
                 shape: rect
-                rect: {x: 1105.92, "y": 540, width: 55.68, height: 59.4}
-                highlight: {kind: default}
+                rect: {
+                    x: 1105.92,
+                    "y": 540,
+                    width: 55.68,
+                    height: 59.4
+                  }
+                highlight: {
+                    kind: default
+                  }
               - id: cell-072
                 shape: rect
-                rect: {x: 1175.04, "y": 540, width: 55.68, height: 59.4}
-                highlight: {kind: default}
+                rect: {
+                    x: 1175.04,
+                    "y": 540,
+                    width: 55.68,
+                    height: 59.4
+                  }
+                highlight: {
+                    kind: default
+                  }
               - id: cell-073
                 shape: rect
-                rect: {x: 1244.16, "y": 540, width: 55.68, height: 59.4}
-                highlight: {kind: default}
+                rect: {
+                    x: 1244.16,
+                    "y": 540,
+                    width: 55.68,
+                    height: 59.4
+                  }
+                highlight: {
+                    kind: default
+                  }
               - id: cell-074
                 shape: rect
-                rect: {x: 1313.28, "y": 540, width: 55.68, height: 59.4}
-                highlight: {kind: default}
+                rect: {
+                    x: 1313.28,
+                    "y": 540,
+                    width: 55.68,
+                    height: 59.4
+                  }
+                highlight: {
+                    kind: default
+                  }
               - id: cell-075
                 shape: rect
-                rect: {x: 1382.4, "y": 540, width: 55.68, height: 59.4}
-                highlight: {kind: default}
+                rect: {
+                    x: 1382.4,
+                    "y": 540,
+                    width: 55.68,
+                    height: 59.4
+                  }
+                highlight: {
+                    kind: default
+                  }
               - id: cell-076
                 shape: rect
-                rect: {x: 1451.52, "y": 540, width: 55.68, height: 59.4}
-                highlight: {kind: default}
+                rect: {
+                    x: 1451.52,
+                    "y": 540,
+                    width: 55.68,
+                    height: 59.4
+                  }
+                highlight: {
+                    kind: default
+                  }
               - id: cell-077
                 shape: rect
-                rect: {x: 1520.64, "y": 540, width: 55.68, height: 59.4}
-                highlight: {kind: default}
+                rect: {
+                    x: 1520.64,
+                    "y": 540,
+                    width: 55.68,
+                    height: 59.4
+                  }
+                highlight: {
+                    kind: default
+                  }
               - id: cell-078
                 shape: rect
-                rect: {x: 1589.76, "y": 540, width: 55.68, height: 59.4}
-                highlight: {kind: default}
+                rect: {
+                    x: 1589.76,
+                    "y": 540,
+                    width: 55.68,
+                    height: 59.4
+                  }
+                highlight: {
+                    kind: default
+                  }
               - id: cell-079
                 shape: rect
-                rect: {x: 1658.88, "y": 540, width: 55.68, height: 59.4}
-                highlight: {kind: default}
+                rect: {
+                    x: 1658.88,
+                    "y": 540,
+                    width: 55.68,
+                    height: 59.4
+                  }
+                highlight: {
+                    kind: default
+                  }
               - id: cell-080
                 shape: rect
-                rect: {x: 1728, "y": 540, width: 55.68, height: 59.4}
-                highlight: {kind: default}
+                rect: {
+                    x: 1728,
+                    "y": 540,
+                    width: 55.68,
+                    height: 59.4
+                  }
+                highlight: {
+                    kind: default
+                  }
               - id: cell-081
                 shape: rect
-                rect: {x: 691.2, "y": 626.4, width: 55.68, height: 59.4}
-                highlight: {kind: default}
+                rect: {
+                    x: 691.2,
+                    "y": 626.4,
+                    width: 55.68,
+                    height: 59.4
+                  }
+                highlight: {
+                    kind: default
+                  }
               - id: cell-082
                 shape: rect
-                rect: {x: 760.32, "y": 626.4, width: 55.68, height: 59.4}
-                highlight: {kind: default}
+                rect: {
+                    x: 760.32,
+                    "y": 626.4,
+                    width: 55.68,
+                    height: 59.4
+                  }
+                highlight: {
+                    kind: default
+                  }
               - id: cell-083
                 shape: rect
-                rect: {x: 829.44, "y": 626.4, width: 55.68, height: 59.4}
-                highlight: {kind: default}
+                rect: {
+                    x: 829.44,
+                    "y": 626.4,
+                    width: 55.68,
+                    height: 59.4
+                  }
+                highlight: {
+                    kind: default
+                  }
               - id: cell-084
                 shape: rect
-                rect: {x: 898.56, "y": 626.4, width: 55.68, height: 59.4}
-                highlight: {kind: default}
+                rect: {
+                    x: 898.56,
+                    "y": 626.4,
+                    width: 55.68,
+                    height: 59.4
+                  }
+                highlight: {
+                    kind: default
+                  }
               - id: cell-085
                 shape: rect
-                rect: {x: 967.68, "y": 626.4, width: 55.68, height: 59.4}
-                highlight: {kind: default}
+                rect: {
+                    x: 967.68,
+                    "y": 626.4,
+                    width: 55.68,
+                    height: 59.4
+                  }
+                highlight: {
+                    kind: default
+                  }
               - id: cell-086
                 shape: rect
-                rect: {x: 1036.8, "y": 626.4, width: 55.68, height: 59.4}
-                highlight: {kind: default}
+                rect: {
+                    x: 1036.8,
+                    "y": 626.4,
+                    width: 55.68,
+                    height: 59.4
+                  }
+                highlight: {
+                    kind: default
+                  }
               - id: cell-087
                 shape: rect
-                rect: {x: 1105.92, "y": 626.4, width: 55.68, height: 59.4}
-                highlight: {kind: default}
+                rect: {
+                    x: 1105.92,
+                    "y": 626.4,
+                    width: 55.68,
+                    height: 59.4
+                  }
+                highlight: {
+                    kind: default
+                  }
               - id: cell-088
                 shape: rect
-                rect: {x: 1175.04, "y": 626.4, width: 55.68, height: 59.4}
-                highlight: {kind: default}
+                rect: {
+                    x: 1175.04,
+                    "y": 626.4,
+                    width: 55.68,
+                    height: 59.4
+                  }
+                highlight: {
+                    kind: default
+                  }
               - id: cell-089
                 shape: rect
-                rect: {x: 1244.16, "y": 626.4, width: 55.68, height: 59.4}
-                highlight: {kind: default}
+                rect: {
+                    x: 1244.16,
+                    "y": 626.4,
+                    width: 55.68,
+                    height: 59.4
+                  }
+                highlight: {
+                    kind: default
+                  }
               - id: cell-090
                 shape: rect
-                rect: {x: 1313.28, "y": 626.4, width: 55.68, height: 59.4}
-                highlight: {kind: default}
+                rect: {
+                    x: 1313.28,
+                    "y": 626.4,
+                    width: 55.68,
+                    height: 59.4
+                  }
+                highlight: {
+                    kind: default
+                  }
               - id: cell-091
                 shape: rect
-                rect: {x: 1382.4, "y": 626.4, width: 55.68, height: 59.4}
-                highlight: {kind: default}
+                rect: {
+                    x: 1382.4,
+                    "y": 626.4,
+                    width: 55.68,
+                    height: 59.4
+                  }
+                highlight: {
+                    kind: default
+                  }
               - id: cell-092
                 shape: rect
-                rect: {x: 1451.52, "y": 626.4, width: 55.68, height: 59.4}
-                highlight: {kind: default}
+                rect: {
+                    x: 1451.52,
+                    "y": 626.4,
+                    width: 55.68,
+                    height: 59.4
+                  }
+                highlight: {
+                    kind: default
+                  }
               - id: cell-093
                 shape: rect
-                rect: {x: 1520.64, "y": 626.4, width: 55.68, height: 59.4}
-                highlight: {kind: default}
+                rect: {
+                    x: 1520.64,
+                    "y": 626.4,
+                    width: 55.68,
+                    height: 59.4
+                  }
+                highlight: {
+                    kind: default
+                  }
               - id: cell-094
                 shape: rect
-                rect: {x: 1589.76, "y": 626.4, width: 55.68, height: 59.4}
-                highlight: {kind: default}
+                rect: {
+                    x: 1589.76,
+                    "y": 626.4,
+                    width: 55.68,
+                    height: 59.4
+                  }
+                highlight: {
+                    kind: default
+                  }
               - id: cell-095
                 shape: rect
-                rect: {x: 1658.88, "y": 626.4, width: 55.68, height: 59.4}
-                highlight: {kind: default}
+                rect: {
+                    x: 1658.88,
+                    "y": 626.4,
+                    width: 55.68,
+                    height: 59.4
+                  }
+                highlight: {
+                    kind: default
+                  }
               - id: cell-096
                 shape: rect
-                rect: {x: 1728, "y": 626.4, width: 55.68, height: 59.4}
-                highlight: {kind: default}
+                rect: {
+                    x: 1728,
+                    "y": 626.4,
+                    width: 55.68,
+                    height: 59.4
+                  }
+                highlight: {
+                    kind: default
+                  }
               - id: cell-097
                 shape: rect
-                rect: {x: 691.2, "y": 712.8, width: 55.68, height: 59.4}
-                highlight: {kind: default}
+                rect: {
+                    x: 691.2,
+                    "y": 712.8,
+                    width: 55.68,
+                    height: 59.4
+                  }
+                highlight: {
+                    kind: default
+                  }
               - id: cell-098
                 shape: rect
-                rect: {x: 760.32, "y": 712.8, width: 55.68, height: 59.4}
-                highlight: {kind: default}
+                rect: {
+                    x: 760.32,
+                    "y": 712.8,
+                    width: 55.68,
+                    height: 59.4
+                  }
+                highlight: {
+                    kind: default
+                  }
               - id: cell-099
                 shape: rect
-                rect: {x: 829.44, "y": 712.8, width: 55.68, height: 59.4}
-                highlight: {kind: default}
+                rect: {
+                    x: 829.44,
+                    "y": 712.8,
+                    width: 55.68,
+                    height: 59.4
+                  }
+                highlight: {
+                    kind: default
+                  }
               - id: cell-100
                 shape: rect
-                rect: {x: 898.56, "y": 712.8, width: 55.68, height: 59.4}
-                highlight: {kind: default}
+                rect: {
+                    x: 898.56,
+                    "y": 712.8,
+                    width: 55.68,
+                    height: 59.4
+                  }
+                highlight: {
+                    kind: default
+                  }
               - id: cell-101
                 shape: rect
-                rect: {x: 967.68, "y": 712.8, width: 55.68, height: 59.4}
-                highlight: {kind: default}
+                rect: {
+                    x: 967.68,
+                    "y": 712.8,
+                    width: 55.68,
+                    height: 59.4
+                  }
+                highlight: {
+                    kind: default
+                  }
               - id: cell-102
                 shape: rect
-                rect: {x: 1036.8, "y": 712.8, width: 55.68, height: 59.4}
-                highlight: {kind: default}
+                rect: {
+                    x: 1036.8,
+                    "y": 712.8,
+                    width: 55.68,
+                    height: 59.4
+                  }
+                highlight: {
+                    kind: default
+                  }
               - id: cell-103
                 shape: rect
-                rect: {x: 1105.92, "y": 712.8, width: 55.68, height: 59.4}
-                highlight: {kind: default}
+                rect: {
+                    x: 1105.92,
+                    "y": 712.8,
+                    width: 55.68,
+                    height: 59.4
+                  }
+                highlight: {
+                    kind: default
+                  }
               - id: cell-104
                 shape: rect
-                rect: {x: 1175.04, "y": 712.8, width: 55.68, height: 59.4}
-                highlight: {kind: default}
+                rect: {
+                    x: 1175.04,
+                    "y": 712.8,
+                    width: 55.68,
+                    height: 59.4
+                  }
+                highlight: {
+                    kind: default
+                  }
               - id: cell-105
                 shape: rect
-                rect: {x: 1244.16, "y": 712.8, width: 55.68, height: 59.4}
-                highlight: {kind: default}
+                rect: {
+                    x: 1244.16,
+                    "y": 712.8,
+                    width: 55.68,
+                    height: 59.4
+                  }
+                highlight: {
+                    kind: default
+                  }
               - id: cell-106
                 shape: rect
-                rect: {x: 1313.28, "y": 712.8, width: 55.68, height: 59.4}
-                highlight: {kind: default}
+                rect: {
+                    x: 1313.28,
+                    "y": 712.8,
+                    width: 55.68,
+                    height: 59.4
+                  }
+                highlight: {
+                    kind: default
+                  }
               - id: cell-107
                 shape: rect
-                rect: {x: 1382.4, "y": 712.8, width: 55.68, height: 59.4}
-                highlight: {kind: default}
+                rect: {
+                    x: 1382.4,
+                    "y": 712.8,
+                    width: 55.68,
+                    height: 59.4
+                  }
+                highlight: {
+                    kind: default
+                  }
               - id: cell-108
                 shape: rect
-                rect: {x: 1451.52, "y": 712.8, width: 55.68, height: 59.4}
-                highlight: {kind: default}
+                rect: {
+                    x: 1451.52,
+                    "y": 712.8,
+                    width: 55.68,
+                    height: 59.4
+                  }
+                highlight: {
+                    kind: default
+                  }
               - id: cell-109
                 shape: rect
-                rect: {x: 1520.64, "y": 712.8, width: 55.68, height: 59.4}
-                highlight: {kind: default}
+                rect: {
+                    x: 1520.64,
+                    "y": 712.8,
+                    width: 55.68,
+                    height: 59.4
+                  }
+                highlight: {
+                    kind: default
+                  }
               - id: cell-110
                 shape: rect
-                rect: {x: 1589.76, "y": 712.8, width: 55.68, height: 59.4}
-                highlight: {kind: default}
+                rect: {
+                    x: 1589.76,
+                    "y": 712.8,
+                    width: 55.68,
+                    height: 59.4
+                  }
+                highlight: {
+                    kind: default
+                  }
               - id: cell-111
                 shape: rect
-                rect: {x: 1658.88, "y": 712.8, width: 55.68, height: 59.4}
-                highlight: {kind: default}
+                rect: {
+                    x: 1658.88,
+                    "y": 712.8,
+                    width: 55.68,
+                    height: 59.4
+                  }
+                highlight: {
+                    kind: default
+                  }
               - id: cell-112
                 shape: rect
-                rect: {x: 1728, "y": 712.8, width: 55.68, height: 59.4}
-                highlight: {kind: default}
+                rect: {
+                    x: 1728,
+                    "y": 712.8,
+                    width: 55.68,
+                    height: 59.4
+                  }
+                highlight: {
+                    kind: default
+                  }
               - id: cell-113
                 shape: rect
-                rect: {x: 691.2, "y": 799.2, width: 55.68, height: 59.4}
-                highlight: {kind: default}
+                rect: {
+                    x: 691.2,
+                    "y": 799.2,
+                    width: 55.68,
+                    height: 59.4
+                  }
+                highlight: {
+                    kind: default
+                  }
               - id: cell-114
                 shape: rect
-                rect: {x: 760.32, "y": 799.2, width: 55.68, height: 59.4}
-                highlight: {kind: default}
+                rect: {
+                    x: 760.32,
+                    "y": 799.2,
+                    width: 55.68,
+                    height: 59.4
+                  }
+                highlight: {
+                    kind: default
+                  }
               - id: cell-115
                 shape: rect
-                rect: {x: 829.44, "y": 799.2, width: 55.68, height: 59.4}
-                highlight: {kind: default}
+                rect: {
+                    x: 829.44,
+                    "y": 799.2,
+                    width: 55.68,
+                    height: 59.4
+                  }
+                highlight: {
+                    kind: default
+                  }
               - id: cell-116
                 shape: rect
-                rect: {x: 898.56, "y": 799.2, width: 55.68, height: 59.4}
-                highlight: {kind: default}
+                rect: {
+                    x: 898.56,
+                    "y": 799.2,
+                    width: 55.68,
+                    height: 59.4
+                  }
+                highlight: {
+                    kind: default
+                  }
               - id: cell-117
                 shape: rect
-                rect: {x: 967.68, "y": 799.2, width: 55.68, height: 59.4}
-                highlight: {kind: default}
+                rect: {
+                    x: 967.68,
+                    "y": 799.2,
+                    width: 55.68,
+                    height: 59.4
+                  }
+                highlight: {
+                    kind: default
+                  }
               - id: cell-118
                 shape: rect
-                rect: {x: 1036.8, "y": 799.2, width: 55.68, height: 59.4}
-                highlight: {kind: default}
+                rect: {
+                    x: 1036.8,
+                    "y": 799.2,
+                    width: 55.68,
+                    height: 59.4
+                  }
+                highlight: {
+                    kind: default
+                  }
               - id: cell-119
                 shape: rect
-                rect: {x: 1105.92, "y": 799.2, width: 55.68, height: 59.4}
-                highlight: {kind: default}
+                rect: {
+                    x: 1105.92,
+                    "y": 799.2,
+                    width: 55.68,
+                    height: 59.4
+                  }
+                highlight: {
+                    kind: default
+                  }
               - id: cell-120
                 shape: rect
-                rect: {x: 1175.04, "y": 799.2, width: 55.68, height: 59.4}
-                highlight: {kind: default}
+                rect: {
+                    x: 1175.04,
+                    "y": 799.2,
+                    width: 55.68,
+                    height: 59.4
+                  }
+                highlight: {
+                    kind: default
+                  }
               - id: cell-121
                 shape: rect
-                rect: {x: 1244.16, "y": 799.2, width: 55.68, height: 59.4}
-                highlight: {kind: default}
+                rect: {
+                    x: 1244.16,
+                    "y": 799.2,
+                    width: 55.68,
+                    height: 59.4
+                  }
+                highlight: {
+                    kind: default
+                  }
               - id: cell-122
                 shape: rect
-                rect: {x: 1313.28, "y": 799.2, width: 55.68, height: 59.4}
-                highlight: {kind: default}
+                rect: {
+                    x: 1313.28,
+                    "y": 799.2,
+                    width: 55.68,
+                    height: 59.4
+                  }
+                highlight: {
+                    kind: default
+                  }
               - id: cell-123
                 shape: rect
-                rect: {x: 1382.4, "y": 799.2, width: 55.68, height: 59.4}
-                highlight: {kind: default}
+                rect: {
+                    x: 1382.4,
+                    "y": 799.2,
+                    width: 55.68,
+                    height: 59.4
+                  }
+                highlight: {
+                    kind: default
+                  }
               - id: cell-124
                 shape: rect
-                rect: {x: 1451.52, "y": 799.2, width: 55.68, height: 59.4}
-                highlight: {kind: default}
+                rect: {
+                    x: 1451.52,
+                    "y": 799.2,
+                    width: 55.68,
+                    height: 59.4
+                  }
+                highlight: {
+                    kind: default
+                  }
               - id: cell-125
                 shape: rect
-                rect: {x: 1520.64, "y": 799.2, width: 55.68, height: 59.4}
-                highlight: {kind: default}
+                rect: {
+                    x: 1520.64,
+                    "y": 799.2,
+                    width: 55.68,
+                    height: 59.4
+                  }
+                highlight: {
+                    kind: default
+                  }
               - id: cell-126
                 shape: rect
-                rect: {x: 1589.76, "y": 799.2, width: 55.68, height: 59.4}
-                highlight: {kind: default}
+                rect: {
+                    x: 1589.76,
+                    "y": 799.2,
+                    width: 55.68,
+                    height: 59.4
+                  }
+                highlight: {
+                    kind: default
+                  }
               - id: cell-127
                 shape: rect
-                rect: {x: 1658.88, "y": 799.2, width: 55.68, height: 59.4}
-                highlight: {kind: default}
+                rect: {
+                    x: 1658.88,
+                    "y": 799.2,
+                    width: 55.68,
+                    height: 59.4
+                  }
+                highlight: {
+                    kind: default
+                  }
               - id: cell-128
                 shape: rect
-                rect: {x: 1728, "y": 799.2, width: 55.68, height: 59.4}
-                highlight: {kind: default}
+                rect: {
+                    x: 1728,
+                    "y": 799.2,
+                    width: 55.68,
+                    height: 59.4
+                  }
+                highlight: {
+                    kind: default
+                  }
           # Grid cells
           - id: cell-001
-            bounds: {x: 691.2, "y": 194.4, width: 55.68, height: 59.4}
+            bounds: {
+                x: 691.2,
+                "y": 194.4,
+                width: 55.68,
+                height: 59.4
+              }
             painterOrder: 0
-            visual: {kind: image, image: ui-pattern}
+            visual: {
+                kind: image,
+                image: ui-pattern
+              }
           - id: cell-002
-            bounds: {x: 760.32, "y": 194.4, width: 55.68, height: 59.4}
+            bounds: {
+                x: 760.32,
+                "y": 194.4,
+                width: 55.68,
+                height: 59.4
+              }
             painterOrder: 1
-            visual: {kind: image, image: ui-pattern}
+            visual: {
+                kind: image,
+                image: ui-pattern
+              }
           - id: cell-003
-            bounds: {x: 829.44, "y": 194.4, width: 55.68, height: 59.4}
+            bounds: {
+                x: 829.44,
+                "y": 194.4,
+                width: 55.68,
+                height: 59.4
+              }
             painterOrder: 2
-            visual: {kind: image, image: ui-pattern}
+            visual: {
+                kind: image,
+                image: ui-pattern
+              }
           - id: cell-004
-            bounds: {x: 898.56, "y": 194.4, width: 55.68, height: 59.4}
+            bounds: {
+                x: 898.56,
+                "y": 194.4,
+                width: 55.68,
+                height: 59.4
+              }
             painterOrder: 3
-            visual: {kind: image, image: ui-pattern}
+            visual: {
+                kind: image,
+                image: ui-pattern
+              }
           - id: cell-005
-            bounds: {x: 967.68, "y": 194.4, width: 55.68, height: 59.4}
+            bounds: {
+                x: 967.68,
+                "y": 194.4,
+                width: 55.68,
+                height: 59.4
+              }
             painterOrder: 4
-            visual: {kind: image, image: ui-pattern}
+            visual: {
+                kind: image,
+                image: ui-pattern
+              }
           - id: cell-006
-            bounds: {x: 1036.8, "y": 194.4, width: 55.68, height: 59.4}
+            bounds: {
+                x: 1036.8,
+                "y": 194.4,
+                width: 55.68,
+                height: 59.4
+              }
             painterOrder: 5
-            visual: {kind: image, image: ui-pattern}
+            visual: {
+                kind: image,
+                image: ui-pattern
+              }
           - id: cell-007
-            bounds: {x: 1105.92, "y": 194.4, width: 55.68, height: 59.4}
+            bounds: {
+                x: 1105.92,
+                "y": 194.4,
+                width: 55.68,
+                height: 59.4
+              }
             painterOrder: 6
-            visual: {kind: image, image: ui-pattern}
+            visual: {
+                kind: image,
+                image: ui-pattern
+              }
           - id: cell-008
-            bounds: {x: 1175.04, "y": 194.4, width: 55.68, height: 59.4}
+            bounds: {
+                x: 1175.04,
+                "y": 194.4,
+                width: 55.68,
+                height: 59.4
+              }
             painterOrder: 7
-            visual: {kind: image, image: ui-pattern}
+            visual: {
+                kind: image,
+                image: ui-pattern
+              }
           - id: cell-009
-            bounds: {x: 1244.16, "y": 194.4, width: 55.68, height: 59.4}
+            bounds: {
+                x: 1244.16,
+                "y": 194.4,
+                width: 55.68,
+                height: 59.4
+              }
             painterOrder: 8
-            visual: {kind: image, image: ui-pattern}
+            visual: {
+                kind: image,
+                image: ui-pattern
+              }
           - id: cell-010
-            bounds: {x: 1313.28, "y": 194.4, width: 55.68, height: 59.4}
+            bounds: {
+                x: 1313.28,
+                "y": 194.4,
+                width: 55.68,
+                height: 59.4
+              }
             painterOrder: 9
-            visual: {kind: image, image: ui-pattern}
+            visual: {
+                kind: image,
+                image: ui-pattern
+              }
           - id: cell-011
-            bounds: {x: 1382.4, "y": 194.4, width: 55.68, height: 59.4}
+            bounds: {
+                x: 1382.4,
+                "y": 194.4,
+                width: 55.68,
+                height: 59.4
+              }
             painterOrder: 10
-            visual: {kind: image, image: ui-pattern}
+            visual: {
+                kind: image,
+                image: ui-pattern
+              }
           - id: cell-012
-            bounds: {x: 1451.52, "y": 194.4, width: 55.68, height: 59.4}
+            bounds: {
+                x: 1451.52,
+                "y": 194.4,
+                width: 55.68,
+                height: 59.4
+              }
             painterOrder: 11
-            visual: {kind: image, image: ui-pattern}
+            visual: {
+                kind: image,
+                image: ui-pattern
+              }
           - id: cell-013
-            bounds: {x: 1520.64, "y": 194.4, width: 55.68, height: 59.4}
+            bounds: {
+                x: 1520.64,
+                "y": 194.4,
+                width: 55.68,
+                height: 59.4
+              }
             painterOrder: 12
-            visual: {kind: image, image: ui-pattern}
+            visual: {
+                kind: image,
+                image: ui-pattern
+              }
           - id: cell-014
-            bounds: {x: 1589.76, "y": 194.4, width: 55.68, height: 59.4}
+            bounds: {
+                x: 1589.76,
+                "y": 194.4,
+                width: 55.68,
+                height: 59.4
+              }
             painterOrder: 13
-            visual: {kind: image, image: ui-pattern}
+            visual: {
+                kind: image,
+                image: ui-pattern
+              }
           - id: cell-015
-            bounds: {x: 1658.88, "y": 194.4, width: 55.68, height: 59.4}
+            bounds: {
+                x: 1658.88,
+                "y": 194.4,
+                width: 55.68,
+                height: 59.4
+              }
             painterOrder: 14
-            visual: {kind: image, image: ui-pattern}
+            visual: {
+                kind: image,
+                image: ui-pattern
+              }
           - id: cell-016
-            bounds: {x: 1728, "y": 194.4, width: 55.68, height: 59.4}
+            bounds: {
+                x: 1728,
+                "y": 194.4,
+                width: 55.68,
+                height: 59.4
+              }
             painterOrder: 15
-            visual: {kind: image, image: ui-pattern}
+            visual: {
+                kind: image,
+                image: ui-pattern
+              }
           - id: cell-017
-            bounds: {x: 691.2, "y": 280.8, width: 55.68, height: 59.4}
+            bounds: {
+                x: 691.2,
+                "y": 280.8,
+                width: 55.68,
+                height: 59.4
+              }
             painterOrder: 16
-            visual: {kind: image, image: ui-pattern}
+            visual: {
+                kind: image,
+                image: ui-pattern
+              }
           - id: cell-018
-            bounds: {x: 760.32, "y": 280.8, width: 55.68, height: 59.4}
+            bounds: {
+                x: 760.32,
+                "y": 280.8,
+                width: 55.68,
+                height: 59.4
+              }
             painterOrder: 17
-            visual: {kind: image, image: ui-pattern}
+            visual: {
+                kind: image,
+                image: ui-pattern
+              }
           - id: cell-019
-            bounds: {x: 829.44, "y": 280.8, width: 55.68, height: 59.4}
+            bounds: {
+                x: 829.44,
+                "y": 280.8,
+                width: 55.68,
+                height: 59.4
+              }
             painterOrder: 18
-            visual: {kind: image, image: ui-pattern}
+            visual: {
+                kind: image,
+                image: ui-pattern
+              }
           - id: cell-020
-            bounds: {x: 898.56, "y": 280.8, width: 55.68, height: 59.4}
+            bounds: {
+                x: 898.56,
+                "y": 280.8,
+                width: 55.68,
+                height: 59.4
+              }
             painterOrder: 19
-            visual: {kind: image, image: ui-pattern}
+            visual: {
+                kind: image,
+                image: ui-pattern
+              }
           - id: cell-021
-            bounds: {x: 967.68, "y": 280.8, width: 55.68, height: 59.4}
+            bounds: {
+                x: 967.68,
+                "y": 280.8,
+                width: 55.68,
+                height: 59.4
+              }
             painterOrder: 20
-            visual: {kind: image, image: ui-pattern}
+            visual: {
+                kind: image,
+                image: ui-pattern
+              }
           - id: cell-022
-            bounds: {x: 1036.8, "y": 280.8, width: 55.68, height: 59.4}
+            bounds: {
+                x: 1036.8,
+                "y": 280.8,
+                width: 55.68,
+                height: 59.4
+              }
             painterOrder: 21
-            visual: {kind: image, image: ui-pattern}
+            visual: {
+                kind: image,
+                image: ui-pattern
+              }
           - id: cell-023
-            bounds: {x: 1105.92, "y": 280.8, width: 55.68, height: 59.4}
+            bounds: {
+                x: 1105.92,
+                "y": 280.8,
+                width: 55.68,
+                height: 59.4
+              }
             painterOrder: 22
-            visual: {kind: image, image: ui-pattern}
+            visual: {
+                kind: image,
+                image: ui-pattern
+              }
           - id: cell-024
-            bounds: {x: 1175.04, "y": 280.8, width: 55.68, height: 59.4}
+            bounds: {
+                x: 1175.04,
+                "y": 280.8,
+                width: 55.68,
+                height: 59.4
+              }
             painterOrder: 23
-            visual: {kind: image, image: ui-pattern}
+            visual: {
+                kind: image,
+                image: ui-pattern
+              }
           - id: cell-025
-            bounds: {x: 1244.16, "y": 280.8, width: 55.68, height: 59.4}
+            bounds: {
+                x: 1244.16,
+                "y": 280.8,
+                width: 55.68,
+                height: 59.4
+              }
             painterOrder: 24
-            visual: {kind: image, image: ui-pattern}
+            visual: {
+                kind: image,
+                image: ui-pattern
+              }
           - id: cell-026
-            bounds: {x: 1313.28, "y": 280.8, width: 55.68, height: 59.4}
+            bounds: {
+                x: 1313.28,
+                "y": 280.8,
+                width: 55.68,
+                height: 59.4
+              }
             painterOrder: 25
-            visual: {kind: image, image: ui-pattern}
+            visual: {
+                kind: image,
+                image: ui-pattern
+              }
           - id: cell-027
-            bounds: {x: 1382.4, "y": 280.8, width: 55.68, height: 59.4}
+            bounds: {
+                x: 1382.4,
+                "y": 280.8,
+                width: 55.68,
+                height: 59.4
+              }
             painterOrder: 26
-            visual: {kind: image, image: ui-pattern}
+            visual: {
+                kind: image,
+                image: ui-pattern
+              }
           - id: cell-028
-            bounds: {x: 1451.52, "y": 280.8, width: 55.68, height: 59.4}
+            bounds: {
+                x: 1451.52,
+                "y": 280.8,
+                width: 55.68,
+                height: 59.4
+              }
             painterOrder: 27
-            visual: {kind: image, image: ui-pattern}
+            visual: {
+                kind: image,
+                image: ui-pattern
+              }
           - id: cell-029
-            bounds: {x: 1520.64, "y": 280.8, width: 55.68, height: 59.4}
+            bounds: {
+                x: 1520.64,
+                "y": 280.8,
+                width: 55.68,
+                height: 59.4
+              }
             painterOrder: 28
-            visual: {kind: image, image: ui-pattern}
+            visual: {
+                kind: image,
+                image: ui-pattern
+              }
           - id: cell-030
-            bounds: {x: 1589.76, "y": 280.8, width: 55.68, height: 59.4}
+            bounds: {
+                x: 1589.76,
+                "y": 280.8,
+                width: 55.68,
+                height: 59.4
+              }
             painterOrder: 29
-            visual: {kind: image, image: ui-pattern}
+            visual: {
+                kind: image,
+                image: ui-pattern
+              }
           - id: cell-031
-            bounds: {x: 1658.88, "y": 280.8, width: 55.68, height: 59.4}
+            bounds: {
+                x: 1658.88,
+                "y": 280.8,
+                width: 55.68,
+                height: 59.4
+              }
             painterOrder: 30
-            visual: {kind: image, image: ui-pattern}
+            visual: {
+                kind: image,
+                image: ui-pattern
+              }
           - id: cell-032
-            bounds: {x: 1728, "y": 280.8, width: 55.68, height: 59.4}
+            bounds: {
+                x: 1728,
+                "y": 280.8,
+                width: 55.68,
+                height: 59.4
+              }
             painterOrder: 31
-            visual: {kind: image, image: ui-pattern}
+            visual: {
+                kind: image,
+                image: ui-pattern
+              }
           - id: cell-033
-            bounds: {x: 691.2, "y": 367.2, width: 55.68, height: 59.4}
+            bounds: {
+                x: 691.2,
+                "y": 367.2,
+                width: 55.68,
+                height: 59.4
+              }
             painterOrder: 32
-            visual: {kind: image, image: ui-pattern}
+            visual: {
+                kind: image,
+                image: ui-pattern
+              }
           - id: cell-034
-            bounds: {x: 760.32, "y": 367.2, width: 55.68, height: 59.4}
+            bounds: {
+                x: 760.32,
+                "y": 367.2,
+                width: 55.68,
+                height: 59.4
+              }
             painterOrder: 33
-            visual: {kind: image, image: ui-pattern}
+            visual: {
+                kind: image,
+                image: ui-pattern
+              }
           - id: cell-035
-            bounds: {x: 829.44, "y": 367.2, width: 55.68, height: 59.4}
+            bounds: {
+                x: 829.44,
+                "y": 367.2,
+                width: 55.68,
+                height: 59.4
+              }
             painterOrder: 34
-            visual: {kind: image, image: ui-pattern}
+            visual: {
+                kind: image,
+                image: ui-pattern
+              }
           - id: cell-036
-            bounds: {x: 898.56, "y": 367.2, width: 55.68, height: 59.4}
+            bounds: {
+                x: 898.56,
+                "y": 367.2,
+                width: 55.68,
+                height: 59.4
+              }
             painterOrder: 35
-            visual: {kind: image, image: ui-pattern}
+            visual: {
+                kind: image,
+                image: ui-pattern
+              }
           - id: cell-037
-            bounds: {x: 967.68, "y": 367.2, width: 55.68, height: 59.4}
+            bounds: {
+                x: 967.68,
+                "y": 367.2,
+                width: 55.68,
+                height: 59.4
+              }
             painterOrder: 36
-            visual: {kind: image, image: ui-pattern}
+            visual: {
+                kind: image,
+                image: ui-pattern
+              }
           - id: cell-038
-            bounds: {x: 1036.8, "y": 367.2, width: 55.68, height: 59.4}
+            bounds: {
+                x: 1036.8,
+                "y": 367.2,
+                width: 55.68,
+                height: 59.4
+              }
             painterOrder: 37
-            visual: {kind: image, image: ui-pattern}
+            visual: {
+                kind: image,
+                image: ui-pattern
+              }
           - id: cell-039
-            bounds: {x: 1105.92, "y": 367.2, width: 55.68, height: 59.4}
+            bounds: {
+                x: 1105.92,
+                "y": 367.2,
+                width: 55.68,
+                height: 59.4
+              }
             painterOrder: 38
-            visual: {kind: image, image: ui-pattern}
+            visual: {
+                kind: image,
+                image: ui-pattern
+              }
           - id: cell-040
-            bounds: {x: 1175.04, "y": 367.2, width: 55.68, height: 59.4}
+            bounds: {
+                x: 1175.04,
+                "y": 367.2,
+                width: 55.68,
+                height: 59.4
+              }
             painterOrder: 39
-            visual: {kind: image, image: ui-pattern}
+            visual: {
+                kind: image,
+                image: ui-pattern
+              }
           - id: cell-041
-            bounds: {x: 1244.16, "y": 367.2, width: 55.68, height: 59.4}
+            bounds: {
+                x: 1244.16,
+                "y": 367.2,
+                width: 55.68,
+                height: 59.4
+              }
             painterOrder: 40
-            visual: {kind: image, image: ui-pattern}
+            visual: {
+                kind: image,
+                image: ui-pattern
+              }
           - id: cell-042
-            bounds: {x: 1313.28, "y": 367.2, width: 55.68, height: 59.4}
+            bounds: {
+                x: 1313.28,
+                "y": 367.2,
+                width: 55.68,
+                height: 59.4
+              }
             painterOrder: 41
-            visual: {kind: image, image: ui-pattern}
+            visual: {
+                kind: image,
+                image: ui-pattern
+              }
           - id: cell-043
-            bounds: {x: 1382.4, "y": 367.2, width: 55.68, height: 59.4}
+            bounds: {
+                x: 1382.4,
+                "y": 367.2,
+                width: 55.68,
+                height: 59.4
+              }
             painterOrder: 42
-            visual: {kind: image, image: ui-pattern}
+            visual: {
+                kind: image,
+                image: ui-pattern
+              }
           - id: cell-044
-            bounds: {x: 1451.52, "y": 367.2, width: 55.68, height: 59.4}
+            bounds: {
+                x: 1451.52,
+                "y": 367.2,
+                width: 55.68,
+                height: 59.4
+              }
             painterOrder: 43
-            visual: {kind: image, image: ui-pattern}
+            visual: {
+                kind: image,
+                image: ui-pattern
+              }
           - id: cell-045
-            bounds: {x: 1520.64, "y": 367.2, width: 55.68, height: 59.4}
+            bounds: {
+                x: 1520.64,
+                "y": 367.2,
+                width: 55.68,
+                height: 59.4
+              }
             painterOrder: 44
-            visual: {kind: image, image: ui-pattern}
+            visual: {
+                kind: image,
+                image: ui-pattern
+              }
           - id: cell-046
-            bounds: {x: 1589.76, "y": 367.2, width: 55.68, height: 59.4}
+            bounds: {
+                x: 1589.76,
+                "y": 367.2,
+                width: 55.68,
+                height: 59.4
+              }
             painterOrder: 45
-            visual: {kind: image, image: ui-pattern}
+            visual: {
+                kind: image,
+                image: ui-pattern
+              }
           - id: cell-047
-            bounds: {x: 1658.88, "y": 367.2, width: 55.68, height: 59.4}
+            bounds: {
+                x: 1658.88,
+                "y": 367.2,
+                width: 55.68,
+                height: 59.4
+              }
             painterOrder: 46
-            visual: {kind: image, image: ui-pattern}
+            visual: {
+                kind: image,
+                image: ui-pattern
+              }
           - id: cell-048
-            bounds: {x: 1728, "y": 367.2, width: 55.68, height: 59.4}
+            bounds: {
+                x: 1728,
+                "y": 367.2,
+                width: 55.68,
+                height: 59.4
+              }
             painterOrder: 47
-            visual: {kind: image, image: ui-pattern}
+            visual: {
+                kind: image,
+                image: ui-pattern
+              }
           - id: cell-049
-            bounds: {x: 691.2, "y": 453.6, width: 55.68, height: 59.4}
+            bounds: {
+                x: 691.2,
+                "y": 453.6,
+                width: 55.68,
+                height: 59.4
+              }
             painterOrder: 48
-            visual: {kind: image, image: ui-pattern}
+            visual: {
+                kind: image,
+                image: ui-pattern
+              }
           - id: cell-050
-            bounds: {x: 760.32, "y": 453.6, width: 55.68, height: 59.4}
+            bounds: {
+                x: 760.32,
+                "y": 453.6,
+                width: 55.68,
+                height: 59.4
+              }
             painterOrder: 49
-            visual: {kind: image, image: ui-pattern}
+            visual: {
+                kind: image,
+                image: ui-pattern
+              }
           - id: cell-051
-            bounds: {x: 829.44, "y": 453.6, width: 55.68, height: 59.4}
+            bounds: {
+                x: 829.44,
+                "y": 453.6,
+                width: 55.68,
+                height: 59.4
+              }
             painterOrder: 50
-            visual: {kind: image, image: ui-pattern}
+            visual: {
+                kind: image,
+                image: ui-pattern
+              }
           - id: cell-052
-            bounds: {x: 898.56, "y": 453.6, width: 55.68, height: 59.4}
+            bounds: {
+                x: 898.56,
+                "y": 453.6,
+                width: 55.68,
+                height: 59.4
+              }
             painterOrder: 51
-            visual: {kind: image, image: ui-pattern}
+            visual: {
+                kind: image,
+                image: ui-pattern
+              }
           - id: cell-053
-            bounds: {x: 967.68, "y": 453.6, width: 55.68, height: 59.4}
+            bounds: {
+                x: 967.68,
+                "y": 453.6,
+                width: 55.68,
+                height: 59.4
+              }
             painterOrder: 52
-            visual: {kind: image, image: ui-pattern}
+            visual: {
+                kind: image,
+                image: ui-pattern
+              }
           - id: cell-054
-            bounds: {x: 1036.8, "y": 453.6, width: 55.68, height: 59.4}
+            bounds: {
+                x: 1036.8,
+                "y": 453.6,
+                width: 55.68,
+                height: 59.4
+              }
             painterOrder: 53
-            visual: {kind: image, image: ui-pattern}
+            visual: {
+                kind: image,
+                image: ui-pattern
+              }
           - id: cell-055
-            bounds: {x: 1105.92, "y": 453.6, width: 55.68, height: 59.4}
+            bounds: {
+                x: 1105.92,
+                "y": 453.6,
+                width: 55.68,
+                height: 59.4
+              }
             painterOrder: 54
-            visual: {kind: image, image: ui-pattern}
+            visual: {
+                kind: image,
+                image: ui-pattern
+              }
           - id: cell-056
-            bounds: {x: 1175.04, "y": 453.6, width: 55.68, height: 59.4}
+            bounds: {
+                x: 1175.04,
+                "y": 453.6,
+                width: 55.68,
+                height: 59.4
+              }
             painterOrder: 55
-            visual: {kind: image, image: ui-pattern}
+            visual: {
+                kind: image,
+                image: ui-pattern
+              }
           - id: cell-057
-            bounds: {x: 1244.16, "y": 453.6, width: 55.68, height: 59.4}
+            bounds: {
+                x: 1244.16,
+                "y": 453.6,
+                width: 55.68,
+                height: 59.4
+              }
             painterOrder: 56
-            visual: {kind: image, image: ui-pattern}
+            visual: {
+                kind: image,
+                image: ui-pattern
+              }
           - id: cell-058
-            bounds: {x: 1313.28, "y": 453.6, width: 55.68, height: 59.4}
+            bounds: {
+                x: 1313.28,
+                "y": 453.6,
+                width: 55.68,
+                height: 59.4
+              }
             painterOrder: 57
-            visual: {kind: image, image: ui-pattern}
+            visual: {
+                kind: image,
+                image: ui-pattern
+              }
           - id: cell-059
-            bounds: {x: 1382.4, "y": 453.6, width: 55.68, height: 59.4}
+            bounds: {
+                x: 1382.4,
+                "y": 453.6,
+                width: 55.68,
+                height: 59.4
+              }
             painterOrder: 58
-            visual: {kind: image, image: ui-pattern}
+            visual: {
+                kind: image,
+                image: ui-pattern
+              }
           - id: cell-060
-            bounds: {x: 1451.52, "y": 453.6, width: 55.68, height: 59.4}
+            bounds: {
+                x: 1451.52,
+                "y": 453.6,
+                width: 55.68,
+                height: 59.4
+              }
             painterOrder: 59
-            visual: {kind: image, image: ui-pattern}
+            visual: {
+                kind: image,
+                image: ui-pattern
+              }
           - id: cell-061
-            bounds: {x: 1520.64, "y": 453.6, width: 55.68, height: 59.4}
+            bounds: {
+                x: 1520.64,
+                "y": 453.6,
+                width: 55.68,
+                height: 59.4
+              }
             painterOrder: 60
-            visual: {kind: image, image: ui-pattern}
+            visual: {
+                kind: image,
+                image: ui-pattern
+              }
           - id: cell-062
-            bounds: {x: 1589.76, "y": 453.6, width: 55.68, height: 59.4}
+            bounds: {
+                x: 1589.76,
+                "y": 453.6,
+                width: 55.68,
+                height: 59.4
+              }
             painterOrder: 61
-            visual: {kind: image, image: ui-pattern}
+            visual: {
+                kind: image,
+                image: ui-pattern
+              }
           - id: cell-063
-            bounds: {x: 1658.88, "y": 453.6, width: 55.68, height: 59.4}
+            bounds: {
+                x: 1658.88,
+                "y": 453.6,
+                width: 55.68,
+                height: 59.4
+              }
             painterOrder: 62
-            visual: {kind: image, image: ui-pattern}
+            visual: {
+                kind: image,
+                image: ui-pattern
+              }
           - id: cell-064
-            bounds: {x: 1728, "y": 453.6, width: 55.68, height: 59.4}
+            bounds: {
+                x: 1728,
+                "y": 453.6,
+                width: 55.68,
+                height: 59.4
+              }
             painterOrder: 63
-            visual: {kind: image, image: ui-pattern}
+            visual: {
+                kind: image,
+                image: ui-pattern
+              }
           - id: cell-065
-            bounds: {x: 691.2, "y": 540, width: 55.68, height: 59.4}
+            bounds: {
+                x: 691.2,
+                "y": 540,
+                width: 55.68,
+                height: 59.4
+              }
             painterOrder: 64
-            visual: {kind: image, image: ui-pattern}
+            visual: {
+                kind: image,
+                image: ui-pattern
+              }
           - id: cell-066
-            bounds: {x: 760.32, "y": 540, width: 55.68, height: 59.4}
+            bounds: {
+                x: 760.32,
+                "y": 540,
+                width: 55.68,
+                height: 59.4
+              }
             painterOrder: 65
-            visual: {kind: image, image: ui-pattern}
+            visual: {
+                kind: image,
+                image: ui-pattern
+              }
           - id: cell-067
-            bounds: {x: 829.44, "y": 540, width: 55.68, height: 59.4}
+            bounds: {
+                x: 829.44,
+                "y": 540,
+                width: 55.68,
+                height: 59.4
+              }
             painterOrder: 66
-            visual: {kind: image, image: ui-pattern}
+            visual: {
+                kind: image,
+                image: ui-pattern
+              }
           - id: cell-068
-            bounds: {x: 898.56, "y": 540, width: 55.68, height: 59.4}
+            bounds: {
+                x: 898.56,
+                "y": 540,
+                width: 55.68,
+                height: 59.4
+              }
             painterOrder: 67
-            visual: {kind: image, image: ui-pattern}
+            visual: {
+                kind: image,
+                image: ui-pattern
+              }
           - id: cell-069
-            bounds: {x: 967.68, "y": 540, width: 55.68, height: 59.4}
+            bounds: {
+                x: 967.68,
+                "y": 540,
+                width: 55.68,
+                height: 59.4
+              }
             painterOrder: 68
-            visual: {kind: image, image: ui-pattern}
+            visual: {
+                kind: image,
+                image: ui-pattern
+              }
           - id: cell-070
-            bounds: {x: 1036.8, "y": 540, width: 55.68, height: 59.4}
+            bounds: {
+                x: 1036.8,
+                "y": 540,
+                width: 55.68,
+                height: 59.4
+              }
             painterOrder: 69
-            visual: {kind: image, image: ui-pattern}
+            visual: {
+                kind: image,
+                image: ui-pattern
+              }
           - id: cell-071
-            bounds: {x: 1105.92, "y": 540, width: 55.68, height: 59.4}
+            bounds: {
+                x: 1105.92,
+                "y": 540,
+                width: 55.68,
+                height: 59.4
+              }
             painterOrder: 70
-            visual: {kind: image, image: ui-pattern}
+            visual: {
+                kind: image,
+                image: ui-pattern
+              }
           - id: cell-072
-            bounds: {x: 1175.04, "y": 540, width: 55.68, height: 59.4}
+            bounds: {
+                x: 1175.04,
+                "y": 540,
+                width: 55.68,
+                height: 59.4
+              }
             painterOrder: 71
-            visual: {kind: image, image: ui-pattern}
+            visual: {
+                kind: image,
+                image: ui-pattern
+              }
           - id: cell-073
-            bounds: {x: 1244.16, "y": 540, width: 55.68, height: 59.4}
+            bounds: {
+                x: 1244.16,
+                "y": 540,
+                width: 55.68,
+                height: 59.4
+              }
             painterOrder: 72
-            visual: {kind: image, image: ui-pattern}
+            visual: {
+                kind: image,
+                image: ui-pattern
+              }
           - id: cell-074
-            bounds: {x: 1313.28, "y": 540, width: 55.68, height: 59.4}
+            bounds: {
+                x: 1313.28,
+                "y": 540,
+                width: 55.68,
+                height: 59.4
+              }
             painterOrder: 73
-            visual: {kind: image, image: ui-pattern}
+            visual: {
+                kind: image,
+                image: ui-pattern
+              }
           - id: cell-075
-            bounds: {x: 1382.4, "y": 540, width: 55.68, height: 59.4}
+            bounds: {
+                x: 1382.4,
+                "y": 540,
+                width: 55.68,
+                height: 59.4
+              }
             painterOrder: 74
-            visual: {kind: image, image: ui-pattern}
+            visual: {
+                kind: image,
+                image: ui-pattern
+              }
           - id: cell-076
-            bounds: {x: 1451.52, "y": 540, width: 55.68, height: 59.4}
+            bounds: {
+                x: 1451.52,
+                "y": 540,
+                width: 55.68,
+                height: 59.4
+              }
             painterOrder: 75
-            visual: {kind: image, image: ui-pattern}
+            visual: {
+                kind: image,
+                image: ui-pattern
+              }
           - id: cell-077
-            bounds: {x: 1520.64, "y": 540, width: 55.68, height: 59.4}
+            bounds: {
+                x: 1520.64,
+                "y": 540,
+                width: 55.68,
+                height: 59.4
+              }
             painterOrder: 76
-            visual: {kind: image, image: ui-pattern}
+            visual: {
+                kind: image,
+                image: ui-pattern
+              }
           - id: cell-078
-            bounds: {x: 1589.76, "y": 540, width: 55.68, height: 59.4}
+            bounds: {
+                x: 1589.76,
+                "y": 540,
+                width: 55.68,
+                height: 59.4
+              }
             painterOrder: 77
-            visual: {kind: image, image: ui-pattern}
+            visual: {
+                kind: image,
+                image: ui-pattern
+              }
           - id: cell-079
-            bounds: {x: 1658.88, "y": 540, width: 55.68, height: 59.4}
+            bounds: {
+                x: 1658.88,
+                "y": 540,
+                width: 55.68,
+                height: 59.4
+              }
             painterOrder: 78
-            visual: {kind: image, image: ui-pattern}
+            visual: {
+                kind: image,
+                image: ui-pattern
+              }
           - id: cell-080
-            bounds: {x: 1728, "y": 540, width: 55.68, height: 59.4}
+            bounds: {
+                x: 1728,
+                "y": 540,
+                width: 55.68,
+                height: 59.4
+              }
             painterOrder: 79
-            visual: {kind: image, image: ui-pattern}
+            visual: {
+                kind: image,
+                image: ui-pattern
+              }
           - id: cell-081
-            bounds: {x: 691.2, "y": 626.4, width: 55.68, height: 59.4}
+            bounds: {
+                x: 691.2,
+                "y": 626.4,
+                width: 55.68,
+                height: 59.4
+              }
             painterOrder: 80
-            visual: {kind: image, image: ui-pattern}
+            visual: {
+                kind: image,
+                image: ui-pattern
+              }
           - id: cell-082
-            bounds: {x: 760.32, "y": 626.4, width: 55.68, height: 59.4}
+            bounds: {
+                x: 760.32,
+                "y": 626.4,
+                width: 55.68,
+                height: 59.4
+              }
             painterOrder: 81
-            visual: {kind: image, image: ui-pattern}
+            visual: {
+                kind: image,
+                image: ui-pattern
+              }
           - id: cell-083
-            bounds: {x: 829.44, "y": 626.4, width: 55.68, height: 59.4}
+            bounds: {
+                x: 829.44,
+                "y": 626.4,
+                width: 55.68,
+                height: 59.4
+              }
             painterOrder: 82
-            visual: {kind: image, image: ui-pattern}
+            visual: {
+                kind: image,
+                image: ui-pattern
+              }
           - id: cell-084
-            bounds: {x: 898.56, "y": 626.4, width: 55.68, height: 59.4}
+            bounds: {
+                x: 898.56,
+                "y": 626.4,
+                width: 55.68,
+                height: 59.4
+              }
             painterOrder: 83
-            visual: {kind: image, image: ui-pattern}
+            visual: {
+                kind: image,
+                image: ui-pattern
+              }
           - id: cell-085
-            bounds: {x: 967.68, "y": 626.4, width: 55.68, height: 59.4}
+            bounds: {
+                x: 967.68,
+                "y": 626.4,
+                width: 55.68,
+                height: 59.4
+              }
             painterOrder: 84
-            visual: {kind: image, image: ui-pattern}
+            visual: {
+                kind: image,
+                image: ui-pattern
+              }
           - id: cell-086
-            bounds: {x: 1036.8, "y": 626.4, width: 55.68, height: 59.4}
+            bounds: {
+                x: 1036.8,
+                "y": 626.4,
+                width: 55.68,
+                height: 59.4
+              }
             painterOrder: 85
-            visual: {kind: image, image: ui-pattern}
+            visual: {
+                kind: image,
+                image: ui-pattern
+              }
           - id: cell-087
-            bounds: {x: 1105.92, "y": 626.4, width: 55.68, height: 59.4}
+            bounds: {
+                x: 1105.92,
+                "y": 626.4,
+                width: 55.68,
+                height: 59.4
+              }
             painterOrder: 86
-            visual: {kind: image, image: ui-pattern}
+            visual: {
+                kind: image,
+                image: ui-pattern
+              }
           - id: cell-088
-            bounds: {x: 1175.04, "y": 626.4, width: 55.68, height: 59.4}
+            bounds: {
+                x: 1175.04,
+                "y": 626.4,
+                width: 55.68,
+                height: 59.4
+              }
             painterOrder: 87
-            visual: {kind: image, image: ui-pattern}
+            visual: {
+                kind: image,
+                image: ui-pattern
+              }
           - id: cell-089
-            bounds: {x: 1244.16, "y": 626.4, width: 55.68, height: 59.4}
+            bounds: {
+                x: 1244.16,
+                "y": 626.4,
+                width: 55.68,
+                height: 59.4
+              }
             painterOrder: 88
-            visual: {kind: image, image: ui-pattern}
+            visual: {
+                kind: image,
+                image: ui-pattern
+              }
           - id: cell-090
-            bounds: {x: 1313.28, "y": 626.4, width: 55.68, height: 59.4}
+            bounds: {
+                x: 1313.28,
+                "y": 626.4,
+                width: 55.68,
+                height: 59.4
+              }
             painterOrder: 89
-            visual: {kind: image, image: ui-pattern}
+            visual: {
+                kind: image,
+                image: ui-pattern
+              }
           - id: cell-091
-            bounds: {x: 1382.4, "y": 626.4, width: 55.68, height: 59.4}
+            bounds: {
+                x: 1382.4,
+                "y": 626.4,
+                width: 55.68,
+                height: 59.4
+              }
             painterOrder: 90
-            visual: {kind: image, image: ui-pattern}
+            visual: {
+                kind: image,
+                image: ui-pattern
+              }
           - id: cell-092
-            bounds: {x: 1451.52, "y": 626.4, width: 55.68, height: 59.4}
+            bounds: {
+                x: 1451.52,
+                "y": 626.4,
+                width: 55.68,
+                height: 59.4
+              }
             painterOrder: 91
-            visual: {kind: image, image: ui-pattern}
+            visual: {
+                kind: image,
+                image: ui-pattern
+              }
           - id: cell-093
-            bounds: {x: 1520.64, "y": 626.4, width: 55.68, height: 59.4}
+            bounds: {
+                x: 1520.64,
+                "y": 626.4,
+                width: 55.68,
+                height: 59.4
+              }
             painterOrder: 92
-            visual: {kind: image, image: ui-pattern}
+            visual: {
+                kind: image,
+                image: ui-pattern
+              }
           - id: cell-094
-            bounds: {x: 1589.76, "y": 626.4, width: 55.68, height: 59.4}
+            bounds: {
+                x: 1589.76,
+                "y": 626.4,
+                width: 55.68,
+                height: 59.4
+              }
             painterOrder: 93
-            visual: {kind: image, image: ui-pattern}
+            visual: {
+                kind: image,
+                image: ui-pattern
+              }
           - id: cell-095
-            bounds: {x: 1658.88, "y": 626.4, width: 55.68, height: 59.4}
+            bounds: {
+                x: 1658.88,
+                "y": 626.4,
+                width: 55.68,
+                height: 59.4
+              }
             painterOrder: 94
-            visual: {kind: image, image: ui-pattern}
+            visual: {
+                kind: image,
+                image: ui-pattern
+              }
           - id: cell-096
-            bounds: {x: 1728, "y": 626.4, width: 55.68, height: 59.4}
+            bounds: {
+                x: 1728,
+                "y": 626.4,
+                width: 55.68,
+                height: 59.4
+              }
             painterOrder: 95
-            visual: {kind: image, image: ui-pattern}
+            visual: {
+                kind: image,
+                image: ui-pattern
+              }
           - id: cell-097
-            bounds: {x: 691.2, "y": 712.8, width: 55.68, height: 59.4}
+            bounds: {
+                x: 691.2,
+                "y": 712.8,
+                width: 55.68,
+                height: 59.4
+              }
             painterOrder: 96
-            visual: {kind: image, image: ui-pattern}
+            visual: {
+                kind: image,
+                image: ui-pattern
+              }
           - id: cell-098
-            bounds: {x: 760.32, "y": 712.8, width: 55.68, height: 59.4}
+            bounds: {
+                x: 760.32,
+                "y": 712.8,
+                width: 55.68,
+                height: 59.4
+              }
             painterOrder: 97
-            visual: {kind: image, image: ui-pattern}
+            visual: {
+                kind: image,
+                image: ui-pattern
+              }
           - id: cell-099
-            bounds: {x: 829.44, "y": 712.8, width: 55.68, height: 59.4}
+            bounds: {
+                x: 829.44,
+                "y": 712.8,
+                width: 55.68,
+                height: 59.4
+              }
             painterOrder: 98
-            visual: {kind: image, image: ui-pattern}
+            visual: {
+                kind: image,
+                image: ui-pattern
+              }
           - id: cell-100
-            bounds: {x: 898.56, "y": 712.8, width: 55.68, height: 59.4}
+            bounds: {
+                x: 898.56,
+                "y": 712.8,
+                width: 55.68,
+                height: 59.4
+              }
             painterOrder: 99
-            visual: {kind: image, image: ui-pattern}
+            visual: {
+                kind: image,
+                image: ui-pattern
+              }
           - id: cell-101
-            bounds: {x: 967.68, "y": 712.8, width: 55.68, height: 59.4}
+            bounds: {
+                x: 967.68,
+                "y": 712.8,
+                width: 55.68,
+                height: 59.4
+              }
             painterOrder: 100
-            visual: {kind: image, image: ui-pattern}
+            visual: {
+                kind: image,
+                image: ui-pattern
+              }
           - id: cell-102
-            bounds: {x: 1036.8, "y": 712.8, width: 55.68, height: 59.4}
+            bounds: {
+                x: 1036.8,
+                "y": 712.8,
+                width: 55.68,
+                height: 59.4
+              }
             painterOrder: 101
-            visual: {kind: image, image: ui-pattern}
+            visual: {
+                kind: image,
+                image: ui-pattern
+              }
           - id: cell-103
-            bounds: {x: 1105.92, "y": 712.8, width: 55.68, height: 59.4}
+            bounds: {
+                x: 1105.92,
+                "y": 712.8,
+                width: 55.68,
+                height: 59.4
+              }
             painterOrder: 102
-            visual: {kind: image, image: ui-pattern}
+            visual: {
+                kind: image,
+                image: ui-pattern
+              }
           - id: cell-104
-            bounds: {x: 1175.04, "y": 712.8, width: 55.68, height: 59.4}
+            bounds: {
+                x: 1175.04,
+                "y": 712.8,
+                width: 55.68,
+                height: 59.4
+              }
             painterOrder: 103
-            visual: {kind: image, image: ui-pattern}
+            visual: {
+                kind: image,
+                image: ui-pattern
+              }
           - id: cell-105
-            bounds: {x: 1244.16, "y": 712.8, width: 55.68, height: 59.4}
+            bounds: {
+                x: 1244.16,
+                "y": 712.8,
+                width: 55.68,
+                height: 59.4
+              }
             painterOrder: 104
-            visual: {kind: image, image: ui-pattern}
+            visual: {
+                kind: image,
+                image: ui-pattern
+              }
           - id: cell-106
-            bounds: {x: 1313.28, "y": 712.8, width: 55.68, height: 59.4}
+            bounds: {
+                x: 1313.28,
+                "y": 712.8,
+                width: 55.68,
+                height: 59.4
+              }
             painterOrder: 105
-            visual: {kind: image, image: ui-pattern}
+            visual: {
+                kind: image,
+                image: ui-pattern
+              }
           - id: cell-107
-            bounds: {x: 1382.4, "y": 712.8, width: 55.68, height: 59.4}
+            bounds: {
+                x: 1382.4,
+                "y": 712.8,
+                width: 55.68,
+                height: 59.4
+              }
             painterOrder: 106
-            visual: {kind: image, image: ui-pattern}
+            visual: {
+                kind: image,
+                image: ui-pattern
+              }
           - id: cell-108
-            bounds: {x: 1451.52, "y": 712.8, width: 55.68, height: 59.4}
+            bounds: {
+                x: 1451.52,
+                "y": 712.8,
+                width: 55.68,
+                height: 59.4
+              }
             painterOrder: 107
-            visual: {kind: image, image: ui-pattern}
+            visual: {
+                kind: image,
+                image: ui-pattern
+              }
           - id: cell-109
-            bounds: {x: 1520.64, "y": 712.8, width: 55.68, height: 59.4}
+            bounds: {
+                x: 1520.64,
+                "y": 712.8,
+                width: 55.68,
+                height: 59.4
+              }
             painterOrder: 108
-            visual: {kind: image, image: ui-pattern}
+            visual: {
+                kind: image,
+                image: ui-pattern
+              }
           - id: cell-110
-            bounds: {x: 1589.76, "y": 712.8, width: 55.68, height: 59.4}
+            bounds: {
+                x: 1589.76,
+                "y": 712.8,
+                width: 55.68,
+                height: 59.4
+              }
             painterOrder: 109
-            visual: {kind: image, image: ui-pattern}
+            visual: {
+                kind: image,
+                image: ui-pattern
+              }
           - id: cell-111
-            bounds: {x: 1658.88, "y": 712.8, width: 55.68, height: 59.4}
+            bounds: {
+                x: 1658.88,
+                "y": 712.8,
+                width: 55.68,
+                height: 59.4
+              }
             painterOrder: 110
-            visual: {kind: image, image: ui-pattern}
+            visual: {
+                kind: image,
+                image: ui-pattern
+              }
           - id: cell-112
-            bounds: {x: 1728, "y": 712.8, width: 55.68, height: 59.4}
+            bounds: {
+                x: 1728,
+                "y": 712.8,
+                width: 55.68,
+                height: 59.4
+              }
             painterOrder: 111
-            visual: {kind: image, image: ui-pattern}
+            visual: {
+                kind: image,
+                image: ui-pattern
+              }
           - id: cell-113
-            bounds: {x: 691.2, "y": 799.2, width: 55.68, height: 59.4}
+            bounds: {
+                x: 691.2,
+                "y": 799.2,
+                width: 55.68,
+                height: 59.4
+              }
             painterOrder: 112
-            visual: {kind: image, image: ui-pattern}
+            visual: {
+                kind: image,
+                image: ui-pattern
+              }
           - id: cell-114
-            bounds: {x: 760.32, "y": 799.2, width: 55.68, height: 59.4}
+            bounds: {
+                x: 760.32,
+                "y": 799.2,
+                width: 55.68,
+                height: 59.4
+              }
             painterOrder: 113
-            visual: {kind: image, image: ui-pattern}
+            visual: {
+                kind: image,
+                image: ui-pattern
+              }
           - id: cell-115
-            bounds: {x: 829.44, "y": 799.2, width: 55.68, height: 59.4}
+            bounds: {
+                x: 829.44,
+                "y": 799.2,
+                width: 55.68,
+                height: 59.4
+              }
             painterOrder: 114
-            visual: {kind: image, image: ui-pattern}
+            visual: {
+                kind: image,
+                image: ui-pattern
+              }
           - id: cell-116
-            bounds: {x: 898.56, "y": 799.2, width: 55.68, height: 59.4}
+            bounds: {
+                x: 898.56,
+                "y": 799.2,
+                width: 55.68,
+                height: 59.4
+              }
             painterOrder: 115
-            visual: {kind: image, image: ui-pattern}
+            visual: {
+                kind: image,
+                image: ui-pattern
+              }
           - id: cell-117
-            bounds: {x: 967.68, "y": 799.2, width: 55.68, height: 59.4}
+            bounds: {
+                x: 967.68,
+                "y": 799.2,
+                width: 55.68,
+                height: 59.4
+              }
             painterOrder: 116
-            visual: {kind: image, image: ui-pattern}
+            visual: {
+                kind: image,
+                image: ui-pattern
+              }
           - id: cell-118
-            bounds: {x: 1036.8, "y": 799.2, width: 55.68, height: 59.4}
+            bounds: {
+                x: 1036.8,
+                "y": 799.2,
+                width: 55.68,
+                height: 59.4
+              }
             painterOrder: 117
-            visual: {kind: image, image: ui-pattern}
+            visual: {
+                kind: image,
+                image: ui-pattern
+              }
           - id: cell-119
-            bounds: {x: 1105.92, "y": 799.2, width: 55.68, height: 59.4}
+            bounds: {
+                x: 1105.92,
+                "y": 799.2,
+                width: 55.68,
+                height: 59.4
+              }
             painterOrder: 118
-            visual: {kind: image, image: ui-pattern}
+            visual: {
+                kind: image,
+                image: ui-pattern
+              }
           - id: cell-120
-            bounds: {x: 1175.04, "y": 799.2, width: 55.68, height: 59.4}
+            bounds: {
+                x: 1175.04,
+                "y": 799.2,
+                width: 55.68,
+                height: 59.4
+              }
             painterOrder: 119
-            visual: {kind: image, image: ui-pattern}
+            visual: {
+                kind: image,
+                image: ui-pattern
+              }
           - id: cell-121
-            bounds: {x: 1244.16, "y": 799.2, width: 55.68, height: 59.4}
+            bounds: {
+                x: 1244.16,
+                "y": 799.2,
+                width: 55.68,
+                height: 59.4
+              }
             painterOrder: 120
-            visual: {kind: image, image: ui-pattern}
+            visual: {
+                kind: image,
+                image: ui-pattern
+              }
           - id: cell-122
-            bounds: {x: 1313.28, "y": 799.2, width: 55.68, height: 59.4}
+            bounds: {
+                x: 1313.28,
+                "y": 799.2,
+                width: 55.68,
+                height: 59.4
+              }
             painterOrder: 121
-            visual: {kind: image, image: ui-pattern}
+            visual: {
+                kind: image,
+                image: ui-pattern
+              }
           - id: cell-123
-            bounds: {x: 1382.4, "y": 799.2, width: 55.68, height: 59.4}
+            bounds: {
+                x: 1382.4,
+                "y": 799.2,
+                width: 55.68,
+                height: 59.4
+              }
             painterOrder: 122
-            visual: {kind: image, image: ui-pattern}
+            visual: {
+                kind: image,
+                image: ui-pattern
+              }
           - id: cell-124
-            bounds: {x: 1451.52, "y": 799.2, width: 55.68, height: 59.4}
+            bounds: {
+                x: 1451.52,
+                "y": 799.2,
+                width: 55.68,
+                height: 59.4
+              }
             painterOrder: 123
-            visual: {kind: image, image: ui-pattern}
+            visual: {
+                kind: image,
+                image: ui-pattern
+              }
           - id: cell-125
-            bounds: {x: 1520.64, "y": 799.2, width: 55.68, height: 59.4}
+            bounds: {
+                x: 1520.64,
+                "y": 799.2,
+                width: 55.68,
+                height: 59.4
+              }
             painterOrder: 124
-            visual: {kind: image, image: ui-pattern}
+            visual: {
+                kind: image,
+                image: ui-pattern
+              }
           - id: cell-126
-            bounds: {x: 1589.76, "y": 799.2, width: 55.68, height: 59.4}
+            bounds: {
+                x: 1589.76,
+                "y": 799.2,
+                width: 55.68,
+                height: 59.4
+              }
             painterOrder: 125
-            visual: {kind: image, image: ui-pattern}
+            visual: {
+                kind: image,
+                image: ui-pattern
+              }
           - id: cell-127
-            bounds: {x: 1658.88, "y": 799.2, width: 55.68, height: 59.4}
+            bounds: {
+                x: 1658.88,
+                "y": 799.2,
+                width: 55.68,
+                height: 59.4
+              }
             painterOrder: 126
-            visual: {kind: image, image: ui-pattern}
+            visual: {
+                kind: image,
+                image: ui-pattern
+              }
           - id: cell-128
-            bounds: {x: 1728, "y": 799.2, width: 55.68, height: 59.4}
+            bounds: {
+                x: 1728,
+                "y": 799.2,
+                width: 55.68,
+                height: 59.4
+              }
             painterOrder: 127
-            visual: {kind: image, image: ui-pattern}
+            visual: {
+                kind: image,
+                image: ui-pattern
+              }
       slotClaims:
-        - node: [cell-001]
+        - node: [
+            cell-001
+            ]
           placementId: cell-001
           label: '1'
-        - node: [cell-002]
+        - node: [
+            cell-002
+            ]
           placementId: cell-002
           label: '2'
-        - node: [cell-003]
+        - node: [
+            cell-003
+            ]
           placementId: cell-003
           label: '3'
-        - node: [cell-004]
+        - node: [
+            cell-004
+            ]
           placementId: cell-004
           label: '4'
-        - node: [cell-005]
+        - node: [
+            cell-005
+            ]
           placementId: cell-005
           label: '5'
-        - node: [cell-006]
+        - node: [
+            cell-006
+            ]
           placementId: cell-006
           label: '6'
-        - node: [cell-007]
+        - node: [
+            cell-007
+            ]
           placementId: cell-007
           label: '7'
-        - node: [cell-008]
+        - node: [
+            cell-008
+            ]
           placementId: cell-008
           label: '8'
-        - node: [cell-009]
+        - node: [
+            cell-009
+            ]
           placementId: cell-009
           label: '9'
-        - node: [cell-010]
+        - node: [
+            cell-010
+            ]
           placementId: cell-010
           label: '10'
-        - node: [cell-011]
+        - node: [
+            cell-011
+            ]
           placementId: cell-011
           label: '11'
-        - node: [cell-012]
+        - node: [
+            cell-012
+            ]
           placementId: cell-012
           label: '12'
-        - node: [cell-013]
+        - node: [
+            cell-013
+            ]
           placementId: cell-013
           label: '13'
-        - node: [cell-014]
+        - node: [
+            cell-014
+            ]
           placementId: cell-014
           label: '14'
-        - node: [cell-015]
+        - node: [
+            cell-015
+            ]
           placementId: cell-015
           label: '15'
-        - node: [cell-016]
+        - node: [
+            cell-016
+            ]
           placementId: cell-016
           label: '16'
-        - node: [cell-017]
+        - node: [
+            cell-017
+            ]
           placementId: cell-017
           label: '17'
-        - node: [cell-018]
+        - node: [
+            cell-018
+            ]
           placementId: cell-018
           label: '18'
-        - node: [cell-019]
+        - node: [
+            cell-019
+            ]
           placementId: cell-019
           label: '19'
-        - node: [cell-020]
+        - node: [
+            cell-020
+            ]
           placementId: cell-020
           label: '20'
-        - node: [cell-021]
+        - node: [
+            cell-021
+            ]
           placementId: cell-021
           label: '21'
-        - node: [cell-022]
+        - node: [
+            cell-022
+            ]
           placementId: cell-022
           label: '22'
-        - node: [cell-023]
+        - node: [
+            cell-023
+            ]
           placementId: cell-023
           label: '23'
-        - node: [cell-024]
+        - node: [
+            cell-024
+            ]
           placementId: cell-024
           label: '24'
-        - node: [cell-025]
+        - node: [
+            cell-025
+            ]
           placementId: cell-025
           label: '25'
-        - node: [cell-026]
+        - node: [
+            cell-026
+            ]
           placementId: cell-026
           label: '26'
-        - node: [cell-027]
+        - node: [
+            cell-027
+            ]
           placementId: cell-027
           label: '27'
-        - node: [cell-028]
+        - node: [
+            cell-028
+            ]
           placementId: cell-028
           label: '28'
-        - node: [cell-029]
+        - node: [
+            cell-029
+            ]
           placementId: cell-029
           label: '29'
-        - node: [cell-030]
+        - node: [
+            cell-030
+            ]
           placementId: cell-030
           label: '30'
-        - node: [cell-031]
+        - node: [
+            cell-031
+            ]
           placementId: cell-031
           label: '31'
-        - node: [cell-032]
+        - node: [
+            cell-032
+            ]
           placementId: cell-032
           label: '32'
-        - node: [cell-033]
+        - node: [
+            cell-033
+            ]
           placementId: cell-033
           label: '33'
-        - node: [cell-034]
+        - node: [
+            cell-034
+            ]
           placementId: cell-034
           label: '34'
-        - node: [cell-035]
+        - node: [
+            cell-035
+            ]
           placementId: cell-035
           label: '35'
-        - node: [cell-036]
+        - node: [
+            cell-036
+            ]
           placementId: cell-036
           label: '36'
-        - node: [cell-037]
+        - node: [
+            cell-037
+            ]
           placementId: cell-037
           label: '37'
-        - node: [cell-038]
+        - node: [
+            cell-038
+            ]
           placementId: cell-038
           label: '38'
-        - node: [cell-039]
+        - node: [
+            cell-039
+            ]
           placementId: cell-039
           label: '39'
-        - node: [cell-040]
+        - node: [
+            cell-040
+            ]
           placementId: cell-040
           label: '40'
-        - node: [cell-041]
+        - node: [
+            cell-041
+            ]
           placementId: cell-041
           label: '41'
-        - node: [cell-042]
+        - node: [
+            cell-042
+            ]
           placementId: cell-042
           label: '42'
-        - node: [cell-043]
+        - node: [
+            cell-043
+            ]
           placementId: cell-043
           label: '43'
-        - node: [cell-044]
+        - node: [
+            cell-044
+            ]
           placementId: cell-044
           label: '44'
-        - node: [cell-045]
+        - node: [
+            cell-045
+            ]
           placementId: cell-045
           label: '45'
-        - node: [cell-046]
+        - node: [
+            cell-046
+            ]
           placementId: cell-046
           label: '46'
-        - node: [cell-047]
+        - node: [
+            cell-047
+            ]
           placementId: cell-047
           label: '47'
-        - node: [cell-048]
+        - node: [
+            cell-048
+            ]
           placementId: cell-048
           label: '48'
-        - node: [cell-049]
+        - node: [
+            cell-049
+            ]
           placementId: cell-049
           label: '49'
-        - node: [cell-050]
+        - node: [
+            cell-050
+            ]
           placementId: cell-050
           label: '50'
-        - node: [cell-051]
+        - node: [
+            cell-051
+            ]
           placementId: cell-051
           label: '51'
-        - node: [cell-052]
+        - node: [
+            cell-052
+            ]
           placementId: cell-052
           label: '52'
-        - node: [cell-053]
+        - node: [
+            cell-053
+            ]
           placementId: cell-053
           label: '53'
-        - node: [cell-054]
+        - node: [
+            cell-054
+            ]
           placementId: cell-054
           label: '54'
-        - node: [cell-055]
+        - node: [
+            cell-055
+            ]
           placementId: cell-055
           label: '55'
-        - node: [cell-056]
+        - node: [
+            cell-056
+            ]
           placementId: cell-056
           label: '56'
-        - node: [cell-057]
+        - node: [
+            cell-057
+            ]
           placementId: cell-057
           label: '57'
-        - node: [cell-058]
+        - node: [
+            cell-058
+            ]
           placementId: cell-058
           label: '58'
-        - node: [cell-059]
+        - node: [
+            cell-059
+            ]
           placementId: cell-059
           label: '59'
-        - node: [cell-060]
+        - node: [
+            cell-060
+            ]
           placementId: cell-060
           label: '60'
-        - node: [cell-061]
+        - node: [
+            cell-061
+            ]
           placementId: cell-061
           label: '61'
-        - node: [cell-062]
+        - node: [
+            cell-062
+            ]
           placementId: cell-062
           label: '62'
-        - node: [cell-063]
+        - node: [
+            cell-063
+            ]
           placementId: cell-063
           label: '63'
-        - node: [cell-064]
+        - node: [
+            cell-064
+            ]
           placementId: cell-064
           label: '64'
-        - node: [cell-065]
+        - node: [
+            cell-065
+            ]
           placementId: cell-065
           label: '65'
-        - node: [cell-066]
+        - node: [
+            cell-066
+            ]
           placementId: cell-066
           label: '66'
-        - node: [cell-067]
+        - node: [
+            cell-067
+            ]
           placementId: cell-067
           label: '67'
-        - node: [cell-068]
+        - node: [
+            cell-068
+            ]
           placementId: cell-068
           label: '68'
-        - node: [cell-069]
+        - node: [
+            cell-069
+            ]
           placementId: cell-069
           label: '69'
-        - node: [cell-070]
+        - node: [
+            cell-070
+            ]
           placementId: cell-070
           label: '70'
-        - node: [cell-071]
+        - node: [
+            cell-071
+            ]
           placementId: cell-071
           label: '71'
-        - node: [cell-072]
+        - node: [
+            cell-072
+            ]
           placementId: cell-072
           label: '72'
-        - node: [cell-073]
+        - node: [
+            cell-073
+            ]
           placementId: cell-073
           label: '73'
-        - node: [cell-074]
+        - node: [
+            cell-074
+            ]
           placementId: cell-074
           label: '74'
-        - node: [cell-075]
+        - node: [
+            cell-075
+            ]
           placementId: cell-075
           label: '75'
-        - node: [cell-076]
+        - node: [
+            cell-076
+            ]
           placementId: cell-076
           label: '76'
-        - node: [cell-077]
+        - node: [
+            cell-077
+            ]
           placementId: cell-077
           label: '77'
-        - node: [cell-078]
+        - node: [
+            cell-078
+            ]
           placementId: cell-078
           label: '78'
-        - node: [cell-079]
+        - node: [
+            cell-079
+            ]
           placementId: cell-079
           label: '79'
-        - node: [cell-080]
+        - node: [
+            cell-080
+            ]
           placementId: cell-080
           label: '80'
-        - node: [cell-081]
+        - node: [
+            cell-081
+            ]
           placementId: cell-081
           label: '81'
-        - node: [cell-082]
+        - node: [
+            cell-082
+            ]
           placementId: cell-082
           label: '82'
-        - node: [cell-083]
+        - node: [
+            cell-083
+            ]
           placementId: cell-083
           label: '83'
-        - node: [cell-084]
+        - node: [
+            cell-084
+            ]
           placementId: cell-084
           label: '84'
-        - node: [cell-085]
+        - node: [
+            cell-085
+            ]
           placementId: cell-085
           label: '85'
-        - node: [cell-086]
+        - node: [
+            cell-086
+            ]
           placementId: cell-086
           label: '86'
-        - node: [cell-087]
+        - node: [
+            cell-087
+            ]
           placementId: cell-087
           label: '87'
-        - node: [cell-088]
+        - node: [
+            cell-088
+            ]
           placementId: cell-088
           label: '88'
-        - node: [cell-089]
+        - node: [
+            cell-089
+            ]
           placementId: cell-089
           label: '89'
-        - node: [cell-090]
+        - node: [
+            cell-090
+            ]
           placementId: cell-090
           label: '90'
-        - node: [cell-091]
+        - node: [
+            cell-091
+            ]
           placementId: cell-091
           label: '91'
-        - node: [cell-092]
+        - node: [
+            cell-092
+            ]
           placementId: cell-092
           label: '92'
-        - node: [cell-093]
+        - node: [
+            cell-093
+            ]
           placementId: cell-093
           label: '93'
-        - node: [cell-094]
+        - node: [
+            cell-094
+            ]
           placementId: cell-094
           label: '94'
-        - node: [cell-095]
+        - node: [
+            cell-095
+            ]
           placementId: cell-095
           label: '95'
-        - node: [cell-096]
+        - node: [
+            cell-096
+            ]
           placementId: cell-096
           label: '96'
-        - node: [cell-097]
+        - node: [
+            cell-097
+            ]
           placementId: cell-097
           label: '97'
-        - node: [cell-098]
+        - node: [
+            cell-098
+            ]
           placementId: cell-098
           label: '98'
-        - node: [cell-099]
+        - node: [
+            cell-099
+            ]
           placementId: cell-099
           label: '99'
-        - node: [cell-100]
+        - node: [
+            cell-100
+            ]
           placementId: cell-100
           label: '100'
-        - node: [cell-101]
+        - node: [
+            cell-101
+            ]
           placementId: cell-101
           label: '101'
-        - node: [cell-102]
+        - node: [
+            cell-102
+            ]
           placementId: cell-102
           label: '102'
-        - node: [cell-103]
+        - node: [
+            cell-103
+            ]
           placementId: cell-103
           label: '103'
-        - node: [cell-104]
+        - node: [
+            cell-104
+            ]
           placementId: cell-104
           label: '104'
-        - node: [cell-105]
+        - node: [
+            cell-105
+            ]
           placementId: cell-105
           label: '105'
-        - node: [cell-106]
+        - node: [
+            cell-106
+            ]
           placementId: cell-106
           label: '106'
-        - node: [cell-107]
+        - node: [
+            cell-107
+            ]
           placementId: cell-107
           label: '107'
-        - node: [cell-108]
+        - node: [
+            cell-108
+            ]
           placementId: cell-108
           label: '108'
-        - node: [cell-109]
+        - node: [
+            cell-109
+            ]
           placementId: cell-109
           label: '109'
-        - node: [cell-110]
+        - node: [
+            cell-110
+            ]
           placementId: cell-110
           label: '110'
-        - node: [cell-111]
+        - node: [
+            cell-111
+            ]
           placementId: cell-111
           label: '111'
-        - node: [cell-112]
+        - node: [
+            cell-112
+            ]
           placementId: cell-112
           label: '112'
-        - node: [cell-113]
+        - node: [
+            cell-113
+            ]
           placementId: cell-113
           label: '113'
-        - node: [cell-114]
+        - node: [
+            cell-114
+            ]
           placementId: cell-114
           label: '114'
-        - node: [cell-115]
+        - node: [
+            cell-115
+            ]
           placementId: cell-115
           label: '115'
-        - node: [cell-116]
+        - node: [
+            cell-116
+            ]
           placementId: cell-116
           label: '116'
-        - node: [cell-117]
+        - node: [
+            cell-117
+            ]
           placementId: cell-117
           label: '117'
-        - node: [cell-118]
+        - node: [
+            cell-118
+            ]
           placementId: cell-118
           label: '118'
-        - node: [cell-119]
+        - node: [
+            cell-119
+            ]
           placementId: cell-119
           label: '119'
-        - node: [cell-120]
+        - node: [
+            cell-120
+            ]
           placementId: cell-120
           label: '120'
-        - node: [cell-121]
+        - node: [
+            cell-121
+            ]
           placementId: cell-121
           label: '121'
-        - node: [cell-122]
+        - node: [
+            cell-122
+            ]
           placementId: cell-122
           label: '122'
-        - node: [cell-123]
+        - node: [
+            cell-123
+            ]
           placementId: cell-123
           label: '123'
-        - node: [cell-124]
+        - node: [
+            cell-124
+            ]
           placementId: cell-124
           label: '124'
-        - node: [cell-125]
+        - node: [
+            cell-125
+            ]
           placementId: cell-125
           label: '125'
-        - node: [cell-126]
+        - node: [
+            cell-126
+            ]
           placementId: cell-126
           label: '126'
-        - node: [cell-127]
+        - node: [
+            cell-127
+            ]
           placementId: cell-127
           label: '127'
-        - node: [cell-128]
+        - node: [
+            cell-128
+            ]
           placementId: cell-128
           label: '128'
   regionBindings:
     - slotId: default
-      node: {compositionInstances: [], terminal: [background]}
+      node: {
+          compositionInstances: [],
+          terminal: [
+            background
+          ]
+        }
       regionId: cell-001
-      target: {kind: owner-feature, featureId: cell-001}
+      target: {
+          kind: owner-feature,
+          featureId: cell-001
+        }
     - slotId: default
-      node: {compositionInstances: [], terminal: [background]}
+      node: {
+          compositionInstances: [],
+          terminal: [
+            background
+          ]
+        }
       regionId: cell-002
-      target: {kind: owner-feature, featureId: cell-002}
+      target: {
+          kind: owner-feature,
+          featureId: cell-002
+        }
     - slotId: default
-      node: {compositionInstances: [], terminal: [background]}
+      node: {
+          compositionInstances: [],
+          terminal: [
+            background
+          ]
+        }
       regionId: cell-003
-      target: {kind: owner-feature, featureId: cell-003}
+      target: {
+          kind: owner-feature,
+          featureId: cell-003
+        }
     - slotId: default
-      node: {compositionInstances: [], terminal: [background]}
+      node: {
+          compositionInstances: [],
+          terminal: [
+            background
+          ]
+        }
       regionId: cell-004
-      target: {kind: owner-feature, featureId: cell-004}
+      target: {
+          kind: owner-feature,
+          featureId: cell-004
+        }
     - slotId: default
-      node: {compositionInstances: [], terminal: [background]}
+      node: {
+          compositionInstances: [],
+          terminal: [
+            background
+          ]
+        }
       regionId: cell-005
-      target: {kind: owner-feature, featureId: cell-005}
+      target: {
+          kind: owner-feature,
+          featureId: cell-005
+        }
     - slotId: default
-      node: {compositionInstances: [], terminal: [background]}
+      node: {
+          compositionInstances: [],
+          terminal: [
+            background
+          ]
+        }
       regionId: cell-006
-      target: {kind: owner-feature, featureId: cell-006}
+      target: {
+          kind: owner-feature,
+          featureId: cell-006
+        }
     - slotId: default
-      node: {compositionInstances: [], terminal: [background]}
+      node: {
+          compositionInstances: [],
+          terminal: [
+            background
+          ]
+        }
       regionId: cell-007
-      target: {kind: owner-feature, featureId: cell-007}
+      target: {
+          kind: owner-feature,
+          featureId: cell-007
+        }
     - slotId: default
-      node: {compositionInstances: [], terminal: [background]}
+      node: {
+          compositionInstances: [],
+          terminal: [
+            background
+          ]
+        }
       regionId: cell-008
-      target: {kind: owner-feature, featureId: cell-008}
+      target: {
+          kind: owner-feature,
+          featureId: cell-008
+        }
     - slotId: default
-      node: {compositionInstances: [], terminal: [background]}
+      node: {
+          compositionInstances: [],
+          terminal: [
+            background
+          ]
+        }
       regionId: cell-009
-      target: {kind: owner-feature, featureId: cell-009}
+      target: {
+          kind: owner-feature,
+          featureId: cell-009
+        }
     - slotId: default
-      node: {compositionInstances: [], terminal: [background]}
+      node: {
+          compositionInstances: [],
+          terminal: [
+            background
+          ]
+        }
       regionId: cell-010
-      target: {kind: owner-feature, featureId: cell-010}
+      target: {
+          kind: owner-feature,
+          featureId: cell-010
+        }
     - slotId: default
-      node: {compositionInstances: [], terminal: [background]}
+      node: {
+          compositionInstances: [],
+          terminal: [
+            background
+          ]
+        }
       regionId: cell-011
-      target: {kind: owner-feature, featureId: cell-011}
+      target: {
+          kind: owner-feature,
+          featureId: cell-011
+        }
     - slotId: default
-      node: {compositionInstances: [], terminal: [background]}
+      node: {
+          compositionInstances: [],
+          terminal: [
+            background
+          ]
+        }
       regionId: cell-012
-      target: {kind: owner-feature, featureId: cell-012}
+      target: {
+          kind: owner-feature,
+          featureId: cell-012
+        }
     - slotId: default
-      node: {compositionInstances: [], terminal: [background]}
+      node: {
+          compositionInstances: [],
+          terminal: [
+            background
+          ]
+        }
       regionId: cell-013
-      target: {kind: owner-feature, featureId: cell-013}
+      target: {
+          kind: owner-feature,
+          featureId: cell-013
+        }
     - slotId: default
-      node: {compositionInstances: [], terminal: [background]}
+      node: {
+          compositionInstances: [],
+          terminal: [
+            background
+          ]
+        }
       regionId: cell-014
-      target: {kind: owner-feature, featureId: cell-014}
+      target: {
+          kind: owner-feature,
+          featureId: cell-014
+        }
     - slotId: default
-      node: {compositionInstances: [], terminal: [background]}
+      node: {
+          compositionInstances: [],
+          terminal: [
+            background
+          ]
+        }
       regionId: cell-015
-      target: {kind: owner-feature, featureId: cell-015}
+      target: {
+          kind: owner-feature,
+          featureId: cell-015
+        }
     - slotId: default
-      node: {compositionInstances: [], terminal: [background]}
+      node: {
+          compositionInstances: [],
+          terminal: [
+            background
+          ]
+        }
       regionId: cell-016
-      target: {kind: owner-feature, featureId: cell-016}
+      target: {
+          kind: owner-feature,
+          featureId: cell-016
+        }
     - slotId: default
-      node: {compositionInstances: [], terminal: [background]}
+      node: {
+          compositionInstances: [],
+          terminal: [
+            background
+          ]
+        }
       regionId: cell-017
-      target: {kind: owner-feature, featureId: cell-017}
+      target: {
+          kind: owner-feature,
+          featureId: cell-017
+        }
     - slotId: default
-      node: {compositionInstances: [], terminal: [background]}
+      node: {
+          compositionInstances: [],
+          terminal: [
+            background
+          ]
+        }
       regionId: cell-018
-      target: {kind: owner-feature, featureId: cell-018}
+      target: {
+          kind: owner-feature,
+          featureId: cell-018
+        }
     - slotId: default
-      node: {compositionInstances: [], terminal: [background]}
+      node: {
+          compositionInstances: [],
+          terminal: [
+            background
+          ]
+        }
       regionId: cell-019
-      target: {kind: owner-feature, featureId: cell-019}
+      target: {
+          kind: owner-feature,
+          featureId: cell-019
+        }
     - slotId: default
-      node: {compositionInstances: [], terminal: [background]}
+      node: {
+          compositionInstances: [],
+          terminal: [
+            background
+          ]
+        }
       regionId: cell-020
-      target: {kind: owner-feature, featureId: cell-020}
+      target: {
+          kind: owner-feature,
+          featureId: cell-020
+        }
     - slotId: default
-      node: {compositionInstances: [], terminal: [background]}
+      node: {
+          compositionInstances: [],
+          terminal: [
+            background
+          ]
+        }
       regionId: cell-021
-      target: {kind: owner-feature, featureId: cell-021}
+      target: {
+          kind: owner-feature,
+          featureId: cell-021
+        }
     - slotId: default
-      node: {compositionInstances: [], terminal: [background]}
+      node: {
+          compositionInstances: [],
+          terminal: [
+            background
+          ]
+        }
       regionId: cell-022
-      target: {kind: owner-feature, featureId: cell-022}
+      target: {
+          kind: owner-feature,
+          featureId: cell-022
+        }
     - slotId: default
-      node: {compositionInstances: [], terminal: [background]}
+      node: {
+          compositionInstances: [],
+          terminal: [
+            background
+          ]
+        }
       regionId: cell-023
-      target: {kind: owner-feature, featureId: cell-023}
+      target: {
+          kind: owner-feature,
+          featureId: cell-023
+        }
     - slotId: default
-      node: {compositionInstances: [], terminal: [background]}
+      node: {
+          compositionInstances: [],
+          terminal: [
+            background
+          ]
+        }
       regionId: cell-024
-      target: {kind: owner-feature, featureId: cell-024}
+      target: {
+          kind: owner-feature,
+          featureId: cell-024
+        }
     - slotId: default
-      node: {compositionInstances: [], terminal: [background]}
+      node: {
+          compositionInstances: [],
+          terminal: [
+            background
+          ]
+        }
       regionId: cell-025
-      target: {kind: owner-feature, featureId: cell-025}
+      target: {
+          kind: owner-feature,
+          featureId: cell-025
+        }
     - slotId: default
-      node: {compositionInstances: [], terminal: [background]}
+      node: {
+          compositionInstances: [],
+          terminal: [
+            background
+          ]
+        }
       regionId: cell-026
-      target: {kind: owner-feature, featureId: cell-026}
+      target: {
+          kind: owner-feature,
+          featureId: cell-026
+        }
     - slotId: default
-      node: {compositionInstances: [], terminal: [background]}
+      node: {
+          compositionInstances: [],
+          terminal: [
+            background
+          ]
+        }
       regionId: cell-027
-      target: {kind: owner-feature, featureId: cell-027}
+      target: {
+          kind: owner-feature,
+          featureId: cell-027
+        }
     - slotId: default
-      node: {compositionInstances: [], terminal: [background]}
+      node: {
+          compositionInstances: [],
+          terminal: [
+            background
+          ]
+        }
       regionId: cell-028
-      target: {kind: owner-feature, featureId: cell-028}
+      target: {
+          kind: owner-feature,
+          featureId: cell-028
+        }
     - slotId: default
-      node: {compositionInstances: [], terminal: [background]}
+      node: {
+          compositionInstances: [],
+          terminal: [
+            background
+          ]
+        }
       regionId: cell-029
-      target: {kind: owner-feature, featureId: cell-029}
+      target: {
+          kind: owner-feature,
+          featureId: cell-029
+        }
     - slotId: default
-      node: {compositionInstances: [], terminal: [background]}
+      node: {
+          compositionInstances: [],
+          terminal: [
+            background
+          ]
+        }
       regionId: cell-030
-      target: {kind: owner-feature, featureId: cell-030}
+      target: {
+          kind: owner-feature,
+          featureId: cell-030
+        }
     - slotId: default
-      node: {compositionInstances: [], terminal: [background]}
+      node: {
+          compositionInstances: [],
+          terminal: [
+            background
+          ]
+        }
       regionId: cell-031
-      target: {kind: owner-feature, featureId: cell-031}
+      target: {
+          kind: owner-feature,
+          featureId: cell-031
+        }
     - slotId: default
-      node: {compositionInstances: [], terminal: [background]}
+      node: {
+          compositionInstances: [],
+          terminal: [
+            background
+          ]
+        }
       regionId: cell-032
-      target: {kind: owner-feature, featureId: cell-032}
+      target: {
+          kind: owner-feature,
+          featureId: cell-032
+        }
     - slotId: default
-      node: {compositionInstances: [], terminal: [background]}
+      node: {
+          compositionInstances: [],
+          terminal: [
+            background
+          ]
+        }
       regionId: cell-033
-      target: {kind: owner-feature, featureId: cell-033}
+      target: {
+          kind: owner-feature,
+          featureId: cell-033
+        }
     - slotId: default
-      node: {compositionInstances: [], terminal: [background]}
+      node: {
+          compositionInstances: [],
+          terminal: [
+            background
+          ]
+        }
       regionId: cell-034
-      target: {kind: owner-feature, featureId: cell-034}
+      target: {
+          kind: owner-feature,
+          featureId: cell-034
+        }
     - slotId: default
-      node: {compositionInstances: [], terminal: [background]}
+      node: {
+          compositionInstances: [],
+          terminal: [
+            background
+          ]
+        }
       regionId: cell-035
-      target: {kind: owner-feature, featureId: cell-035}
+      target: {
+          kind: owner-feature,
+          featureId: cell-035
+        }
     - slotId: default
-      node: {compositionInstances: [], terminal: [background]}
+      node: {
+          compositionInstances: [],
+          terminal: [
+            background
+          ]
+        }
       regionId: cell-036
-      target: {kind: owner-feature, featureId: cell-036}
+      target: {
+          kind: owner-feature,
+          featureId: cell-036
+        }
     - slotId: default
-      node: {compositionInstances: [], terminal: [background]}
+      node: {
+          compositionInstances: [],
+          terminal: [
+            background
+          ]
+        }
       regionId: cell-037
-      target: {kind: owner-feature, featureId: cell-037}
+      target: {
+          kind: owner-feature,
+          featureId: cell-037
+        }
     - slotId: default
-      node: {compositionInstances: [], terminal: [background]}
+      node: {
+          compositionInstances: [],
+          terminal: [
+            background
+          ]
+        }
       regionId: cell-038
-      target: {kind: owner-feature, featureId: cell-038}
+      target: {
+          kind: owner-feature,
+          featureId: cell-038
+        }
     - slotId: default
-      node: {compositionInstances: [], terminal: [background]}
+      node: {
+          compositionInstances: [],
+          terminal: [
+            background
+          ]
+        }
       regionId: cell-039
-      target: {kind: owner-feature, featureId: cell-039}
+      target: {
+          kind: owner-feature,
+          featureId: cell-039
+        }
     - slotId: default
-      node: {compositionInstances: [], terminal: [background]}
+      node: {
+          compositionInstances: [],
+          terminal: [
+            background
+          ]
+        }
       regionId: cell-040
-      target: {kind: owner-feature, featureId: cell-040}
+      target: {
+          kind: owner-feature,
+          featureId: cell-040
+        }
     - slotId: default
-      node: {compositionInstances: [], terminal: [background]}
+      node: {
+          compositionInstances: [],
+          terminal: [
+            background
+          ]
+        }
       regionId: cell-041
-      target: {kind: owner-feature, featureId: cell-041}
+      target: {
+          kind: owner-feature,
+          featureId: cell-041
+        }
     - slotId: default
-      node: {compositionInstances: [], terminal: [background]}
+      node: {
+          compositionInstances: [],
+          terminal: [
+            background
+          ]
+        }
       regionId: cell-042
-      target: {kind: owner-feature, featureId: cell-042}
+      target: {
+          kind: owner-feature,
+          featureId: cell-042
+        }
     - slotId: default
-      node: {compositionInstances: [], terminal: [background]}
+      node: {
+          compositionInstances: [],
+          terminal: [
+            background
+          ]
+        }
       regionId: cell-043
-      target: {kind: owner-feature, featureId: cell-043}
+      target: {
+          kind: owner-feature,
+          featureId: cell-043
+        }
     - slotId: default
-      node: {compositionInstances: [], terminal: [background]}
+      node: {
+          compositionInstances: [],
+          terminal: [
+            background
+          ]
+        }
       regionId: cell-044
-      target: {kind: owner-feature, featureId: cell-044}
+      target: {
+          kind: owner-feature,
+          featureId: cell-044
+        }
     - slotId: default
-      node: {compositionInstances: [], terminal: [background]}
+      node: {
+          compositionInstances: [],
+          terminal: [
+            background
+          ]
+        }
       regionId: cell-045
-      target: {kind: owner-feature, featureId: cell-045}
+      target: {
+          kind: owner-feature,
+          featureId: cell-045
+        }
     - slotId: default
-      node: {compositionInstances: [], terminal: [background]}
+      node: {
+          compositionInstances: [],
+          terminal: [
+            background
+          ]
+        }
       regionId: cell-046
-      target: {kind: owner-feature, featureId: cell-046}
+      target: {
+          kind: owner-feature,
+          featureId: cell-046
+        }
     - slotId: default
-      node: {compositionInstances: [], terminal: [background]}
+      node: {
+          compositionInstances: [],
+          terminal: [
+            background
+          ]
+        }
       regionId: cell-047
-      target: {kind: owner-feature, featureId: cell-047}
+      target: {
+          kind: owner-feature,
+          featureId: cell-047
+        }
     - slotId: default
-      node: {compositionInstances: [], terminal: [background]}
+      node: {
+          compositionInstances: [],
+          terminal: [
+            background
+          ]
+        }
       regionId: cell-048
-      target: {kind: owner-feature, featureId: cell-048}
+      target: {
+          kind: owner-feature,
+          featureId: cell-048
+        }
     - slotId: default
-      node: {compositionInstances: [], terminal: [background]}
+      node: {
+          compositionInstances: [],
+          terminal: [
+            background
+          ]
+        }
       regionId: cell-049
-      target: {kind: owner-feature, featureId: cell-049}
+      target: {
+          kind: owner-feature,
+          featureId: cell-049
+        }
     - slotId: default
-      node: {compositionInstances: [], terminal: [background]}
+      node: {
+          compositionInstances: [],
+          terminal: [
+            background
+          ]
+        }
       regionId: cell-050
-      target: {kind: owner-feature, featureId: cell-050}
+      target: {
+          kind: owner-feature,
+          featureId: cell-050
+        }
     - slotId: default
-      node: {compositionInstances: [], terminal: [background]}
+      node: {
+          compositionInstances: [],
+          terminal: [
+            background
+          ]
+        }
       regionId: cell-051
-      target: {kind: owner-feature, featureId: cell-051}
+      target: {
+          kind: owner-feature,
+          featureId: cell-051
+        }
     - slotId: default
-      node: {compositionInstances: [], terminal: [background]}
+      node: {
+          compositionInstances: [],
+          terminal: [
+            background
+          ]
+        }
       regionId: cell-052
-      target: {kind: owner-feature, featureId: cell-052}
+      target: {
+          kind: owner-feature,
+          featureId: cell-052
+        }
     - slotId: default
-      node: {compositionInstances: [], terminal: [background]}
+      node: {
+          compositionInstances: [],
+          terminal: [
+            background
+          ]
+        }
       regionId: cell-053
-      target: {kind: owner-feature, featureId: cell-053}
+      target: {
+          kind: owner-feature,
+          featureId: cell-053
+        }
     - slotId: default
-      node: {compositionInstances: [], terminal: [background]}
+      node: {
+          compositionInstances: [],
+          terminal: [
+            background
+          ]
+        }
       regionId: cell-054
-      target: {kind: owner-feature, featureId: cell-054}
+      target: {
+          kind: owner-feature,
+          featureId: cell-054
+        }
     - slotId: default
-      node: {compositionInstances: [], terminal: [background]}
+      node: {
+          compositionInstances: [],
+          terminal: [
+            background
+          ]
+        }
       regionId: cell-055
-      target: {kind: owner-feature, featureId: cell-055}
+      target: {
+          kind: owner-feature,
+          featureId: cell-055
+        }
     - slotId: default
-      node: {compositionInstances: [], terminal: [background]}
+      node: {
+          compositionInstances: [],
+          terminal: [
+            background
+          ]
+        }
       regionId: cell-056
-      target: {kind: owner-feature, featureId: cell-056}
+      target: {
+          kind: owner-feature,
+          featureId: cell-056
+        }
     - slotId: default
-      node: {compositionInstances: [], terminal: [background]}
+      node: {
+          compositionInstances: [],
+          terminal: [
+            background
+          ]
+        }
       regionId: cell-057
-      target: {kind: owner-feature, featureId: cell-057}
+      target: {
+          kind: owner-feature,
+          featureId: cell-057
+        }
     - slotId: default
-      node: {compositionInstances: [], terminal: [background]}
+      node: {
+          compositionInstances: [],
+          terminal: [
+            background
+          ]
+        }
       regionId: cell-058
-      target: {kind: owner-feature, featureId: cell-058}
+      target: {
+          kind: owner-feature,
+          featureId: cell-058
+        }
     - slotId: default
-      node: {compositionInstances: [], terminal: [background]}
+      node: {
+          compositionInstances: [],
+          terminal: [
+            background
+          ]
+        }
       regionId: cell-059
-      target: {kind: owner-feature, featureId: cell-059}
+      target: {
+          kind: owner-feature,
+          featureId: cell-059
+        }
     - slotId: default
-      node: {compositionInstances: [], terminal: [background]}
+      node: {
+          compositionInstances: [],
+          terminal: [
+            background
+          ]
+        }
       regionId: cell-060
-      target: {kind: owner-feature, featureId: cell-060}
+      target: {
+          kind: owner-feature,
+          featureId: cell-060
+        }
     - slotId: default
-      node: {compositionInstances: [], terminal: [background]}
+      node: {
+          compositionInstances: [],
+          terminal: [
+            background
+          ]
+        }
       regionId: cell-061
-      target: {kind: owner-feature, featureId: cell-061}
+      target: {
+          kind: owner-feature,
+          featureId: cell-061
+        }
     - slotId: default
-      node: {compositionInstances: [], terminal: [background]}
+      node: {
+          compositionInstances: [],
+          terminal: [
+            background
+          ]
+        }
       regionId: cell-062
-      target: {kind: owner-feature, featureId: cell-062}
+      target: {
+          kind: owner-feature,
+          featureId: cell-062
+        }
     - slotId: default
-      node: {compositionInstances: [], terminal: [background]}
+      node: {
+          compositionInstances: [],
+          terminal: [
+            background
+          ]
+        }
       regionId: cell-063
-      target: {kind: owner-feature, featureId: cell-063}
+      target: {
+          kind: owner-feature,
+          featureId: cell-063
+        }
     - slotId: default
-      node: {compositionInstances: [], terminal: [background]}
+      node: {
+          compositionInstances: [],
+          terminal: [
+            background
+          ]
+        }
       regionId: cell-064
-      target: {kind: owner-feature, featureId: cell-064}
+      target: {
+          kind: owner-feature,
+          featureId: cell-064
+        }
     - slotId: default
-      node: {compositionInstances: [], terminal: [background]}
+      node: {
+          compositionInstances: [],
+          terminal: [
+            background
+          ]
+        }
       regionId: cell-065
-      target: {kind: owner-feature, featureId: cell-065}
+      target: {
+          kind: owner-feature,
+          featureId: cell-065
+        }
     - slotId: default
-      node: {compositionInstances: [], terminal: [background]}
+      node: {
+          compositionInstances: [],
+          terminal: [
+            background
+          ]
+        }
       regionId: cell-066
-      target: {kind: owner-feature, featureId: cell-066}
+      target: {
+          kind: owner-feature,
+          featureId: cell-066
+        }
     - slotId: default
-      node: {compositionInstances: [], terminal: [background]}
+      node: {
+          compositionInstances: [],
+          terminal: [
+            background
+          ]
+        }
       regionId: cell-067
-      target: {kind: owner-feature, featureId: cell-067}
+      target: {
+          kind: owner-feature,
+          featureId: cell-067
+        }
     - slotId: default
-      node: {compositionInstances: [], terminal: [background]}
+      node: {
+          compositionInstances: [],
+          terminal: [
+            background
+          ]
+        }
       regionId: cell-068
-      target: {kind: owner-feature, featureId: cell-068}
+      target: {
+          kind: owner-feature,
+          featureId: cell-068
+        }
     - slotId: default
-      node: {compositionInstances: [], terminal: [background]}
+      node: {
+          compositionInstances: [],
+          terminal: [
+            background
+          ]
+        }
       regionId: cell-069
-      target: {kind: owner-feature, featureId: cell-069}
+      target: {
+          kind: owner-feature,
+          featureId: cell-069
+        }
     - slotId: default
-      node: {compositionInstances: [], terminal: [background]}
+      node: {
+          compositionInstances: [],
+          terminal: [
+            background
+          ]
+        }
       regionId: cell-070
-      target: {kind: owner-feature, featureId: cell-070}
+      target: {
+          kind: owner-feature,
+          featureId: cell-070
+        }
     - slotId: default
-      node: {compositionInstances: [], terminal: [background]}
+      node: {
+          compositionInstances: [],
+          terminal: [
+            background
+          ]
+        }
       regionId: cell-071
-      target: {kind: owner-feature, featureId: cell-071}
+      target: {
+          kind: owner-feature,
+          featureId: cell-071
+        }
     - slotId: default
-      node: {compositionInstances: [], terminal: [background]}
+      node: {
+          compositionInstances: [],
+          terminal: [
+            background
+          ]
+        }
       regionId: cell-072
-      target: {kind: owner-feature, featureId: cell-072}
+      target: {
+          kind: owner-feature,
+          featureId: cell-072
+        }
     - slotId: default
-      node: {compositionInstances: [], terminal: [background]}
+      node: {
+          compositionInstances: [],
+          terminal: [
+            background
+          ]
+        }
       regionId: cell-073
-      target: {kind: owner-feature, featureId: cell-073}
+      target: {
+          kind: owner-feature,
+          featureId: cell-073
+        }
     - slotId: default
-      node: {compositionInstances: [], terminal: [background]}
+      node: {
+          compositionInstances: [],
+          terminal: [
+            background
+          ]
+        }
       regionId: cell-074
-      target: {kind: owner-feature, featureId: cell-074}
+      target: {
+          kind: owner-feature,
+          featureId: cell-074
+        }
     - slotId: default
-      node: {compositionInstances: [], terminal: [background]}
+      node: {
+          compositionInstances: [],
+          terminal: [
+            background
+          ]
+        }
       regionId: cell-075
-      target: {kind: owner-feature, featureId: cell-075}
+      target: {
+          kind: owner-feature,
+          featureId: cell-075
+        }
     - slotId: default
-      node: {compositionInstances: [], terminal: [background]}
+      node: {
+          compositionInstances: [],
+          terminal: [
+            background
+          ]
+        }
       regionId: cell-076
-      target: {kind: owner-feature, featureId: cell-076}
+      target: {
+          kind: owner-feature,
+          featureId: cell-076
+        }
     - slotId: default
-      node: {compositionInstances: [], terminal: [background]}
+      node: {
+          compositionInstances: [],
+          terminal: [
+            background
+          ]
+        }
       regionId: cell-077
-      target: {kind: owner-feature, featureId: cell-077}
+      target: {
+          kind: owner-feature,
+          featureId: cell-077
+        }
     - slotId: default
-      node: {compositionInstances: [], terminal: [background]}
+      node: {
+          compositionInstances: [],
+          terminal: [
+            background
+          ]
+        }
       regionId: cell-078
-      target: {kind: owner-feature, featureId: cell-078}
+      target: {
+          kind: owner-feature,
+          featureId: cell-078
+        }
     - slotId: default
-      node: {compositionInstances: [], terminal: [background]}
+      node: {
+          compositionInstances: [],
+          terminal: [
+            background
+          ]
+        }
       regionId: cell-079
-      target: {kind: owner-feature, featureId: cell-079}
+      target: {
+          kind: owner-feature,
+          featureId: cell-079
+        }
     - slotId: default
-      node: {compositionInstances: [], terminal: [background]}
+      node: {
+          compositionInstances: [],
+          terminal: [
+            background
+          ]
+        }
       regionId: cell-080
-      target: {kind: owner-feature, featureId: cell-080}
+      target: {
+          kind: owner-feature,
+          featureId: cell-080
+        }
     - slotId: default
-      node: {compositionInstances: [], terminal: [background]}
+      node: {
+          compositionInstances: [],
+          terminal: [
+            background
+          ]
+        }
       regionId: cell-081
-      target: {kind: owner-feature, featureId: cell-081}
+      target: {
+          kind: owner-feature,
+          featureId: cell-081
+        }
     - slotId: default
-      node: {compositionInstances: [], terminal: [background]}
+      node: {
+          compositionInstances: [],
+          terminal: [
+            background
+          ]
+        }
       regionId: cell-082
-      target: {kind: owner-feature, featureId: cell-082}
+      target: {
+          kind: owner-feature,
+          featureId: cell-082
+        }
     - slotId: default
-      node: {compositionInstances: [], terminal: [background]}
+      node: {
+          compositionInstances: [],
+          terminal: [
+            background
+          ]
+        }
       regionId: cell-083
-      target: {kind: owner-feature, featureId: cell-083}
+      target: {
+          kind: owner-feature,
+          featureId: cell-083
+        }
     - slotId: default
-      node: {compositionInstances: [], terminal: [background]}
+      node: {
+          compositionInstances: [],
+          terminal: [
+            background
+          ]
+        }
       regionId: cell-084
-      target: {kind: owner-feature, featureId: cell-084}
+      target: {
+          kind: owner-feature,
+          featureId: cell-084
+        }
     - slotId: default
-      node: {compositionInstances: [], terminal: [background]}
+      node: {
+          compositionInstances: [],
+          terminal: [
+            background
+          ]
+        }
       regionId: cell-085
-      target: {kind: owner-feature, featureId: cell-085}
+      target: {
+          kind: owner-feature,
+          featureId: cell-085
+        }
     - slotId: default
-      node: {compositionInstances: [], terminal: [background]}
+      node: {
+          compositionInstances: [],
+          terminal: [
+            background
+          ]
+        }
       regionId: cell-086
-      target: {kind: owner-feature, featureId: cell-086}
+      target: {
+          kind: owner-feature,
+          featureId: cell-086
+        }
     - slotId: default
-      node: {compositionInstances: [], terminal: [background]}
+      node: {
+          compositionInstances: [],
+          terminal: [
+            background
+          ]
+        }
       regionId: cell-087
-      target: {kind: owner-feature, featureId: cell-087}
+      target: {
+          kind: owner-feature,
+          featureId: cell-087
+        }
     - slotId: default
-      node: {compositionInstances: [], terminal: [background]}
+      node: {
+          compositionInstances: [],
+          terminal: [
+            background
+          ]
+        }
       regionId: cell-088
-      target: {kind: owner-feature, featureId: cell-088}
+      target: {
+          kind: owner-feature,
+          featureId: cell-088
+        }
     - slotId: default
-      node: {compositionInstances: [], terminal: [background]}
+      node: {
+          compositionInstances: [],
+          terminal: [
+            background
+          ]
+        }
       regionId: cell-089
-      target: {kind: owner-feature, featureId: cell-089}
+      target: {
+          kind: owner-feature,
+          featureId: cell-089
+        }
     - slotId: default
-      node: {compositionInstances: [], terminal: [background]}
+      node: {
+          compositionInstances: [],
+          terminal: [
+            background
+          ]
+        }
       regionId: cell-090
-      target: {kind: owner-feature, featureId: cell-090}
+      target: {
+          kind: owner-feature,
+          featureId: cell-090
+        }
     - slotId: default
-      node: {compositionInstances: [], terminal: [background]}
+      node: {
+          compositionInstances: [],
+          terminal: [
+            background
+          ]
+        }
       regionId: cell-091
-      target: {kind: owner-feature, featureId: cell-091}
+      target: {
+          kind: owner-feature,
+          featureId: cell-091
+        }
     - slotId: default
-      node: {compositionInstances: [], terminal: [background]}
+      node: {
+          compositionInstances: [],
+          terminal: [
+            background
+          ]
+        }
       regionId: cell-092
-      target: {kind: owner-feature, featureId: cell-092}
+      target: {
+          kind: owner-feature,
+          featureId: cell-092
+        }
     - slotId: default
-      node: {compositionInstances: [], terminal: [background]}
+      node: {
+          compositionInstances: [],
+          terminal: [
+            background
+          ]
+        }
       regionId: cell-093
-      target: {kind: owner-feature, featureId: cell-093}
+      target: {
+          kind: owner-feature,
+          featureId: cell-093
+        }
     - slotId: default
-      node: {compositionInstances: [], terminal: [background]}
+      node: {
+          compositionInstances: [],
+          terminal: [
+            background
+          ]
+        }
       regionId: cell-094
-      target: {kind: owner-feature, featureId: cell-094}
+      target: {
+          kind: owner-feature,
+          featureId: cell-094
+        }
     - slotId: default
-      node: {compositionInstances: [], terminal: [background]}
+      node: {
+          compositionInstances: [],
+          terminal: [
+            background
+          ]
+        }
       regionId: cell-095
-      target: {kind: owner-feature, featureId: cell-095}
+      target: {
+          kind: owner-feature,
+          featureId: cell-095
+        }
     - slotId: default
-      node: {compositionInstances: [], terminal: [background]}
+      node: {
+          compositionInstances: [],
+          terminal: [
+            background
+          ]
+        }
       regionId: cell-096
-      target: {kind: owner-feature, featureId: cell-096}
+      target: {
+          kind: owner-feature,
+          featureId: cell-096
+        }
     - slotId: default
-      node: {compositionInstances: [], terminal: [background]}
+      node: {
+          compositionInstances: [],
+          terminal: [
+            background
+          ]
+        }
       regionId: cell-097
-      target: {kind: owner-feature, featureId: cell-097}
+      target: {
+          kind: owner-feature,
+          featureId: cell-097
+        }
     - slotId: default
-      node: {compositionInstances: [], terminal: [background]}
+      node: {
+          compositionInstances: [],
+          terminal: [
+            background
+          ]
+        }
       regionId: cell-098
-      target: {kind: owner-feature, featureId: cell-098}
+      target: {
+          kind: owner-feature,
+          featureId: cell-098
+        }
     - slotId: default
-      node: {compositionInstances: [], terminal: [background]}
+      node: {
+          compositionInstances: [],
+          terminal: [
+            background
+          ]
+        }
       regionId: cell-099
-      target: {kind: owner-feature, featureId: cell-099}
+      target: {
+          kind: owner-feature,
+          featureId: cell-099
+        }
     - slotId: default
-      node: {compositionInstances: [], terminal: [background]}
+      node: {
+          compositionInstances: [],
+          terminal: [
+            background
+          ]
+        }
       regionId: cell-100
-      target: {kind: owner-feature, featureId: cell-100}
+      target: {
+          kind: owner-feature,
+          featureId: cell-100
+        }
     - slotId: default
-      node: {compositionInstances: [], terminal: [background]}
+      node: {
+          compositionInstances: [],
+          terminal: [
+            background
+          ]
+        }
       regionId: cell-101
-      target: {kind: owner-feature, featureId: cell-101}
+      target: {
+          kind: owner-feature,
+          featureId: cell-101
+        }
     - slotId: default
-      node: {compositionInstances: [], terminal: [background]}
+      node: {
+          compositionInstances: [],
+          terminal: [
+            background
+          ]
+        }
       regionId: cell-102
-      target: {kind: owner-feature, featureId: cell-102}
+      target: {
+          kind: owner-feature,
+          featureId: cell-102
+        }
     - slotId: default
-      node: {compositionInstances: [], terminal: [background]}
+      node: {
+          compositionInstances: [],
+          terminal: [
+            background
+          ]
+        }
       regionId: cell-103
-      target: {kind: owner-feature, featureId: cell-103}
+      target: {
+          kind: owner-feature,
+          featureId: cell-103
+        }
     - slotId: default
-      node: {compositionInstances: [], terminal: [background]}
+      node: {
+          compositionInstances: [],
+          terminal: [
+            background
+          ]
+        }
       regionId: cell-104
-      target: {kind: owner-feature, featureId: cell-104}
+      target: {
+          kind: owner-feature,
+          featureId: cell-104
+        }
     - slotId: default
-      node: {compositionInstances: [], terminal: [background]}
+      node: {
+          compositionInstances: [],
+          terminal: [
+            background
+          ]
+        }
       regionId: cell-105
-      target: {kind: owner-feature, featureId: cell-105}
+      target: {
+          kind: owner-feature,
+          featureId: cell-105
+        }
     - slotId: default
-      node: {compositionInstances: [], terminal: [background]}
+      node: {
+          compositionInstances: [],
+          terminal: [
+            background
+          ]
+        }
       regionId: cell-106
-      target: {kind: owner-feature, featureId: cell-106}
+      target: {
+          kind: owner-feature,
+          featureId: cell-106
+        }
     - slotId: default
-      node: {compositionInstances: [], terminal: [background]}
+      node: {
+          compositionInstances: [],
+          terminal: [
+            background
+          ]
+        }
       regionId: cell-107
-      target: {kind: owner-feature, featureId: cell-107}
+      target: {
+          kind: owner-feature,
+          featureId: cell-107
+        }
     - slotId: default
-      node: {compositionInstances: [], terminal: [background]}
+      node: {
+          compositionInstances: [],
+          terminal: [
+            background
+          ]
+        }
       regionId: cell-108
-      target: {kind: owner-feature, featureId: cell-108}
+      target: {
+          kind: owner-feature,
+          featureId: cell-108
+        }
     - slotId: default
-      node: {compositionInstances: [], terminal: [background]}
+      node: {
+          compositionInstances: [],
+          terminal: [
+            background
+          ]
+        }
       regionId: cell-109
-      target: {kind: owner-feature, featureId: cell-109}
+      target: {
+          kind: owner-feature,
+          featureId: cell-109
+        }
     - slotId: default
-      node: {compositionInstances: [], terminal: [background]}
+      node: {
+          compositionInstances: [],
+          terminal: [
+            background
+          ]
+        }
       regionId: cell-110
-      target: {kind: owner-feature, featureId: cell-110}
+      target: {
+          kind: owner-feature,
+          featureId: cell-110
+        }
     - slotId: default
-      node: {compositionInstances: [], terminal: [background]}
+      node: {
+          compositionInstances: [],
+          terminal: [
+            background
+          ]
+        }
       regionId: cell-111
-      target: {kind: owner-feature, featureId: cell-111}
+      target: {
+          kind: owner-feature,
+          featureId: cell-111
+        }
     - slotId: default
-      node: {compositionInstances: [], terminal: [background]}
+      node: {
+          compositionInstances: [],
+          terminal: [
+            background
+          ]
+        }
       regionId: cell-112
-      target: {kind: owner-feature, featureId: cell-112}
+      target: {
+          kind: owner-feature,
+          featureId: cell-112
+        }
     - slotId: default
-      node: {compositionInstances: [], terminal: [background]}
+      node: {
+          compositionInstances: [],
+          terminal: [
+            background
+          ]
+        }
       regionId: cell-113
-      target: {kind: owner-feature, featureId: cell-113}
+      target: {
+          kind: owner-feature,
+          featureId: cell-113
+        }
     - slotId: default
-      node: {compositionInstances: [], terminal: [background]}
+      node: {
+          compositionInstances: [],
+          terminal: [
+            background
+          ]
+        }
       regionId: cell-114
-      target: {kind: owner-feature, featureId: cell-114}
+      target: {
+          kind: owner-feature,
+          featureId: cell-114
+        }
     - slotId: default
-      node: {compositionInstances: [], terminal: [background]}
+      node: {
+          compositionInstances: [],
+          terminal: [
+            background
+          ]
+        }
       regionId: cell-115
-      target: {kind: owner-feature, featureId: cell-115}
+      target: {
+          kind: owner-feature,
+          featureId: cell-115
+        }
     - slotId: default
-      node: {compositionInstances: [], terminal: [background]}
+      node: {
+          compositionInstances: [],
+          terminal: [
+            background
+          ]
+        }
       regionId: cell-116
-      target: {kind: owner-feature, featureId: cell-116}
+      target: {
+          kind: owner-feature,
+          featureId: cell-116
+        }
     - slotId: default
-      node: {compositionInstances: [], terminal: [background]}
+      node: {
+          compositionInstances: [],
+          terminal: [
+            background
+          ]
+        }
       regionId: cell-117
-      target: {kind: owner-feature, featureId: cell-117}
+      target: {
+          kind: owner-feature,
+          featureId: cell-117
+        }
     - slotId: default
-      node: {compositionInstances: [], terminal: [background]}
+      node: {
+          compositionInstances: [],
+          terminal: [
+            background
+          ]
+        }
       regionId: cell-118
-      target: {kind: owner-feature, featureId: cell-118}
+      target: {
+          kind: owner-feature,
+          featureId: cell-118
+        }
     - slotId: default
-      node: {compositionInstances: [], terminal: [background]}
+      node: {
+          compositionInstances: [],
+          terminal: [
+            background
+          ]
+        }
       regionId: cell-119
-      target: {kind: owner-feature, featureId: cell-119}
+      target: {
+          kind: owner-feature,
+          featureId: cell-119
+        }
     - slotId: default
-      node: {compositionInstances: [], terminal: [background]}
+      node: {
+          compositionInstances: [],
+          terminal: [
+            background
+          ]
+        }
       regionId: cell-120
-      target: {kind: owner-feature, featureId: cell-120}
+      target: {
+          kind: owner-feature,
+          featureId: cell-120
+        }
     - slotId: default
-      node: {compositionInstances: [], terminal: [background]}
+      node: {
+          compositionInstances: [],
+          terminal: [
+            background
+          ]
+        }
       regionId: cell-121
-      target: {kind: owner-feature, featureId: cell-121}
+      target: {
+          kind: owner-feature,
+          featureId: cell-121
+        }
     - slotId: default
-      node: {compositionInstances: [], terminal: [background]}
+      node: {
+          compositionInstances: [],
+          terminal: [
+            background
+          ]
+        }
       regionId: cell-122
-      target: {kind: owner-feature, featureId: cell-122}
+      target: {
+          kind: owner-feature,
+          featureId: cell-122
+        }
     - slotId: default
-      node: {compositionInstances: [], terminal: [background]}
+      node: {
+          compositionInstances: [],
+          terminal: [
+            background
+          ]
+        }
       regionId: cell-123
-      target: {kind: owner-feature, featureId: cell-123}
+      target: {
+          kind: owner-feature,
+          featureId: cell-123
+        }
     - slotId: default
-      node: {compositionInstances: [], terminal: [background]}
+      node: {
+          compositionInstances: [],
+          terminal: [
+            background
+          ]
+        }
       regionId: cell-124
-      target: {kind: owner-feature, featureId: cell-124}
+      target: {
+          kind: owner-feature,
+          featureId: cell-124
+        }
     - slotId: default
-      node: {compositionInstances: [], terminal: [background]}
+      node: {
+          compositionInstances: [],
+          terminal: [
+            background
+          ]
+        }
       regionId: cell-125
-      target: {kind: owner-feature, featureId: cell-125}
+      target: {
+          kind: owner-feature,
+          featureId: cell-125
+        }
     - slotId: default
-      node: {compositionInstances: [], terminal: [background]}
+      node: {
+          compositionInstances: [],
+          terminal: [
+            background
+          ]
+        }
       regionId: cell-126
-      target: {kind: owner-feature, featureId: cell-126}
+      target: {
+          kind: owner-feature,
+          featureId: cell-126
+        }
     - slotId: default
-      node: {compositionInstances: [], terminal: [background]}
+      node: {
+          compositionInstances: [],
+          terminal: [
+            background
+          ]
+        }
       regionId: cell-127
-      target: {kind: owner-feature, featureId: cell-127}
+      target: {
+          kind: owner-feature,
+          featureId: cell-127
+        }
     - slotId: default
-      node: {compositionInstances: [], terminal: [background]}
+      node: {
+          compositionInstances: [],
+          terminal: [
+            background
+          ]
+        }
       regionId: cell-128
-      target: {kind: owner-feature, featureId: cell-128}
+      target: {
+          kind: owner-feature,
+          featureId: cell-128
+        }
   description: "128 numbered grid targets: click separated cells and compare the notification ID. Open Inventory via any cell: 128 generated non-stackable Instances; scroll/focus last rows. Restart from Feature Lab clears the generated Inventory Instances; the authored grid remains reproducible."
   lifecycle:
     afterEnter:

@@ -12,6 +12,8 @@ import { defaultMapData } from '../project-schema/authoring-maps';
 import { characterDataSchema } from '../project-schema/authoring-characters';
 import { defaultInteractionProgram } from '../project-schema/authoring-interaction-programs';
 import { defaultDialogueData } from '../project-schema/authoring-dialogues';
+import { typedProjectSettingsSchema } from '../project-schema/authoring-project-settings';
+import { authoringTypographySchema } from '../project-schema/authoring-typography';
 import { decodeStructuredYaml, encodeStructuredYaml } from './structured-yaml-source';
 import { annotatedYamlPaths } from './yaml-comment-impact';
 
@@ -34,23 +36,60 @@ export type SparseRecordFamily =
   | 'scenes'
   | 'tests';
 type Family = SparseRecordFamily;
-type ConversionFamily = Family | 'layouts' | 'variables' | 'root';
+export type RootSparseYamlFamily = 'project.yaml' | 'typography.yaml' | 'i18n/assets/*.yaml';
+type ConversionFamily = Family | 'layouts' | 'variables' | 'root' | RootSparseYamlFamily;
 type Shape = Record<string, ZodType>;
 type Dict = Record<string, unknown>;
 
 const object = (value: unknown): value is Dict =>
   value !== null && typeof value === 'object' && !Array.isArray(value);
-const same = (left: unknown, right: unknown): boolean =>
-  JSON.stringify(left) === JSON.stringify(right);
+function same(left: unknown, right: unknown): boolean {
+  if (left === right) return true;
+  if (Array.isArray(left) && Array.isArray(right))
+    return left.length === right.length && left.every((entry, index) => same(entry, right[index]));
+  if (object(left) && object(right))
+    return (
+      Object.keys(left).length === Object.keys(right).length &&
+      Object.keys(left).every((key) => Object.hasOwn(right, key) && same(left[key], right[key]))
+    );
+  return false;
+}
 
 const room = defaultRoomData();
 const map = defaultMapData();
+const projectSettings = typedProjectSettingsSchema.parse({});
+const cueDefaults = 'data.blocks.*.segments.*.cues.*';
+const eventDefaults = 'data.events.*';
+
+// A variant default is resolved only against an explicitly selected sibling tag.
+const byVariant = (tag: string, values: Record<string, unknown>) => ({
+  $variant: tag,
+  values,
+});
 
 // Source omissions are semantic defaults, not UI initialization guesses. Paths are relative
 // to the record and '*' matches a single array element. These are deliberately conservative:
 // geometry, identities, presentation choices and union discriminators remain explicit.
 const defaults: Record<ConversionFamily, Readonly<Record<string, unknown>>> = {
   root: {},
+  'project.yaml': {
+    entrypoint: null,
+    undefinedInteractionProgram: null,
+    ...Object.fromEntries(
+      Object.entries(projectSettings)
+        .filter(([key]) => key !== 'display')
+        .map(([key, value]) => [`settings.${key}`, value]),
+    ),
+    'settings.display.worldRasterPolicy': projectSettings.display.worldRasterPolicy,
+    'settings.display.barColor': projectSettings.display.barColor,
+    'profiles.allowMultiple': true,
+  },
+  'typography.yaml': {
+    ...authoringTypographySchema.parse({}),
+    'fontFamilies.*.syntheticStyles': true,
+  },
+  // Localized asset targets carry explicit provenance, review and source selection.
+  'i18n/assets/*.yaml': {},
   variables: {},
   layouts: {},
   archetypes: { 'data.base': null, 'data.overrides': {} },
@@ -187,6 +226,33 @@ const defaults: Record<ConversionFamily, Readonly<Record<string, unknown>>> = {
     'data.rules.*.offer.primary': false,
   },
   dialogues: {
+    'data.blocks.*.label': { $sibling: 'id' },
+    'data.stageSlots.*.label': { $sibling: 'id' },
+    'data.mediaSlots.*.label': { $sibling: 'id' },
+    'data.blocks.*.segments.*.cues.*.position': { offset: 0, order: 0 },
+    [`${cueDefaults}.pausePolicy`]: 'gameplay',
+    [`${cueDefaults}.gain`]: 1,
+    [`${cueDefaults}.pan`]: 0,
+    [`${cueDefaults}.skipBehavior`]: byVariant('kind', {
+      voice: 'stop',
+      'sound-effect': 'suppress',
+    }),
+    [`${cueDefaults}.causality`]: 'disposable',
+    [`${cueDefaults}.synchronized`]: false,
+    [`${cueDefaults}.fadeMs`]: 0,
+    [`${cueDefaults}.params`]: byVariant('action', { remove: null }),
+    [`${cueDefaults}.emphasis.skippable`]: true,
+    [`${cueDefaults}.emphasis.waitForCompletion`]: false,
+    'data.presentationMode': 'adv',
+    'data.windowPolicy': 'replace',
+    'data.includeChoicesInWindow': false,
+    'data.maxWindowEntries': 100,
+    'data.blocks.*.segments.*.clearWindow': false,
+    'data.blocks.*.segments.*.blockRollback': false,
+    'data.blocks.*.segments.*.seenTracking': 'normal',
+    'data.edges.*.seenTracking': 'normal',
+    'data.stageSlots.*.initial.appearanceId': null,
+    'data.stageSlots.*.initial.visible': true,
     'data.displayName': '',
     'data.defaultSpeaker': null,
     'data.stageSlots': [],
@@ -217,13 +283,60 @@ const defaults: Record<ConversionFamily, Readonly<Record<string, unknown>>> = {
     'data.blocks.*.segments.*.cues.*.skippable': true,
   },
   scenes: {
+    'data.events.*.label': { $sibling: 'id' },
+    'data.inputs.*.label': { $sibling: 'id' },
+    'data.outcomes.*.label': { $sibling: 'id' },
+    'data.events.*.timeline': { trackId: 'main', startMs: 0, durationMs: 0 },
+    [`${eventDefaults}.owner`]: byVariant('type', {
+      'set-background': 'invocation',
+      'actor-cue': 'invocation',
+      'set-layout': 'invocation',
+      'audio-cue': 'invocation',
+      'audio-filter': 'invocation',
+      'mount-stage': 'invocation',
+      'unmount-stage': 'invocation',
+      'transition-group': 'invocation',
+    }),
+    [`${eventDefaults}.materialApplication`]: null,
+    [`${eventDefaults}.color`]: null,
+    [`${eventDefaults}.fit`]: 'cover',
+    [`${eventDefaults}.transition`]: 'none',
+    [`${eventDefaults}.durationMs`]: byVariant('type', {
+      'set-background': 0,
+      'actor-cue': 0,
+      'set-layout': 0,
+    }),
+    [`${eventDefaults}.speaker`]: null,
+    [`${eventDefaults}.wait`]: 'input',
+    [`${eventDefaults}.seenTracking`]: 'normal',
+    [`${eventDefaults}.blockRollback`]: false,
+    [`${eventDefaults}.options.*.seenTracking`]: 'normal',
+    [`${eventDefaults}.prompt`]: null,
+    [`${eventDefaults}.poseId`]: null,
+    [`${eventDefaults}.expressionId`]: null,
+    [`${eventDefaults}.gain`]: 1,
+    [`${eventDefaults}.pan`]: 0,
+    [`${eventDefaults}.panSource`]: null,
+    [`${eventDefaults}.pausePolicy`]: 'gameplay',
+    [`${eventDefaults}.fadeMs`]: 0,
+    [`${eventDefaults}.causality`]: 'disposable',
+    [`${eventDefaults}.synchronized`]: false,
+    [`${eventDefaults}.skipBehavior`]: 'suppress',
+    [`${eventDefaults}.replacementGroup`]: null,
+    [`${eventDefaults}.instanceId`]: byVariant('type', { 'audio-cue': null }),
+    [`${eventDefaults}.params`]: byVariant('action', { remove: null }),
+    [`${eventDefaults}.inputs`]: byVariant('type', {
+      'call-scene': [],
+      'start-detached-scene': [],
+      'run-stage-activity': {},
+    }),
+    [`${eventDefaults}.outcomes`]: {},
     'data.displayName': '',
     'data.inputs': [],
     'data.outcomes': [],
     'data.events.*.enabled': true,
     'data.events.*.completionDependencies': [],
     'data.events.*.autosaveSafePoint': false,
-    'data.events.*.inputs': [],
     'data.events.*.mayYield': true,
     'data.events.*.skippable': true,
     'data.events.*.waitForCompletion': false,
@@ -245,8 +358,22 @@ const defaults: Record<ConversionFamily, Readonly<Record<string, unknown>>> = {
 };
 
 /** Source omission values, indexed by normalized record path; '*' is one sequence item. */
-export function sparseRecordYamlSourceDefaults(family: Family): Readonly<Record<string, unknown>> {
+export function sparseRecordYamlSourceDefaults(
+  family: Family | RootSparseYamlFamily,
+): Readonly<Record<string, unknown>> {
   return defaults[family];
+}
+
+export function resolveSourceDefault(declared: unknown, owner?: Dict): unknown {
+  if (!object(declared)) return declared;
+  if (typeof declared.$sibling === 'string') return owner?.[declared.$sibling];
+  if (typeof declared.$variant === 'string' && object(declared.values)) {
+    const tag = owner?.[declared.$variant];
+    return typeof tag === 'string' && Object.hasOwn(declared.values, tag)
+      ? declared.values[tag]
+      : undefined;
+  }
+  return declared;
 }
 
 function sourceDefault(family: ConversionFamily, path: readonly string[]): unknown {
@@ -441,21 +568,31 @@ function convert(
   keepPaths?: ReadonlySet<string>,
   stripDefaults = false,
   actualPath: string[] = path,
+  owner?: Dict,
 ): unknown {
-  const fallback = sourceDefault(family, path);
+  const declared =
+    definition(schemaInput).type === 'optional' && !Object.hasOwn(defaults[family], path.join('.'))
+      ? undefined
+      : sourceDefault(family, path);
+  const fallback = resolveSourceDefault(declared, owner);
   if (direction === 'read' && value === undefined) return structuredClone(fallback);
   if (direction === 'write') {
     if (!stripDefaults && previous !== undefined && same(value, previousEffective)) return previous;
     // A default value does not make a union's identity optional. Only data.kind,
     // which is statically fixed by the record family, is omitted.
-    const sourcePath = path.join('.');
+    const sourcePath = (stripDefaults ? actualPath : path).join('.');
     const annotated =
       previous !== undefined &&
       keepPaths !== undefined &&
       [...keepPaths].some(
         (notePath) => notePath === sourcePath || notePath.startsWith(`${sourcePath}.`),
       );
-    if (path.at(-1) !== 'kind' && fallback !== undefined && same(value, fallback) && !annotated)
+    if (
+      !['id', 'kind', 'type'].includes(path.at(-1) ?? '') &&
+      fallback !== undefined &&
+      same(value, fallback) &&
+      !annotated
+    )
       return undefined;
   }
   if (value === null || value === undefined) return value;
@@ -465,6 +602,20 @@ function convert(
     if (direction === 'write' && same(value, { kind: 'always' })) return 'always';
   }
   const selected = variant(schema, value);
+  if (selected !== schema && definition(unwrap(selected)).type === 'union')
+    return convert(
+      family,
+      selected,
+      value,
+      path,
+      direction,
+      previous,
+      previousEffective,
+      keepPaths,
+      stripDefaults,
+      actualPath,
+      owner,
+    );
   if (selected === schema && definition(schema).type === 'union') {
     let referenceError: BareYamlReferenceError | undefined;
     const matches = (definition(schema).options as ZodType[]).flatMap((option) => {
@@ -475,11 +626,12 @@ function convert(
           value,
           path,
           direction,
-          undefined,
-          undefined,
+          previous,
+          previousEffective,
           keepPaths,
           stripDefaults,
           actualPath,
+          owner,
         );
         return option.safeParse(candidate).success ? [candidate] : [];
       } catch (error) {
@@ -574,6 +726,7 @@ function convert(
       keepPaths,
       stripDefaults,
       [...actualPath, key],
+      value,
     );
     if (child !== undefined) result[key] = child;
   }
@@ -589,8 +742,9 @@ export function convertYamlReferences(
   schema: ZodType,
   value: unknown,
   direction: 'read' | 'write',
+  family: RootSparseYamlFamily | 'root' = 'root',
 ): unknown {
-  return convert('root', schema, value, [], direction);
+  return convert(family, schema, value, [], direction);
 }
 
 function projectRecordKind(family: Family, value: unknown, direction: 'read' | 'write'): unknown {
@@ -714,7 +868,17 @@ export function stripSparseRecordYamlDefaults(family: Family, text: string): str
   const source = decodeStructuredYaml(text);
   const stripped = projectRecordKind(
     family,
-    convert(family, schema, before, [], 'write', source, before, annotatedYamlPaths(text), true),
+    convert(
+      family,
+      schema,
+      before,
+      [],
+      'write',
+      source,
+      before,
+      annotatedYamlPaths(text, true),
+      true,
+    ),
     'write',
   );
   const result = encodeStructuredYaml(stripped, text);

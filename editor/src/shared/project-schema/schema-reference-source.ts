@@ -1,6 +1,7 @@
 import type { z } from 'zod';
 import {
   sparseRecordYamlSourceDefaults,
+  type RootSparseYamlFamily,
   type SparseRecordFamily,
 } from '../project-workspace/sparse-record-yaml-source';
 import {
@@ -273,7 +274,7 @@ function authoredCharacterRequirements(root: JsonObject): void {
 }
 
 export interface SourceReferenceOptions {
-  readonly family?: SparseRecordFamily | 'layouts';
+  readonly family?: SparseRecordFamily | 'layouts' | RootSparseYamlFamily;
   readonly sharedType?: boolean;
   readonly rootSource?: boolean;
 }
@@ -373,9 +374,29 @@ export function sourceSchemaReferenceJson(
         const childPath = [...path, key];
         let child = visit(field, childPath, active);
         const fallback = defaultAt(childPath);
-        if (fallback.present) {
+        if (fallback.present && !['id', 'kind', 'type'].includes(key)) {
           required.delete(key);
-          if (object(child)) child = { ...child, default: sourceDefault(fallback.value) };
+          if (object(child)) {
+            if (object(fallback.value) && typeof fallback.value.$sibling === 'string')
+              child = {
+                ...child,
+                description: [
+                  child.description,
+                  `Defaults to the sibling ${fallback.value.$sibling}.`,
+                ]
+                  .filter(Boolean)
+                  .join(' '),
+              };
+            else if (object(fallback.value) && typeof fallback.value.$variant === 'string') {
+              const tag = value.properties[fallback.value.$variant];
+              const selected = object(tag) ? tag.const : undefined;
+              const cases = fallback.value.values;
+              if (typeof selected === 'string' && object(cases) && Object.hasOwn(cases, selected))
+                child = { ...child, default: sourceDefault(cases[selected]) };
+              else if (Array.isArray(value.required) && value.required.includes(key))
+                required.add(key);
+            } else child = { ...child, default: sourceDefault(fallback.value) };
+          }
         }
         properties[key] = child;
       }

@@ -328,6 +328,7 @@ endif()
 # Deliberately no engine/player link or install rule: this is a certification-only host library.
 add_executable(noveltea-schema-certify certify.cpp types_compile.cpp)
 target_include_directories(noveltea-schema-certify PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
+target_include_directories(noveltea-schema-certify SYSTEM PRIVATE "${noveltea_jsoncons_SOURCE_DIR}/include")
 target_link_libraries(noveltea-schema-certify PRIVATE noveltea_project_authoring_contracts)
 if(BUILD_TESTING)
     add_executable(noveltea-source-hash-certify source_hash_certify.cpp)

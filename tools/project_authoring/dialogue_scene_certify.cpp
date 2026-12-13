@@ -63,6 +63,39 @@ void certify(const std::filesystem::path& original)
 {
     Fixture fixture(original);
     std::string error;
+    const auto witness_path = fixture.path / "records/scenes/sparse-default-witness.yaml";
+    write(witness_path, "id: sparse-default-witness\n"
+                        "label: Witness\n"
+                        "data:\n"
+                        "  stage: {kind: inherited}\n"
+                        "  events:\n"
+                        "    - id: first\n"
+                        "      label: first # explicit display label\n"
+                        "      type: run-lua\n"
+                        "      source: return\n"
+                        "  terminal: {kind: return, outcome: null}\n");
+    auto witness =
+        RoomSession::open_record(fixture.path, "scenes", "sparse-default-witness", error);
+    require(witness && witness->snapshot().valid, "Sparse Scene witness must open: " + error);
+    const auto new_event =
+        Json::parse(witness->snapshot().normalized_json).at("data").at("events").at(0);
+    auto added_event = new_event;
+    added_event["id"] = "second";
+    added_event["label"] = "second";
+    const auto added =
+        witness->patch(witness->snapshot().working_revision,
+                       {{RoomPatch::Operation::Add, "/data/events/1", added_event.to_string()}});
+    require(added.accepted && added.snapshot.valid, "New Scene Event must admit: " + added.error);
+    const auto physical_events = Json::parse(added.snapshot.source_json).at("data").at("events");
+    require(physical_events.at(0).contains("label") && !physical_events.at(1).contains("label") &&
+                !physical_events.at(1).contains("timeline"),
+            "Native insertion compacts new fields without removing existing explicit defaults");
+    const auto saved_witness = witness->save(added.snapshot.disk_source_revision);
+    require(saved_witness.accepted &&
+                read(witness_path).find("# explicit display label") != std::string::npos,
+            "Saving sparse Scene insertion must preserve authored comments: " +
+                saved_witness.error);
+    std::filesystem::remove(witness_path);
     auto material_scene =
         RoomSession::open_record(fixture.path, "scenes", "materials-engine2d", error);
     require(material_scene && material_scene->snapshot().valid,
@@ -162,8 +195,13 @@ void certify(const std::filesystem::path& original)
     for (const auto& record : {"dialogues/conversation-paths", "scenes/director-input-child",
                                "scenes/director-flow-child", "scenes/layout-counter"}) {
         const auto inspected = project->inspect_record(record);
+        if (!inspected.snapshot.valid)
+            for (const auto& diagnostic : inspected.snapshot.diagnostics)
+                std::cerr << record << " " << diagnostic.path << " " << diagnostic.code << " "
+                          << diagnostic.message << '\n';
         require(inspected.accepted && inspected.snapshot.valid,
-                "Feature Lab authored Dialogue/Scene failed admission: " + inspected.error);
+                "Feature Lab authored Dialogue/Scene failed admission: " + std::string(record) +
+                    ": " + inspected.error);
     }
     const auto baseline = project->snapshot();
     require(baseline.valid, "Native Dialogue/Scene Project snapshot must be valid");

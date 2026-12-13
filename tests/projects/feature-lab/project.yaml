@@ -7,20 +7,12 @@ project:
   author: NovelTea
   description: Canonical in-tree authored acceptance and reference Project.
 settings:
-  distributionNotices: []
   ui:
     systemLayouts:
       game-hud: feature-lab-hud
       dialogue: feature-lab-dialogue
       pause-menu: lab-pause
-  inventory:
-    defaultLayout: null
-  interaction:
-    defaultVerbMenuLayout: null
   titleScreen:
-    titleImage: null
-    showProjectTitle: true
-    showAuthor: false
     subtitle: Runtime acceptance and working reference
     startLabel: Open Feature Lab
   app:
@@ -38,60 +30,16 @@ settings:
     referenceResolution:
       width: 1920
       height: 1080
-    worldRasterPolicy: capped
     barColor: "#071018"
-  accessibility:
-    uiScale:
-      enabled: true
-      minimum: 1
-      maximum: 2
-    textScale:
-      enabled: true
-      minimum: 1
-      maximum: 2
   audio:
-    purposes:
-      music:
-        volume: 1
-        muted: false
-      ambience:
-        volume: 1
-        muted: false
-      voice:
-        volume: 1
-        muted: false
-      sound-effect:
-        volume: 1
-        muted: false
-      ui-sound:
-        volume: 1
-        muted: false
     voiceDucking:
       enabled: true
-      musicGain: 0.5
-      ambienceGain: 0.5
   cursors:
-    defaults:
-      default:
-        kind: system
-        cursor: default
-      pointer:
-        kind: system
-        cursor: pointer
-      hotspot:
-        kind: inherit
-        semantic: pointer
     named:
       - id: lab-marked
         image: cursor-marked
         hotspotX: 4
         hotspotY: 5
-  presentation:
-    roomNavigationTransition:
-      kind: cut
-      durationMs: 0
-      color: null
-      skippable: true
 export:
   runtime:
     id: runtime-default

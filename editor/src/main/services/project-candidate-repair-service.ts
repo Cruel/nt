@@ -33,7 +33,7 @@ function yamlObject(text: string): Record<string, unknown> | null {
 function validTypographyEvidence(value: unknown): boolean {
   try {
     return authoringTypographySchema.safeParse(
-      convertYamlReferences(authoringTypographySchema, value, 'read'),
+      convertYamlReferences(authoringTypographySchema, value, 'read', 'typography.yaml'),
     ).success;
   } catch {
     return false;

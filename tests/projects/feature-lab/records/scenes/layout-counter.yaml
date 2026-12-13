@@ -6,11 +6,6 @@ data:
     kind: inherited
   events:
     - id: mount-panels
-      label: mount-panels
-      timeline:
-        trackId: main
-        startMs: 0
-        durationMs: 0
       type: run-lua
       source: |-
         local function checked(ok, err) if not ok then error(err) end end
@@ -22,36 +17,19 @@ data:
         checked(noveltea.layouts.mount('inline-event-fragment', 'inline-event-fragment', {owner='current-room'}))
       mayYield: false
     - id: flow-panel
-      label: flow-panel
-      timeline:
-        trackId: main
-        startMs: 0
-        durationMs: 0
       type: set-layout
-      owner: invocation
       layout: flow-counter
       action: show
       slot: custom
-      transition: none
-      durationMs: 0
     - id: panel-boundary
-      label: panel-boundary
-      timeline:
-        trackId: main
-        startMs: 0
-        durationMs: 0
       autosaveSafePoint: true
       type: show-text
       text: Commit a Slot in each panel. Save at this boundary, hide/unmount and reopen, or Continue to end the Flow owner. Leave and revisit through the HUD exit to renew the visit; named Room and session panels survive.
-      speaker: null
-      wait: input
     - id: hide-session-stage
       label: Hide Session Stage overlay
-      timeline:
-        trackId: main
-        startMs: 0
-        durationMs: 0
-      completionDependencies: [panel-boundary]
+      completionDependencies: [
+        panel-boundary
+        ]
       type: unmount-stage
       owner: runtime-session
       slotId: session-overlay-witness

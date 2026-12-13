@@ -10,82 +10,250 @@ data:
     - inline:
         nodes:
           - id: camera
-            transform: {position: [0, 0, 0], rotationDeg: [0, 0, 4]}
+            transform: {
+                position: [
+                  0,
+                  0,
+                  0
+                ],
+                rotationDeg: [
+                  0,
+                  0,
+                  4
+                ]
+              }
             camera:
               projection: canvas-2d
-              referenceSize: [2400, 1350]
+              referenceSize: [
+                2400,
+                1350
+                ]
               zoom: 1.15
-              containment: {x: 0, "y": 0, width: 2400, height: 1350}
+              containment: {
+                  x: 0,
+                  "y": 0,
+                  width: 2400,
+                  height: 1350
+                }
           - id: wide
-            transform: {position: [0, 0, 0], rotationDeg: [0, 0, 0]}
+            transform: {
+                position: [
+                  0,
+                  0,
+                  0
+                ],
+                rotationDeg: [
+                  0,
+                  0,
+                  0
+                ]
+              }
             camera:
               projection: canvas-2d
-              referenceSize: [2400, 1350]
+              referenceSize: [
+                2400,
+                1350
+                ]
               zoom: 0.8
-              containment: {x: 0, "y": 0, width: 2400, height: 1350}
+              containment: {
+                  x: 0,
+                  "y": 0,
+                  width: 2400,
+                  height: 1350
+                }
           - id: detail
-            transform: {position: [350, -75, 0], rotationDeg: [0, 0, -7]}
+            transform: {
+                position: [
+                  350,
+                  -75,
+                  0
+                ],
+                rotationDeg: [
+                  0,
+                  0,
+                  -7
+                ]
+              }
             camera:
               projection: canvas-2d
-              referenceSize: [2400, 1350]
+              referenceSize: [
+                2400,
+                1350
+                ]
               zoom: 1.6
-              containment: {x: 0, "y": 0, width: 2400, height: 1350}
+              containment: {
+                  x: 0,
+                  "y": 0,
+                  width: 2400,
+                  height: 1350
+                }
           - id: background-color
             plane: world-background
             visualColor: "#09131c"
-            bounds: {x: 0, "y": 0, width: 2400, height: 1350}
+            bounds: {
+                x: 0,
+                "y": 0,
+                width: 2400,
+                height: 1350
+              }
           - id: background
             plane: world-background
-            visual: {kind: image, image: pilot-room-backdrop}
-            bounds: {x: 0, "y": 15, width: 2400, height: 1320}
+            visual: {
+                kind: image,
+                image: pilot-room-backdrop
+              }
+            bounds: {
+                x: 0,
+                "y": 15,
+                width: 2400,
+                height: 1320
+              }
           - id: center-stage
             anchor: true
-            bounds: {x: 1008, "y": 297, width: 384, height: 783}
+            bounds: {
+                x: 1008,
+                "y": 297,
+                width: 384,
+                height: 783
+              }
           - id: right-detail
             anchor: true
-            bounds: {x: 1632, "y": 405, width: 432, height: 472.5}
+            bounds: {
+                x: 1632,
+                "y": 405,
+                width: 432,
+                height: 472.5
+              }
           - id: sample-left-placement
-            transform: {position: [480, 675, 0]}
-            bounds: {x: 0, "y": 0, width: 288, height: 243}
+            transform: {
+                position: [
+                  480,
+                  675,
+                  0
+                ]
+              }
+            bounds: {
+                x: 0,
+                "y": 0,
+                width: 288,
+                height: 243
+              }
             painterOrder: 10
             dropSurface:
               kind: canvas-region
-              bounds: {x: 143, "y": 120.5, width: 2, height: 2}
+              bounds: {
+                  x: 143,
+                  "y": 120.5,
+                  width: 2,
+                  height: 2
+                }
           - id: guide-placement
-            transform: {position: [864, 243, 0]}
-            bounds: {x: 0, "y": 0, width: 576, height: 918}
+            transform: {
+                position: [
+                  864,
+                  243,
+                  0
+                ]
+              }
+            bounds: {
+                x: 0,
+                "y": 0,
+                width: 576,
+                height: 918
+              }
             painterOrder: 20
             children:
               - id: actor-anchor
-                transform: {position: [288, 918, 0]}
+                transform: {
+                    position: [
+                      288,
+                      918,
+                      0
+                    ]
+                  }
                 painterOrder: 20
           - id: middle-prop-placement
-            transform: {position: [1080, 648, 0]}
-            bounds: {x: 0, "y": 0, width: 288, height: 243}
+            transform: {
+                position: [
+                  1080,
+                  648,
+                  0
+                ]
+              }
+            bounds: {
+                x: 0,
+                "y": 0,
+                width: 288,
+                height: 243
+              }
             painterOrder: 30
-            visual: {kind: image, image: pilot-button-sprite}
+            visual: {
+                kind: image,
+                image: pilot-button-sprite
+              }
             canvasLayout:
               layout: world-placement-marker
               mode: bounds
               order: 35
           - id: sample-right-placement
-            transform: {position: [1392, 675, 0]}
-            bounds: {x: 0, "y": 0, width: 288, height: 243}
+            transform: {
+                position: [
+                  1392,
+                  675,
+                  0
+                ]
+              }
+            bounds: {
+                x: 0,
+                "y": 0,
+                width: 288,
+                height: 243
+              }
             painterOrder: 40
           - id: conditional-prop-placement
-            transform: {position: [1752, 702, 0]}
-            bounds: {x: 0, "y": 0, width: 240, height: 202.5}
+            transform: {
+                position: [
+                  1752,
+                  702,
+                  0
+                ]
+              }
+            bounds: {
+                x: 0,
+                "y": 0,
+                width: 240,
+                height: 202.5
+              }
             painterOrder: 45
-            visual: {kind: image, image: pilot-button-sprite}
+            visual: {
+                kind: image,
+                image: pilot-button-sprite
+              }
             visible: false
           - id: fit-control-placement
-            transform: {position: [2016, 972, 0]}
-            bounds: {x: 0, "y": 0, width: 240, height: 189}
+            transform: {
+                position: [
+                  2016,
+                  972,
+                  0
+                ]
+              }
+            bounds: {
+                x: 0,
+                "y": 0,
+                width: 240,
+                height: 189
+              }
             painterOrder: 55
           - id: video-gameplay
             plane: world-overlay
             painterOrder: 67
-            bounds: {x: 1488, "y": 459, width: 312, height: 202.5}
+            bounds: {
+                x: 1488,
+                "y": 459,
+                width: 312,
+                height: 202.5
+              }
             visual:
               kind: animation
               animation: opaque-color-loop
@@ -98,7 +266,12 @@ data:
           - id: video-unscaled
             plane: world-overlay
             painterOrder: 68
-            bounds: {x: 1896, "y": 459, width: 312, height: 202.5}
+            bounds: {
+                x: 1896,
+                "y": 459,
+                width: 312,
+                height: 202.5
+              }
             visual:
               kind: animation
               animation: opaque-color-loop
@@ -113,7 +286,12 @@ data:
           - id: animation-gameplay
             plane: world-overlay
             painterOrder: 65
-            bounds: {x: 888, "y": 162, width: 144, height: 283.5}
+            bounds: {
+                x: 888,
+                "y": 162,
+                width: 144,
+                height: 283.5
+              }
             visual:
               kind: animation
               animation: guide-expression-loop
@@ -126,7 +304,12 @@ data:
           - id: animation-unscaled
             plane: world-overlay
             painterOrder: 66
-            bounds: {x: 1080, "y": 162, width: 144, height: 283.5}
+            bounds: {
+                x: 1080,
+                "y": 162,
+                width: 144,
+                height: 283.5
+              }
             visual:
               kind: animation
               animation: guide-expression-loop
@@ -140,7 +323,12 @@ data:
           - id: slow-pattern
             plane: world-background
             painterOrder: 5
-            bounds: {x: 48, "y": 67.5, width: 768, height: 378}
+            bounds: {
+                x: 48,
+                "y": 67.5,
+                width: 768,
+                height: 378
+              }
             visual:
               kind: image
               image: pilot-room-backdrop
@@ -149,11 +337,19 @@ data:
               parameters: {}
               textures: {}
             visualOpacity: 0.35
-            scrollPerSecond: [0.025, 0]
+            scrollPerSecond: [
+              0.025,
+              0
+              ]
           - id: unscaled-pattern
             plane: world-overlay
             painterOrder: 50
-            bounds: {x: 1488, "y": 81, width: 816, height: 297}
+            bounds: {
+                x: 1488,
+                "y": 81,
+                width: 816,
+                height: 297
+              }
             visual:
               kind: image
               image: pilot-room-backdrop
@@ -168,7 +364,10 @@ data:
               textures: {}
             visualClock: unscaled-presentation
             visualOpacity: 0.5
-            scrollPerSecond: [-0.04, 0.015]
+            scrollPerSecond: [
+              -0.04,
+              0.015
+              ]
           - id: conditional-overlay
             canvasLayout:
               layout: world-placement-marker
@@ -179,48 +378,81 @@ data:
                 variable: world-composition-enabled
                 operator: truthy
         outputs:
-          - camera: {compositionInstances: [], terminal: [camera]}
-            target: {kind: viewport}
+          - camera: {
+                compositionInstances: [],
+                terminal: [
+                  camera
+                ]
+              }
+            target: {
+                kind: viewport
+              }
         cast:
           - id: guide
-            node: [guide-placement, actor-anchor]
+            node: [
+              guide-placement,
+              actor-anchor
+              ]
             character: pilot-guide
             condition: always
             profileId: stage
             poseId: standing
             expressionId: smile
       slotClaims:
-        - node: [sample-left-placement]
+        - node: [
+            sample-left-placement
+            ]
           placementId: sample-left-placement
           label: Occurrence A
           occupants:
             - id: sample-left
               interactable: world-composition-sample
-              condition: {kind: always}
-        - node: [guide-placement]
+              condition: {
+                  kind: always
+                }
+        - node: [
+            guide-placement
+            ]
           placementId: guide-placement
-        - node: [middle-prop-placement]
+        - node: [
+            middle-prop-placement
+            ]
           placementId: middle-prop-placement
           label: Spatial Layout
-        - node: [sample-right-placement]
+        - node: [
+            sample-right-placement
+            ]
           placementId: sample-right-placement
           label: Occurrence B
           occupants:
             - id: sample-right
               interactable: world-composition-sample
-              condition: {kind: always}
-        - node: [conditional-prop-placement]
+              condition: {
+                  kind: always
+                }
+        - node: [
+            conditional-prop-placement
+            ]
           placementId: conditional-prop-placement
-        - node: [fit-control-placement]
+        - node: [
+            fit-control-placement
+            ]
           placementId: fit-control-placement
           label: Cycle background fit
           occupants:
             - id: fit-control
               interactable: world-fit-control
-              condition: {kind: always}
+              condition: {
+                  kind: always
+                }
   dropSurfaces:
     - slotId: default
-      node: {compositionInstances: [], terminal: [sample-left-placement]}
+      node: {
+          compositionInstances: [],
+          terminal: [
+            sample-left-placement
+          ]
+        }
   description:
     text: Compare the camera-framed background, overlapping world occurrences, spatial Layout marker, and scrolling environments. Press either cyan sample to toggle conditional composition.
     markup: active-text

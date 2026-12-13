@@ -1,11 +1,6 @@
 data:
-  contract: {}
   dependencies:
     data: []
-    fonts: []
-    images: []
-    scripts: []
-    stylesheets: []
   displayName: lab-pause
   lua:
     sourceMode: file
@@ -14,7 +9,6 @@ data:
   rml:
     sourceMode: file
   script:
-    enabled: true
     namespace: lab_pause
   target: menu-ui
 id: lab-pause
