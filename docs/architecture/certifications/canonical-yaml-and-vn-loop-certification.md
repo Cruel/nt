@@ -6,6 +6,35 @@ final certification tooling revision `f2fc01abd0753b9edb4afaee81fceeeb2408d546`.
 Individual tested artifact revisions and reused evidence are recorded below.
 V3 release qualification is separate.
 
+## Post-certification review corrections (#787)
+
+History icon projection now reserves fixed inline dimensions without assigning a
+file texture source to offscreen TextLog images. At the frame boundary, visible
+images acquire their source and departing images drop it; the RmlUi file texture
+cache explicitly releases paths no longer referenced by either visible TextLog
+entries or the Dialogue Window. Typed asset leases remain separately bounded.
+The pinned RmlUi adapter does not share the live typed texture handle, so the
+visible set can still have two texture representations. Implicit `tint=current`
+resolves against the computed RmlUi foreground color rather than the parser's
+default black.
+
+Native graph discovery, CLI usages and transactional rename now recognize icon
+operands in inline ActiveText and its named/structured Message realizations,
+including translated selector leaves. Plain-only Message text and escaped tags
+are not rewritten. Unforced deletion of a referenced icon is blocked rather
+than deleting authored prose. Localized icon binding changes conservatively
+reassemble the resident graph.
+
+Focused regression coverage: UI backend texture-handle lifecycle and inherited
+tint tests; `native_authoring_cli_icon_references` using a disposable Fixture G;
+and the Editor native semantic graph query/rename suite (16 tests passed).
+Native implementation and UI test translation units passed compiler syntax
+checks. Linked native regression execution is pending: the Debug build was
+blocked by the shared vcpkg fingerprint guard, and the Release build required an
+extensive rebuild which was interrupted. The earlier V2 results do not certify
+these subsequent changes. Feature Lab already contains authored icon examples;
+the new lifecycle and mutation cases belong in the focused regressions.
+
 ## Initial integration checkpoint
 
 Starting integrated master: `e6592842e71b6687778ef67d746f666c0299141e`.

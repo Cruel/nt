@@ -26,6 +26,7 @@ import {
 import { buildProjectSearchIndex } from '../../shared/project-search/project-search-index';
 import { searchProjectIndex } from '../../shared/project-search/project-search';
 import { entityRenameIdCommand } from '../commands/builtin-commands';
+import { nativeRenameReferencePatches } from '../project/native-rename-references';
 import { toJsonValue } from '../project/json-value';
 import { defaultRoomData } from '../../shared/project-schema/authoring-rooms';
 
@@ -89,6 +90,50 @@ const fixture: NativeSemanticGraph = nativeSemanticGraphSchema.parse({
 });
 
 describe('revision-pinned native graph presentation-only queries', () => {
+  it('renames exact icon operands without changing escaped or unrelated text', () => {
+    const sourcePath = '/localization/messages/example/source';
+    const graph = {
+      ...fixture,
+      edges: [{ ...fixture.edges[0]!, sourcePath, role: 'active-text-icon' }],
+    };
+    const document = {
+      localization: {
+        messages: {
+          example: {
+            source:
+              'backdrop [icon=backdrop scale=2] [[icon=backdrop]] [icon=backdrop-other] [icon=backdrop]',
+          },
+        },
+      },
+    };
+    expect(
+      nativeRenameReferencePatches(
+        document,
+        graph,
+        { collection: 'assets', id: 'backdrop' },
+        'new-icon',
+      ),
+    ).toEqual({
+      ok: true,
+      patches: [
+        {
+          op: 'replace',
+          path: sourcePath,
+          value:
+            'backdrop [icon=new-icon scale=2] [[icon=backdrop]] [icon=backdrop-other] [icon=new-icon]',
+        },
+      ],
+    });
+    document.localization.messages.example.source = '[[icon=backdrop]]';
+    expect(
+      nativeRenameReferencePatches(
+        document,
+        graph,
+        { collection: 'assets', id: 'backdrop' },
+        'new-icon',
+      ).ok,
+    ).toBe(false);
+  });
   it('walks transitive preview resource references through cycles and missing targets safely', () => {
     const scriptA = { kind: 'record' as const, collection: 'scripts' as const, id: 'a' };
     const scriptB = { kind: 'record' as const, collection: 'scripts' as const, id: 'b' };

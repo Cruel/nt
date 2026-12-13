@@ -898,6 +898,9 @@ target_compile_definitions(noveltea-cli-native-certify PRIVATE ${NOVELTEA_NLOHMA
 if(BUILD_TESTING)
     add_test(NAME native_authoring_cli_text_stage
         COMMAND noveltea-cli-native-certify --owner-session-smoke)
+    add_test(NAME native_authoring_cli_icon_references
+        COMMAND noveltea-cli-native-certify --icon-references
+                "${CMAKE_SOURCE_DIR}/tests/projects/spatial-reference-g")
     add_test(NAME native_authoring_cli_text_stage_feature_lab
         COMMAND noveltea-cli-native-certify --public-text-stage
                 "${CMAKE_SOURCE_DIR}/tests/projects/feature-lab")

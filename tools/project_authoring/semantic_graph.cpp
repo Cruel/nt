@@ -1,6 +1,8 @@
 #include "room_session.hpp"
 #include "character_archetype_semantics.hpp"
 #include "semantic_graph_dependencies.hpp"
+#include "inline_icon_source.hpp"
+#include "localization_semantics.hpp"
 #include "validation_work_instrumentation.hpp"
 
 #include "source_authority.hpp"
@@ -301,6 +303,7 @@ std::vector<std::string> impact_paths(std::string_view role, std::string_view ta
                                                       "interactable-visual",
                                                       "stage-visual",
                                                       "stage-text-icon",
+                                                      "active-text-icon",
                                                       "material-texture",
                                                       "layout-rml-source",
                                                       "layout-rcss-source",
@@ -445,6 +448,10 @@ struct Builder {
         if (selected_role == "localization-text") {
             item["facets"] = Json::array({"tooling-reference", "preview-ui", "validation"});
         }
+        if (selected_role == "active-text-icon") {
+            item["facets"].push_back("preview-ui");
+            item["facets"].push_back("resource");
+        }
         if (selected_role == "room-background" || selected_role == "room-prop-asset" ||
             selected_role == "room-environment-asset" || selected_role == "material-texture" ||
             selected_role == "character-pose-visual" ||
@@ -522,6 +529,61 @@ struct Builder {
         edges.push_back(std::move(item));
     }
 };
+
+void message_icon_edges(Builder& graph, const Json& entry, const Json& owner,
+                        const std::string& base, std::string_view text_field)
+{
+    const auto append = [&](std::string_view text, const std::string& path) {
+        visit_inline_icon_ids(text, [&](std::string_view reference, std::size_t) {
+            const std::string id(reference);
+            graph.edge(owner, record_key("assets", id), path, "/assets/" + escape_pointer(id),
+                       "active-text-icon");
+        });
+    };
+    append(member_string(entry, text_field), base + "/" + std::string(text_field));
+    const auto pattern = [&](const auto& self, const Json& value, const std::string& path) -> void {
+        if (member_string(value, "kind") == "text")
+            append(member_string(value, "text"), path + "/text");
+        if (value.is_object() && value.contains("cases") && value.at("cases").is_object())
+            for (const auto& item : value.at("cases").object_range())
+                self(self, item.value(), path + "/cases/" + escape_pointer(item.key()));
+    };
+    if (entry.is_object() && entry.contains("pattern"))
+        pattern(pattern, entry.at("pattern"), base + "/pattern");
+}
+
+Builder localization_icon_contribution(const Json& value, bool catalog, const std::string& locale,
+                                       const std::map<std::string, std::string>& labels,
+                                       const std::set<std::string>& active_ids)
+{
+    Builder graph;
+    const Json* messages = &value;
+    if (catalog) {
+        if (!value.is_object() || !value.contains("messages"))
+            return graph;
+        messages = &value.at("messages");
+    }
+    if (!messages->is_object())
+        return graph;
+    for (const auto& item : messages->object_range()) {
+        const auto id = item.key();
+        if (!active_ids.contains(id))
+            continue;
+        const auto owner = localization_key(locale, id);
+        const auto base = catalog ? "/localization/messages/" + escape_pointer(id)
+                                  : "/localization/translations/" + escape_pointer(locale) + "/" +
+                                        escape_pointer(id);
+        const auto count = graph.edges.size();
+        message_icon_edges(graph, item.value(), owner, base, catalog ? "source" : "text");
+        if (graph.edges.size() != count) {
+            const auto key = catalog               ? member_string(item.value(), "key")
+                             : labels.contains(id) ? labels.at(id)
+                                                   : std::string{};
+            graph.node(owner, catalog ? base + "/source" : base, key.empty() ? id : key);
+        }
+    }
+    return graph;
+}
 
 void test_seen_edge(const Json& target, const std::string& path, const Json& owner, Builder& graph)
 {
@@ -820,6 +882,19 @@ void walk(const Json& value, const std::string& path, const Json& owner, Builder
     // rather than a record collection. Retain the complete closed domain even
     // when the non-default style is not otherwise referenced.
     const auto collection = member_string(owner, "collection");
+    if (member_string(value, "markup") == "active-text" && value.contains("source") &&
+        member_string(value.at("source"), "kind") == "inline") {
+        const auto source_path = path + "/source/text";
+        const bool stage = (collection == "stages" || collection == "compositions") &&
+                           path.ends_with("/text/content");
+        visit_inline_icon_ids(member_string(value.at("source"), "text"),
+                              [&](std::string_view reference, std::size_t) {
+                                  const std::string id(reference);
+                                  graph.edge(owner, record_key("assets", id), source_path,
+                                             "/assets/" + escape_pointer(id),
+                                             stage ? "stage-text-icon" : "active-text-icon");
+                              });
+    }
     const bool controller_field = path.find("/controller/") != path.npos;
     if (collection == "stages" || collection == "compositions" || collection == "motion-tracks" ||
         collection == "scenes" || (collection == "rooms" && controller_field)) {
@@ -848,9 +923,6 @@ void walk(const Json& value, const std::string& path, const Json& owner, Builder
                     if (tag == "fx")
                         graph.edge(owner, record_key("materials", id), source_path,
                                    "/materials/" + escape_pointer(id), "stage-text-material");
-                    else if (tag == "icon")
-                        graph.edge(owner, record_key("assets", id), source_path,
-                                   "/assets/" + escape_pointer(id), "stage-text-icon");
                     else if (tag == "style")
                         add_style_edge(id, source_path);
                     else if (tag == "font" && id != "sys") {
@@ -1773,6 +1845,7 @@ struct ProjectSession::ResidentSemanticGraph {
     Builder text_environment;
     std::map<std::string, std::string> named_cursors, message_ids;
     std::map<std::string, std::string> message_labels;
+    bool has_localized_icon_candidates = false;
     std::map<std::string, std::set<std::string>> translation_ids;
     std::map<std::string, std::vector<Json>> source_targets;
     std::set<std::string> locales;
@@ -2417,6 +2490,8 @@ struct ProjectSession::ResidentSemanticGraph {
                           const std::map<std::string, SourceAnalysis>& analyses,
                           const std::map<std::string, std::optional<std::string>>& updates = {})
     {
+        if (has_localized_icon_candidates)
+            return false;
         auto next = manifest_contribution(state);
         auto delta = empty_graph_delta();
         delta["nodes"] = array_delta(manifest_graph.graph.nodes, next.graph.nodes);
@@ -2535,6 +2610,14 @@ struct ProjectSession::ResidentSemanticGraph {
         unreadable.diagnostic("/" + path, "native.graph.invalid_localization_source",
                               "Cannot parse this localized Project source.", "error");
         const auto old_fragment = localization_fragments.find(path);
+        // Icon operands have their own source-owned edges. Reassemble only when
+        // their contribution changes; ordinary translation edits keep using the
+        // resident graph's incremental localization path.
+        if ((catalog && has_localized_icon_candidates) ||
+            (old_fragment != localization_fragments.end() && old_fragment->second.value &&
+             old_fragment->second.value->to_string().find("[icon=") != std::string::npos) ||
+            value.to_string().find("[icon=") != std::string::npos)
+            return false;
         const bool was_unreadable = old_fragment != localization_fragments.end() &&
                                     !old_fragment->second.identity.empty() &&
                                     !old_fragment->second.value && !old_fragment->second.valid &&
@@ -2659,6 +2742,11 @@ struct ProjectSession::ResidentSemanticGraph {
                                      const std::map<std::string, SourceAnalysis>& analyses)
     {
         const auto value = Json::parse(state.source_json);
+        // Locale additions, removals and source changes may re-own icon edges.
+        for (const auto& [path, fragment] : localization_fragments)
+            if (fragment.value && path != "i18n/project.yaml" &&
+                fragment.value->to_string().find("[icon=") != std::string::npos)
+                return false;
         const bool was_incomplete = incomplete.contains("i18n/project.yaml");
         const auto old_fragment = localization_fragments.find("i18n/project.yaml");
         // Unreadable raw configuration has a distinct diagnostic and may
@@ -4022,6 +4110,16 @@ bool ProjectSession::advance_semantic_graph_records(const std::set<std::string>&
                 return false;
         }
         const RecordGraphContribution absent{.present = false};
+        if (resident.has_localized_icon_candidates) {
+            const auto bindings = [&](const RecordGraphContribution& contribution) {
+                return contribution.present && contribution.record.is_object()
+                           ? native_active_text_bindings(contribution.record.to_string(),
+                                                         "/" + owner)
+                           : NativeActiveTextBindings{};
+            };
+            if (bindings(old == resident.records.end() ? absent : old->second) != bindings(next))
+                return false;
+        }
         const auto old_targets =
             source_target_paths(owner, old == resident.records.end() ? absent : old->second);
         const auto new_targets = source_target_paths(owner, next);
@@ -4494,6 +4592,14 @@ std::string ProjectSession::rebuild_semantic_graph(std::uint64_t expected_revisi
             }
         }
     }
+    const auto add_icons = [&](const Builder& icons) {
+        for (const auto& node : icons.nodes.array_range())
+            graph.node(node.at("key"), member_string(node, "owningPath"),
+                       member_string(node, "label"));
+        for (const auto& edge : icons.edges.array_range())
+            graph.edge(edge.at("source"), edge.at("target"), member_string(edge, "sourcePath"),
+                       member_string(edge, "targetPath"), "active-text-icon");
+    };
     auto& contributions = semantic_graph_->records;
     std::set<std::string> admitted_owners;
     const auto admit_record = [&](const std::string& owner, const RoomSessionSnapshot& state) {
@@ -4535,6 +4641,30 @@ std::string ProjectSession::rebuild_semantic_graph(std::uint64_t expected_revisi
         const auto id = owner.substr(separator + 1);
         const auto key = record_key(family, id);
         graph.node(key, "/" + owner, member_string(record, "label"));
+    }
+    bool has_localized_icon_candidates = false;
+    for (const auto& [path, fragment] : semantic_graph_->localization_fragments)
+        if (fragment.value && path != "i18n/project.yaml" &&
+            fragment.value->to_string().find("[icon=") != std::string::npos)
+            has_localized_icon_candidates = true;
+    if (has_localized_icon_candidates) {
+        NativeActiveTextBindings bindings;
+        for (const auto& [owner, record] : records)
+            bindings.merge(native_active_text_bindings(record.to_string(), "/" + owner));
+        const auto manifest = source_->snapshot();
+        if (!manifest.normalized_json.empty())
+            bindings.merge(native_active_text_bindings(manifest.normalized_json, ""));
+        if (const auto messages = localization_source("i18n/messages.yaml")) {
+            const auto active_ids = native_active_text_message_ids(bindings, messages->to_string());
+            add_icons(localization_icon_contribution(*messages, true, source_locale, message_labels,
+                                                     active_ids));
+            for (const auto& locale : locales)
+                if (locale != source_locale)
+                    if (const auto translations =
+                            localization_source("i18n/locales/" + locale + ".yaml", false))
+                        add_icons(localization_icon_contribution(*translations, false, locale,
+                                                                 message_labels, active_ids));
+        }
     }
     // Schema-admitted Trait definitions and fixed Project fields are distinct
     // graph identities; they are not synthesized from lexical source matches.
@@ -4796,6 +4926,7 @@ std::string ProjectSession::rebuild_semantic_graph(std::uint64_t expected_revisi
     resident.source_targets = std::move(source_targets);
     resident.message_ids = std::move(message_ids);
     resident.message_labels = std::move(message_labels);
+    resident.has_localized_icon_candidates = has_localized_icon_candidates;
     resident.translation_ids = std::move(actual_translations);
     resident.locales = std::move(locales);
     resident.source_locale = std::move(source_locale);

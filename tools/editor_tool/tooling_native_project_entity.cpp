@@ -1,6 +1,7 @@
 #include "tooling_native_project_entity.hpp"
 
 #include "../project_authoring/contracts.hpp"
+#include "../project_authoring/inline_icon_source.hpp"
 #include "../project_authoring/localization_semantics.hpp"
 #include "../project_authoring/room_session.hpp"
 #include "../project_authoring/source_analysis.hpp"
@@ -288,12 +289,50 @@ bool deletion_repair(std::string path, const std::string& owner_family,
     return true;
 }
 
+std::optional<std::string_view> icon_text_field(const Json& value)
+{
+    if (!value.is_object())
+        return std::nullopt;
+    if (value.value("markup", Json{}) == "active-text" && value.contains("text") &&
+        value.at("text").is_string())
+        return "text";
+    return std::nullopt;
+}
+
+void rewrite_icon_text(const std::string& original, const std::string& pointer,
+                       const std::string& from_id, const std::string& to_id,
+                       std::vector<YamlValueEdit>& edits, std::vector<std::string>& blockers)
+{
+    std::vector<std::size_t> offsets;
+    visit_inline_icon_ids(original, [&](std::string_view id, std::size_t offset) {
+        if (id == from_id)
+            offsets.push_back(offset);
+    });
+    if (offsets.empty())
+        return;
+    if (to_id.empty()) {
+        // Removing a whole narrative event or translation would lose content.
+        blockers.push_back(pointer + "/@inline-icon");
+        return;
+    }
+    auto rewritten = original;
+    for (auto it = offsets.rbegin(); it != offsets.rend(); ++it)
+        rewritten.replace(*it, from_id.size(), to_id);
+    edits.push_back({pointer, Json(rewritten).dump(), YamlCommentDisposition::Keep, std::nullopt,
+                     YamlEditOperation::Replace});
+}
+
 void reference_rewrites(const Json& value, std::string pointer, const std::string& family,
                         const std::string& owner_family, const std::string& from_id,
                         const std::string& to_id, std::vector<YamlValueEdit>& edits,
                         std::vector<std::string>& blockers, const Json* normalized = nullptr)
 {
     if (value.is_object()) {
+        if (family == "assets")
+            if (const auto field = icon_text_field(value))
+                rewrite_icon_text(value.at(std::string(*field)).get<std::string>(),
+                                  pointer + "/" + std::string(*field), from_id, to_id, edits,
+                                  blockers);
         if (value.contains("$ref")) {
             const auto& ref = value.at("$ref");
             if (ref.is_object() && ref.value("collection", std::string{}) == family &&
@@ -550,7 +589,7 @@ Json relocate_or_remove(const Json& request, ProjectSession& session,
                                       ? file.path.substr(8, file.path.find('/', 8) - 8)
                                       : std::string{};
         Json normalized = value;
-        if (!owner_family.empty()) {
+        if (file.path.starts_with("records/")) {
             const auto rest = file.path.substr(8 + owner_family.size() + 1);
             const auto owner_id = owner_family == "layouts" ? rest.substr(0, rest.find('/'))
                                                             : rest.substr(0, rest.size() - 5);
@@ -575,6 +614,29 @@ Json relocate_or_remove(const Json& request, ProjectSession& session,
         if (!force)
             reference_rewrites(value, "", family, owner_family, id, rename ? to_id : std::string{},
                                edits, uncertain, &normalized);
+        if (!force && family == "assets") {
+            std::string prefix;
+            if (file.path == "i18n/messages.yaml")
+                prefix = "/localization";
+            else if (file.path.starts_with("i18n/locales/") && file.path.ends_with(".yaml"))
+                prefix = "/localization/translations/" +
+                         pointer_segment(std::filesystem::path(file.path).stem().string());
+            if (!prefix.empty())
+                for (const auto& usage : usage_result.at("usages")) {
+                    const auto path = usage.value("sourcePath", std::string{});
+                    if (usage.value("role", std::string{}) != "active-text-icon" ||
+                        !path.starts_with(prefix + "/") ||
+                        (file.path == "i18n/messages.yaml" &&
+                         !path.starts_with("/localization/messages/")))
+                        continue;
+                    const auto physical = path.substr(prefix.size());
+                    const auto pointer = Json::json_pointer(physical);
+                    if (!value.contains(pointer) || !value.at(pointer).is_string())
+                        return failure("Native icon usage no longer matches its source: " + path);
+                    rewrite_icon_text(value.at(pointer).get<std::string>(), physical, id,
+                                      rename ? to_id : std::string{}, edits, uncertain);
+                }
+        }
         classify_uncertain(file.path, uncertain);
         bool possible = false;
         rewrite_inline_lua(
@@ -962,6 +1024,31 @@ void collect_native_usages(const Json& record, const std::string& path, const st
                    : Json::array({"record", owner.substr(0, split), owner.substr(split + 1)})
                          .dump();
     };
+    if (collection == "assets" && record.value("markup", Json{}) == "active-text" &&
+        record.contains("source") && record.at("source").is_object()) {
+        const auto& source = record.at("source");
+        if (source.value("kind", Json{}) == "inline" && source.contains("text") &&
+            source.at("text").is_string()) {
+            const auto text = source.at("text").get<std::string>();
+            bool used = false;
+            visit_inline_icon_ids(
+                text, [&](std::string_view operand, std::size_t) { used |= operand == id; });
+            if (used) {
+                const auto pointer = path + "/source/text";
+                const auto role =
+                    (owner.starts_with("stages/") || owner.starts_with("compositions/")) &&
+                            path.ends_with("/text/content")
+                        ? "stage-text-icon"
+                        : "active-text-icon";
+                usages.push_back(
+                    {{"edgeId", Json::array({source_key_for(), pointer,
+                                             Json::array({"record", collection, id}).dump(), role})
+                                    .dump()},
+                     {"role", role},
+                     {"sourcePath", pointer}});
+            }
+        }
+    }
     const bool flow = (path.ends_with("/completion") || path.ends_with("/continuation") ||
                        path == "/entrypoint") &&
                       kind.is_string() && kind.get<std::string>() + "s" == collection;
@@ -1006,6 +1093,40 @@ void collect_native_usages(const Json& record, const std::string& path, const st
     for (const auto& [key, child] : record.items())
         collect_native_usages(child, path + "/" + pointer_segment(key), owner, id, collection,
                               usages);
+}
+
+void collect_message_icon_usages(const Json& entry, const std::string& base,
+                                 const std::string& locale, const std::string& message,
+                                 const std::string& id, bool catalog, Json& usages)
+{
+    const auto source = Json::array({"localization-message", locale, message}).dump();
+    const auto target = Json::array({"record", "assets", id}).dump();
+    const auto append = [&](const Json& value, const std::string& field, const std::string& path) {
+        if (!value.is_object() || !value.contains(field) || !value.at(field).is_string())
+            return;
+        bool used = false;
+        visit_inline_icon_ids(
+            value.at(field).get_ref<const std::string&>(),
+            [&](std::string_view operand, std::size_t) { used |= operand == id; });
+        if (used)
+            usages.push_back(
+                {{"edgeId", Json::array({source, path, target, "active-text-icon"}).dump()},
+                 {"role", "active-text-icon"},
+                 {"sourcePath", path}});
+    };
+    const std::string field = catalog ? "source" : "text";
+    append(entry, field, base + "/" + field);
+    const auto pattern = [&](const auto& self, const Json& value, const std::string& path) -> void {
+        if (!value.is_object())
+            return;
+        if (value.value("kind", Json{}) == "text")
+            append(value, "text", path + "/text");
+        if (value.contains("cases") && value.at("cases").is_object())
+            for (const auto& [key, child] : value.at("cases").items())
+                self(self, child, path + "/cases/" + pointer_segment(key));
+    };
+    if (entry.is_object() && entry.contains("pattern"))
+        pattern(pattern, entry.at("pattern"), base + "/pattern");
 }
 } // namespace
 
@@ -1155,6 +1276,30 @@ Json native_project_entity_usages(const Json& request, ProjectSession& session,
         return failure("Native usages cannot certify localization references.");
     if (localization.accepted) {
         const auto model = Json::parse(localization.effective_json);
+        if (collection == "assets") {
+            NativeActiveTextBindings bindings;
+            for (const auto& [owner, snapshot] : records)
+                bindings.merge(native_active_text_bindings(snapshot.normalized_json, "/" + owner));
+            bindings.merge(native_active_text_bindings(manifest.dump(), ""));
+            const auto active_ids =
+                native_active_text_message_ids(bindings, localization.effective_json);
+            if (model.contains("messages") && model.at("messages").is_object())
+                for (const auto& [message, entry] : model.at("messages").items())
+                    if (active_ids.contains(message))
+                        collect_message_icon_usages(
+                            entry, "/localization/messages/" + pointer_segment(message),
+                            model.value("sourceLocale", std::string{}), message, id, true, usages);
+            if (model.contains("translations") && model.at("translations").is_object())
+                for (const auto& [locale, entries] : model.at("translations").items())
+                    if (entries.is_object())
+                        for (const auto& [message, entry] : entries.items())
+                            if (active_ids.contains(message))
+                                collect_message_icon_usages(entry,
+                                                            "/localization/translations/" +
+                                                                pointer_segment(locale) + "/" +
+                                                                pointer_segment(message),
+                                                            locale, message, id, false, usages);
+        }
         if (model.contains("locales"))
             for (const auto& [locale, definition] : model.at("locales").items())
                 if (definition.contains("fontStack")) {

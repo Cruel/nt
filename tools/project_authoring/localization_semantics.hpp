@@ -8,6 +8,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <set>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -101,6 +102,21 @@ std::map<std::string, std::string>
 native_localization_effective_structured_sources(std::string_view family, std::string_view id,
                                                  std::string_view normalized_record_json);
 std::string native_localization_structured_message_id(std::string_view semantic_path);
+
+struct NativeActiveTextBindings {
+    std::set<std::string> named_keys;
+    std::set<std::string> structured_paths;
+    bool operator==(const NativeActiveTextBindings&) const = default;
+    void merge(const NativeActiveTextBindings& other)
+    {
+        named_keys.insert(other.named_keys.begin(), other.named_keys.end());
+        structured_paths.insert(other.structured_paths.begin(), other.structured_paths.end());
+    }
+};
+NativeActiveTextBindings native_active_text_bindings(std::string_view normalized_json,
+                                                     std::string_view root_pointer);
+std::set<std::string> native_active_text_message_ids(const NativeActiveTextBindings& bindings,
+                                                     std::string_view catalog_json);
 
 // Assemble and validate the tracked split i18n sources as one effective Project
 // localization model. Overlays are JSON source values from dirty native owners;

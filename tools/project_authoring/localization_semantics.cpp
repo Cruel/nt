@@ -207,14 +207,18 @@ std::string derived_message_id(std::string_view path)
 
 void collect_structured_sources(const Json& value, const std::string& path,
                                 std::map<std::string, std::string>& messages,
-                                std::map<std::string, std::string>* named_references = nullptr)
+                                std::map<std::string, std::string>* named_references = nullptr,
+                                bool active_only = false)
 {
     if (value.is_object()) {
-        if (named_references && value.contains("$message") && value.at("$message").is_string())
+        if (!active_only && named_references && value.contains("$message") &&
+            value.at("$message").is_string())
             named_references->emplace(path + "/$message", value.at("$message").as<std::string>());
         if (value.contains("markup") &&
             (value.at("markup") == "plain" || value.at("markup") == "active-text") &&
             value.contains("source") && value.at("source").is_object()) {
+            if (active_only && value.at("markup") != "active-text")
+                return;
             const auto& source = value.at("source");
             if (source.contains("kind") && source.at("kind") == "inline" &&
                 source.contains("text") && source.at("text").is_string()) {
@@ -227,7 +231,7 @@ void collect_structured_sources(const Json& value, const std::string& path,
         }
         for (const auto& entry : value.object_range())
             collect_structured_sources(entry.value(), path + "/" + escape(entry.key()), messages,
-                                       named_references);
+                                       named_references, active_only);
     } else if (value.is_array()) {
         for (std::size_t i = 0; i < value.size(); ++i) {
             const auto& child = value.at(i);
@@ -250,7 +254,8 @@ void collect_structured_sources(const Json& value, const std::string& path,
                         !child.at("id").as<std::string>().empty()
                     ? "@" + escape(child.at("id").as<std::string>())
                     : std::to_string(i);
-            collect_structured_sources(child, path + "/" + key, messages, named_references);
+            collect_structured_sources(child, path + "/" + key, messages, named_references,
+                                       active_only);
         }
     }
 }
@@ -1373,6 +1378,41 @@ native_localization_record_structured_sources(const std::filesystem::path& root,
 std::string native_localization_structured_message_id(std::string_view semantic_path)
 {
     return derived_message_id(semantic_path);
+}
+
+NativeActiveTextBindings native_active_text_bindings(std::string_view normalized_json,
+                                                     std::string_view root_pointer)
+{
+    std::map<std::string, std::string> inline_sources, named_sources;
+    collect_structured_sources(Json::parse(normalized_json), std::string(root_pointer),
+                               inline_sources, &named_sources, true);
+    NativeActiveTextBindings bindings;
+    for (const auto& [path, text] : inline_sources)
+        bindings.structured_paths.insert(path);
+    for (const auto& [path, key] : named_sources)
+        bindings.named_keys.insert(key);
+    return bindings;
+}
+
+std::set<std::string> native_active_text_message_ids(const NativeActiveTextBindings& bindings,
+                                                     std::string_view catalog_json)
+{
+    const auto catalog = Json::parse(catalog_json);
+    std::set<std::string> ids;
+    if (catalog.contains("messages") && catalog.at("messages").is_object())
+        for (const auto& message : catalog.at("messages").object_range())
+            if (message.value().is_object() && message.value().contains("key") &&
+                message.value().at("key").is_string() &&
+                bindings.named_keys.contains(message.value().at("key").as<std::string>()))
+                ids.insert(message.key());
+    for (const auto& path : bindings.structured_paths)
+        ids.insert(catalog.contains("structuredMessageIds") &&
+                           catalog.at("structuredMessageIds").is_object() &&
+                           catalog.at("structuredMessageIds").contains(path) &&
+                           catalog.at("structuredMessageIds").at(path).is_string()
+                       ? catalog.at("structuredMessageIds").at(path).as<std::string>()
+                       : derived_message_id(path));
+    return ids;
 }
 
 std::map<std::string, std::string>

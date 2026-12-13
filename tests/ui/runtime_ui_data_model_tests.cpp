@@ -2,13 +2,17 @@
 #include "noveltea/presentation/runtime_layout_manager.hpp"
 #include "noveltea/core/player_bootstrap.hpp"
 #include "ui/rmlui/runtime_ui_playback_driver.hpp"
+#include "ui/rmlui/runtime_ui_action_gateway.hpp"
+#include "ui/rmlui/runtime_ui_data_model.hpp"
 #include "ui/rmlui/runtime_license_catalog.hpp"
 #include "ui/runtime_ui_lifecycle_fixture.hpp"
 
 #include <RmlUi/Core/Context.h>
+#include <RmlUi/Core/Core.h>
 #include <RmlUi/Core/Element.h>
 #include <RmlUi/Core/ElementDocument.h>
 #include <RmlUi/Core/Event.h>
+#include <RmlUi/Core/RenderInterface.h>
 #include <RmlUi/Core/Types.h>
 #include <catch2/catch_test_macros.hpp>
 
@@ -21,6 +25,7 @@
 
 #include <algorithm>
 #include <bit>
+#include <map>
 #include <span>
 #include <string_view>
 #include <utility>
@@ -389,7 +394,7 @@ TEST_CASE("History icons use the active text locale and sanitized RmlUi image pr
         doc->GetElementsByTagName(images, "img");
         REQUIRE(images.size() == 2);
         for (auto* image : images) {
-            CHECK(image->GetAttribute<Rml::String>("src", "") ==
+            CHECK(image->GetAttribute<Rml::String>("data-nt-history-source", "") ==
                   (std::string_view(locale) == "fr" ? "project:/assets/flag-fr.png"
                                                     : "project:/assets/flag.png"));
             const auto style = image->GetAttribute<Rml::String>("style", "");
@@ -450,12 +455,23 @@ TEST_CASE("TextLog texture residency is limited to the open log and its current 
     REQUIRE(driver);
     auto* history = driver->element("log-icons", "history");
     REQUIRE(history);
+    const auto check_sources = [&](bool visible) {
+        Rml::ElementList images;
+        history->GetElementsByTagName(images, "img");
+        REQUIRE(images.size() == 2);
+        for (auto* image : images)
+            CHECK(image->GetAttribute<Rml::String>("src", "") ==
+                  (visible ? "project:/assets/flag.png" : ""));
+    };
+    check_sources(true);
     history->SetScrollTop(300);
     ui.begin_frame({});
     CHECK(image->pins == 1);
+    check_sources(false);
     history->SetScrollTop(0);
     ui.begin_frame({});
     CHECK(image->pins == 2);
+    check_sources(true);
     ui.clear_runtime_shell_view();
     CHECK(image->pins == 1);
     ui.apply_runtime_shell_view(shell);
@@ -470,4 +486,131 @@ TEST_CASE("TextLog texture residency is limited to the open log and its current 
     ++values.revision;
     REQUIRE(ui.apply_gameplay_ui_values(values));
     CHECK(image->pins == 1);
+}
+
+TEST_CASE("History icon current tint follows the inherited RmlUi text color")
+{
+    using namespace noveltea;
+    const auto project = test::text_icon_project();
+    test::RuntimeUiLifecycleFixture fixture;
+    REQUIRE(fixture.initialize());
+    auto& ui = fixture.runtime_ui();
+    ui.bind_message_localization(project.localization(), "en", &project);
+    RuntimeUiGameplayValues values{.revision = 1};
+    const core::DialogueWindowEntry prior{.sequence = 1,
+                                          .record_id = core::DialogueId::create("intro").value(),
+                                          .item_id = "first",
+                                          .markup = core::TextMarkup::ActiveText,
+                                          .raw_text = "[icon=flag tint=current]"};
+    values.view.dialogue =
+        core::DialogueView{.frame = std::bit_cast<core::FlowFrameId>(std::uint64_t{1}),
+                           .dialogue = prior.record_id,
+                           .window_entries = {{prior, prior.raw_text, false}}};
+    REQUIRE(ui.apply_gameplay_ui_values(values));
+    constexpr auto document = R"RML(<rml><head></head><body data-model="noveltea">
+        <div id="history" style="color: #abcdee;" data-rml="gameplay.dialogue.window_entries[0].body_rml"></div>
+        </body></rml>)RML";
+    REQUIRE(ui.load_document_from_memory_for_layout(
+        "inherited-icon-color", document, "preview://history.rml", true,
+        policy(core::PresentationPlane::GameUi, core::LayoutClockDomain::Gameplay,
+               core::LayoutInputMode::Normal),
+        1, core::MountedLayoutOwner::Gameplay));
+    ui.begin_frame({});
+    auto* driver = ui::rmlui::RuntimeUiPlaybackDriver::from(ui);
+    REQUIRE(driver);
+    auto* history = driver->element("inherited-icon-color", "history");
+    REQUIRE(history);
+    Rml::ElementList images;
+    history->GetElementsByTagName(images, "img");
+    REQUIRE(images.size() == 1);
+    const auto* color = images.front()->GetLocalProperty("image-color");
+    REQUIRE(color);
+    CHECK((color->Get<Rml::Colourb>() == Rml::Colourb{0xab, 0xcd, 0xee, 255}));
+    history->SetProperty("color", "#126543");
+    ui.begin_frame({});
+    color = images.front()->GetLocalProperty("image-color");
+    REQUIRE(color);
+    CHECK((color->Get<Rml::Colourb>() == Rml::Colourb{0x12, 0x65, 0x43, 255}));
+}
+
+TEST_CASE("RmlUi releases real file texture handles when history icons leave the viewport")
+{
+    using namespace noveltea;
+    struct CountingRenderer final : Rml::RenderInterface {
+        std::map<Rml::TextureHandle, std::string> live;
+        Rml::TextureHandle next = 0;
+        Rml::CompiledGeometryHandle CompileGeometry(Rml::Span<const Rml::Vertex>,
+                                                    Rml::Span<const int>) override
+        {
+            return ++next;
+        }
+        void RenderGeometry(Rml::CompiledGeometryHandle, Rml::Vector2f, Rml::TextureHandle) override
+        {
+        }
+        void ReleaseGeometry(Rml::CompiledGeometryHandle) override {}
+        Rml::TextureHandle LoadTexture(Rml::Vector2i& dimensions,
+                                       const Rml::String& source) override
+        {
+            dimensions = {32, 16};
+            live.emplace(++next, source);
+            return next;
+        }
+        Rml::TextureHandle GenerateTexture(Rml::Span<const Rml::byte>, Rml::Vector2i) override
+        {
+            return ++next;
+        }
+        void ReleaseTexture(Rml::TextureHandle handle) override { live.erase(handle); }
+        void EnableScissorRegion(bool) override {}
+        void SetScissorRegion(Rml::Rectanglei) override {}
+        bool holds(std::string_view source) const
+        {
+            return std::any_of(live.begin(), live.end(),
+                               [&](const auto& item) { return item.second == source; });
+        }
+    } renderer;
+    const auto project = test::text_icon_project();
+    test::RuntimeUiLifecycleFixture fixture;
+    REQUIRE(fixture.initialize());
+    auto* context = Rml::CreateContext("history-file-textures", {320, 200}, &renderer);
+    REQUIRE(context);
+    struct ContextCleanup {
+        ~ContextCleanup() { Rml::RemoveContext("history-file-textures"); }
+    } cleanup;
+    core::Diagnostics diagnostics;
+    ui::rmlui::RuntimeUiActionGateway gateway(diagnostics);
+    ui::rmlui::RuntimeUiDataModel model(gateway);
+    REQUIRE(model.attach_context(*context));
+    RuntimeUiGameplayValues values{.revision = 1};
+    for (const auto* body : {"[icon=flag]", "empty", "empty", "[icon=flag-fr]"})
+        values.view.text_log.entries.push_back({.kind = core::TextLogEntryKind::Line,
+                                                .origin = core::SystemTextLogOrigin{},
+                                                .text = body,
+                                                .markup = core::TextMarkup::ActiveText});
+    REQUIRE(gateway.apply(values));
+    model.refresh_gameplay({}, &project, "en");
+    core::RuntimeShellViewState shell;
+    shell.screen = core::RuntimeShellScreen::TextLog;
+    model.set_shell(shell, {});
+    auto* doc = context->LoadDocumentFromMemory(R"RML(<rml><head></head><body data-model="noveltea">
+        <div id="history" style="height: 80px; width: 240px; overflow: auto;">
+            <div data-for="entry : gameplay.text_log.entries" style="height: 100px;" data-rml="entry.body_rml"></div>
+        </div></body></rml>)RML",
+                                                "preview://history.rml");
+    REQUIRE(doc);
+    doc->Show();
+    const auto frame = [&] {
+        context->Update();
+        model.update_history_icons(doc);
+        context->Render();
+    };
+    frame();
+    CHECK(renderer.holds("project:/assets/flag.png"));
+    CHECK_FALSE(renderer.holds("project:/assets/flag-fr.png"));
+    doc->GetElementById("history")->SetScrollTop(300);
+    frame();
+    CHECK_FALSE(renderer.holds("project:/assets/flag.png"));
+    CHECK(renderer.holds("project:/assets/flag-fr.png"));
+    model.clear_shell();
+    frame();
+    CHECK_FALSE(renderer.holds("project:/assets/flag-fr.png"));
 }

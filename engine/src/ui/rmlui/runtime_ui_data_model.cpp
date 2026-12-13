@@ -273,7 +273,7 @@ std::string icon_em(float value)
 std::string static_text_body_rml(core::TextMarkup markup, const std::string& text,
                                  const assets::AssetManager* asset_manager,
                                  const core::CompiledProject* project, std::string_view locale,
-                                 HistoryIcons& icons)
+                                 HistoryIcons& icons, bool log_entry = false)
 {
     if (markup != core::TextMarkup::ActiveText)
         return paragraph_rml(text);
@@ -324,12 +324,21 @@ std::string static_text_body_rml(core::TextMarkup markup, const std::string& tex
                                 : icon.align == "baseline" ? "baseline"
                                                            : "middle";
             open_paragraph();
-            out << "<img src=\"" << escape_rml(source->request.path)
-                << "\" style=\"height: " << icon_em(icon.scale)
+            const bool inherit_color = icon.tint == "current" && !run.style.explicit_color;
+            out << "<img data-nt-history-source=\"" << escape_rml(source->request.path) << '"';
+            if (log_entry)
+                out << " data-nt-history-log=\"true\"";
+            else
+                out << " src=\"" << escape_rml(source->request.path) << '"';
+            if (inherit_color)
+                out << " data-nt-history-current-color=\"true\"";
+            out << " style=\"height: " << icon_em(icon.scale)
                 << "; width: " << icon_em(icon.scale * source->dimensions.x / source->dimensions.y)
-                << "; vertical-align: " << align
-                << "; image-color: " << color_attr(core::icon_tint(icon, run.style.color))
-                << ";\" />";
+                << "; vertical-align: " << align << ';';
+            if (!inherit_color)
+                out << " image-color: " << color_attr(core::icon_tint(icon, run.style.color))
+                    << ';';
+            out << "\" />";
             continue;
         }
         for (const auto& glyph : run_frame.glyphs) {
@@ -1156,7 +1165,21 @@ struct RuntimeUiDataModel::Impl {
     HistoryIcons log_icons;
     bool log_visible = false;
     std::set<std::string> visible_log_paths;
+    std::set<std::string> history_rml_paths;
     std::map<assets::AssetCacheKey, HistoryBinding> history;
+
+    void reconcile_history_rml_paths()
+    {
+        auto next = log_visible ? visible_log_paths : std::set<std::string>{};
+        for (const auto& [id, request] : dialogue_icons)
+            next.insert(request.path);
+        // RmlUi's file texture cache has its own lifetime, independent of the
+        // typed asset lease. Explicitly retire images no longer used by history.
+        for (const auto& path : history_rml_paths)
+            if (!next.contains(path))
+                Rml::ReleaseTexture(path);
+        history_rml_paths = std::move(next);
+    }
 
     void reconcile_history()
     {
@@ -1913,25 +1936,62 @@ void RuntimeUiDataModel::set_asset_manager(const assets::AssetManager* assets)
 void RuntimeUiDataModel::update_history_icons(Rml::ElementDocument* log)
 {
     std::set<std::string> visible;
-    if (m_impl->log_visible && !m_impl->log_icons.empty() && log && log->IsVisible()) {
-        const auto viewport = Rml::Rectanglei::FromSize(log->GetContext()->GetDimensions());
-        Rml::ElementList images;
-        log->GetElementsByTagName(images, "img");
-        for (auto* image : images) {
-            Rml::Rectanglei region;
-            // Include the image box itself and every scrolling ancestor after layout.
-            if (!image->IsVisible(true) ||
-                !Rml::ElementUtilities::GetClippingRegion(image, region, nullptr, true))
-                continue;
-            const auto clipped = region.Intersect(viewport);
-            if (clipped.Width() > 0 && clipped.Height() > 0)
-                visible.insert(image->GetAttribute<Rml::String>("src", ""));
+    std::set<Rml::Context*> changed_contexts;
+    if (!m_impl->log_icons.empty() || !m_impl->dialogue_icons.empty() ||
+        !m_impl->history_rml_paths.empty()) {
+        for (const auto& handle : m_impl->handles) {
+            auto* context = handle.context;
+            const auto viewport = Rml::Rectanglei::FromSize(context->GetDimensions());
+            for (int index = 0; index < context->GetNumDocuments(); ++index) {
+                auto* document = context->GetDocument(index);
+                Rml::ElementList images;
+                document->GetElementsByTagName(images, "img");
+                for (auto* image : images) {
+                    const auto path =
+                        image->GetAttribute<Rml::String>("data-nt-history-source", "");
+                    if (path.empty())
+                        continue;
+                    if (image->HasAttribute("data-nt-history-log")) {
+                        Rml::Rectanglei region;
+                        const bool intersects = m_impl->log_visible && document == log &&
+                                                log->IsVisible() && image->IsVisible(true) &&
+                                                Rml::ElementUtilities::GetClippingRegion(
+                                                    image, region, nullptr, true) &&
+                                                region.Intersect(viewport).Width() > 0 &&
+                                                region.Intersect(viewport).Height() > 0;
+                        // The fixed em dimensions reserve the inline box without
+                        // making RmlUi load every offscreen image during layout.
+                        const auto source = intersects ? path : Rml::String{};
+                        if (intersects)
+                            visible.insert(path);
+                        if (image->GetAttribute<Rml::String>("src", "") != source) {
+                            image->SetAttribute("src", source);
+                            changed_contexts.insert(context);
+                        }
+                    }
+                    if (image->HasAttribute("data-nt-history-current-color")) {
+                        if (const auto* property = image->GetProperty(Rml::PropertyId::Color)) {
+                            const auto color = property->Get<Rml::Colourb>();
+                            const auto* previous = image->GetLocalProperty("image-color");
+                            if (!previous || previous->Get<Rml::Colourb>() != color) {
+                                image->SetProperty(
+                                    "image-color",
+                                    color_attr({color.red, color.green, color.blue, color.alpha}));
+                                changed_contexts.insert(context);
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
     if (visible != m_impl->visible_log_paths) {
         m_impl->visible_log_paths = std::move(visible);
         m_impl->reconcile_history();
     }
+    for (auto* context : changed_contexts)
+        context->Update();
+    m_impl->reconcile_history_rml_paths();
     for (auto& [key, binding] : m_impl->history) {
         if (binding.pending && binding.pending->state() != assets::AssetRequestState::Pending) {
             if (binding.pending->state() == assets::AssetRequestState::Ready)
@@ -2251,7 +2311,7 @@ void RuntimeUiDataModel::refresh_gameplay(const std::string& typed_notification,
             {static_cast<std::uint64_t>(i), text_log_kind(entry.kind), entry.speaker.has_value(),
              entry.speaker ? entry.speaker->text() : std::string{}, entry.text,
              static_text_body_rml(entry.markup, entry.text, m_impl->asset_manager, project, locale,
-                                  m_impl->log_icons),
+                                  m_impl->log_icons, true),
              std::to_string(entry.occurrence_id),
              std::ranges::find(view.text_log.jumpable_occurrences, entry.occurrence_id) !=
                  view.text_log.jumpable_occurrences.end()});

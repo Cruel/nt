@@ -386,6 +386,93 @@ struct Fixture {
     }
 };
 
+void certify_icon_references(const std::filesystem::path& source)
+{
+    Fixture fixture(source);
+    const auto dialogue = fixture.root / "records/dialogues/story.yaml";
+    auto text = read(dialogue);
+    const std::string first = "text: \"First [icon=red] [pause 750ms lock] signal.\"";
+    require(text.find(first) != std::string::npos, "Fixture must contain its opening icon.");
+    text.replace(text.find(first), first.size(), "localized: icon.probe");
+    write(dialogue, text);
+    const auto catalog = fixture.root / "i18n/messages.yaml";
+    write(catalog, R"YAML(messages:
+  11111111-1111-4111-8111-111111111231:
+    key: icon.probe
+    kind: named
+    source: "[icon=red] [[icon=red]]"
+  11111111-1111-4111-8111-111111111232:
+    key: icon.literal
+    kind: named
+    source: "Literal [icon=red]"
+structuredMessageIds: {}
+)YAML");
+    const auto locale_policy = fixture.root / "i18n/project.yaml";
+    write(locale_policy,
+          read(locale_policy) +
+              "  fr:\n    supported: true\n    parentLocale: null\n    fontStack: null\n");
+    std::filesystem::create_directories(fixture.root / "i18n/locales");
+    const auto translation = fixture.root / "i18n/locales/fr.yaml";
+    write(translation, "11111111-1111-4111-8111-111111111231:\n  origin: ai\n  review: "
+                       "needs-review\n  sourceFingerprint: " +
+                           noveltea::authoring::native_localization_tracking_fingerprint(
+                               "[icon=red] [[icon=red]]") +
+                           "\n  text: \"Bonjour [icon=red]\"\n");
+    Json request{{"action", "entity-usages"},
+                 {"projectRoot", fixture.root.string()},
+                 {"collection", "assets"},
+                 {"id", "red"}};
+    const auto usages = command(request);
+    require(usages.value("ok", false), "Icon usages failed: " + usages.dump());
+    bool narrative = false, localized = false, translated = false;
+    for (const auto& usage : usages.at("usages")) {
+        if (usage.at("role") != "active-text-icon")
+            continue;
+        const auto path = usage.at("sourcePath").get<std::string>();
+        narrative |= path.starts_with("/dialogues/story/");
+        localized |= path == "/localization/messages/11111111-1111-4111-8111-111111111231/source";
+        translated |=
+            path == "/localization/translations/fr/11111111-1111-4111-8111-111111111231/text";
+        require(path.find("111111111232") == std::string::npos,
+                "An unbound literal Message must not be an icon usage.");
+    }
+    require(narrative && localized && translated,
+            "Native usages omitted a narrative or localized icon.");
+    std::string error;
+    auto session = noveltea::authoring::ProjectSession::open(fixture.root, error);
+    require(session != nullptr, "Cannot open icon graph fixture: " + error);
+    const auto graph = Json::parse(session->semantic_graph(session->working_revision()));
+    bool graph_narrative = false, graph_localized = false, graph_translated = false;
+    for (const auto& edge : graph.at("edges")) {
+        if (edge.at("role") != "active-text-icon" || edge.at("targetPath") != "/assets/red")
+            continue;
+        const auto path = edge.at("sourcePath").get<std::string>();
+        graph_narrative |= path.starts_with("/dialogues/story/");
+        graph_localized |=
+            path == "/localization/messages/11111111-1111-4111-8111-111111111231/source";
+        graph_translated |=
+            path == "/localization/translations/fr/11111111-1111-4111-8111-111111111231/text";
+    }
+    require(graph_narrative && graph_localized && graph_translated,
+            "Semantic graph omitted an icon reference.");
+    session.reset();
+    request["action"] = "entity-delete";
+    request["dryRun"] = true;
+    request["sourceRevision"] =
+        noveltea::authoring::exact_source_revision(read(fixture.root / "records/assets/red.yaml"));
+    require(!command(request).value("ok", false), "Referenced icon deletion must be blocked.");
+    request["action"] = "entity-rename";
+    request["toId"] = "red-renamed";
+    request["dryRun"] = false;
+    const auto renamed = command(request);
+    require(renamed.value("ok", false), "Icon rename failed: " + renamed.dump());
+    require(read(dialogue).find("[icon=red-renamed]") != std::string::npos &&
+                read(catalog).find("[icon=red-renamed] [[icon=red]]") != std::string::npos &&
+                read(translation).find("Bonjour [icon=red-renamed]") != std::string::npos &&
+                read(catalog).find("Literal [icon=red]") != std::string::npos,
+            "Rename must rewrite admitted icon operands and preserve literal text.");
+}
+
 void certify_public_text_stage(const std::filesystem::path& source)
 {
     Fixture fixture(source);
@@ -2020,6 +2107,10 @@ void certify_deferred_cache_hit_asset_proof(const std::filesystem::path& source)
 int main(int argc, char** argv)
 {
     try {
+        if (argc == 3 && std::string_view(argv[1]) == "--icon-references") {
+            certify_icon_references(argv[2]);
+            return 0;
+        }
         if (argc == 2 && std::string_view(argv[1]) == "--owner-session-smoke") {
             certify_owner_session_reuse();
             std::cout << "Native CLI owner session certification passed.\n";

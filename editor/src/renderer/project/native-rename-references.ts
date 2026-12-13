@@ -4,6 +4,17 @@ import { getJsonAtPointer, hasJsonAtPointer } from './json-pointer';
 import { isJsonObject, type JsonValue } from './json-value';
 import type { JsonPatchOperation } from './json-patch';
 
+function renameIconOperand(text: string, fromId: string, toId: string): string | null {
+  let replaced = false;
+  const next = text.replace(/\[\[|\[[^\]]*\]/gu, (tag) => {
+    const match = /^(\[icon=[ \t]*)([^ \t\]]+)/u.exec(tag);
+    if (!match || match[2] !== fromId) return tag;
+    replaced = true;
+    return `${match[1]}${toId}${tag.slice(match[0].length)}`;
+  });
+  return replaced ? next : null;
+}
+
 /** Native edges determine which references are real. The admitted source
  * value supplies the exact reference encoding, without whole-Project TS
  * validation or inferring relationships from text. */
@@ -31,7 +42,15 @@ export function nativeRenameReferencePatches(
       return { ok: false, reason: `Native reference is missing at ${originalPath}.` };
     const old = getJsonAtPointer(document, originalPath);
     let value: JsonValue;
-    if (isJsonObject(old) && old.collection === from.collection && old.id === from.id) {
+    if (edge.role === 'active-text-icon' || edge.role === 'stage-text-icon') {
+      const rewritten =
+        from.collection === 'assets' && typeof old === 'string'
+          ? renameIconOperand(old, from.id, toId)
+          : null;
+      if (rewritten === null)
+        return { ok: false, reason: `Native icon reference no longer matches at ${originalPath}.` };
+      value = rewritten;
+    } else if (isJsonObject(old) && old.collection === from.collection && old.id === from.id) {
       value = { ...old, id: toId };
     } else if (
       isJsonObject(old) &&
