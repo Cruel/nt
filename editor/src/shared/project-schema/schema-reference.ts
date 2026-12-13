@@ -251,6 +251,8 @@ let schemaReferenceDocumentsCache: readonly NovelTeaSchemaReferenceDocument[] | 
 let sharedReferenceModelsCache: readonly SchemaReferenceModel[] | undefined;
 let sharedReferenceDefinitionsCache: Readonly<Record<string, SchemaReferenceNode>> | undefined;
 let compactReferenceFilesCache: Readonly<Record<string, string>> | undefined;
+let rawSchemaFilesCache: Readonly<Record<string, string>> | undefined;
+const sourceReferenceJsonCache = new Map<string, Record<string, unknown>>();
 
 function schemaTitle(relativePath: string): string {
   const base = relativePath.replace(/^records\//, '').replace(/\.schema\.json$/, '');
@@ -275,24 +277,27 @@ function sourceFamily(
     | 'layouts';
 }
 
+function referenceSourceJson(relativePath: string, schema: z.ZodType): Record<string, unknown> {
+  const cached = sourceReferenceJsonCache.get(relativePath);
+  if (cached) return cached;
+  const source = sourceSchemaReferenceJson(schema, {
+    family: sourceFamily(relativePath),
+    rootSource: true,
+  });
+  sourceReferenceJsonCache.set(relativePath, source);
+  return source;
+}
+
 export function createNovelTeaRawSchemaFiles(): Readonly<Record<string, string>> {
-  return Object.freeze(
+  rawSchemaFilesCache ??= Object.freeze(
     Object.fromEntries(
       Object.entries(schemaSources).map(([relativePath, schema]) => [
         relativePath,
-        `${JSON.stringify(
-          canonicalizeJson(
-            sourceSchemaReferenceJson(schema, {
-              family: sourceFamily(relativePath),
-              rootSource: true,
-            }),
-          ),
-          null,
-          2,
-        )}\n`,
+        `${JSON.stringify(canonicalizeJson(referenceSourceJson(relativePath, schema)), null, 2)}\n`,
       ]),
     ),
   );
+  return rawSchemaFilesCache;
 }
 
 export function createNovelTeaSchemaReferenceDocuments(): readonly NovelTeaSchemaReferenceDocument[] {
@@ -307,7 +312,7 @@ export function createNovelTeaSchemaReferenceDocuments(): readonly NovelTeaSchem
           .split(' ')
           .map((word) => word.charAt(0).toUpperCase() + word.slice(1))
           .join(''),
-        sourceSchemaReferenceJson(schema, { family: sourceFamily(relativePath), rootSource: true }),
+        referenceSourceJson(relativePath, schema),
       ),
     })),
   );
