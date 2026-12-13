@@ -19,7 +19,8 @@ import zipfile
 from focused_render import authored_files, decode_png, GREEN, RED
 
 
-def player_witness(player, directory, invoke, shell_only=False, profile_shell=False):
+def player_witness(player, directory, invoke, shell_only=False, profile_shell=False,
+                   invariance=False):
     """Run the exported authored Project through the real native player.
 
     A fixed 60 Hz Debug player schedule drives normal input routing, not
@@ -49,10 +50,11 @@ def player_witness(player, directory, invoke, shell_only=False, profile_shell=Fa
     enter = [(10, "navigate:landing"), (15, "navigate:story"),
              (20, "inspect-feature:story:begin")]
     observe = re.compile(
-        r"NOVELTEA_SMOKE_TEXT frame=(\d+) dialogue=story segment=(\S+) "
+        r"NOVELTEA_SMOKE_TEXT frame=(\d+) dialogue=(\S+) segment=(\S+) "
         r"reveal=([\d.]+) history=(\d+) paused=(\d+) page=(\d+)")
 
-    def capture(name, frames, actions, data_root=data, pointers=()):
+    def capture(name, frames, actions, data_root=data, pointers=(), dialogue="story",
+                with_page=False):
         output = directory / f"{name}.png"
         schedule = directory / f"{name}.txt"
         schedule.write_text("".join(f"{frame} {json.dumps(action)}\n" for frame, action in actions),
@@ -78,8 +80,12 @@ def player_witness(player, directory, invoke, shell_only=False, profile_shell=Fa
         (directory / f"{name}.log").write_text(log, encoding="utf-8")
         assert process.returncode == 0, (name, log[-16000:])
         assert f"NOVELTEA_SMOKE_ACTIONS_EXECUTED={len(actions)}\n" in log, (name, log)
-        states = {int(frame): (segment, float(reveal), int(history), int(paused))
-                  for frame, segment, reveal, history, paused, _ in observe.findall(log)}
+        states = {
+            int(frame): (segment, float(reveal), int(history), int(paused)) +
+            ((int(page),) if with_page else ())
+            for frame, record, segment, reveal, history, paused, page in observe.findall(log)
+            if record == dialogue
+        }
         width, height, pixels = decode_png(output)
         assert (width, height) == (1280, 720)
         return states, pixels
@@ -95,6 +101,39 @@ def player_witness(player, directory, invoke, shell_only=False, profile_shell=Fa
     adv = (180, 530, 1100, 640)
     nvl = (140, 20, 400, 180)
     history = (380, 200, 520, 320)
+    if invariance:
+        pause = enter + [(42, "pause"), (43, "observe"), (80, "observe")]
+        short, short_pixels = capture("pause-short", 90, pause, data_root=directory / "pause-a")
+        long, long_pixels = capture("pause-long", 140, pause + [(120, "observe")],
+                                    data_root=directory / "pause-b")
+        assert short[43] == short[80] == short[90] == long[140], (short, long)
+        assert short[43][1] < 1, short
+        assert short_pixels == long_pixels, "Gameplay-clock pause changed rendered icon pixels"
+        resumed, _ = capture("resume", 230, pause + [(145, "resume"), (225, "observe")],
+                             data_root=directory / "pause-c")
+        assert resumed[225] == ("first", 1.0, 1, 0), resumed
+
+        # Record an actual page-advance message, restore the predecessor, and
+        # replay that resolved input without repeating its physical key event.
+        schedule = enter[:-1] + [(20, "inspect-feature:story:replay"), (100, "save"),
+                                (105, "capture-dialogue-advance"), (110, "key:Space"),
+                                (115, "observe"), (120, "load"), (121, "observe"),
+                                (125, "replay-dialogue-advance"), (130, "observe")]
+        traces = []
+        for suffix in ("a", "b"):
+            states, pixels = capture(f"page-replay-{suffix}", 145, schedule,
+                                     data_root=directory / f"replay-{suffix}",
+                                     dialogue="replay", with_page=True)
+            assert states[100] == states[121], states
+            assert states[100][-1] == 0, states
+            assert states[115] == states[130] and states[130][-1] == 1, states
+            assert states[145][2] == 1, states
+            traces.append((states, pixels))
+        assert traces[0] == traces[1], "Repeated semantic page replay diverged"
+        print("Fixture G invariance: paused icon pixels, resume, recorded semantic page "
+              "replay after load and repeated state/pixel identity passed.", flush=True)
+        return
+
     if profile_shell:
         # The fixture's authored system layouts use documented shell callbacks.
         # All preference edits and profile operations go through real SDL pointer
@@ -289,6 +328,8 @@ def main():
     parser.add_argument("--player-shell", action="store_true", help="Run extended shell inputs")
     parser.add_argument("--player-profile-shell", action="store_true",
                         help="Run authored profile and preferences shell inputs")
+    parser.add_argument("--player-invariance", action="store_true",
+                        help="Run pause clock and recorded semantic replay witnesses")
     parser.add_argument("--audio-host", type=Path, help="Run the authored package PCM witness")
     parser.add_argument("--compiler-identity", help="Configured CTest compiler identity")
     args = parser.parse_args()
@@ -321,7 +362,7 @@ def main():
 
         if args.player:
             player_witness(args.player.resolve(), Path(temp), invoke, args.player_shell,
-                           args.player_profile_shell)
+                           args.player_profile_shell, args.player_invariance)
             assert authored_files(root) == before, "Player witness mutated authored source"
             return
         if args.audio_host:

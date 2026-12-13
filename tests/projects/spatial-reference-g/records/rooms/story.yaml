@@ -15,3 +15,9 @@ data:
       localProperties: []
       defaultProperties: []
       inventories: []
+    - id: replay
+      label: Begin replay witness
+      traits: []
+      localProperties: []
+      defaultProperties: []
+      inventories: []

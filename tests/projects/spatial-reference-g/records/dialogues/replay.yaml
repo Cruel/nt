@@ -1,0 +1,17 @@
+id: replay
+label: Semantic icon page replay
+data:
+  displayName: Semantic icon page replay
+  entryBlockId: opening
+  blocks:
+    - id: opening
+      type: sequence
+      segments:
+        - id: pages
+          type: line
+          text:
+            text: "[icon=red][page][pause 1s lock][icon=green]"
+            markup: active-text
+  completion:
+    kind: room
+    id: hall
