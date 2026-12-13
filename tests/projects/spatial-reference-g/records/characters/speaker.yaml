@@ -1,0 +1,52 @@
+id: speaker
+label: Speaker
+data:
+  displayName: Speaker
+  defaults:
+    profileId: stage
+    expressionId: neutral
+  profiles:
+    - id: stage
+      label: Stage
+      layers:
+        - id: face
+          label: Face
+          role: face
+      defaultPoseId: standing
+      poses:
+        - id: standing
+          label: Standing
+          layers:
+            - layerId: face
+              visual:
+                kind: image
+                image: green
+              scale: 30
+      animationClips:
+        - id: speaking
+          label: Speaking
+          clock: gameplay
+          frames:
+            - durationMs: 100
+              layers:
+                - layerId: face
+                  visual:
+                    kind: image
+                    image: red
+                  scale: 40
+            - durationMs: 100
+              layers:
+                - layerId: face
+                  visible: false
+      automaticAnimations:
+        speaking:
+          clipId: speaking
+          role: face
+          syncMode: voice
+  expressions:
+    - id: neutral
+      label: Neutral
+  initialWorldState:
+    location:
+      kind: room
+      room: speech

@@ -13,6 +13,10 @@ data:
       label: Enter story
       direction: east
       target: story
+    - id: speech
+      label: Enter speech laboratory
+      direction: north
+      target: speech
   lifecycle:
     afterEnter:
       - id: radio-filters

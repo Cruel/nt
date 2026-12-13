@@ -16,11 +16,23 @@ data:
           exitId: landing
         }
     - id: enter
-      label: Enter the icon dialogue
+      label: Enter the settled story Room
       input: navigate
       navigate: {
           exitId: story
         }
+    - id: begin
+      label: Enter the icon dialogue
+      input: primary-activate
+      subjectAction:
+        subject: {
+            kind: feature,
+            feature: {
+              ownerKind: room,
+              room: story,
+              featureId: begin
+            }
+          }
       expectations:
         - id: active
           type: ui-element

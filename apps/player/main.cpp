@@ -21,6 +21,7 @@
 #include <cmath>
 #include <filesystem>
 #include <fstream>
+#include <iomanip>
 #include <memory>
 #include <optional>
 #include <span>
@@ -84,8 +85,9 @@ std::optional<std::vector<SmokeRuntimeAction>> read_smoke_runtime_actions(const 
         SmokeRuntimeAction action{};
         std::istringstream row(line);
         std::string extra;
-        if (!(row >> action.frame >> action.action) || row >> extra || action.frame == 0 ||
-            action.frame >= limit || (!actions.empty() && action.frame < actions.back().frame))
+        if (!(row >> action.frame >> std::quoted(action.action)) || row >> extra ||
+            action.frame == 0 || action.frame >= limit ||
+            (!actions.empty() && action.frame < actions.back().frame))
             return std::nullopt;
         if (action.action != "pause" && action.action != "resume" && action.action != "save" &&
             action.action != "autosave" && action.action != "load" &&
@@ -101,7 +103,8 @@ std::optional<std::vector<SmokeRuntimeAction>> read_smoke_runtime_actions(const 
             !action.action.starts_with("navigate:") &&
             !action.action.starts_with("inspect-feature:") &&
             !action.action.starts_with("save-slot:") && !action.action.starts_with("load-slot:") &&
-            !action.action.starts_with("key:"))
+            !action.action.starts_with("key:") && !action.action.starts_with("key-down:") &&
+            !action.action.starts_with("key-up:"))
             return std::nullopt;
         actions.push_back(std::move(action));
     }
@@ -168,8 +171,12 @@ bool run_smoke_runtime_action(noveltea::Engine& engine, const SmokeRuntimeAction
         slot = core::TypedSaveSlotId::manual(static_cast<std::uint32_t>(number[0] - '0'));
     }
     bool ok = true;
-    if (action.action.starts_with("key:")) {
-        const auto key = SDL_GetKeyFromName(action.action.substr(4).c_str());
+    if (action.action.starts_with("key:") || action.action.starts_with("key-down:") ||
+        action.action.starts_with("key-up:")) {
+        const bool press = !action.action.starts_with("key-up:");
+        const bool release = !action.action.starts_with("key-down:");
+        const auto key =
+            SDL_GetKeyFromName(action.action.substr(action.action.find(':') + 1).c_str());
         if (key == SDLK_UNKNOWN)
             return false;
         SDL_Event event{};
@@ -177,10 +184,12 @@ bool run_smoke_runtime_action(noveltea::Engine& engine, const SmokeRuntimeAction
         event.key.key = key;
         event.key.scancode = SDL_GetScancodeFromKey(key, nullptr);
         event.key.down = true;
-        ok = SDL_PushEvent(&event);
+        if (press)
+            ok = SDL_PushEvent(&event);
         event.type = SDL_EVENT_KEY_UP;
         event.key.down = false;
-        ok = SDL_PushEvent(&event) && ok;
+        if (release)
+            ok = SDL_PushEvent(&event) && ok;
     } else if (action.action == "pause" || action.action == "resume")
         ok = EngineTooling::set_smoke_gameplay_paused(engine, action.action == "pause");
     else if (action.action == "save" || action.action == "autosave" ||

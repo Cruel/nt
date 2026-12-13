@@ -521,6 +521,13 @@ if(BUILD_TESTING)
                 "$<TARGET_FILE:noveltea-native-cli>" "${CMAKE_SOURCE_DIR}"
                 "--compiler-identity=${NOVELTEA_NATIVE_CLI_COMPILER_IDENTITY}")
         set_tests_properties(native_cli_spatial_reference_g PROPERTIES TIMEOUT 180 SKIP_RETURN_CODE 77)
+        add_test(NAME native_cli_spatial_reference_g_audio
+            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tests/native_cli/spatial_reference_g.py"
+                "$<TARGET_FILE:noveltea-native-cli>" "${CMAKE_SOURCE_DIR}"
+                --audio-host "$<TARGET_FILE:noveltea_host_tests>"
+                "--compiler-identity=${NOVELTEA_NATIVE_CLI_COMPILER_IDENTITY}")
+        set_tests_properties(native_cli_spatial_reference_g_audio PROPERTIES
+            TIMEOUT 120 SKIP_RETURN_CODE 77 LABELS "audio;presentation;fixture-g")
         add_test(NAME native_cli_focused_stage_preparation
             COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tests/native_cli/stage_preparation.py"
                 "$<TARGET_FILE:noveltea-native-cli>" "${CMAKE_SOURCE_DIR}" --render)

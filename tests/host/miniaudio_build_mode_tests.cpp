@@ -28,6 +28,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdint>
+#include <cstdlib>
 #include <fstream>
 #include <limits>
 #include <memory>
@@ -1779,6 +1780,310 @@ TEST_CASE("Phase 5B checkpoint reconstruction restores real mixer output and loc
     executor.begin_shutdown();
     (void)executor.dispatch_owner_completions(std::numeric_limits<std::size_t>::max());
     assets.bind_audio_loader(nullptr);
+}
+
+TEST_CASE("Fixture G authored radio and speech share the physical mixer", "[.fixture-g][audio]")
+{
+    using namespace std::chrono_literals;
+    using Purpose = core::compiled::AudioPurpose;
+    using Range = core::compiled::AudioLoopRange;
+    const auto* root = std::getenv("NOVELTEA_FIXTURE_G_PACKAGE_ROOT");
+    REQUIRE(root);
+    assets::AssetManager assets;
+    assets.mount("project", std::make_shared<assets::DirectoryAssetSource>(root));
+    std::ifstream input(std::filesystem::path(root) / "game", std::ios::binary);
+    REQUIRE(input.good());
+    auto decoded = core::decode_compiled_project(nlohmann::json::parse(input), "fixture-g/game");
+    REQUIRE(decoded);
+    const auto& project = decoded.value();
+    const auto radio = core::AssetId::create("radio").value();
+    const auto speaker = core::CharacterId::create("speaker").value();
+    auto backend = make_miniaudio_backend({.enable_device = false});
+    auto* mixer = backend.get();
+    AudioSystem audio(std::move(backend));
+    const jobs::JobExecutionConfig cooperative{.mode = jobs::JobExecutionMode::Cooperative,
+                                               .worker_count = 0};
+    REQUIRE(audio.initialize(assets, cooperative));
+    assets.bind_audio_loader(&audio);
+    jobs::InlineJobExecutor executor;
+    auto residency = std::make_shared<assets::AssetResidencyManager>(
+        assets::ResidencyBudget{.source_bytes = 64 * 1024 * 1024,
+                                .prepared_cpu_bytes = 64 * 1024 * 1024,
+                                .gpu_bytes = 64 * 1024 * 1024,
+                                .audio_bytes = 64 * 1024 * 1024,
+                                .temporary_bytes = 64 * 1024 * 1024});
+    REQUIRE(assets.configure_async_requests(executor, residency));
+    assets::MandatoryPublicationScope leases(assets, assets::AssetLeaseLookupScope::Runtime);
+    std::vector<assets::StructuredAssetRequestDescriptor> requests;
+    for (auto kind : {AudioClipKind::Music, AudioClipKind::Voice}) {
+        const assets::AudioAssetRequest request{
+            .path = "project:/assets/audio/radio.wav", .mode = AudioLoadMode::Auto, .kind = kind};
+        requests.push_back({.request = request,
+                            .cache_key = assets::make_audio_cache_key(
+                                request, assets.source_generation_on_owner())});
+    }
+    assets::MandatoryAssetRequestGroup group(assets, std::move(requests));
+    REQUIRE(executor.run_until_idle(256));
+    group.poll_on_owner();
+    auto ready = group.take_ready_leases_on_owner();
+    REQUIRE(ready);
+    auto transaction =
+        leases.begin_transaction_on_owner(std::move(*ready), assets.source_generation_on_owner());
+    REQUIRE(transaction.commit_on_owner(false));
+    ProjectAudioAssetResolver resolver;
+    resolver.install(project, "en");
+    REQUIRE((resolver.physical_loop_range(radio, Purpose::Music) == Range{125, 500}));
+    RuntimeAudioAdapter adapter(audio, resolver, assets);
+    RuntimePresentationBridge bridge(adapter);
+    auto mix = project.settings().audio;
+    REQUIRE(mix.voice_ducking.enabled);
+    // Measure Music-only PCM, while the pre-fader Voice signal still drives
+    // the authored speaking animation and reactive transform.
+    mix.voice.muted = true;
+    adapter.set_mix_settings(mix);
+    const auto fresh_scripts = [&] {
+        auto scripts = std::make_unique<script::ScriptRuntime>();
+        REQUIRE(scripts->initialize({&assets}));
+        REQUIRE(scripts->prepare_project_modules(project));
+        REQUIRE(scripts->run_project_bootstrap());
+        REQUIRE(scripts->freeze_project_hooks());
+        return scripts;
+    };
+    auto scripts = fresh_scripts();
+    core::TypedMemorySaveSlotStore saves;
+    auto created = runtime::RuntimeSession::create(
+        project, *scripts, test_support::presentation_model(), bridge, saves, "en");
+    REQUIRE(created);
+    auto session = std::move(created).value();
+    std::optional<runtime::RuntimePublication> publication;
+    const auto accept = [&](const runtime::RuntimeDispatchResult& result) {
+        for (const auto& diagnostic : result.diagnostics)
+            UNSCOPED_INFO(diagnostic.code + ": " + diagnostic.message);
+        REQUIRE(result.diagnostics.empty());
+        REQUIRE(result.accepted());
+        if (result.publication)
+            publication = result.publication;
+    };
+    const auto dispatch = [&](core::RuntimeInputMessage message) {
+        accept(session->dispatch(std::move(message)));
+    };
+    const auto flush = [&](const RuntimePresentationDispatchResult& result) {
+        for (const auto& diagnostic : result.diagnostics)
+            UNSCOPED_INFO(diagnostic.code + ": " + diagnostic.message);
+        REQUIRE(result.diagnostics.empty());
+        for (const auto& event : result.inputs)
+            dispatch(event);
+    };
+    const auto settle = [&] {
+        for (unsigned i = 0; i < 32; ++i) {
+            flush(bridge.flush());
+            flush(bridge.poll_audio());
+            dispatch(core::AdvanceTimeInput{});
+            if (session->checkpoint_service().readiness().can_capture())
+                return;
+        }
+        FAIL("Fixture G did not reach a settled checkpoint");
+    };
+    const auto capture = [&](unsigned blocks) {
+        constexpr std::size_t block_samples = 480 * 2;
+        std::vector<float> pcm(blocks * block_samples);
+        for (unsigned i = 0; i < blocks; ++i) {
+            REQUIRE(mixer->read_headless_pcm(
+                std::span<float>{pcm}.subspan(i * block_samples, block_samples)));
+            audio.update(0.01F);
+            flush(bridge.poll_audio());
+        }
+        return pcm;
+    };
+    const auto room = [&](std::string_view expected) {
+        REQUIRE(publication);
+        REQUIRE(publication->presentation.current_room);
+        CHECK(publication->presentation.current_room->text() == expected);
+    };
+    const auto position = [&] {
+        // This is a host-only observation of the exact generation-qualified
+        // desired track; no cursor is imported into the Session/save state.
+        std::optional<double> result;
+        for (unsigned i = 0; i < 16; ++i) {
+            const auto p = audio.track_normalized_position(
+                "noveltea.runtime.desired.background-music." + std::to_string(i));
+            if (p) {
+                REQUIRE_FALSE(result);
+                result = p;
+            }
+        }
+        REQUIRE(result);
+        return *result;
+    };
+    const auto reference = [&](bool filtered_room) {
+        auto clean = make_miniaudio_backend({.enable_device = false});
+        REQUIRE(clean->initialize(assets, cooperative));
+        const auto clip = prepare_audio(*clean, assets,
+                                        {.path = "project:/assets/audio/radio.wav",
+                                         .mode = AudioLoadMode::Auto,
+                                         .kind = AudioClipKind::Music});
+        REQUIRE(clip);
+        const auto voice = clean->play(clip.value().asset.clip, {.bus = AudioBus::Music,
+                                                                 .loop = true,
+                                                                 .start_paused = true,
+                                                                 .loop_range = Range{125, 500}});
+        REQUIRE(voice);
+        REQUIRE(clean->set_bus_filter(
+            AudioBus::Music,
+            {.kind = AudioFilterKind::LowPass,
+             .parameters = AudioPassFilter{.cutoff_hz = filtered_room ? 400. : 800.},
+             .transition = AudioFilterTransition::Reconstruct}));
+        if (filtered_room) {
+            REQUIRE(clean->set_bus_filter(
+                AudioBus::Music, {.kind = AudioFilterKind::HighPass,
+                                  .parameters = AudioPassFilter{.cutoff_hz = 100., .order = 4},
+                                  .transition = AudioFilterTransition::Reconstruct}));
+            REQUIRE(clean->set_bus_filter(
+                AudioBus::Music,
+                {.kind = AudioFilterKind::Reverb,
+                 .parameters = AudioReverbFilter{.room_size = .6, .damping = .2, .wet = .5},
+                 .transition = AudioFilterTransition::Reconstruct}));
+        }
+        clean->set_paused(voice, false);
+        std::vector<float> pcm(480 * 2 * 100);
+        for (unsigned i = 0; i < 100; ++i)
+            REQUIRE(clean->read_headless_pcm(std::span<float>{pcm}.subspan(i * 960, 960)));
+        REQUIRE(rms(pcm) > 0.001F);
+        return pcm;
+    };
+    const auto compare = [&](const std::vector<float>& expected) {
+        const auto actual = capture(100);
+        REQUIRE(actual.size() == expected.size());
+        float error = 0;
+        for (std::size_t i = 0; i < actual.size(); ++i)
+            error = std::max(error, std::abs(actual[i] - expected[i]));
+        CAPTURE(error, rms(actual), rms(expected));
+        CHECK(error < .0001F);
+    };
+    const auto replace = [&](const core::RuntimeInputMessage& message) {
+        auto next_scripts = fresh_scripts();
+        const auto* target = session->rollback_target(message);
+        const auto* load = std::get_if<core::LoadRuntimeInput>(&message);
+        REQUIRE((target || load));
+        auto candidate =
+            load ? runtime::RuntimeSession::restore(project, *next_scripts,
+                                                    test_support::presentation_model(), bridge,
+                                                    saves, load->slot, "en")
+                 : session->prepare_rollback_candidate(target->id, *next_scripts, bridge, saves);
+        REQUIRE(candidate);
+        bridge.begin_replacement(core::PresentationCancellationReason::CheckpointLoad);
+        session.reset();
+        accept(candidate.value()->publish_initial_state());
+        bridge.finish_replacement(true);
+        session = std::move(candidate).value();
+        scripts = std::move(next_scripts);
+        audio.update(0.F);
+        settle();
+        CHECK_FALSE(adapter.take_speech_frame().sample().voice_active);
+        CHECK(mixer->stats().voices_active == 1);
+    };
+    dispatch(core::StartRuntimeInput{});
+    settle();
+    room("hall");
+    CHECK(position() == Catch::Approx(.5).margin(.03));
+    const auto slot = core::TypedSaveSlotId::quicksave();
+    dispatch(core::SaveRuntimeInput{slot});
+    dispatch(core::NavigateRoomInput{core::RoomExitId::create("landing").value()});
+    settle();
+    room("landing");
+    (void)capture(25);
+    const auto filter_blocks = mixer->stats().headless_filter_blocks;
+    CHECK(std::ranges::all_of(filter_blocks, [](auto blocks) { return blocks > 0; }));
+    replace(core::RollbackInput{1});
+    room("hall");
+    const auto hall = reference(false);
+    compare(hall);
+    replace(core::RollforwardInput{1});
+    room("landing");
+    const auto filtered = reference(true);
+    compare(filtered);
+    CHECK(hall != filtered);
+    replace(core::LoadRuntimeInput{slot});
+    room("hall");
+    compare(hall);
+
+    dispatch(core::NavigateRoomInput{core::RoomExitId::create("landing").value()});
+    settle();
+    dispatch(core::NavigateRoomInput{core::RoomExitId::create("speech").value()});
+    settle();
+    room("speech");
+    // The authored Lua seek targets 375 ms of the 500 ms clip. Pump actual
+    // PCM until its newly primed cursor becomes visible.
+    bool sought = false;
+    for (unsigned i = 0; i < 8; ++i) {
+        (void)capture(1);
+        if (position() > .72 && position() < .95) {
+            sought = true;
+            break;
+        }
+    }
+    REQUIRE(sought);
+    (void)capture(40);
+    const auto baseline = rms(capture(10));
+    REQUIRE(baseline > .001F);
+    dispatch(
+        core::PrimaryActivateInput{core::compiled::FeatureInteractionSubject{core::RoomFeatureRef{
+            core::RoomId::create("speech").value(), core::FeatureId::create("begin").value()}}});
+    for (unsigned i = 0; i < 32; ++i) {
+        flush(bridge.flush());
+        flush(bridge.poll_audio());
+        dispatch(core::AdvanceTimeInput{});
+        if (publication && publication->gameplay_ui.dialogue)
+            break;
+    }
+    REQUIRE(publication);
+    REQUIRE(publication->gameplay_ui.dialogue);
+    const auto& line = *publication->gameplay_ui.dialogue;
+    REQUIRE(line.segment);
+    dispatch(core::AdvanceDialogueRevealInput{line.frame, line.dialogue, *line.segment, 1., false});
+    flush(bridge.flush());
+    // Use the actual authored Stage snapshot; only texture lookup is replaced
+    // by known logical extents, because this PCM witness owns no GPU.
+    class LogicalImages final : public SpriteResourceResolver {
+    public:
+        core::Result<PreparedSpriteVisual, core::Diagnostics>
+        resolve(std::optional<core::AssetId>, std::optional<core::MaterialId>,
+                std::string_view) override
+        {
+            return core::Result<PreparedSpriteVisual, core::Diagnostics>::success(
+                {.logical_size = Size{8, 8}});
+        }
+    } images;
+    StagePresentationBackend stage(images);
+    REQUIRE(stage.reconcile(publication->presentation, {1920, 1080}));
+    core::RuntimeClockUpdate clock;
+    const auto first = capture(2);
+    auto signal = adapter.take_speech_frame();
+    REQUIRE(signal.sample(speaker).voice_active);
+    stage.realize(clock);
+    stage.sample_character_speech(clock, signal);
+    (void)stage.sample_reactive(*stage.frame(), stage.frame()->outputs, clock, {}, signal);
+    const auto later = capture(10);
+    signal = adapter.take_speech_frame();
+    REQUIRE(signal.sample(speaker).voice_active);
+    clock.gameplay_time += 120ms;
+    clock.unscaled_presentation_time += 120ms;
+    stage.realize(clock);
+    stage.sample_character_speech(clock, signal);
+    const auto moved =
+        stage.sample_reactive(*stage.frame(), stage.frame()->outputs, clock, {}, signal);
+    REQUIRE(moved);
+    const auto& neutral = stage.frame()->outputs.front().geometry.sprites.front();
+    const auto& reactive = moved->outputs.front().geometry.sprites.front();
+    CHECK(reactive.corners[0].x > neutral.corners[0].x);
+    REQUIRE(std::ranges::any_of(stage.frame()->sprites, [](const auto& pair) {
+        return pair.second.visual.speaking_track.has_value();
+    }));
+    CHECK(rms(later) < rms(first));
+    CHECK(rms(later) < baseline);
+    CHECK(mixer->stats().backend_errors == 0);
+    CHECK(mixer->stats().stream_underruns == 0);
+    CHECK(adapter.take_async_diagnostics().empty());
 }
 
 TEST_CASE("miniaudio threaded resource manager progresses in threaded host builds")

@@ -223,11 +223,23 @@ data:
               width: 1
             }
     - id: enter-story
-      label: Enter the Dialogue
+      label: Enter the settled story Room
       input: navigate
       navigate: {
           exitId: story
         }
+    - id: begin-story
+      label: Enter the Dialogue
+      input: primary-activate
+      subjectAction:
+        subject: {
+            kind: feature,
+            feature: {
+              ownerKind: room,
+              room: story,
+              featureId: begin
+            }
+          }
       expectations:
         - id: dialogue
           type: active-flow

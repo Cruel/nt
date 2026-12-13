@@ -1,0 +1,58 @@
+id: story
+label: Begin dialogue in a settled Room
+data:
+  rules:
+    - id: story
+      verb: inspect
+      slots:
+        - slotId: target
+          selectors:
+            - kind: exact
+              subject: {
+                  kind: feature,
+                  feature: {
+                    ownerKind: room,
+                    room: story,
+                    featureId: begin
+                  }
+                }
+      offer: {
+          slotId: target,
+          rank: 20,
+          primary: true
+        }
+      priority: 20
+      program:
+        instructions:
+          - {
+              id: enter,
+              kind: call-dialogue,
+              dialogue: story
+            }
+    - id: speech
+      verb: inspect
+      slots:
+        - slotId: target
+          selectors:
+            - kind: exact
+              subject: {
+                  kind: feature,
+                  feature: {
+                    ownerKind: room,
+                    room: speech,
+                    featureId: begin
+                  }
+                }
+      offer: {
+          slotId: target,
+          rank: 20,
+          primary: true
+        }
+      priority: 20
+      program:
+        instructions:
+          - {
+              id: enter,
+              kind: call-dialogue,
+              dialogue: speech
+            }

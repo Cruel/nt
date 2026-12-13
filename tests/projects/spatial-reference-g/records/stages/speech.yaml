@@ -1,0 +1,57 @@
+id: speech
+label: Speech response
+data:
+  space: canvas-2d
+  nodes:
+    - id: camera
+      camera:
+        projection: canvas-2d
+        referenceSize: [
+          1920,
+          1080
+          ]
+    - id: reactive
+      transform:
+        position: [
+          240,
+          240,
+          0
+          ]
+      bounds:
+        x: 0
+        "y": 0
+        width: 180
+        height: 180
+      visual:
+        kind: image
+        image: red
+      reactiveDrivers:
+        - type: speech-reactive
+          property: position
+          clock: gameplay
+          source: voice
+          speaker: speaker
+          attackMs: 20
+          releaseMs: 100
+          amplitude: [
+            480,
+            0,
+            0
+            ]
+    - id: speaker
+      transform:
+        position: [
+          1200,
+          450,
+          0
+          ]
+  cast:
+    - id: speaker
+      node: [
+        speaker
+        ]
+      character: speaker
+      condition: always
+      profileId: stage
+      poseId: standing
+      expressionId: neutral

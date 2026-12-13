@@ -8,8 +8,10 @@ data:
         slotId: world,
         stage: world
       }
-  lifecycle:
-    afterEnter:
-      - id: begin
-        kind: call-dialogue
-        dialogue: story
+  features:
+    - id: begin
+      label: Begin story
+      traits: []
+      localProperties: []
+      defaultProperties: []
+      inventories: []

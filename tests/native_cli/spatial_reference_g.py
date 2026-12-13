@@ -14,6 +14,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import zipfile
 
 from focused_render import authored_files, decode_png, GREEN, RED
 
@@ -43,7 +44,10 @@ def player_witness(player, directory, invoke):
             "textScale": {"enabled": True, "minimum": 1, "maximum": 2}},
     }), encoding="utf-8")
     data = directory / "player-data"
-    enter = [(10, "navigate:landing"), (20, "navigate:story")]
+    # Start dialogue in a settled Room, not from an in-flight Room transition
+    # (which deliberately is not a rollback capture boundary).
+    enter = [(10, "navigate:landing"), (15, "navigate:story"),
+             (20, "inspect-feature:story:begin")]
     observe = re.compile(
         r"NOVELTEA_SMOKE_TEXT frame=(\d+) dialogue=story segment=(\S+) "
         r"reveal=([\d.]+) history=(\d+) paused=(\d+) page=(\d+)")
@@ -147,6 +151,7 @@ def main():
     parser.add_argument("cli", type=Path)
     parser.add_argument("source", type=Path)
     parser.add_argument("--player", type=Path, help="Run the packaged Debug player witness instead")
+    parser.add_argument("--audio-host", type=Path, help="Run the authored package PCM witness")
     parser.add_argument("--compiler-identity", help="Configured CTest compiler identity")
     args = parser.parse_args()
     if args.compiler_identity == "":
@@ -179,6 +184,18 @@ def main():
         if args.player:
             player_witness(args.player.resolve(), Path(temp), invoke)
             assert authored_files(root) == before, "Player witness mutated authored source"
+            return
+        if args.audio_host:
+            package = Path(temp) / "fixture.ntpkg"
+            invoke("package", "export", "--output", package)
+            extracted = Path(temp) / "package"
+            with zipfile.ZipFile(package) as archive:
+                archive.extractall(extracted)
+            process = subprocess.run(
+                [str(args.audio_host.resolve()), "[.fixture-g]"],
+                env={**env, "NOVELTEA_FIXTURE_G_PACKAGE_ROOT": str(extracted)},
+                timeout=90, check=True)
+            assert authored_files(root) == before, "PCM witness mutated authored source"
             return
 
         first = invoke("test", "run", "player-loop")["native"]["report"]

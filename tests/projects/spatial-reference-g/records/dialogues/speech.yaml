@@ -1,0 +1,24 @@
+id: speech
+label: Speech witness
+data:
+  displayName: Speech witness
+  defaultSpeaker: speaker
+  entryBlockId: opening
+  blocks:
+    - id: opening
+      type: sequence
+      segments:
+        - id: voiced
+          type: line
+          speaker: speaker
+          text: Voiced radio signal.
+          cues:
+            - id: voice
+              kind: voice
+              asset: radio
+        - id: silent
+          type: line
+          text: Silent checkpoint.
+  completion:
+    kind: room
+    id: hall

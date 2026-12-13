@@ -1,0 +1,17 @@
+id: inspect
+label: Inspect subject
+data:
+  slots:
+    - id: target
+      label: Target
+      prompt: Choose a subject
+      selectors:
+        - kind: any-subject
+  bindingOrder: [
+    target
+    ]
+  actionText: Inspect
+  completedCommandText: 'Inspect {target}'
+  defaultProgram: {
+      outcome: unhandled
+    }

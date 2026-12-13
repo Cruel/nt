@@ -948,9 +948,10 @@ bool RuntimeUiActionGateway::action_quicksave()
 
 bool RuntimeUiActionGateway::action_quickload()
 {
-    const auto* slot = shell_slot(core::TypedSaveSlotId::quicksave());
-    if (!slot || !slot->occupied)
-        return invalid("runtime_ui.invalid_load_slot", "Quicksave slot is not occupied");
+    // The shell slot projection is refreshed for menu interactions, not on
+    // every gameplay save. A physical F9 after F5 must consult the live
+    // save store through the runtime replacement authority, not that cache.
+    // The same authority rejects missing or incompatible checkpoints.
     return dispatch_input(core::LoadRuntimeInput{core::TypedSaveSlotId::quicksave()});
 }
 

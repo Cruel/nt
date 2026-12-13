@@ -1,0 +1,28 @@
+id: speech
+label: Speech laboratory
+data:
+  displayName: Speech laboratory
+  description: Seek the radio and drive both retained speech consumers with a Voice cue.
+  stages:
+    - slotId: speech
+      stage: speech
+  lifecycle:
+    afterEnter:
+      - id: radio-seek
+        kind: run-lua
+        source: |
+          local result, err = audio.seek('background-music', 375)
+          assert(result and result.ok and result.matched == 1, err)
+          assert(audio.set_filter({kind='bus', purpose='music'},
+              {kind='low-pass', cutoff_hz=400}, {owner='current-room'}))
+          assert(audio.set_filter({kind='bus', purpose='music'},
+              {kind='high-pass', cutoff_hz=100, order=4}, {owner='current-room'}))
+          assert(audio.set_filter({kind='bus', purpose='music'},
+              {kind='reverb', room_size=0.6, damping=0.2, wet=0.5}, {owner='current-room'}))
+  features:
+    - id: begin
+      label: Begin speech witness
+      traits: []
+      localProperties: []
+      defaultProperties: []
+      inventories: []

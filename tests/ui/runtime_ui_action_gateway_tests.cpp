@@ -323,7 +323,12 @@ TEST_CASE("RuntimeUiActionGateway routes exact Text Log jumps and quick slots", 
           9007199254740993ULL);
     CHECK(gateway.action_quicksave());
     CHECK(std::get<core::SaveRuntimeInput>(*sink.last_gameplay_input).slot.is_quicksave());
-    CHECK_FALSE(gateway.action_quickload());
+    // Quickload is a gameplay action. The authoritative runtime store, not
+    // an absent or stale menu-slot projection, decides whether it can load.
+    CHECK(gateway.action_quickload());
+    CHECK(std::get<core::LoadRuntimeInput>(*sink.last_gameplay_input).slot.is_quicksave());
+    gateway.set_shell_slots({{.slot = core::TypedSaveSlotId::quicksave(), .occupied = false}});
+    CHECK(gateway.action_quickload());
     gateway.set_shell_slots({{.slot = core::TypedSaveSlotId::quicksave(), .occupied = true}});
     CHECK(gateway.action_quickload());
     CHECK(std::get<core::LoadRuntimeInput>(*sink.last_gameplay_input).slot.is_quicksave());
