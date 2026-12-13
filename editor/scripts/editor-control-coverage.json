@@ -339,7 +339,7 @@
     },
     "materials/MaterialEditor.tsx": {
       "onChange": 3,
-      "onClick": 10,
+      "onClick": 12,
       "onReset": 1,
       "onSetPath": 1,
       "onValueChange": 7

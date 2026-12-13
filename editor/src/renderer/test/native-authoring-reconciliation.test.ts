@@ -403,7 +403,15 @@ describe.skipIf(!addon)('native dirty Project reconciliation and transactional S
       working.snapshot()?.recordSnapshots?.['compositions/new-composition']?.normalized,
     ).toMatchObject({ data: { nodes: [{ id: 'group', children: [{ id: 'child' }] }] } });
     expect(working.snapshot()?.recordSnapshots?.['stages/new-world']?.normalized).toMatchObject({
-      data: { space: 'world-3d', nodes: [{ id: 'camera' }, { id: 'mesh' }] },
+      data: {
+        space: 'world-3d',
+        nodes: [
+          { id: 'camera' },
+          { id: 'default-ambient-light', light: { kind: 'hemisphere' } },
+          { id: 'default-key-light', light: { kind: 'directional' } },
+          { id: 'mesh' },
+        ],
+      },
     });
   }, 120_000);
   it('keeps newly staged and saved Layout companion text sources present in native validation', async () => {

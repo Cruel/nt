@@ -134,7 +134,8 @@ function archiveDeclaration(entry, name) {
   const cached = cachedArchives[/^\$\{(_noveltea_[a-z0-9_]+)\}$/.exec(rawUrl)?.[1]];
   if (cached && hash !== `SHA256=${cached.sha256}`)
     throw new Error(`Cached source declaration disagrees with FetchContent hash pin for ${name}`);
-  return { url: cached?.origin ?? expandPin(rawUrl, name), hash, cached: !!cached };
+  const downloadName = /\bDOWNLOAD_NAME\s+"?([^\s"\)]+)/i.exec(entry)?.[1];
+  return { url: cached?.origin ?? expandPin(rawUrl, name), hash, cached: !!cached, downloadName };
 }
 
 function verifyFetchedVersion(name, pinned) {
@@ -228,10 +229,12 @@ function verifyResolvedFetchedSource(name, source, licenseSources) {
   const localCacheArchive = cacheRoot && localArchive &&
     /^dependencies\/source-archive\/[a-f0-9]{64}\/source\.tar\.gz$/.test(
       path.relative(path.resolve(cacheRoot), localArchive).split(path.sep).join('/'));
-  if (!archives.some((entry) => entry.hash === expectedHash &&
-      (entry.url === url || localCacheArchive)))
+  const declaredArchive = archives.find((entry) => entry.hash === expectedHash &&
+      (entry.url === url || localCacheArchive));
+  if (!declaredArchive)
     throw new Error(`Resolved download for ${name} disagrees with CMake URL/hash pin`);
-  const archive = localCacheArchive ? localArchive : path.join(prefix, path.posix.basename(new URL(url).pathname));
+  const archive = localCacheArchive ? localArchive : path.join(prefix,
+    declaredArchive.downloadName ?? path.posix.basename(new URL(url).pathname));
   if (!existsSync(archive))
     throw new Error(`Cannot attest extracted ${name} without downloaded archive: ${archive}`);
   const actualHash = createHash(pinnedHash[1].toLowerCase()).update(readFileSync(archive)).digest('hex');

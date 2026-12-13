@@ -3,6 +3,7 @@ include(FetchContent)
 noveltea_fetchcontent_declare(ozz
     URL https://codeload.github.com/guillaumeblanc/ozz-animation/tar.gz/refs/tags/0.17.0
     URL_HASH SHA256=22b4401c77a2be68acb0a8aa2e857f94dbaccfed3ab25e304a1ddea4c546e86b
+    DOWNLOAD_NAME ozz-animation-0.17.0.tar.gz
     SOURCE_SUBDIR noveltea-no-upstream-cmake
     DOWNLOAD_EXTRACT_TIMESTAMP TRUE
 )

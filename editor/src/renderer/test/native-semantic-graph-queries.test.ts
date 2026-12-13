@@ -772,6 +772,20 @@ describe('revision-pinned native graph presentation-only queries', () => {
     expect(snapshot.graph.edgesById.get(edge.id)).toMatchObject(edge);
     expect(semanticUsagesForTarget(snapshot, stage)).toMatchObject([{ role: 'stage-mount' }]);
   });
+  it.each([
+    ['active-text-icon', 'preview-ui'],
+    ['stage-text-icon', 'preview-visual'],
+  ] as const)('projects %s dependency edges', (role, facet) => {
+    const edge = {
+      ...fixture.edges[0]!,
+      role,
+      facets: ['reference-integrity', 'tooling-reference', facet, 'resource'],
+    };
+    const graph = nativeSemanticGraphSchema.parse({ ...fixture, edges: [edge], occurrences: [] });
+    const snapshot = projectNativeGraphForRenderer(graph, 'renderer-icon', 7);
+    expect(snapshot.graph.edgesById.get(edge.id)).toMatchObject(edge);
+    expect(semanticUsagesForTarget(snapshot, target)).toMatchObject([{ role }]);
+  });
   it('projects native structural edges and distinct physical-source evidence for real renderer consumers', () => {
     const snapshot = projectNativeGraphForRenderer(fixture, 'renderer-A', 17);
     const usages = semanticUsagesForTarget(snapshot, target);
