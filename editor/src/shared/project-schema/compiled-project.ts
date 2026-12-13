@@ -3197,38 +3197,47 @@ const stageNodeWireSchema: z.ZodType<StageNodeWire> = z.lazy(() =>
         path: ['id'],
         message: "Camera node ID 'inherit' is reserved for Room mount policy",
       })
-      .refine((node) => {
-        const tracked = [node.inputRegion, ...(node.inputRegions ?? [])].filter(
-          (region) => region?.modelNode !== undefined,
-        );
-        if (tracked.length === 0) return true;
-        const catalog = node.model?.playbackCatalog;
-        const keys = node.model?.nodeKeys;
-        const parents = catalog?.nodeParents;
-        if (!catalog || !keys || !parents) return false;
-        const ancestors = new Set<number>();
-        for (const region of tracked) {
-          if (!region?.modelNode || !Object.hasOwn(keys, region.modelNode) ||
+      .refine(
+        (node) => {
+          const tracked = [node.inputRegion, ...(node.inputRegions ?? [])].filter(
+            (region) => region?.modelNode !== undefined,
+          );
+          if (tracked.length === 0) return true;
+          const catalog = node.model?.playbackCatalog;
+          const keys = node.model?.nodeKeys;
+          const parents = catalog?.nodeParents;
+          if (!catalog || !keys || !parents) return false;
+          const ancestors = new Set<number>();
+          for (const region of tracked) {
+            if (
+              !region?.modelNode ||
+              !Object.hasOwn(keys, region.modelNode) ||
               (region.shape !== 'rect' && region.shape !== 'box') ||
-              region.sampleVisualAlpha || (region.highlight && region.highlight.kind !== 'none') || region.polygon)
-            return false;
-          let current: number | null = keys[region.modelNode]!;
-          const path = new Set<number>();
-          while (current !== null) {
-            if (current >= parents.length || path.has(current)) return false;
-            path.add(current);
-            ancestors.add(current);
-            current = parents[current]!;
+              region.sampleVisualAlpha ||
+              (region.highlight && region.highlight.kind !== 'none') ||
+              region.polygon
+            )
+              return false;
+            let current: number | null = keys[region.modelNode]!;
+            const path = new Set<number>();
+            while (current !== null) {
+              if (current >= parents.length || path.has(current)) return false;
+              path.add(current);
+              ancestors.add(current);
+              current = parents[current]!;
+            }
           }
-        }
-        return !(node.model?.clips ?? []).some(
-          (entry) => entry.clock === 'ambient' &&
-            catalog.clips[entry.clip]?.channels.some((channel) => ancestors.has(channel.node)),
-        );
-      }, {
-        path: ['model'],
-        message: 'Invalid tracked Model Node geometry, ancestry or ambient clip writer',
-      }),
+          return !(node.model?.clips ?? []).some(
+            (entry) =>
+              entry.clock === 'ambient' &&
+              catalog.clips[entry.clip]?.channels.some((channel) => ancestors.has(channel.node)),
+          );
+        },
+        {
+          path: ['model'],
+          message: 'Invalid tracked Model Node geometry, ancestry or ambient clip writer',
+        },
+      ),
   ),
 );
 const roomMountMappingSchema = z

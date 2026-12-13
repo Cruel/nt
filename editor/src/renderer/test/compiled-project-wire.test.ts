@@ -51,7 +51,12 @@ it('requires consistent Asset-wide Model metadata in every compiled placement', 
 });
 
 it('validates tracked Model region selectors, explicit geometry and ambient ancestry', () => {
-  const wire = (modelNode: string, clock: string, nodeParents: (number | null)[], shape = 'box') => ({
+  const wire = (
+    modelNode: string,
+    clock: string,
+    nodeParents: (number | null)[],
+    shape = 'box',
+  ) => ({
     ...minimalGolden,
     resources: {
       ...minimalGolden.resources,
@@ -59,19 +64,33 @@ it('validates tracked Model region selectors, explicit geometry and ambient ance
         { id: 'prop', kind: 'model', aliases: [], path: 'assets/.prepared-models/prop/model.ntpm' },
       ],
     },
-    stages: [{
-      id: 'world', space: 'world-3d',
-      nodes: [
-        { id: 'door', model: {
-          asset: { kind: 'asset', id: 'prop' }, scene: 0, structureHash: 'a'.repeat(64),
-          ozzClipCount: 1, nodeKeys: { Handle: 1 },
-          playbackCatalog: { nodeCount: 2, writableNodes: [0, 1], nodeParents,
-            clips: [{ duration: 2, channels: [{ node: 0, property: 'translation' }] }] },
-          clips: [{ clip: 0, clock }],
-        }, inputRegion: { modelNode, shape, minimum: [0, 0, 0], maximum: [1, 1, 1] } },
-        { id: 'camera', camera: { projection: 'perspective-3d' } },
-      ],
-    }],
+    stages: [
+      {
+        id: 'world',
+        space: 'world-3d',
+        nodes: [
+          {
+            id: 'door',
+            model: {
+              asset: { kind: 'asset', id: 'prop' },
+              scene: 0,
+              structureHash: 'a'.repeat(64),
+              ozzClipCount: 1,
+              nodeKeys: { Handle: 1 },
+              playbackCatalog: {
+                nodeCount: 2,
+                writableNodes: [0, 1],
+                nodeParents,
+                clips: [{ duration: 2, channels: [{ node: 0, property: 'translation' }] }],
+              },
+              clips: [{ clip: 0, clock }],
+            },
+            inputRegion: { modelNode, shape, minimum: [0, 0, 0], maximum: [1, 1, 1] },
+          },
+          { id: 'camera', camera: { projection: 'perspective-3d' } },
+        ],
+      },
+    ],
     roomStageMounts: { start: [] },
   });
   expect(() => parseCompiledProjectWire(wire('Handle', 'gameplay', [null, 0]))).not.toThrow();
