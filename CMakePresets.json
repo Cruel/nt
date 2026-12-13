@@ -274,6 +274,8 @@
             "toolchainFile": "${sourceDir}/cmake/toolchains/emscripten.cmake",
             "cacheVariables": {
                 "CMAKE_BUILD_TYPE": "Debug",
+                "CMAKE_C_FLAGS_DEBUG": "-g1",
+                "CMAKE_CXX_FLAGS_DEBUG": "-g1",
                 "BUILD_TESTING": "OFF",
                 "NOVELTEA_ENABLE_WEB_STACK_OVERFLOW_CHECK": "ON",
                 "NOVELTEA_ENABLE_THREADS": "ON",
