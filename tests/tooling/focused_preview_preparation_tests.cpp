@@ -546,6 +546,67 @@ int main(int argc, char** argv)
         const auto root = fixture.directory / "project";
         const auto staging = fixture.directory / "private";
         {
+            Fixture material_fixture(argv[1]);
+            const auto material_root = material_fixture.directory / "project";
+            fs::create_directories(material_root / "records/materials");
+            for (const auto& [id, preset] :
+                 {std::pair{"lit", "engine-3d-pbr"}, std::pair{"flat", "engine-2d"}})
+                std::ofstream(material_root / "records/materials" / (std::string(id) + ".yaml"))
+                    << "id: " << id
+                    << "\nlabel: Preview\ndata:\n  base:\n    kind: preset\n    preset: " << preset
+                    << "\n";
+            std::string material_error;
+            const auto session =
+                authoring::ProjectSession::open_editor(material_root, material_error);
+            require(session != nullptr, material_error);
+            const auto admitted = session->prepare_focused_working(0, "material", "lit");
+            require(admitted.accepted, admitted.error);
+            require(admitted.owners.contains("materials/lit") &&
+                        !admitted.owners.contains("materials/flat"),
+                    "Material preview did not pin its selected dependency closure.");
+            cli::FocusedStageOptions options{.id = "lit", .request_id = "material-swatch"};
+            options.subject = "material";
+            for (const auto* shape : {"cube", "plane"}) {
+                options.material_shape = shape;
+                const auto directory = material_fixture.directory / shape;
+                fs::create_directory(directory);
+                const auto candidate =
+                    cli::prepare_focused_stage(admitted, material_root, directory, options);
+                require(candidate.prepared.has_value(),
+                        candidate.diagnostics.empty() ? "Material swatch failed."
+                                                      : candidate.diagnostics.front().message);
+                const auto& request = candidate.prepared->request;
+                require(request.kind == core::editor::FocusedEditorDocumentKind::Stage &&
+                            request.material_adapter,
+                        "Material swatch did not use the Stage adapter.");
+                const auto& stage = candidate.prepared->request_wire.at("data").at("stages").at(0);
+                require(
+                    stage.at("space") == "world-3d" && stage.at("toneMapping") == "aces" &&
+                        stage.at("nodes").size() == 5 &&
+                        stage.at("nodes").at(1).at("mesh").at("primitive") ==
+                            (std::string_view(shape) == "cube" ? "box" : "plane") &&
+                        stage.at("nodes")
+                                .at(1)
+                                .at("mesh")
+                                .at("materialApplication")
+                                .at("material")
+                                .at("id") == "lit" &&
+                        stage.at("nodes").at(2).at("light").at("skyColor") == "#b8d0ff" &&
+                        stage.at("nodes").at(3).at("light").at("intensity") == 1.8,
+                    "Material swatch did not preserve its deterministic mesh and lighting rig.");
+            }
+            const auto flat = session->prepare_focused_working(0, "material", "flat");
+            require(flat.accepted, flat.error);
+            options.id = "flat";
+            const auto rejected = cli::prepare_focused_stage(
+                flat, material_root, material_fixture.directory / "private", options);
+            require(!rejected.prepared && rejected.exit_code == 4,
+                    "Non-Engine3D Material was admitted.");
+            require(session->working_revision() == 0 &&
+                        cli::verify_focused_source_revisions(admitted, material_root),
+                    "Material swatch modified authored Project source.");
+        }
+        {
             Fixture text_fixture(argv[1]);
             const auto text_root = text_fixture.directory / "project";
             std::ofstream(text_root / "typography.yaml")

@@ -229,7 +229,7 @@ void protocol_tests(const fs::path& root)
 {
     for (const auto* mode : {"success", "malformed", "duplicate", "oversized", "absent", "identity",
                              "version", "missing-gl-version", "renderer", "renderer-type",
-                             "acceleration", "frame", "status", "fallback"}) {
+                             "acceleration", "frame", "material-frame", "status", "fallback"}) {
         const auto staging = root / (std::string("protocol-") + mode);
         fs::create_directory(staging);
         const Deadline deadline(15000);
@@ -239,12 +239,14 @@ void protocol_tests(const fs::path& root)
                      {"operation", "render-status"},
                      {"backend", native_render_backend == "metal" ? "hardware" : "software"}};
         const std::string_view kind(mode);
-        if (kind == "frame") {
+        if (kind == "frame" || kind == "material-frame") {
             request.update({{"operation", "render-frame"},
                             {"sourceRevision", "sha256:revision"},
                             {"width", 16},
                             {"height", 16},
                             {"timeMs", 0}});
+            if (kind == "material-frame")
+                request["subject"] = "material";
         }
         if (kind == "fallback")
             request["backend"] = "auto";
@@ -260,7 +262,7 @@ void protocol_tests(const fs::path& root)
             require(invoke().at("ok") == true && warnings.size() == 2,
                     "Worker fallback warnings mismatch.");
 #endif
-        } else if (kind == "success") {
+        } else if (kind == "success" || kind == "material-frame") {
             require(invoke().at("ok") == true, "Valid worker response rejected.");
             require(warnings.empty(), "Unexpected worker warnings.");
         } else

@@ -332,7 +332,8 @@ int run_engine_worker_render(const Json& request, const fs::path& request_path,
         const auto* document_wire = field(request, "document");
         if (!source_revision || !valid_digest(*source_revision) ||
             (subject != "stage" && subject != "animation" && subject != "composition" &&
-             subject != "text-style" && subject != "layout" && subject != "room") ||
+             subject != "text-style" && subject != "layout" && subject != "room" &&
+             subject != "material") ||
             !record || !locale || !root || native_path_from_utf8(*root) != project_root ||
             !safe_directory(project_root) || !w || !h || *w > kScreenshotCaptureMaxDimension ||
             *h > kScreenshotCaptureMaxDimension ||
@@ -355,6 +356,7 @@ int run_engine_worker_render(const Json& request, const fs::path& request_path,
             (subject != "layout" && document->room_adapter != (subject == "room")) ||
             document->composition_adapter != (subject == "composition") ||
             document->text_style_adapter != (subject == "text-style") ||
+            document->material_adapter != (subject == "material") ||
             !valid_digest(document->revision) || !valid_digest(document->resource_revision))
             return 2;
         const auto* manifest_wire = field(*document_wire, "resources");

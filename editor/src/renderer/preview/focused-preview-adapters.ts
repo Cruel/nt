@@ -5,6 +5,7 @@ import {
   roomPreviewInputsSchema,
   stagePreviewInputsSchema,
   modelPreviewInputsSchema,
+  materialPreviewInputsSchema,
   textStylePreviewInputsSchema,
   transportPinnedFocusedDocument,
   type FocusedPreviewDocumentKind,
@@ -63,15 +64,17 @@ async function prepareNativeDocument(
     subject:
       root.kind === 'model-preview'
         ? 'model'
-        : root.kind === 'stage-preview'
-          ? 'stage'
-          : root.kind === 'composition-preview'
-            ? 'composition'
-            : root.kind === 'room-preview'
-              ? 'room'
-              : root.kind === 'text-style-preview'
-                ? 'text-style'
-                : 'layout',
+        : root.kind === 'material-preview'
+          ? 'material'
+          : root.kind === 'stage-preview'
+            ? 'stage'
+            : root.kind === 'composition-preview'
+              ? 'composition'
+              : root.kind === 'room-preview'
+                ? 'room'
+                : root.kind === 'text-style-preview'
+                  ? 'text-style'
+                  : 'layout',
     recordId: root.recordId,
     locale:
       root.kind === 'text-style-preview' && typeof locale === 'string'
@@ -110,6 +113,7 @@ const adapters = new Map<FocusedPreviewDocumentKind, FocusedPreviewAdapter>();
 for (const [kind, collection, inputSchema, topologyDependent] of [
   ['stage-preview', 'stages', stagePreviewInputsSchema, true],
   ['model-preview', 'assets', modelPreviewInputsSchema, true],
+  ['material-preview', 'materials', materialPreviewInputsSchema, false],
   ['composition-preview', 'compositions', compositionPreviewInputsSchema, true],
   ['room-preview', 'rooms', roomPreviewInputsSchema, true],
   ['layout-preview', 'layouts', layoutPreviewInputsSchema, false],

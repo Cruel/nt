@@ -2505,11 +2505,13 @@ decode_focused_editor_document_request_text(std::string_view request_text,
         else if (*kind == "room-preview")
             result.kind = FocusedEditorDocumentKind::Stage;
         else if (*kind == "stage-preview" || *kind == "composition-preview" ||
-                 *kind == "text-style-preview" || *kind == "model-preview") {
+                 *kind == "text-style-preview" || *kind == "model-preview" ||
+                 *kind == "material-preview") {
             result.kind = FocusedEditorDocumentKind::Stage;
             result.room_adapter = false;
             result.composition_adapter = *kind == "composition-preview";
             result.text_style_adapter = *kind == "text-style-preview";
+            result.material_adapter = *kind == "material-preview";
             result.model_adapter = *kind == "model-preview";
         } else
             diagnostics.push_back(error("editor_preview.invalid_kind",

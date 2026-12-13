@@ -3598,7 +3598,7 @@ bool FocusedPreviewPresenter::apply(core::editor::FocusedEditorDocumentRequest r
             if (decoded.value().inline_stage_room || request.record_id.starts_with("room:")) {
                 const auto& data = decoded.value();
                 if (request.composition_adapter || request.text_style_adapter ||
-                    !data.inline_stage_room ||
+                    request.material_adapter || !data.inline_stage_room ||
                     !core::resolve_focused_stage_identity(*data.definitions, request.record_id) ||
                     data.mounts.front().stage.text() != request.record_id)
                     return core::Result<FocusedState, core::Diagnostics>::failure(
@@ -3639,6 +3639,46 @@ bool FocusedPreviewPresenter::apply(core::editor::FocusedEditorDocumentRequest r
                     return core::Result<FocusedState, core::Diagnostics>::failure(
                         {error("editor_preview.text_style_invalid",
                                "Text Style preview does not match its selected style")});
+            }
+            if (request.material_adapter) {
+                const auto& data = decoded.value();
+                const auto stage_id = core::StageId::create(request.record_id);
+                const auto* material =
+                    find_material(data.shader_materials, MaterialId(request.record_id));
+                const auto invalid = [] {
+                    return core::Result<FocusedState, core::Diagnostics>::failure(
+                        {error("editor_preview.material_invalid",
+                               "Invalid focused Engine3D Material swatch.")});
+                };
+                if (!stage_id || !material || material->role != ShaderRole::Engine3D ||
+                    data.definitions->stages.size() != 1 ||
+                    !data.definitions->stages.contains(stage_id.value()) ||
+                    !data.definitions->compositions.empty() || !data.layouts.empty() ||
+                    data.controllers || data.mounts.size() != 1 ||
+                    data.mounts.front().stage != stage_id.value())
+                    return invalid();
+                const auto& stage = data.definitions->stages.begin()->second;
+                if (stage.space != core::StageSpace::World3D ||
+                    stage.tone_mapping != core::ToneMapping::Aces || stage.nodes.size() != 5)
+                    return invalid();
+                for (const auto& node : stage.nodes)
+                    if (!node.children.empty() || node.composition || node.motion ||
+                        node.attachments.size() != 1)
+                        return invalid();
+                const auto* camera = std::get_if<core::Camera>(&stage.nodes[0].attachments.front());
+                const auto* mesh = std::get_if<core::Mesh>(&stage.nodes[1].attachments.front());
+                if (!camera || !std::holds_alternative<core::Perspective3D>(camera->projection) ||
+                    !mesh || !mesh->material ||
+                    mesh->material->material.text() != request.record_id)
+                    return invalid();
+                for (std::size_t i = 2; i < stage.nodes.size(); ++i) {
+                    const auto* light =
+                        std::get_if<core::Light>(&stage.nodes[i].attachments.front());
+                    if (!light || !light->enabled || light->cast_shadows ||
+                        light->kind !=
+                            (i == 2 ? core::LightKind::Hemisphere : core::LightKind::Directional))
+                        return invalid();
+                }
             }
             if (request.static_only && decoded.value().controllers)
                 return core::Result<FocusedState, core::Diagnostics>::failure(

@@ -356,6 +356,10 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
         const bool standalone_layout = options.subject == "layout";
         const bool room = options.subject == "room";
         const bool text_style = options.subject == "text-style";
+        const bool material_preview = options.subject == "material";
+        if ((options.material_shape != "cube" && options.material_shape != "plane") ||
+            (!material_preview && options.material_shape != "cube"))
+            throw Failure(4, "Invalid focused Material preview shape.");
         auto local_id = options.id;
         if (const auto& origin = snapshot.inline_stage_origin) {
             const auto identity = core::StageId::create_inline_stage(origin->room, origin->local);
@@ -372,6 +376,7 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
             (animation || options.camera || options.motion || options.width || options.height))
             throw Failure(4, "Unsupported interactive focused preparation options.");
         const auto* collection = standalone_model    ? "assets"
+                                 : material_preview  ? "materials"
                                  : animation         ? "animations"
                                  : composition       ? "compositions"
                                  : standalone_layout ? "layouts"
@@ -381,7 +386,7 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
                           !project.at("typography").at("styles").contains(options.id) ||
                           options.camera || options.motion)
                        : ((!animation && !composition && !standalone_layout && !room &&
-                           !standalone_model && options.subject != "stage") ||
+                           !standalone_model && !material_preview && options.subject != "stage") ||
                           !project.contains(collection) ||
                           // A Controller's admitted script references can
                           // bring other Stages into the pinned closure.
@@ -809,6 +814,50 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
             if (!material.accepted)
                 throw Failure(4, "Cannot resolve focused Material: " + id);
             effective_materials[id] = Json::parse(material.effective_json);
+        }
+        if (material_preview) {
+            if (effective_materials.at(options.id).at("role") != "engine-3d")
+                throw Failure(4, "Material preview requires an Engine3D Material.");
+            const bool cube = options.material_shape == "cube";
+            const double distance = 4.0 * std::max(1.0, double(height) / width);
+            const Json camera{{"id", "preview-camera"},
+                              {"transform", {{"position", Json::array({0, 0, distance})}}},
+                              {"camera",
+                               {{"projection", "perspective-3d"},
+                                {"fovDeg", 40},
+                                {"near", 0.05},
+                                {"far", distance + 10}}}};
+            const Json mesh{
+                {"id", "preview-mesh"},
+                {"transform",
+                 {{"rotationDeg", cube ? Json::array({20, -30, 0}) : Json::array({0, 0, 0})}}},
+                {"mesh",
+                 {{"primitive", cube ? "box" : "plane"},
+                  {"size", Json::array({1.8, 1.8, 1.8})},
+                  {"castShadows", false},
+                  {"materialApplication",
+                   {{"material", {{"kind", "material"}, {"id", options.id}}},
+                    {"parameters", Json::array()},
+                    {"textures", Json::array()}}}}}};
+            const Json ambient{{"id", "preview-hemisphere"},
+                               {"light",
+                                {{"kind", "hemisphere"},
+                                 {"skyColor", "#b8d0ff"},
+                                 {"groundColor", "#38322e"},
+                                 {"intensity", 0.65}}}};
+            const Json key{
+                {"id", "preview-key"},
+                {"transform", {{"rotationDeg", Json::array({-35, -45, 0})}}},
+                {"light", {{"kind", "directional"}, {"color", "#fff6e8"}, {"intensity", 1.8}}}};
+            const Json rim{
+                {"id", "preview-rim"},
+                {"transform", {{"rotationDeg", Json::array({-20, 135, 0})}}},
+                {"light", {{"kind", "directional"}, {"color", "#d5e3ff"}, {"intensity", 0.8}}}};
+            spatial["stages"] =
+                Json::array({{{"id", options.id},
+                              {"space", "world-3d"},
+                              {"toneMapping", "aces"},
+                              {"nodes", Json::array({camera, mesh, ambient, key, rim})}}});
         }
         auto materials = native_runtime_material_metadata(project, effective_materials);
         check_cancelled(cancelled);
@@ -1578,6 +1627,7 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
                            : standalone_layout               ? "layout-preview"
                            : composition                     ? "composition-preview"
                            : text_style                      ? "text-style-preview"
+                           : material_preview                ? "material-preview"
                            : standalone_model && interactive ? "model-preview"
                                                              : "stage-preview"},
                   {"recordId", options.id},
@@ -1702,6 +1752,7 @@ nlohmann::json prepare_editor_focused_working(std::string_view request_text)
                             : options.subject == "layout"      ? "layouts/"
                             : options.subject == "room"        ? "rooms/"
                             : options.subject == "model"       ? "assets/"
+                            : options.subject == "material"    ? "materials/"
                                                                : "";
         const auto owns_subject =
             snapshot.inline_stage_origin
@@ -1713,6 +1764,8 @@ nlohmann::json prepare_editor_focused_working(std::string_view request_text)
         if (!owns_subject)
             throw Failure(4, "Focused request does not match its admitted graph root.");
         const auto& inputs = object(preview, "previewInputs");
+        if (options.subject == "material")
+            options.material_shape = string(inputs, "shape");
         if (options.subject == "model") {
             const auto index = integer(inputs, "sceneIndex");
             if (index > UINT32_MAX)

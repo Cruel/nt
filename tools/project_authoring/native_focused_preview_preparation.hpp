@@ -39,6 +39,7 @@ struct FocusedStageOptions {
     std::optional<std::uint64_t> editor_sample_time_ms;
     std::optional<FocusedEditorDisplayPreference> editor_display;
     std::optional<std::string> sample_text = std::nullopt;
+    std::string material_shape = "cube";
     bool text_playback = false;
     nlohmann::json hotspot_focus = nullptr;
     std::optional<std::uint32_t> model_scene;

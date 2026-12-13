@@ -2297,6 +2297,8 @@
     "missing": "Registro de Material não encontrado.",
     "preview": {
       "label": "Prévia do Material",
+      "cube": "Cubo",
+      "plane": "Plano",
       "webgl2Unavailable": "A prévia do Material requer WebGL2.",
       "contextLost": "A prévia do Material está temporariamente indisponível.",
       "renderFailed": "Falha ao renderizar a prévia do Material.",

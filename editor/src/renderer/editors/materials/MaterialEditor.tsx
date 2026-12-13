@@ -20,6 +20,7 @@ import {
 import { useBufferedRecordData } from '@/commands/buffered-record-data';
 import { AuthoredMemberNumber } from '@/commands/authored-record-fields';
 import { MaterialPreview } from '@/material-preview/MaterialPreview';
+import { DerivedPreviewPane } from '@/preview/DerivedPreviewPane';
 import { useMaterialPreviewResource } from '@/material-preview/material-preview-provider';
 import { useProjectSourceStore } from '@/project/project-source-store';
 import { useProjectStore } from '@/project/project-store';
@@ -287,6 +288,7 @@ export function MaterialEditor({ tab }: WorkbenchEditorProps) {
     [project, materialId],
   );
   const effective = resolved.data;
+  const [previewShape, setPreviewShape] = useState<'cube' | 'plane'>('cube');
   const imageAssets = project
     ? Object.entries(project.assets)
         .filter(([, asset]) => parseAssetData(asset.data)?.kind === 'image')
@@ -1053,7 +1055,38 @@ export function MaterialEditor({ tab }: WorkbenchEditorProps) {
           className="min-h-[420px] overflow-hidden rounded border bg-muted/20"
           data-workbench-anchor="material.preview"
         >
-          <MaterialPreview materialId={materialId} />
+          {effective?.role === 'engine-3d' ? (
+            <div className="flex h-full flex-col">
+              <div className="flex items-center gap-2 p-2">
+                <Button
+                  size="sm"
+                  variant={previewShape === 'cube' ? 'default' : 'outline'}
+                  aria-pressed={previewShape === 'cube'}
+                  onClick={() => setPreviewShape('cube')}
+                >
+                  {t('materialEditor.preview.cube')}
+                </Button>
+                <Button
+                  size="sm"
+                  variant={previewShape === 'plane' ? 'default' : 'outline'}
+                  aria-pressed={previewShape === 'plane'}
+                  onClick={() => setPreviewShape('plane')}
+                >
+                  {t('materialEditor.preview.plane')}
+                </Button>
+              </div>
+              <DerivedPreviewPane
+                ownerTabId={tab.id}
+                paneId="material-swatch"
+                previewMode="stage"
+                root={{ kind: 'material-preview', recordId: materialId }}
+                inputs={{ shape: previewShape, sampleTimeMs: 0 }}
+                className="h-96 min-w-0 overflow-hidden rounded"
+              />
+            </div>
+          ) : (
+            <MaterialPreview materialId={materialId} />
+          )}
         </aside>
       </div>
     </div>

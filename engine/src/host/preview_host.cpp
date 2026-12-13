@@ -1114,6 +1114,7 @@ void PreviewHost::complete_focused_request(
         : request.room_adapter                                            ? "room-preview"
         : request.composition_adapter                                     ? "composition-preview"
         : request.model_adapter                                           ? "model-preview"
+        : request.material_adapter                                        ? "material-preview"
                                                                           : "stage-preview";
     const auto encoded_text = encoded.dump();
     const auto status_text = std::string(status);

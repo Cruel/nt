@@ -132,13 +132,15 @@ export class FocusedPreviewFreshnessCoordinator {
     const collection =
       state.root.kind === 'model-preview'
         ? 'assets'
-        : state.root.kind === 'layout-preview'
-          ? 'layouts'
-          : state.root.kind === 'stage-preview'
-            ? 'stages'
-            : state.root.kind === 'composition-preview'
-              ? 'compositions'
-              : 'rooms';
+        : state.root.kind === 'material-preview'
+          ? 'materials'
+          : state.root.kind === 'layout-preview'
+            ? 'layouts'
+            : state.root.kind === 'stage-preview'
+              ? 'stages'
+              : state.root.kind === 'composition-preview'
+                ? 'compositions'
+                : 'rooms';
     return serializeAuthoringDependencyNodeKey(recordNodeKey(collection, state.root.recordId));
   }
 

@@ -47,8 +47,9 @@ Options parse_options(const std::vector<std::string>& args, const std::string& p
     Options result;
     if (args.size() < 2 || (args[1] != "status" && args[1] != "stage" && args[1] != "animation" &&
                             args[1] != "composition" && args[1] != "layout" && args[1] != "room" &&
-                            args[1] != "model" && args[1] != "text-style"))
-        usage("Expected render status or render stage|model|composition|animation|layout|room|text-style "
+                            args[1] != "model" && args[1] != "text-style" && args[1] != "material"))
+        usage("Expected render status or render "
+              "stage|model|composition|animation|layout|room|text-style|material "
               "<id> "
               "--output "
               "<path>.");
@@ -98,7 +99,11 @@ Options parse_options(const std::vector<std::string>& args, const std::string& p
             result.stage.locale = value;
         else if (flag == "--sample" && result.stage.subject == "text-style")
             result.stage.sample_text = value;
-        else if (flag == "--camera" && result.stage.subject == "stage")
+        else if (flag == "--shape" && result.stage.subject == "material") {
+            if (value != "cube" && value != "plane")
+                usage("Expected --shape cube|plane.");
+            result.stage.material_shape = value;
+        } else if (flag == "--camera" && result.stage.subject == "stage")
             result.stage.camera = value;
         else if (flag == "--motion" && result.stage.subject == "animation")
             result.stage.motion = value;
@@ -327,21 +332,22 @@ int prepare_body(const Options& options, const fs::path& root, const fs::path& s
             if (prepared.prepared) {
                 const auto& value = *prepared.prepared;
                 result["proof"] = source_proof(snapshot);
-                result["request"] = {{"schema", "noveltea.engine-render-request"},
-                                     {"version", 1},
-                                     {"operation", "render-frame"},
-                                     {"requestId", options.stage.request_id},
-                                     {"backend", options.backend},
-                                     {"timeoutMs", options.timeout_ms},
-                                     {"sourceRevision", value.source_revision},
-                                     {"subject", options.stage.subject == "model" ? "stage" : options.stage.subject},
-                                     {"id", options.stage.id},
-                                     {"locale", value.locale},
-                                     {"timeMs", options.stage.time_ms},
-                                     {"width", value.width},
-                                     {"height", value.height},
-                                     {"document", value.request_wire},
-                                     {"resourceRoot", path_text(value.resource_root)}};
+                result["request"] = {
+                    {"schema", "noveltea.engine-render-request"},
+                    {"version", 1},
+                    {"operation", "render-frame"},
+                    {"requestId", options.stage.request_id},
+                    {"backend", options.backend},
+                    {"timeoutMs", options.timeout_ms},
+                    {"sourceRevision", value.source_revision},
+                    {"subject", options.stage.subject == "model" ? "stage" : options.stage.subject},
+                    {"id", options.stage.id},
+                    {"locale", value.locale},
+                    {"timeMs", options.stage.time_ms},
+                    {"width", value.width},
+                    {"height", value.height},
+                    {"document", value.request_wire},
+                    {"resourceRoot", path_text(value.resource_root)}};
             }
         }
     }
@@ -400,6 +406,8 @@ ProcessResult run_preparation(const Options& options, const fs::path& root, cons
         add("--motion", *options.stage.motion);
     if (options.stage.sample_text)
         add("--sample", *options.stage.sample_text);
+    if (options.stage.subject == "material")
+        add("--shape", options.stage.material_shape);
     if (options.stage.subject == "composition")
         add("--space", options.stage.space);
     const auto input = control.path / "control.json";

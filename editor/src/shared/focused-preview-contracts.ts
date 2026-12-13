@@ -47,6 +47,7 @@ export const focusedPreviewDocumentKindValues = [
   'room-preview',
   'stage-preview',
   'model-preview',
+  'material-preview',
   'composition-preview',
   'text-style-preview',
 ] as const;
@@ -110,6 +111,9 @@ export const modelPreviewInputsSchema = strict({
   sceneIndex: z.number().int().min(0).max(0xffffffff),
   sourceRevision: z.string().regex(/^sha256:[0-9a-f]{64}$/u),
   clipIndex: z.number().int().min(0).max(127).nullable().optional(),
+});
+export const materialPreviewInputsSchema = spatialPreviewInputsSchema.extend({
+  shape: z.enum(['cube', 'plane']).default('cube'),
 });
 export const compositionPreviewInputsSchema = spatialPreviewInputsSchema.extend({
   modelAudition: modelAuditionSchema.optional(),

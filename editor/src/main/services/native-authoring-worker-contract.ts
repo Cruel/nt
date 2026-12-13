@@ -6,6 +6,7 @@ import {
   previewDisplayPreferenceSchema,
   stagePreviewInputsSchema,
   modelPreviewInputsSchema,
+  materialPreviewInputsSchema,
   textStylePreviewInputsSchema,
 } from '../../shared/focused-preview-contracts';
 
@@ -257,6 +258,13 @@ const focusedWorkingRequestFields = {
 };
 
 export const nativeFocusedWorkingRequestSchema = z.discriminatedUnion('subject', [
+  z
+    .object({
+      ...focusedWorkingRequestFields,
+      subject: z.literal('material'),
+      previewInputs: materialPreviewInputsSchema.omit({ displayPreference: true }),
+    })
+    .strict(),
   z
     .object({
       ...focusedWorkingRequestFields,

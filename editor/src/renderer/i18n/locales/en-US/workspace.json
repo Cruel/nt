@@ -2250,6 +2250,8 @@
     "missing": "Material record not found.",
     "preview": {
       "label": "Material preview",
+      "cube": "Cube",
+      "plane": "Plane",
       "webgl2Unavailable": "Material preview requires WebGL2.",
       "contextLost": "Material preview is temporarily unavailable.",
       "renderFailed": "Material preview rendering failed.",

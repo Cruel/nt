@@ -16,6 +16,16 @@ vi.mock('@/material-preview/MaterialPreview', () => ({
   MaterialPreview: ({ materialId }: { materialId: string }) => <div>{`preview:${materialId}`}</div>,
 }));
 
+vi.mock('@/preview/DerivedPreviewPane', () => ({
+  DerivedPreviewPane: ({
+    root,
+    inputs,
+  }: {
+    root: { kind: string; recordId: string };
+    inputs: { shape: string };
+  }) => <div>{`native:${root.kind}:${root.recordId}:${inputs.shape}`}</div>,
+}));
+
 const previewResourceState = vi.hoisted(() => ({ value: null as unknown }));
 
 vi.mock('@/material-preview/material-preview-provider', () => ({
@@ -44,6 +54,36 @@ beforeEach(() => {
 });
 
 describe('focused Material editor', () => {
+  it('routes inherited Engine3D Materials to native cube and plane swatches, retaining 2D previews', () => {
+    const project = createAuthoringProject();
+    project.materials.base = {
+      id: 'base',
+      label: 'Base',
+      data: defaultMaterialData('Base', 'engine-3d-pbr'),
+    };
+    project.materials.child = {
+      id: 'child',
+      label: 'Child',
+      data: {
+        ...defaultMaterialData('Child'),
+        base: { kind: 'material', material: { $ref: { collection: 'materials', id: 'base' } } },
+      },
+    };
+    project.materials.flat = {
+      id: 'flat',
+      label: 'Flat',
+      data: defaultMaterialData('Flat', 'engine-2d'),
+    };
+    useProjectStore.getState().loadUnsavedProjectDocument(project);
+    const view = render(<MaterialEditor key="child" tab={materialTab('child')} />);
+    expect(screen.getByText('native:material-preview:child:cube')).toBeInTheDocument();
+    expect(screen.queryByText('preview:child')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Plane' }));
+    expect(screen.getByText('native:material-preview:child:plane')).toBeInTheDocument();
+    view.rerender(<MaterialEditor key="flat" tab={materialTab('flat')} />);
+    expect(screen.getByText('preview:flat')).toBeInTheDocument();
+    expect(screen.queryByText(/native:material-preview/)).not.toBeInTheDocument();
+  });
   it.each([500, 1000])(
     'keeps shader paths and independent parameters visible during a %i ms native hold',
     async (ms) => {

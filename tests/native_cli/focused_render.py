@@ -424,7 +424,8 @@ def worker_witness(preparation, worker, source_root, hotspot_focus_only=False):
 
 
 def public_witness(cli, source_root, media_only=False, ffmpeg=None, feature_lab_only=False,
-                   room_query_only=False, smoke=False, stage_text_only=False):
+                   room_query_only=False, smoke=False, stage_text_only=False,
+                   material_only=False):
     metal = sys.platform == "darwin"
     requested_backend = "hardware" if metal else "software"
     expected_acceleration = requested_backend
@@ -467,7 +468,7 @@ def public_witness(cli, source_root, media_only=False, ffmpeg=None, feature_lab_
         for key in ("NOVELTEA_FFMPEG", "NOVELTEA_FFMPEG_ROOT", "LD_PRELOAD", "LD_LIBRARY_PATH"):
             env.pop(key, None)
         projects = {}
-        for family in (("a",) if smoke else ("a", "b", "c")):
+        for family in (("a",) if smoke or material_only else ("a", "b", "c")):
             root = base / ("project-" + family)
             shutil.copytree(source_root / "tests/projects" / ("spatial-reference-" + family), root)
             projects[family] = root
@@ -563,6 +564,52 @@ def public_witness(cli, source_root, media_only=False, ffmpeg=None, feature_lab_
             require(output.read_bytes() == previous, "Missing subject destroyed prior output")
             require(authored_files(projects["a"]) == before, "Smoke render modified authored data")
             print(f"Relocated focused render smoke passed in {time.monotonic() - started:.2f}s.")
+            return
+
+        if material_only:
+            output = base / "material.png"
+            # Both shapes use the native Engine3D Stage path, not a browser approximation.
+            material_dir = projects["a"] / "records/materials"
+            material_dir.mkdir(exist_ok=True)
+            for record, preset in (("swatch-pbr", "engine-3d-pbr"),
+                                   ("swatch-toon", "engine-3d-toon"),
+                                   ("swatch-flat", "engine-2d")):
+                (material_dir / (record + ".yaml")).write_text(
+                    f"id: {record}\nlabel: Swatch witness\ndata:\n"
+                    f"  base:\n    kind: preset\n    preset: {preset}\n")
+            swatch_sources = authored_files(projects["a"])
+            swatches = {}
+            for record in ("swatch-pbr", "swatch-toon"):
+                args = ["--project", str(projects["a"]), "render", "material", record,
+                        "--output", str(output), "--backend", requested_backend,
+                        "--width", "320", "--height", "180"]
+                for shape in ("cube", "plane"):
+                    response = call([*args, "--shape", shape])["render"]
+                    require(response["subject"] == "material" and response["id"] == record,
+                            f"Incorrect Material metadata: {response}")
+                    width, height, rgba = decode_png(output)
+                    require((width, height) == (320, 180), "Material swatch extent mismatch")
+                    center = ((height // 2) * width + width // 2) * 4
+                    require(rgba[center:center + 3] != rgba[:3],
+                            "Material swatch did not render visible lit geometry")
+                    swatches[record, shape] = rgba
+                    repeat = call([*args, "--shape", shape])["render"]
+                    require(response == repeat and decode_png(output)[2] == rgba,
+                            "Material swatch was not deterministic")
+                require(swatches[record, "cube"] != swatches[record, "plane"],
+                        "Material shape did not affect the render")
+                call(args)
+                require(decode_png(output)[2] == swatches[record, "cube"],
+                        "Default Material shape did not reproduce the cube")
+            prior_swatch = output.read_bytes()
+            call([*args, "--shape", "sphere"], 2)
+            flat_args = [*args]
+            flat_args[4] = "swatch-flat"
+            call(flat_args, 4)
+            require(output.read_bytes() == prior_swatch, "Invalid Material replaced prior output")
+            require(authored_files(projects["a"]) == swatch_sources,
+                    "Material rendering changed authored sources")
+            print("Native Engine3D Material focused-render witness passed.")
             return
 
         if stage_text_only:
@@ -1726,13 +1773,15 @@ if __name__ == "__main__":
     parser.add_argument("--room-query-only", action="store_true")
     parser.add_argument("--smoke", action="store_true")
     parser.add_argument("--stage-text-only", action="store_true")
+    parser.add_argument("--material-only", action="store_true")
     parser.add_argument("--hotspot-focus-only", action="store_true")
     parser.add_argument("--ffmpeg", type=Path)
     parser.add_argument("--source-root", type=Path, required=True)
     args = parser.parse_args()
     if args.cli:
         public_witness(args.cli.resolve(), args.source_root.resolve(), args.media_only, args.ffmpeg,
-                       args.feature_lab_only, args.room_query_only, args.smoke, args.stage_text_only)
+                       args.feature_lab_only, args.room_query_only, args.smoke, args.stage_text_only,
+                       args.material_only)
     else:
         if not args.preparation:
             parser.error("--worker requires --preparation")

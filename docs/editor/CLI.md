@@ -123,6 +123,7 @@ noveltea render composition tile --output /tmp/composition.png --json
 noveltea render animation custom-board-loop --output /tmp/animation.png --motion rest --json
 noveltea render layout effects-panel --output /tmp/layout.png --json
 noveltea render room hall --output /tmp/room.png --time-ms 250 --json
+noveltea render material brushed-metal --output /tmp/material.png --shape plane --json
 ```
 
 The status probe initializes OpenGL (Linux/Windows) or Metal (macOS) and performs an offscreen readback without a

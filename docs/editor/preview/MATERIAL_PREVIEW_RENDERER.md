@@ -1,8 +1,18 @@
 # Material Preview Renderer
 
+## Engine3D swatches
+
+Engine3D Materials in the Material Editor use the native focused Stage preview,
+not the 2D WebGL preview renderer. Native preparation creates a private World3D
+Stage with a cube or plane, a perspective camera, ACES tone mapping, and a fixed
+hemisphere, key and rim light rig. `noveltea render material <id> --output
+<path.png> --shape cube|plane` uses the same preparation; the default is `cube`.
+Non-Engine3D Materials continue to use their existing editor preview and are
+not admitted by the CLI material renderer.
+
 ## Purpose
 
-Material libraries, selectors, source previews, and the Material editor use a lightweight renderer for live authoring previews. These previews are intentionally separate from the full engine preview: they provide fast, Web-backend-oriented Material feedback without creating an engine iframe or WebGL context per preview surface.
+Material libraries, selectors, source previews, and the Material editor for non-Engine3D roles use a lightweight renderer for live authoring previews. These previews are intentionally separate from the full engine preview: they provide fast, Web-backend-oriented Material feedback without creating an engine iframe or WebGL context per preview surface.
 
 GPU ownership is shared with other browser-native authoring renderers through the workbench-group
 authority documented in `docs/editor/preview/AUTHORING_WEBGL_RENDERER.md`. Material preview code owns
