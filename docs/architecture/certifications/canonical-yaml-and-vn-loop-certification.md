@@ -105,20 +105,50 @@ synthetic in this headless geometry witness; GPU speech pixels are not yet
 certified. The new shell and PCM tests are registered independently; no timeout
 or failing assertion has been relaxed.
 
+## Physical shell, Profile and replay checkpoint
+
+Implementation checkpoints: `0a7eed1c8`, `a068ffab5`, `245dbd561`,
+`fe26efbc9`, and `17eb34086`. The history routing correction admits captured
+rollback/rollforward only through the active Pause or TextLog shell and
+captured jumps only through TextLog. Ordinary modal gameplay remains blocked;
+the runtime retains checkpoint admission authority. Fixture G uses authored
+Pause and Settings layouts to exercise real shell Profile and preference
+callbacks without modifying the production stock layouts.
+
+| Check | Outcome |
+| --- | --- |
+| Native runtime, player, host and CLI rebuild (`history-routing-build.log`) | Passed. |
+| HostInputRouter (`history-routing-tests.log`) | Passed 24 tests, 437 assertions, including unrelated modal input rejection. |
+| Physical TextLog jump (`jump-probe/jump-fixed.log`) | Passed; actual mouse input restores the first line and its one-entry history. |
+| Full physical shell (`shell-history-final.log`) | Passed Hold Skip, Hide UI, Quicksave/Quickload, TextLog jump and Auto-Advance. |
+| Profile shell (`profile-shell-probe.log`) | Passed actual create, rename, preferences, keyboard capture, confirmed switch and independent persisted progression/settings after relaunch. The direct player witness ran against the exported fixture; the new registered CTest still needs its final-revision run. |
+| Pause and recorded page replay (`player-invariance.log`) | Passed exact paused pixel equality at different elapsed frame counts, resume, restoration and replay of the recorded physical page advance, and identical repeated semantic traces and screenshots. |
+| Editor check (`editor-check-retry.log`) | Passed after formatting two inherited Model-region TypeScript files. |
+| Editor full suite (`editor-tests.log`) | 2,803 passed, 292 skipped, three failed: Scene Voice speaker YAML round-trip, narrative Scene link YAML round-trip, and CLI development-wrapper invocation. The first two expose extra restored default fields; the wrapper exited with status 1. |
+| Historical benchmark preparation (`baseline-preparation-probe.log`) | Blocked before package creation: the pinned archive retains a verbose bootstrapModule reference rejected by the canonical bare-reference reader. Same-host historical Debug reports exist at `build/reports/spatial-phase5a/w5-historical-matched` in the main checkout. No new timing or parity result. |
+
+The new shell and invariance witnesses used the rebuilt runtime and sealed
+CLI identity `1.0.0:git:a068ffab5331f3d9ac4f1768df4da2c5c4e1862d` with
+subsequent fixture/script changes. These are component-level evidence, not
+an exact final-revision certification. Fixture G now has witnesses for all
+six invariance axes; GPU speech-driven pixels remain unverified. The benchmark
+needs an audited schema-only conversion of the pinned workload, not a switch
+to the evolving Feature Lab or relaxed reader. Its comparator requires Debug
+reports; a Release candidate cannot be compared to the existing Debug baseline.
+
 ## Remaining acceptance work
 
-- Extend Fixture G beyond these witnesses: shell-driven Profile creation and
-  settings changes, shell TextLog jump and Auto-Advance; certify GPU
-  speech-driven rendering.
-  The headless test port intentionally does not provide physical audio seek.
-- Complete all six joint invariance axes; repeat the Editor/CLI round-trip
-  as part of the exact final-revision gates.
+- Certify GPU speech-driven rendering. Repeat the six-axis witnesses and
+  Editor/CLI round-trip as part of the exact final-revision gates.
+- Resolve the three full Editor test failures and certify the pinned historical
+  benchmark archive under the canonical YAML reader without changing its
+  workload or relaxing the matched-host comparator.
 - Run the complete required native and CLI certification selection including
   Feature Lab cold/warm tests, agent kit synchronization and generated-schema
   hash parity, and all repository policy checks.
 - Run the integrated Web/WASM player and preview/audio/profile smoke gates,
   Electron checks/tests, graphics-free CLI candidate closure, and matched-host
-  release 2D baseline gate. Prior #793 or Phase 5B results are not substitutes
+  2D baseline gate with matching build configurations. Prior #793 or Phase 5B results are not substitutes
   for current-revision V2 evidence.
 - Only after all gates pass, record the exact certified revision, accept ADR
   0014, update the spatial roadmap and close the issue. V3 remains separate.
