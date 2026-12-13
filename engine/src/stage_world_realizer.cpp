@@ -115,6 +115,7 @@ void rebuild_world(RealizedStageOutput& output, const Sprites& sprites, const St
             }
 #if NOVELTEA_ENABLE_EDITOR_VIEWPORT
             command.editor_occurrence = draw.node;
+            command.editor_model_node = part->node;
 #endif
             commands.push_back(std::move(command));
             continue;

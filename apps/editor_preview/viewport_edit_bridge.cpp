@@ -96,6 +96,7 @@ void advance_camera_preview_scale()
 }
 
 std::optional<core::StageNodeAddress> selected_address;
+std::optional<std::uint32_t> selected_model_node;
 std::optional<core::StageNodeKey> hovered_node;
 bool show_grid = true;
 std::vector<core::StageNodeAddress> selected_addresses;
@@ -345,6 +346,7 @@ void select_addresses(std::vector<core::StageNodeAddress> addresses)
     hovered_node.reset();
     gizmo_hover.reset();
     hover_point.reset();
+    selected_model_node.reset();
     selected_addresses = std::move(addresses);
     selected_address =
         selected_addresses.empty() ? std::nullopt : std::optional{selected_addresses.back()};
@@ -354,12 +356,24 @@ bool parse_selection(const char* json, bool standalone = composition_owner.has_v
 {
     if (!json)
         return false;
-    const auto paths = nlohmann::json::parse(json, nullptr, false);
+    auto paths = nlohmann::json::parse(json, nullptr, false);
+    std::optional<std::uint32_t> model_node;
+    if (paths.is_object()) {
+        if (!paths.contains("paths") || !paths.contains("modelNode") ||
+            !paths["modelNode"].is_number_unsigned())
+            return false;
+        const auto index = core::json_access::get<std::uint64_t>(paths["modelNode"]);
+        if (!index || *index > UINT32_MAX)
+            return false;
+        model_node = static_cast<std::uint32_t>(*index);
+        auto nested = std::move(paths["paths"]);
+        paths = std::move(nested);
+    }
     if (!paths.is_array() || paths.size() > 8192)
         return false;
     std::vector<core::StageNodeAddress> addresses;
     if (!paths.empty() && paths.front().is_string()) {
-        const auto address = parse_address(json, standalone);
+        const auto address = parse_address(paths.dump().c_str(), standalone);
         if (!address)
             return false;
         addresses.push_back(*address);
@@ -370,7 +384,10 @@ bool parse_selection(const char* json, bool standalone = composition_owner.has_v
                 return false;
             addresses.push_back(*address);
         }
+    if (model_node && addresses.size() != 1)
+        return false;
     select_addresses(std::move(addresses));
+    selected_model_node = model_node;
     return true;
 }
 
@@ -588,6 +605,19 @@ std::vector<GizmoHandle> selected_world_gizmo(const core::MountedStage& stage,
     if (!output.world || selected_addresses.empty())
         return {};
     const auto& geometry = output.world->geometry;
+    if (selected_model_node) {
+        const auto* node = selected_node(stage);
+        if (!node || selected_operation.tool == EditTool::Pivot)
+            return {};
+        const auto target =
+            overlay.model_gesture_frame(stage, *node, geometry, samples, *selected_model_node);
+        if (!target)
+            return {};
+        return world_gizmo(geometry, core::transform_point(target->parent, target->local.position),
+                           target->parent, target->local, effective_operation(),
+                           current_viewport_style().gizmo,
+                           EngineTooling::focused_stage_reference_per_logical_pixel(*g_engine));
+    }
     if (selected_addresses.size() > 1) {
         std::vector<core::StageOccurrenceId> occurrences;
         for (const auto& address : selected_addresses) {
@@ -815,8 +845,53 @@ std::vector<EditorWorldOverlayOutput> world_overlay(const RealizedStageFrame& fr
             overlay_output.grid_camera = output.world->geometry.matrices;
         std::vector<core::StageOccurrenceId> selection;
         for (const auto& entry : stage->nodes)
-            if (selected(entry))
+            if (selected(entry) && !selected_model_node)
                 selection.push_back(entry.occurrence);
+        if (selected_model_node) {
+            if (const auto* node = selected_node(*stage)) {
+                const auto& geometry = output.world->geometry;
+                const bool read_only = !overlay.model_gesture_frame(
+                    *stage, *node, geometry, frame.ambient_samples.eval, *selected_model_node);
+                const auto color = read_only ? style.read_only : style.editable;
+                if (style.mode != EditorSelectionStyle::Bounds)
+                    overlay_output.targets.push_back(
+                        {node->occurrence, true, false, read_only, selected_model_node});
+                std::optional<core::PreparedModelBounds> bounds;
+                for (const auto& draw : geometry.draws) {
+                    const auto* part = std::get_if<core::WorldModelPrimitive>(&draw.attachment);
+                    if (draw.node != node->occurrence || !part ||
+                        part->node != *selected_model_node)
+                        continue;
+                    const auto world = core::transform_model_bounds(part->bounds, draw.world);
+                    if (!world)
+                        continue;
+                    if (!bounds)
+                        bounds = world;
+                    else
+                        for (std::size_t axis = 0; axis < 3; ++axis) {
+                            bounds->min[axis] = std::min(bounds->min[axis], world->min[axis]);
+                            bounds->max[axis] = std::max(bounds->max[axis], world->max[axis]);
+                        }
+                }
+                if (bounds && style.mode != EditorSelectionStyle::Silhouette) {
+                    const Vec3 lo{bounds->min[0], bounds->min[1], bounds->min[2]};
+                    const Vec3 hi{bounds->max[0], bounds->max[1], bounds->max[2]};
+                    std::array<Vec3, 8> corners;
+                    for (int i = 0; i < 8; ++i)
+                        corners[i] = {i & 1 ? hi.x : lo.x, i & 2 ? hi.y : lo.y,
+                                      i & 4 ? hi.z : lo.z};
+                    for (int i = 0; i < 8; ++i)
+                        for (int bit : {1, 2, 4}) {
+                            const int j = i ^ bit;
+                            if (j > i && corners[i] != corners[j])
+                                overlay_output.bounds.push_back(
+                                    {corners[i], corners[j], read_only});
+                        }
+                    world_helper_box(overlay_output.fallback, geometry, core::identity_matrix, lo,
+                                     hi, color, true);
+                }
+            }
+        }
         if (style.mode != EditorSelectionStyle::Silhouette)
             for (const auto& box :
                  world_selection_bounds(*stage, output.world->geometry, selection)) {
@@ -835,6 +910,8 @@ std::vector<EditorWorldOverlayOutput> world_overlay(const RealizedStageFrame& fr
             }
         for (const auto& entry : stage->nodes) {
             const bool is_selected = selected(entry);
+            if (selected_model_node && is_selected)
+                continue;
             const bool is_hovered = hovered_node && *hovered_node == entry.key;
             if (!is_selected && !is_hovered)
                 continue;
@@ -909,6 +986,11 @@ ViewportPickOutput make_pick_output(const RealizedStageFrame& frame,
                     std::get<WorldMeshBatch>(output.world->pass.content).commands;
                 const auto i = static_cast<std::size_t>(draw - draws.begin());
                 return i < commands.size() && commands[i].transparent;
+            },
+            include_markers ? &frame.ambient_samples.eval.model_pose_inputs : nullptr,
+            [] {
+                emscripten_log(EM_LOG_WARN,
+                               "model.editor_pick_triangle_cap: Model picking used bounds.");
             }};
 }
 
@@ -1232,6 +1314,8 @@ QuadBatch selection_overlay_for_output(const RealizedStageFrame& frame, std::siz
         if (!is_selected && !is_hovered)
             continue;
         if (output.world) {
+            if (selected_model_node && is_selected)
+                continue;
             const auto& geometry = output.world->geometry;
             if (is_selected && writable && selected_addresses.size() == 1 &&
                 (selected_operation.tool == EditTool::Move ||
@@ -1422,7 +1506,7 @@ bool apply_workspace(std::uint64_t current)
         return false;
     return EngineTooling::set_focused_stage_samples(
         *g_engine, current, overlay.displayed_samples(current), workspace_views,
-        overlay.displayed_bounds_samples(current));
+        overlay.displayed_bounds_samples(current), overlay.displayed_model_samples(current));
 }
 
 // An edited node can be a Camera or its ancestor. Keep all visible workspace
@@ -1462,6 +1546,7 @@ void cancel(bool clear_released = false)
             if (configured_generation != view->generation)
                 workspace_views = EngineTooling::focused_stage_workspace_views(*g_engine);
             if (!workspace_views.empty() || !overlay.displayed_samples(view->generation).empty() ||
+                !overlay.displayed_model_samples(view->generation).empty() ||
                 !overlay.displayed_bounds_samples(view->generation).empty())
                 (void)apply_workspace(view->generation);
             else
@@ -1921,6 +2006,35 @@ EMSCRIPTEN_KEEPALIVE const char* noveltea_viewport_edit_pick(float x, float y)
     return result_json.c_str();
 }
 
+EMSCRIPTEN_KEEPALIVE const char* noveltea_viewport_edit_pick_model_node(float x, float y)
+{
+    if (!g_engine || !configured_generation || overlay.dragging())
+        return "";
+    const auto view = EngineTooling::focused_stage_view(*g_engine);
+    const auto point = EngineTooling::focused_stage_reference_point(*g_engine, {x, y});
+    const auto* frame = EngineTooling::focused_stage_sampled_frame(*g_engine);
+    if (!view || view->generation != *configured_generation || !point || !frame || !frame->snapshot)
+        return "";
+    std::vector<ViewportPickOutput> outputs;
+    for (const auto& output : frame->outputs)
+        outputs.push_back(make_pick_output(*frame, output, true));
+    const auto hit = pick_viewport_model_node(
+        *frame->snapshot, outputs, {0, 0, frame->viewport.width, frame->viewport.height}, *point);
+    if (!hit)
+        return "";
+    for (const auto& stage : frame->snapshot->stages)
+        for (const auto& node : stage.nodes)
+            if (node.occurrence == hit->occurrence) {
+                const auto path = address_json(node.key.address);
+                if (path.empty())
+                    return "";
+                result_json =
+                    nlohmann::json{{"nodePath", path}, {"modelNode", hit->model_node}}.dump();
+                return result_json.c_str();
+            }
+    return "";
+}
+
 EMSCRIPTEN_KEEPALIVE const char* noveltea_viewport_edit_hover(float x, float y, unsigned modifiers)
 {
     hovered_node.reset();
@@ -1944,6 +2058,7 @@ EMSCRIPTEN_KEEPALIVE const char* noveltea_viewport_edit_hover(float x, float y, 
     const auto ui = EngineTooling::focused_stage_reference_per_logical_pixel(*g_engine);
     const char* empty_cursor = "default";
     bool found_viewport = false;
+    auto remaining_triangles = model_pick_triangle_cap;
     for (auto output = frame->outputs.rbegin(); output != frame->outputs.rend(); ++output) {
         if (output->surface || !output->geometry.viewport.contains(*point))
             continue;
@@ -2037,9 +2152,9 @@ EMSCRIPTEN_KEEPALIVE const char* noveltea_viewport_edit_hover(float x, float y, 
                            : "grab";
         }
         const auto pick_output = make_pick_output(*frame, *output, true);
-        const auto* hit =
-            pick_viewport_output(*frame->snapshot, pick_output,
-                                 {0, 0, frame->viewport.width, frame->viewport.height}, *point);
+        const auto* hit = pick_viewport_output(
+            *frame->snapshot, pick_output, {0, 0, frame->viewport.width, frame->viewport.height},
+            *point, &remaining_triangles);
         if (hit) {
             if (output->world)
                 hovered_node = hit->key;
@@ -2174,6 +2289,12 @@ EMSCRIPTEN_KEEPALIVE int noveltea_viewport_camera(const char* action, float x, f
                                             frame->ambient_samples.eval.visibility)
                     : frame_canvas_selection(*stage, output.geometry, selected_addresses,
                                              frame->ambient_samples.eval.visibility);
+            if (selected_model_node && output.world) {
+                fitted.reset();
+                if (const auto* node = selected_node(*stage))
+                    fitted = frame_world_model_selection(output.world->geometry, node->occurrence,
+                                                         *selected_model_node);
+            }
             if (fitted)
                 workspace_views.insert_or_assign(output.geometry.camera, std::move(*fitted));
             else if (selected_addresses.empty())
@@ -2343,12 +2464,14 @@ EMSCRIPTEN_KEEPALIVE int noveltea_viewport_edit_begin(const char* project, const
     // Choose the topmost visible viewport at the pointer, not an occluded one.
     // Transparent empty space or alpha holes in a later output pass through to
     // earlier outputs; opaque coverage in a later output occludes them.
+    auto remaining_triangles = model_pick_triangle_cap;
     for (auto output = frame->outputs.rbegin(); output != frame->outputs.rend(); ++output) {
         if (output->surface || !output->geometry.viewport.contains(*point))
             continue;
         const auto pick_output = make_pick_output(*frame, *output, true);
         const auto* hit_node = pick_viewport_output(
-            snapshot, pick_output, {0, 0, frame->viewport.width, frame->viewport.height}, *point);
+            snapshot, pick_output, {0, 0, frame->viewport.width, frame->viewport.height}, *point,
+            &remaining_triangles);
         const auto stage = std::ranges::find_if(snapshot.stages, [&](const auto& item) {
             return item.key == output->geometry.stage &&
                    item.stage.text() == (composition_owner ? "preview-composition" : record);
@@ -2369,6 +2492,24 @@ EMSCRIPTEN_KEEPALIVE int noveltea_viewport_edit_begin(const char* project, const
             continue;
         }
         auto candidate_operation = operation;
+        if (selected_model_node) {
+            if (!already_selected || !output->world || !overlay.writable(*stage, *node))
+                return 0;
+            const auto handle =
+                world_handle_hit(*stage, *output, *point, frame->ambient_samples.eval);
+            if (!handle) {
+                if (hit_node)
+                    return 0;
+                continue;
+            }
+            if (!overlay.begin_model_move(*stage, *node, output->world->geometry,
+                                          frame->ambient_samples.eval, *selected_model_node, *point,
+                                          view->generation, *handle))
+                return 0;
+            preserve_workspace_views(*frame);
+            generation = view->generation;
+            return 5;
+        }
         if (already_selected && output->world && selected_addresses.size() == 1 &&
             overlay.writable(*stage, *node) &&
             (operation.tool == EditTool::Select || operation.tool == EditTool::Move)) {
@@ -2513,13 +2654,14 @@ EMSCRIPTEN_KEEPALIVE int noveltea_viewport_edit_begin_group(float x, float y, co
     gizmo_hover.reset();
     if (!view || view->generation != *configured_generation || !point || !frame || !operation)
         return 0;
+    auto remaining_triangles = model_pick_triangle_cap;
     for (auto output = frame->outputs.rbegin(); output != frame->outputs.rend(); ++output) {
         if (output->surface || !output->geometry.viewport.contains(*point))
             continue;
         const auto pick_output = make_pick_output(*frame, *output, true);
-        const auto* hit =
-            pick_viewport_output(*frame->snapshot, pick_output,
-                                 {0, 0, frame->viewport.width, frame->viewport.height}, *point);
+        const auto* hit = pick_viewport_output(
+            *frame->snapshot, pick_output, {0, 0, frame->viewport.width, frame->viewport.height},
+            *point, &remaining_triangles);
         const auto stage = std::ranges::find_if(frame->snapshot->stages, [&](const auto& item) {
             return item.key == output->geometry.stage &&
                    item.stage.text() ==
@@ -2611,6 +2753,16 @@ EMSCRIPTEN_KEEPALIVE const char* noveltea_viewport_edit_update(float x, float y,
         return bounds_json(*bounds);
     if (active_group)
         return group_json(overlay.group_samples(*generation));
+    if (const auto key = overlay.active_model_key()) {
+        const auto sample = overlay.active_model_commit();
+        if (!sample)
+            return "";
+        result_json = nlohmann::json{{"kind", "model-node"},
+                                     {"key", *key},
+                                     {"transform", sample_value(*sample)}}
+                          .dump();
+        return result_json.c_str();
+    }
     const auto samples = overlay.samples(*generation);
     return sample_json(samples.begin()->second);
 }
@@ -2641,12 +2793,21 @@ noveltea_viewport_edit_release(float x, float y, const char* overlay_id, unsigne
         active_group = false;
         return group_json(samples);
     }
+    const auto model_key = overlay.active_model_key();
+    const auto model_commit = overlay.active_model_commit();
     const auto sample = overlay.promote(overlay_id, *generation);
     if (!sample) {
         cancel();
         return "";
     }
     generation.reset();
+    if (model_key && model_commit) {
+        result_json = nlohmann::json{{"kind", "model-node"},
+                                     {"key", *model_key},
+                                     {"transform", sample_value(*model_commit)}}
+                          .dump();
+        return result_json.c_str();
+    }
     return sample_json(*sample);
 }
 
@@ -2663,6 +2824,10 @@ EMSCRIPTEN_KEEPALIVE int noveltea_preview_apply_stage_transform_delta(const char
     if (!retired.empty()) {
         const auto view = EngineTooling::focused_stage_view(*g_engine);
         if (!view)
+            return 0;
+        // Model gestures retire through the full focused-document publication.
+        // The Stage-only transform delta cannot retire their visual samples.
+        if (!overlay.displayed_model_samples(view->generation).empty())
             return 0;
         remaining = overlay.samples_after_retirement(view->generation, retired);
         if (!remaining)
@@ -2730,6 +2895,8 @@ EMSCRIPTEN_KEEPALIVE int noveltea_viewport_edit_rebase(const char* project, cons
     if (!overlay.rebind(*view->frame->snapshot, *configured_generation, view->generation,
                         retired_ids))
         return 0;
+    if (*configured_generation != view->generation)
+        selected_model_node.reset();
     // An acknowledged bounds edit can publish a new focused document while
     // the next marquee is still captured. Keep the rectangle in reference
     // space as long as its native viewport output survived that publication.

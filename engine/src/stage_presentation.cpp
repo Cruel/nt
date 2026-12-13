@@ -153,12 +153,45 @@ std::optional<RegionTriangles> highlight_triangles_in_owner_uv(const core::Input
 core::Result<void, core::Diagnostics>
 evaluate_frame_ambient_samples(RealizedStageFrame& frame,
                                const std::optional<core::RuntimeClockUpdate>& clock,
-                               bool initialize_epochs)
+                               bool initialize_epochs, bool focused)
 {
     using Result = core::Result<void, core::Diagnostics>;
     StageMotionNodeSamples samples;
     samples.eval.models = frame.ambient_samples.eval.models;
     samples.eval.model_pose_inputs = frame.ambient_samples.eval.model_pose_inputs;
+    for (auto& [occurrence, preview] : frame.focused_model_playbacks) {
+        const auto input = samples.eval.model_pose_inputs.find(occurrence);
+        if (input == samples.eval.model_pose_inputs.end() || !input->second)
+            return Result::failure({{"model.pose_invalid", "Missing preview Model pose inputs."}});
+        auto playback = preview.base;
+        if (clock) {
+            if (initialize_epochs && !preview.gameplay_start)
+                preview.gameplay_start = clock->gameplay_time;
+            if (initialize_epochs && !preview.ambient_start)
+                preview.ambient_start = clock->unscaled_presentation_time;
+            const auto seconds = [](auto now, auto start) {
+                return start ? std::max(0.0, std::chrono::duration<double>(now - *start).count())
+                             : 0.0;
+            };
+            if (!playback.advance(
+                    seconds(clock->gameplay_time, preview.gameplay_start),
+                    seconds(clock->unscaled_presentation_time, preview.ambient_start)))
+                return Result::failure({{"model.pose_invalid", "Invalid preview Model clock."}});
+        }
+        auto sampled = std::make_shared<core::ModelPoseInputs>(*input->second);
+        if (frame.focused_model_sample_clips) {
+            auto clips = playback.sample_clips(*input->second->model, input->second->evaluator);
+            if (!clips)
+                return Result::failure(
+                    {{"model.pose_invalid", "Model preview pose could not be evaluated."}});
+            sampled->clips = std::move(*clips);
+            sampled->desired = playback.overrides();
+        } else {
+            sampled->clips.clear();
+            sampled->desired.clear();
+        }
+        input->second = std::move(sampled);
+    }
     for (const auto& [key, text] : frame.texts)
         samples.eval.text_effect_padding.emplace(key.node, text.effect_padding);
     for (auto& [occ, motion] : frame.ambient_motions) {
@@ -189,6 +222,14 @@ evaluate_frame_ambient_samples(RealizedStageFrame& frame,
         // Ambient tracks are visual-only and never dispatch gameplay marker signals.
         accumulate_motion_track_sample(*stage, motion.binding_node, motion.track_kind,
                                        evaluated.value(), false, samples);
+    }
+    // Neutral is the authored Model pose, not a live ambient Model lane
+    // at an arbitrary host clock. Other media retain their existing preview
+    // behavior. A fixed scrub or explicit Live mode admits Model lanes.
+    if (focused && !frame.focused_model_sample_clips) {
+        samples.eval.model_motion_replace.clear();
+        samples.eval.model_motion_additive.clear();
+        samples.eval.model_motion_finite.clear();
     }
     frame.ambient_samples = std::move(samples);
     return Result::success();
@@ -413,6 +454,7 @@ StagePresentationBackend::prepare(std::shared_ptr<const core::StageSnapshot> sna
     candidate->snapshot = std::move(snapshot);
     candidate->viewport = viewport;
     candidate->workspace_viewport = workspace_viewport;
+    candidate->focused_model_sample_clips = m_focused_model_live || m_fixed_sample;
     const Rect full_viewport{0, 0, viewport.width, viewport.height};
     // A structural transient edit must not reset the admitted pose of retained
     // occurrences while rebuilding the render and picking data.
@@ -458,6 +500,41 @@ StagePresentationBackend::prepare(std::shared_ptr<const core::StageSnapshot> sna
                                 "Model playback pose could not be evaluated.");
                         samples = std::move(*sampled);
                         desired = playback->second.overrides();
+                    } else if (m_focused_replacement && !node.transient &&
+                               !model->initial_clips.empty()) {
+                        core::ModelPlayback initial;
+                        const auto catalog = model->effective_playback_catalog();
+                        for (const auto& request : model->initial_clips) {
+                            auto started = initial.play(catalog, request);
+                            if (!started)
+                                return Result::failure({started.error()});
+                        }
+                        auto sampled =
+                            initial.sample_clips(asset.model, core::default_model_clip_evaluator());
+                        if (!sampled)
+                            return failure<std::shared_ptr<RealizedStageFrame>>(
+                                "model.pose_invalid", "Initial preview Model pose is unavailable.");
+                        samples = std::move(*sampled);
+                        RealizedStageFrame::FocusedModelPlayback preview{
+                            node.key, std::move(initial), std::nullopt, std::nullopt};
+                        if (previous) {
+                            const auto old =
+                                previous->focused_model_playbacks.find(node.occurrence);
+                            const auto old_input =
+                                previous->ambient_samples.eval.model_pose_inputs.find(
+                                    node.occurrence);
+                            if (old != previous->focused_model_playbacks.end() &&
+                                old->second.owner == node.key && old->second.base == preview.base &&
+                                old_input !=
+                                    previous->ambient_samples.eval.model_pose_inputs.end() &&
+                                old_input->second &&
+                                old_input->second->model.get() == &asset.model) {
+                                preview.gameplay_start = old->second.gameplay_start;
+                                preview.ambient_start = old->second.ambient_start;
+                            }
+                        }
+                        candidate->focused_model_playbacks.emplace(node.occurrence,
+                                                                   std::move(preview));
                     }
                     auto pose =
                         core::evaluate_model_pose(asset.model, asset.mesh_bounds, model->occurrence,
@@ -590,8 +667,9 @@ StagePresentationBackend::prepare(std::shared_ptr<const core::StageSnapshot> sna
             prepared_tracks.emplace(inserted->second.track.id, &inserted->second);
         }
     }
-    if (!candidate->ambient_motions.empty()) {
-        auto sampled = evaluate_frame_ambient_samples(*candidate, m_clock, false);
+    if (!candidate->ambient_motions.empty() || !candidate->focused_model_playbacks.empty()) {
+        auto sampled =
+            evaluate_frame_ambient_samples(*candidate, m_clock, false, m_focused_replacement);
         if (!sampled)
             return Result::failure(std::move(sampled).error());
     }
@@ -1248,23 +1326,24 @@ const RealizedStageFrame* StagePresentationBackend::frame() const noexcept
     return m_revision ? frame(*m_revision) : nullptr;
 }
 
-core::Result<RealizedStageFrame, core::Diagnostics>
-StagePresentationBackend::sample_disposable(const core::StageTransformSamples& transforms,
-                                            const core::StageViewOverrides& views,
-                                            const core::StageBoundsSamples& bounds)
+core::Result<RealizedStageFrame, core::Diagnostics> StagePresentationBackend::sample_disposable(
+    const core::StageTransformSamples& transforms, const core::StageViewOverrides& views,
+    const core::StageBoundsSamples& bounds,
+    const core::StageEvaluationSamples::ModelMotionSamples& models)
 {
     const auto* committed = frame();
     if (!committed)
         return failure<RealizedStageFrame>("stage.preview_sample_missing",
                                            "No committed Stage frame to sample");
-    return sample_disposable(*committed, transforms, views, bounds);
+    return sample_disposable(*committed, transforms, views, bounds, std::nullopt, {}, models);
 }
 
 core::Result<RealizedStageFrame, core::Diagnostics> StagePresentationBackend::sample_disposable(
     const RealizedStageFrame& source, const core::StageTransformSamples& transforms,
     const core::StageViewOverrides& views, const core::StageBoundsSamples& bounds,
     std::optional<Size> camera_preview_viewport,
-    const std::function<RenderSurfaceLease(Rect, bool)>& camera_preview_surface)
+    const std::function<RenderSurfaceLease(Rect, bool)>& camera_preview_surface,
+    const core::StageEvaluationSamples::ModelMotionSamples& models)
 {
     using Result = core::Result<RealizedStageFrame, core::Diagnostics>;
     if (!source.snapshot)
@@ -1335,6 +1414,8 @@ core::Result<RealizedStageFrame, core::Diagnostics> StagePresentationBackend::sa
     const Rect viewport{0, 0, sampled.viewport.width, sampled.viewport.height};
     auto evaluation = sampled.ambient_samples.eval;
     evaluation.disposable = transforms;
+    evaluation.model_disposable = models;
+    sampled.ambient_samples.eval.model_disposable = models;
     for (auto& output : sampled.outputs) {
         const auto& snapshot = *sampled.snapshot;
         const auto stage = std::ranges::find_if(
@@ -1484,6 +1565,7 @@ StagePresentationBackend::prepare_replacement(SpriteResourceResolver& resources,
         // The candidate seed already contains the requested media sample.
         // Establish deterministic epochs without seeking to time zero first.
         auto& frame = *candidate->m_frames.find(snapshot.revision)->second;
+        frame.focused_model_sample_clips = true;
         for (auto& [_, text] : frame.texts)
             if (text.preview_pages) {
                 text.preview_playback.seek(text.preview_pages->pacing, *sample_time_ms);
@@ -1492,6 +1574,8 @@ StagePresentationBackend::prepare_replacement(SpriteResourceResolver& resources,
         seed_fixed_sprite_epochs(frame.sprites);
         for (auto& [_, motion] : frame.ambient_motions)
             motion.started_at = std::chrono::microseconds{0};
+        for (auto& [_, playback] : frame.focused_model_playbacks)
+            playback.gameplay_start = playback.ambient_start = std::chrono::microseconds{0};
         for (auto& output : frame.outputs)
             for (auto& group : output.groups)
                 group.started_at = std::chrono::microseconds{0};
@@ -1527,6 +1611,7 @@ bool StagePresentationBackend::set_focused_preview_sample_time(std::optional<std
     if (found == m_frames.end())
         return false;
     auto& frame = *found->second;
+    frame.focused_model_sample_clips = time_ms.has_value() || m_focused_model_live;
     if (!time_ms && !m_fixed_sample)
         return true;
     reset_reactive();
@@ -1541,6 +1626,8 @@ bool StagePresentationBackend::set_focused_preview_sample_time(std::optional<std
     }
     for (auto& [_, motion] : frame.ambient_motions)
         motion.started_at = epoch;
+    for (auto& [_, playback] : frame.focused_model_playbacks)
+        playback.gameplay_start = playback.ambient_start = epoch;
     for (auto& [_, motion] : frame.dormant_motions)
         motion.started_at = epoch;
     for (auto& output : frame.outputs)
@@ -1561,6 +1648,20 @@ bool StagePresentationBackend::set_focused_preview_sample_time(std::optional<std
         m_clock.reset();
     }
     return true;
+}
+
+void StagePresentationBackend::set_focused_model_live(bool live)
+{
+    if (!m_focused_replacement || !m_revision || m_focused_model_live == live)
+        return;
+    m_focused_model_live = live;
+    const auto found = m_frames.find(*m_revision);
+    if (found == m_frames.end())
+        return;
+    auto& frame = *found->second;
+    frame.focused_model_sample_clips = live || m_fixed_sample;
+    for (auto& [_, playback] : frame.focused_model_playbacks)
+        playback.gameplay_start = playback.ambient_start = std::nullopt;
 }
 
 bool StagePresentationBackend::sample_focused_text_playback(std::uint64_t time_ms, bool seek,
@@ -1595,6 +1696,7 @@ void StagePresentationBackend::adopt_replacement(StagePresentationBackend& prepa
     m_snapshots.merge(prepared.m_snapshots);
     m_revision = revision;
     m_fixed_sample = prepared.m_fixed_sample;
+    m_focused_model_live = prepared.m_focused_model_live;
     m_focused_replacement = true;
     m_clock = prepared.m_clock;
     m_resources_dirty = false;
@@ -1734,6 +1836,7 @@ void StagePresentationBackend::reset() noexcept
     m_clock.reset();
     m_fixed_sample = false;
     m_focused_replacement = false;
+    m_focused_model_live = false;
     m_diagnostics.clear();
     m_resources_dirty = false;
     if (m_generation != std::numeric_limits<std::uint64_t>::max())
@@ -1827,9 +1930,11 @@ void StagePresentationBackend::realize(const core::RuntimeClockUpdate& live_cloc
                         }
                 }
         }
-        if (!frame->ambient_motions.empty() || previous_controllers != controller_samples) {
+        if (!frame->ambient_motions.empty() || !frame->focused_model_playbacks.empty() ||
+            previous_controllers != controller_samples) {
             auto previous_samples = frame->ambient_samples;
-            auto sampled = evaluate_frame_ambient_samples(*frame, m_clock, true);
+            auto sampled =
+                evaluate_frame_ambient_samples(*frame, m_clock, true, m_focused_replacement);
             if (!sampled) {
                 core::append_diagnostics(m_diagnostics, std::move(sampled).error());
             } else {

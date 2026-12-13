@@ -12,6 +12,32 @@ import {
 } from '@/editors/stages/motion-track-editing';
 
 describe('canonical Motion Track edits', () => {
+  it('distinguishes Model Node TRS lanes from their Stage owner and sibling nodes', () => {
+    const track = createInlineTrack('move', ['hero']);
+    const root = track.root;
+    if (root.type !== 'keyframes') throw new Error('Expected keyframes');
+    const door = { ...root, modelNode: 'door' };
+    const handle = { ...root, modelNode: 'handle' };
+    expect(
+      normalizeTrack({
+        ...track,
+        root: { type: 'parallel', durationMs: root.durationMs, children: [root, door, handle] },
+      }),
+    ).toBeDefined();
+    expect(() =>
+      normalizeTrack({
+        ...track,
+        root: { type: 'parallel', durationMs: root.durationMs, children: [door, door] },
+      }),
+    ).toThrow(/overlapping/);
+    expect(() =>
+      normalizeTrack({
+        ...track,
+        root: { ...door, property: 'visible', frames: [{ timeMs: 0, value: true }] },
+      }),
+    ).toThrow(/Model Node lanes/);
+  });
+
   it('retimes a frame in sorted order and rejects collisions without mutating the track', () => {
     const track = createInlineTrack('move', ['hero']);
     const root = track.root;

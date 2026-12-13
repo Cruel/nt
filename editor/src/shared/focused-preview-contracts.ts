@@ -87,7 +87,15 @@ const spatialPreviewInputsSchema = strict({
   displayPreference: previewDisplayPreferenceSchema,
   sampleTimeMs: z.number().int().nonnegative().max(86_400_000).nullable().default(null),
 });
+export const modelAuditionSchema = strict({
+  nodePath: z.array(entityIdSchema).min(1).max(128),
+  assetId: entityIdSchema,
+  sourceRevision: z.string().regex(/^sha256:[0-9a-f]{64}$/u),
+  clip: z.string().min(1).max(1024),
+});
+export type ModelAudition = z.infer<typeof modelAuditionSchema>;
 export const stagePreviewInputsSchema = spatialPreviewInputsSchema.extend({
+  modelAudition: modelAuditionSchema.optional(),
   hotspotFocus: strict({
     nodePath: z.array(entityIdSchema).min(1).max(128),
     storage: z.enum(['single', 'named']),
@@ -98,11 +106,13 @@ export const stagePreviewInputsSchema = spatialPreviewInputsSchema.extend({
 });
 export const modelPreviewInputsSchema = strict({
   displayPreference: previewDisplayPreferenceSchema,
-  sampleTimeMs: z.null().default(null),
+  sampleTimeMs: z.number().int().nonnegative().max(86_400_000).nullable().default(null),
   sceneIndex: z.number().int().min(0).max(0xffffffff),
   sourceRevision: z.string().regex(/^sha256:[0-9a-f]{64}$/u),
+  clipIndex: z.number().int().min(0).max(127).nullable().optional(),
 });
 export const compositionPreviewInputsSchema = spatialPreviewInputsSchema.extend({
+  modelAudition: modelAuditionSchema.optional(),
   space: z.enum(['canvas-2d', 'world-3d']).default('canvas-2d'),
   testInputs: compositionSchemas.values.default({}),
 });

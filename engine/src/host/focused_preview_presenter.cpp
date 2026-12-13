@@ -3117,7 +3117,7 @@ void FocusedPreviewPresenter::notify_controller_state() const
 void FocusedPreviewPresenter::reset_controller_preview()
 {
     using Mode = core::editor::FocusedControllerMode;
-    if (!m_controller_host)
+    if (!m_controller_host && m_controller_mode == Mode::Neutral)
         return;
     m_controller_host.reset();
     m_controller_audio.reset();
@@ -3128,6 +3128,7 @@ void FocusedPreviewPresenter::reset_controller_preview()
     m_controller_settlement.reset();
     m_controller_clock.reset();
     m_dependencies.stage.set_controller_samples({});
+    m_dependencies.stage.set_focused_model_live(false);
     if (m_committed.snapshot) {
         auto restored = publish_controller_snapshot(m_committed.occurrences.snapshot());
         if (!restored)
@@ -3146,12 +3147,46 @@ bool FocusedPreviewPresenter::set_controller_mode(
     using Mode = core::editor::FocusedControllerMode;
     using Action = core::editor::FocusedControllerRequest::Action;
     auto& state = m_committed;
-    if (state.static_only || state.hotspot_focus || !state.controllers || !state.snapshot ||
-        m_candidate || m_non_room_candidate || request.generation == 0 ||
+    if (state.static_only || state.hotspot_focus || !state.snapshot || m_candidate ||
+        m_non_room_candidate || request.generation == 0 ||
         request.generation != m_latest_apply_sequence ||
         request.generation != state.sample_generation ||
         request.request_seq <= state.controller_request_seq ||
         (request.action != Action::Play && request.inputs))
+        return false;
+    const auto& base = state.occurrences.snapshot();
+    bool has_model = false, has_controller_attachment = false;
+    for (const auto& stage : base.stages)
+        for (const auto& node : stage.nodes)
+            for (const auto& attachment : node.attachments) {
+                has_model |= std::holds_alternative<core::Model>(attachment);
+                has_controller_attachment |=
+                    std::holds_alternative<core::StageControllerAttachment>(attachment);
+            }
+    if (!has_controller_attachment && has_model && !state.owner.room_adapter) {
+        if (request.inputs && !request.inputs->empty())
+            return false;
+        if (request.action == Action::Reset) {
+            reset_controller_preview();
+        } else if (request.action == Action::Pause) {
+            if (m_controller_mode != Mode::LivePlay)
+                return false;
+            m_controller_mode = Mode::LivePaused;
+        } else {
+            if (m_controller_mode == Mode::Neutral) {
+                m_controller_clock.reset();
+                (void)m_dependencies.stage.set_focused_preview_sample_time(0);
+                (void)m_dependencies.stage.set_focused_preview_sample_time(std::nullopt);
+                m_dependencies.stage.set_focused_model_live(true);
+                m_dependencies.world_resources.set_fixed_preview_sample_time(std::nullopt);
+            }
+            m_controller_mode = Mode::LivePlay;
+        }
+        state.controller_request_seq = request.request_seq;
+        notify_controller_state();
+        return true;
+    }
+    if (!state.controllers)
         return false;
     if (request.action == Action::Reset) {
         reset_controller_preview();
@@ -3270,6 +3305,7 @@ bool FocusedPreviewPresenter::set_controller_mode(
         m_controller_mode = Mode::LivePlay;
         (void)m_dependencies.stage.set_focused_preview_sample_time(0);
         (void)m_dependencies.stage.set_focused_preview_sample_time(std::nullopt);
+        m_dependencies.stage.set_focused_model_live(true);
         m_dependencies.world_resources.set_fixed_preview_sample_time(std::nullopt);
     }
     state.controller_request_seq = request.request_seq;
@@ -3333,8 +3369,21 @@ void FocusedPreviewPresenter::accept_controller_frame(StageControllerFrameResult
 
 bool FocusedPreviewPresenter::realize_controller_preview(const core::RuntimeClockUpdate& host_clock)
 {
-    if (!m_controller_host)
-        return false;
+    if (!m_controller_host) {
+        if (m_controller_mode == core::editor::FocusedControllerMode::Neutral)
+            return false;
+        if (controller_playing()) {
+            const auto delta =
+                std::chrono::duration<double>(host_clock.unscaled_presentation_delta).count();
+            (void)m_controller_clock.advance(delta, false, false);
+        }
+        auto clock = m_controller_clock.current();
+        if (!controller_playing())
+            clock.gameplay_delta = clock.unscaled_presentation_delta =
+                clock.sanitized_host_delta = {};
+        m_dependencies.stage.realize(clock);
+        return true;
+    }
     if (m_controller_audio) {
         core::Diagnostics diagnostics;
         if (!m_controller_audio->ready(diagnostics))

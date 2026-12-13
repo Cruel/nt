@@ -61,6 +61,7 @@ struct FocusedStageToolingSample {
     std::map<core::StageNodeKey, core::StageViewOverride> views;
     core::StageBoundsSamples bounds;
     bool composition_adapter = false;
+    core::StageEvaluationSamples::ModelMotionSamples models = {};
 };
 using FocusedStageOverlayDraw = std::function<QuadBatch(const RealizedStageFrame&)>;
 #if NOVELTEA_ENABLE_EDITOR_VIEWPORT
@@ -208,10 +209,10 @@ public:
 #if NOVELTEA_ENABLE_EDITOR_VIEWPORT
     [[nodiscard]] static float focused_stage_reference_per_logical_pixel(const Engine& engine);
 #endif
-    [[nodiscard]] static bool set_focused_stage_samples(Engine& engine, std::uint64_t generation,
-                                                        core::StageTransformSamples samples,
-                                                        core::StageViewOverrides views = {},
-                                                        core::StageBoundsSamples bounds = {});
+    [[nodiscard]] static bool set_focused_stage_samples(
+        Engine& engine, std::uint64_t generation, core::StageTransformSamples samples,
+        core::StageViewOverrides views = {}, core::StageBoundsSamples bounds = {},
+        core::StageEvaluationSamples::ModelMotionSamples models = {});
     [[nodiscard]] static core::StageViewOverrides
     focused_stage_workspace_views(const Engine& engine);
     [[nodiscard]] static bool set_focused_stage_overlay(Engine& engine, std::uint64_t generation,

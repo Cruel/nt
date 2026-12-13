@@ -12,6 +12,8 @@ export function FocusedPreviewPlayhead({
   durationMs = 1000,
   onViewChange,
   onPlayingChange,
+  autoPlay = false,
+  neutralLabel = false,
 }: {
   lease: PreviewHostLease | null;
   generation: number | undefined;
@@ -19,11 +21,13 @@ export function FocusedPreviewPlayhead({
   durationMs?: number;
   onViewChange?: (view: TimelineView) => void;
   onPlayingChange?: (playing: boolean) => void;
+  autoPlay?: boolean;
+  neutralLabel?: boolean;
 }) {
   const { t } = useTranslation('workspace');
-  const [sampleTimeMs, setSampleTimeMs] = useState<number | null>(null);
+  const [sampleTimeMs, setSampleTimeMs] = useState<number | null>(autoPlay ? 0 : null);
   const [position, setPosition] = useState(0);
-  const [playing, setPlaying] = useState(false);
+  const [playing, setPlaying] = useState(autoPlay);
   const [loop, setLoop] = useState(false);
   const [zoom, setZoom] = useState(1);
   useEffect(() => {
@@ -70,7 +74,7 @@ export function FocusedPreviewPlayhead({
           setSampleTimeMs(null);
         }}
       >
-        {t('preview.playhead.live')}
+        {neutralLabel ? t('stageModel.neutral') : t('preview.playhead.live')}
       </button>
       <button
         type="button"

@@ -5,6 +5,7 @@ import {
 } from '../scene-dialogue-fields';
 import { SeenTrackingFields } from '../SeenTrackingFields';
 import { AudioFilterFields } from '../AudioFilterFields';
+import { ModelPlaybackFields, replaceModelPlayback } from '../ModelPlaybackFields';
 import {
   SceneActivityFields,
   SceneStageMountFields,
@@ -1430,7 +1431,7 @@ export function SceneEditor({ tab }: WorkbenchEditorProps) {
                 />
               </Label>
             )}
-            {isPresentationOwnedStep(selected) && (
+            {isPresentationOwnedStep(selected) && selected.type !== 'model-playback' && (
               <Label>
                 Presentation ownership
                 <Select
@@ -1451,6 +1452,12 @@ export function SceneEditor({ tab }: WorkbenchEditorProps) {
                   )}
                 </Select>
               </Label>
+            )}
+            {selected.type === 'model-playback' && (
+              <ModelPlaybackFields
+                value={selected}
+                onCommit={(fields) => replaceStep(replaceModelPlayback(selected, fields))}
+              />
             )}
             {selected.type === 'run-stage-activity' && (
               <SceneActivityFields

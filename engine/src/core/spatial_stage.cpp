@@ -2908,11 +2908,10 @@ evaluate_world_output(const MountedStage& stage, const StageOutputSnapshot& outp
                     // and Activity-local regions/bounds follow the visual pose.
                     std::optional<PreparedModelStaticPose> visual_pose;
                     bool disposable_picking = false;
+                    std::map<std::uint32_t, TransformOverride> disposable;
                     if (const auto controller = samples.controllers.find(node.occurrence);
-                        controller != samples.controllers.end() &&
-                        (!controller->second.model_nodes.empty() ||
-                         !controller->second.model_clip_nodes.empty())) {
-                        auto disposable = controller->second.model_clip_nodes;
+                        controller != samples.controllers.end()) {
+                        disposable = controller->second.model_clip_nodes;
                         for (const auto& [index, channels] : controller->second.model_nodes) {
                             auto& value = disposable[index];
                             if (channels.position)
@@ -2922,17 +2921,34 @@ evaluate_world_output(const MountedStage& stage, const StageOutputSnapshot& outp
                             if (channels.scale)
                                 value.scale = channels.scale;
                         }
+                        disposable_picking =
+                            node.transient || controller->second.model_activity_local;
+                    }
+                    if (const auto editor = samples.model_disposable.find(node.occurrence);
+                        editor != samples.model_disposable.end()) {
+                        for (const auto& [index, channels] : editor->second) {
+                            auto& value = disposable[index];
+                            if (channels.position)
+                                value.position = channels.position;
+                            if (channels.rotation)
+                                value.rotation = channels.rotation;
+                            if (channels.scale)
+                                value.scale = channels.scale;
+                        }
+                        // Never let an editor gesture change gameplay region authority.
+                        disposable_picking = false;
+                    }
+                    if (!disposable.empty()) {
                         auto evaluated = evaluate_sampled_model_pose(
                             *model, node.occurrence, samples, identity_matrix, disposable);
                         if (!evaluated)
                             return Result::failure({evaluated.error()});
                         visual_pose = std::move(evaluated).value();
-                        disposable_picking =
-                            node.transient || controller->second.model_activity_local;
                     }
                     for (const auto& local : (visual_pose ? *visual_pose : pose.value()).nodes)
                         local_poses.emplace(local.node, local.world);
-                    const auto& picking_pose = disposable_picking ? *visual_pose : pose.value();
+                    const auto& picking_pose =
+                        disposable_picking && visual_pose ? *visual_pose : pose.value();
                     PreparedModelStaticPose world_pose;
                     for (const auto& local : picking_pose.nodes) {
                         auto& sample = world_pose.nodes.emplace_back(

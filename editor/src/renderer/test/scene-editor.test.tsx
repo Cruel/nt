@@ -73,6 +73,51 @@ function loadTimelineScene() {
 }
 
 describe('SceneEditor', () => {
+  it('authors Model playback with a qualified occurrence and removes stale action fields through native history', async () => {
+    const project = createAuthoringProject();
+    const data = defaultSceneData('Opening');
+    const step = defaultSceneStep('model-playback', 'Open cabinet');
+    data.events = [step];
+    project.scenes.opening = { id: 'opening', label: 'Opening', data };
+    admitNativeRendererCommandFixture(project);
+    render(<SceneEditor tab={tab} />);
+    const read = () => useProjectStore.getState().admittedProject!.scenes.opening!.data.events[0]!;
+    fireEvent.change(screen.getByLabelText('Stage mount slot'), { target: { value: 'world' } });
+    fireEvent.change(screen.getByLabelText('Stage Node address'), {
+      target: { value: 'furniture : cabinet/door' },
+    });
+    fireEvent.change(screen.getByLabelText('Action', { exact: true }), {
+      target: { value: 'play' },
+    });
+    fireEvent.change(screen.getByLabelText('Model Clip binding or name'), {
+      target: { value: 'open' },
+    });
+    fireEvent.change(screen.getByLabelText('Rate', { exact: true }), { target: { value: '2' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Apply Model playback' }));
+    await waitFor(() =>
+      expect(read()).toMatchObject({
+        type: 'model-playback',
+        action: 'play',
+        clip: 'open',
+        rate: 2,
+        target: {
+          slotId: 'world',
+          address: { compositionInstances: [['furniture']], terminal: ['cabinet', 'door'] },
+        },
+      }),
+    );
+    fireEvent.change(screen.getByLabelText('Action', { exact: true }), {
+      target: { value: 'seek' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Apply Model playback' }));
+    await waitFor(() => expect(read()).toMatchObject({ action: 'seek', seconds: 0, clip: 'open' }));
+    expect(read()).not.toHaveProperty('rate');
+    await act(async () => expect((await projectEdits.undo()).ok).toBe(true));
+    expect(read()).toMatchObject({ action: 'play', rate: 2 });
+    await act(async () => expect((await projectEdits.redo()).ok).toBe(true));
+    expect(read()).toMatchObject({ action: 'seek', seconds: 0 });
+  });
+
   it('authors Voice ducking opt-out without adding duck to other purposes', async () => {
     const project = createAuthoringProject();
     const data = defaultSceneData('Opening');

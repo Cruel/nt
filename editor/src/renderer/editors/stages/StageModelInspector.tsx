@@ -1,0 +1,647 @@
+import { useEffect, useState } from 'react';
+import { useTranslation } from 'react-i18next';
+import { useCommandStore } from '@/commands/command-store';
+import { useProjectStore } from '@/project/project-store';
+import type { ModelAssetInspection } from '../../../shared/model-asset-inspection';
+import type { AuthoringProject } from '../../../shared/project-schema/authoring-project';
+import type { StageNodeData } from '../../../shared/project-schema/authoring-spatial';
+import {
+  modelDrawableConflict,
+  modelSceneIndex,
+  modelOccurrenceSelectors,
+  modelRootOwnershipTransform,
+  modelNodeRestChannels,
+  resolveModelOccurrenceEditor,
+  type ModelAttachment,
+  type ModelSelector,
+} from './model-occurrence-editing';
+
+const field = 'block w-full rounded border bg-background px-1 disabled:opacity-50';
+const button = 'rounded px-2 py-1 hover:bg-accent disabled:opacity-50';
+const ref = (id: string) => ({ $ref: { collection: 'assets' as const, id } });
+type Override = NonNullable<ModelAttachment['nodeOverrides']>[string];
+type Clip = NonNullable<ModelAttachment['clips']>[number];
+
+function Selector({
+  label,
+  value,
+  options,
+  disabled,
+  onChange,
+  empty = '—',
+}: {
+  label: string;
+  value: string;
+  options: ModelSelector[];
+  disabled: boolean;
+  onChange: (key: string) => void;
+  empty?: string;
+}) {
+  return (
+    <label className="block space-y-1">
+      {label}
+      <select
+        className={field}
+        value={value}
+        disabled={disabled}
+        onChange={(e) => onChange(e.currentTarget.value)}
+      >
+        <option value="">{empty}</option>
+        {value && !options.some((option) => option.key === value) && (
+          <option value={value}>{value}</option>
+        )}
+        {options.map((option) => (
+          <option key={option.key} value={option.key}>
+            {option.label}
+          </option>
+        ))}
+      </select>
+    </label>
+  );
+}
+
+function KeyList({
+  label,
+  values,
+  options,
+  disabled,
+  onChange,
+}: {
+  label: string;
+  values: string[];
+  options: ModelSelector[];
+  disabled: boolean;
+  onChange: (keys: string[]) => void;
+}) {
+  const selected = new Set(
+    options.filter((option) => values.includes(option.key)).map((option) => option.index),
+  );
+  return (
+    <fieldset className="space-y-1">
+      <legend>{label}</legend>
+      {values.map((key) => (
+        <div className="flex items-center justify-between" key={key}>
+          <span className="break-all">{key}</span>
+          <button
+            type="button"
+            className={button}
+            disabled={disabled}
+            aria-label={label + ': ' + key + ' ×'}
+            onClick={() => onChange(values.filter((value) => value !== key))}
+          >
+            ×
+          </button>
+        </div>
+      ))}
+      <Selector
+        label={label + ' +'}
+        value=""
+        options={options.filter((option) => !selected.has(option.index))}
+        disabled={disabled}
+        onChange={(key) => {
+          if (key) onChange([...values, key]);
+        }}
+      />
+    </fieldset>
+  );
+}
+
+export function StageModelInspector({
+  node,
+  pickedNode,
+  project,
+  disabled,
+  onCommit,
+  onRegion,
+  onError,
+  onAudition,
+}: {
+  node: StageNodeData;
+  pickedNode?: number;
+  project: AuthoringProject;
+  disabled: boolean;
+  onCommit: (
+    model: StageNodeData['model'],
+    transform?: StageNodeData['transform'],
+  ) => Promise<boolean>;
+  onRegion: (
+    field: 'inputRegion' | 'inputRegions',
+    value: StageNodeData['inputRegion'] | StageNodeData['inputRegions'],
+  ) => Promise<boolean>;
+  onError: (error: string | null) => void;
+  onAudition?: (clip: string, assetId: string, sourceRevision: string, durationMs: number) => void;
+}) {
+  const { t } = useTranslation('workspace');
+  const session = useProjectStore((state) => state.projectSessionId);
+  const revision = useCommandStore((state) => state.nativeWorkingRevision);
+  const [pendingAsset, setPendingAsset] = useState('');
+  const [pendingScene, setPendingScene] = useState<string | undefined>();
+  const [inspectedNode, setSelectedNode] = useState('');
+  const [draftMode, setDraftMode] = useState<{ key: string; mode: 'replace' | 'additive' } | null>(
+    null,
+  );
+  const [busy, setBusy] = useState(false);
+  const [inspection, setInspection] = useState<{
+    session: string;
+    revision: number;
+    asset: string;
+    result: ModelAssetInspection;
+  } | null>(null);
+  const asset = node.model?.asset.$ref.id ?? pendingAsset;
+  const record = project.assets[asset];
+  const bindings = record?.data.modelBindings ?? [];
+  useEffect(() => {
+    if (!session || revision === null || !asset) return;
+    let active = true;
+    void window.noveltea.nativeProjectInspectModelAsset(session, revision, asset).then(
+      (result) => {
+        if (active) setInspection({ session, revision, asset, result });
+      },
+      (error: unknown) => {
+        if (active) onError(String(error));
+      },
+    );
+    return () => {
+      active = false;
+    };
+  }, [session, revision, asset, onError]);
+  const result =
+    inspection?.session === session &&
+    inspection.revision === revision &&
+    inspection.asset === asset
+      ? inspection.result
+      : null;
+  const metadata = result?.model;
+  const model = node.model;
+  const scene = metadata ? modelSceneIndex(metadata, model ? model.scene : pendingScene) : null;
+  const options =
+    metadata && scene !== null ? modelOccurrenceSelectors(metadata, bindings, scene) : null;
+  let resolved: ReturnType<typeof resolveModelOccurrenceEditor> | null = null;
+  if (metadata && model) {
+    try {
+      resolved = resolveModelOccurrenceEditor(metadata, bindings, model);
+    } catch {
+      /* retain repair controls */
+    }
+  }
+  const writable = !disabled && !busy && !!result?.ok;
+  const conflict = modelDrawableConflict(node);
+  const commit = async (next: StageNodeData['model']) => {
+    if (disabled || busy) return;
+    setBusy(true);
+    try {
+      let transform: StageNodeData['transform'];
+      if (next) {
+        if (!metadata || !result?.ok || !session || revision === null || conflict)
+          throw new Error(t('stageModel.unavailable'));
+        resolveModelOccurrenceEditor(metadata, bindings, next);
+        transform = modelRootOwnershipTransform(metadata, bindings, node, next);
+        const fresh = await window.noveltea.nativeProjectInspectModelAsset(
+          session,
+          revision,
+          asset,
+        );
+        if (
+          !fresh.ok ||
+          fresh.model?.sourceRevision !== metadata.sourceRevision ||
+          useProjectStore.getState().projectSessionId !== session ||
+          useCommandStore.getState().nativeWorkingRevision !== revision
+        )
+          throw new Error(t('modelInspector.revisionChanged'));
+      }
+      if (await onCommit(next, transform)) {
+        onError(null);
+        if (!next) setPendingAsset('');
+      }
+    } catch (error) {
+      onError(error instanceof Error ? error.message : String(error));
+    } finally {
+      setBusy(false);
+    }
+  };
+  const edit = (change: Partial<ModelAttachment>) => {
+    if (model) void commit({ ...model, ...change });
+  };
+  const setOverride = (key: string, next?: Override) => {
+    if (!model) return;
+    const values = { ...model.nodeOverrides };
+    if (next && (next.position || next.rotationDeg || next.scale)) values[key] = next;
+    else delete values[key];
+    edit({ nodeOverrides: Object.keys(values).length ? values : undefined });
+  };
+  const setClip = (index: number, next?: Clip) => {
+    const values = [...(model?.clips ?? [])];
+    if (next) values[index] = next;
+    else values.splice(index, 1);
+    edit({ clips: values.length ? values : undefined });
+  };
+  const pickedSelector =
+    pickedNode === undefined
+      ? undefined
+      : resolved?.nodes.find(({ index }) => index === pickedNode)?.key;
+  const selectionKey = pickedNode === undefined ? inspectedNode : (pickedSelector ?? '');
+  const selectionIndex = resolved?.nodes.find((item) => item.key === selectionKey)?.index;
+  const selectedNode =
+    resolved?.nodes.find(
+      (item) =>
+        item.index === selectionIndex && Object.hasOwn(model?.nodeOverrides ?? {}, item.key),
+    )?.key ?? selectionKey;
+  const selectedOverride = model?.nodeOverrides?.[selectedNode];
+  const mode = selectedOverride
+    ? (selectedOverride.mode ?? 'replace')
+    : draftMode?.key === selectedNode
+      ? draftMode.mode
+      : 'replace';
+  const rest = modelNodeRestChannels(
+    selectionIndex === undefined ? undefined : metadata?.nodes[selectionIndex],
+  );
+  const nodeWritable = writable && !!resolved?.writable.some(({ key }) => key === selectedNode);
+  return (
+    <section className="mt-4 space-y-2" aria-label={t('stageModel.title')}>
+      <h3 className="font-medium">{t('stageModel.title')}</h3>
+      {!model && conflict && <p className="text-muted-foreground">{t('stageModel.conflict')}</p>}
+      {!model && !disabled && !conflict && (
+        <Selector
+          label={t('stageModel.asset')}
+          value={pendingAsset}
+          options={Object.values(project.assets)
+            .filter((item) => item.data.kind === 'model')
+            .map((item, index) => ({ key: item.id, index, label: item.label }))}
+          disabled={busy}
+          onChange={(key) => {
+            setPendingAsset(key);
+            setPendingScene(undefined);
+          }}
+        />
+      )}
+      {model && (
+        <div className="flex items-center justify-between">
+          <span>{record?.label ?? asset}</span>
+          <button
+            type="button"
+            className={button}
+            disabled={disabled || busy}
+            onClick={() => void commit(undefined)}
+          >
+            {t('stageModel.remove')}
+          </button>
+        </div>
+      )}
+      {!!asset && !result && <p>{t('modelInspector.loading')}</p>}
+      {result && !result.ok && (
+        <p role="alert">{result.diagnostics[0]?.message ?? t('stageModel.unavailable')}</p>
+      )}
+      {metadata && (
+        <>
+          <Selector
+            label={t('modelInspector.scene')}
+            value={(model ? model.scene : pendingScene) ?? ''}
+            options={metadata.scenes.flatMap((item, index) =>
+              item.name && metadata.scenes.filter((other) => other.name === item.name).length === 1
+                ? [{ key: item.name, index, label: item.name }]
+                : [],
+            )}
+            disabled={!writable}
+            empty={t('stageModel.defaultScene')}
+            onChange={(key) =>
+              model ? edit({ scene: key || undefined }) : setPendingScene(key || undefined)
+            }
+          />
+          {!model && (
+            <button
+              type="button"
+              className={button}
+              disabled={!writable || scene === null}
+              onClick={() =>
+                void commit({ asset: ref(asset), ...(pendingScene ? { scene: pendingScene } : {}) })
+              }
+            >
+              {t('stageModel.attach')}
+            </button>
+          )}
+          {model && options && (
+            <>
+              <KeyList
+                label={t('stageModel.roots')}
+                values={model.roots ?? []}
+                options={options.nodes}
+                disabled={!writable}
+                onChange={(roots) => edit({ roots: roots.length ? roots : undefined })}
+              />
+              <label className="block">
+                {t('stageModel.rootMode')}
+                <select
+                  className={field}
+                  disabled={!writable}
+                  value={model.rootTransformMode ?? 'model-owned'}
+                  onChange={(e) =>
+                    edit({
+                      rootTransformMode: e.currentTarget
+                        .value as ModelAttachment['rootTransformMode'],
+                    })
+                  }
+                >
+                  <option value="model-owned">model-owned</option>
+                  <option value="stage-owned">stage-owned</option>
+                </select>
+              </label>
+              <KeyList
+                label={t('modelInspector.excludeClips')}
+                values={model.excludedClips ?? []}
+                options={options.clips}
+                disabled={!writable}
+                onChange={(excludedClips) =>
+                  edit({ excludedClips: excludedClips.length ? excludedClips : undefined })
+                }
+              />
+              <details>
+                <summary>{t('stageModel.textures')}</summary>
+                {options.textures
+                  .filter(
+                    ({ key, index }) =>
+                      model.textureOverrides?.[key] ||
+                      !options.textures.some(
+                        (other) => other.index === index && model.textureOverrides?.[other.key],
+                      ),
+                  )
+                  .map(({ key, label }) => (
+                    <Selector
+                      key={key}
+                      label={label}
+                      value={model.textureOverrides?.[key]?.$ref.id ?? ''}
+                      disabled={!writable}
+                      options={Object.values(project.assets)
+                        .filter((item) => item.data.kind === 'image')
+                        .map((item, index) => ({ key: item.id, index, label: item.label }))}
+                      empty={t('modelInspector.embedded')}
+                      onChange={(id) => {
+                        const values = { ...model.textureOverrides };
+                        if (id) values[key] = ref(id);
+                        else delete values[key];
+                        edit({ textureOverrides: Object.keys(values).length ? values : undefined });
+                      }}
+                    />
+                  ))}
+              </details>
+              <details open>
+                <summary>{t('stageModel.nodes')}</summary>
+                <Selector
+                  label={t('stageModel.node')}
+                  value={selectedNode}
+                  options={resolved?.nodes ?? options.nodes}
+                  disabled={pickedNode !== undefined}
+                  onChange={setSelectedNode}
+                />
+                {pickedNode !== undefined && !pickedSelector && (
+                  <p className="text-muted-foreground">
+                    #{pickedNode} · {t('stageModel.readOnly')}
+                  </p>
+                )}
+                {selectedNode && (
+                  <>
+                    {!nodeWritable && (
+                      <p className="text-muted-foreground">{t('stageModel.readOnly')}</p>
+                    )}
+                    <label className="block">
+                      {t('stageModel.overrideMode')}
+                      <select
+                        className={field}
+                        disabled={!nodeWritable}
+                        value={mode}
+                        onChange={(e) => {
+                          const next = e.currentTarget.value as 'replace' | 'additive';
+                          setDraftMode({ key: selectedNode, mode: next });
+                          if (selectedOverride)
+                            setOverride(selectedNode, { ...selectedOverride, mode: next });
+                        }}
+                      >
+                        <option value="replace">replace</option>
+                        <option value="additive">additive</option>
+                      </select>
+                    </label>
+                    {(['position', 'rotationDeg', 'scale'] as const).map((key) => (
+                      <fieldset key={key}>
+                        <legend>{t('stageModel.' + key)}</legend>
+                        <div className="flex gap-1">
+                          {[0, 1, 2].map((axis) => (
+                            <input
+                              key={axis + ':' + (selectedOverride?.[key]?.[axis] ?? '')}
+                              aria-label={t('stageModel.' + key) + ' ' + 'XYZ'[axis]}
+                              type="number"
+                              step="any"
+                              className="w-0 flex-1 rounded border bg-background"
+                              disabled={!nodeWritable}
+                              placeholder="—"
+                              defaultValue={selectedOverride?.[key]?.[axis] ?? ''}
+                              onBlur={(e) => {
+                                const next = e.currentTarget.valueAsNumber;
+                                if (
+                                  !Number.isFinite(next) ||
+                                  (key === 'scale' && !next) ||
+                                  selectedOverride?.[key]?.[axis] === next
+                                )
+                                  return;
+                                const vector: [number, number, number] = selectedOverride?.[key]
+                                  ? [...selectedOverride[key]!]
+                                  : mode === 'replace' && rest?.[key]
+                                    ? [...rest[key]!]
+                                    : key === 'scale'
+                                      ? [1, 1, 1]
+                                      : [0, 0, 0];
+                                vector[axis] = next;
+                                setOverride(selectedNode, {
+                                  ...selectedOverride,
+                                  mode,
+                                  [key]: vector,
+                                });
+                              }}
+                            />
+                          ))}
+                        </div>
+                        {selectedOverride?.[key] && (
+                          <button
+                            type="button"
+                            className={button}
+                            disabled={!nodeWritable}
+                            onClick={() => {
+                              const { [key]: _, ...rest } = selectedOverride;
+                              setOverride(selectedNode, rest);
+                            }}
+                          >
+                            {t('stageModel.clearChannel')}
+                          </button>
+                        )}
+                      </fieldset>
+                    ))}
+                    {selectedOverride && (
+                      <button
+                        type="button"
+                        className={button}
+                        disabled={!writable}
+                        onClick={() => setOverride(selectedNode)}
+                      >
+                        {t('stageModel.clearOverride')}
+                      </button>
+                    )}
+                  </>
+                )}
+              </details>
+              <details>
+                <summary>{t('stageModel.initialClips')}</summary>
+                {onAudition && metadata && (
+                  <Selector
+                    label={t('stageModel.audition')}
+                    value=""
+                    options={resolved?.clips ?? []}
+                    disabled={busy || !result?.ok}
+                    onChange={(key) => {
+                      const clip = resolved?.clips.find((item) => item.key === key);
+                      if (clip)
+                        onAudition(
+                          key,
+                          asset,
+                          metadata.sourceRevision,
+                          Math.min(
+                            86_400_000,
+                            Math.round(metadata.clips[clip.index]!.durationSeconds * 1000),
+                          ),
+                        );
+                    }}
+                  />
+                )}
+                {(model.clips ?? []).map((clip, index) => (
+                  <fieldset key={clip.clip + ':' + index} className="space-y-1">
+                    <legend>{clip.clip}</legend>
+                    <label>
+                      {t('stageModel.loop')}
+                      <select
+                        className={field}
+                        disabled={!writable}
+                        value={clip.loopMode ?? 'once'}
+                        onChange={(e) =>
+                          setClip(index, {
+                            ...clip,
+                            loopMode: e.currentTarget.value as Clip['loopMode'],
+                          })
+                        }
+                      >
+                        <option value="once">once</option>
+                        <option value="loop">loop</option>
+                        <option value="ping-pong">ping-pong</option>
+                      </select>
+                    </label>
+                    <label>
+                      {t('stageModel.rate')}
+                      <input
+                        type="number"
+                        className={field}
+                        min={0.01}
+                        max={64}
+                        step="any"
+                        key={clip.rate}
+                        defaultValue={clip.rate ?? 1}
+                        disabled={!writable}
+                        onBlur={(e) => {
+                          const rate = e.currentTarget.valueAsNumber;
+                          if (rate > 0 && rate <= 64 && rate !== (clip.rate ?? 1))
+                            setClip(index, { ...clip, rate });
+                        }}
+                      />
+                    </label>
+                    <label>
+                      {t('stageModel.clock')}
+                      <select
+                        className={field}
+                        disabled={!writable}
+                        value={clip.clock ?? 'gameplay'}
+                        onChange={(e) =>
+                          setClip(index, { ...clip, clock: e.currentTarget.value as Clip['clock'] })
+                        }
+                      >
+                        <option value="gameplay">gameplay</option>
+                        <option value="ambient">ambient</option>
+                      </select>
+                    </label>
+                    <label>
+                      <input
+                        type="checkbox"
+                        disabled={!writable}
+                        checked={clip.paused ?? false}
+                        onChange={(e) =>
+                          setClip(index, { ...clip, paused: e.currentTarget.checked })
+                        }
+                      />{' '}
+                      {t('stageModel.paused')}
+                    </label>
+                    <button
+                      type="button"
+                      className={button}
+                      disabled={!writable}
+                      onClick={() => setClip(index)}
+                    >
+                      {t('stageModel.remove')}
+                    </button>
+                  </fieldset>
+                ))}
+                <Selector
+                  label={t('stageModel.addClip')}
+                  value=""
+                  disabled={!writable}
+                  options={(resolved?.clips ?? []).filter(
+                    ({ index }) =>
+                      !resolved?.clips.some(
+                        (option) =>
+                          option.index === index &&
+                          model.clips?.some((clip) => clip.clip === option.key),
+                      ),
+                  )}
+                  onChange={(key) => {
+                    if (key) setClip(model.clips?.length ?? 0, { clip: key });
+                  }}
+                />
+              </details>
+              <details>
+                <summary>{t('stageModel.tracking')}</summary>
+                {(node.inputRegions ?? [])
+                  .filter((region) => region.shape === 'box' || region.shape === 'rect')
+                  .map((region) => (
+                    <Selector
+                      key={region.id}
+                      label={region.id}
+                      value={region.modelNode ?? ''}
+                      options={resolved?.nodes ?? []}
+                      disabled={!writable}
+                      onChange={(key) => {
+                        const next = node.inputRegions?.map((item) =>
+                          item.id === region.id ? { ...item, modelNode: key || undefined } : item,
+                        );
+                        void onRegion('inputRegions', next).catch((error: unknown) =>
+                          onError(String(error)),
+                        );
+                      }}
+                    />
+                  ))}
+                {node.inputRegion &&
+                  (node.inputRegion.shape === 'box' || node.inputRegion.shape === 'rect') && (
+                    <Selector
+                      label={t('stageModel.node')}
+                      value={node.inputRegion.modelNode ?? ''}
+                      options={resolved?.nodes ?? []}
+                      disabled={!writable}
+                      onChange={(key) => {
+                        if (node.inputRegion)
+                          void onRegion('inputRegion', {
+                            ...node.inputRegion,
+                            modelNode: key || undefined,
+                          }).catch((error: unknown) => onError(String(error)));
+                      }}
+                    />
+                  )}
+              </details>
+            </>
+          )}
+        </>
+      )}
+    </section>
+  );
+}

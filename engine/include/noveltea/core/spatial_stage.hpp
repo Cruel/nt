@@ -902,6 +902,8 @@ struct StageEvaluationSamples {
     ModelMotionSamples model_motion_replace = {};
     ModelMotionSamples model_motion_finite = {};
     ModelMotionSamples model_motion_additive = {};
+    // Editor-only final TRS layer. Never installed in gameplay snapshots.
+    ModelMotionSamples model_disposable = {};
     std::map<StageOccurrenceId, TransformOverride> motion_replace = {};
     std::map<StageOccurrenceId, TransformOverride> finite = {};
     std::map<StageOccurrenceId, TransformOverride> motion_additive = {};

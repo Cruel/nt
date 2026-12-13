@@ -685,23 +685,177 @@ std::vector<core::StageOccurrenceId> marquee_world_nodes(const core::MountedStag
     return result;
 }
 
-const core::MountedStageNode* pick_viewport_output(const core::StageSnapshot& snapshot,
-                                                   const ViewportPickOutput& output,
-                                                   Rect visible_viewport, Vec2 point)
+namespace {
+Vec3 model_vec(const std::array<float, 3>& v) { return {v[0], v[1], v[2]}; }
+
+// A flat mesh has a zero-thickness AABB; unlike a gameplay Input Box, it is
+// valid broad-phase geometry. Keep ray t in world units after affine inversion.
+std::optional<float> model_bounds_hit(Vec3 origin, Vec3 direction,
+                                      const core::PreparedModelBounds& bounds,
+                                      const core::SpatialRay& ray)
 {
+    const float o[]{origin.x, origin.y, origin.z};
+    const float d[]{direction.x, direction.y, direction.z};
+    float enter = ray.minimum_distance, exit = ray.maximum_distance;
+    for (std::size_t axis = 0; axis < 3; ++axis) {
+        if (d[axis] == 0) {
+            if (o[axis] < bounds.min[axis] || o[axis] > bounds.max[axis])
+                return std::nullopt;
+            continue;
+        }
+        float a = (bounds.min[axis] - o[axis]) / d[axis];
+        float b = (bounds.max[axis] - o[axis]) / d[axis];
+        if (a > b)
+            std::swap(a, b);
+        enter = std::max(enter, a);
+        exit = std::min(exit, b);
+        if (enter > exit)
+            return std::nullopt;
+    }
+    return enter;
+}
+
+std::optional<float> model_triangle_hit(Vec3 origin, Vec3 direction, Vec3 a, Vec3 b, Vec3 c,
+                                        bool double_sided, const core::SpatialRay& ray)
+{
+    const auto e1 = sub(b, a), e2 = sub(c, a);
+    const auto p = cross(direction, e2);
+    const float det = dot(e1, p);
+    // Renderer reverses culling under a mirrored world matrix. Local-space
+    // winding therefore remains the authority for both signs of world scale.
+    if (!std::isfinite(det) || (double_sided ? det == 0 : det <= 0))
+        return std::nullopt;
+    const auto s = sub(origin, a);
+    const float u = dot(s, p) / det;
+    const auto q = cross(s, e1);
+    const float v = dot(direction, q) / det;
+    const float t = dot(e2, q) / det;
+    if (!std::isfinite(u) || !std::isfinite(v) || !std::isfinite(t) || u < 0 || v < 0 ||
+        u + v > 1 || t < ray.minimum_distance || t > ray.maximum_distance)
+        return std::nullopt;
+    return t;
+}
+} // namespace
+
+std::vector<std::optional<ModelViewportHit>>
+pick_model_draws(const core::WorldStageOutputFrame& output, const core::ModelPoseInputMap& inputs,
+                 const core::SpatialRay& ray, std::size_t& remaining_triangles,
+                 const std::function<void()>& cap_diagnostic)
+{
+    struct Candidate {
+        std::size_t draw;
+        const core::PreparedModelPrimitive* primitive;
+        Vec3 origin, direction;
+        bool double_sided;
+    };
+    std::vector<std::optional<ModelViewportHit>> hits(output.draws.size());
+    std::vector<Candidate> candidates;
+    std::size_t needed = 0;
+    bool capped = false;
+    for (std::size_t i = 0; i < output.draws.size(); ++i) {
+        const auto& draw = output.draws[i];
+        const auto* part = std::get_if<core::WorldModelPrimitive>(&draw.attachment);
+        if (!part)
+            continue;
+        const auto input = inputs.find(draw.node);
+        if (input == inputs.end() || !input->second || !input->second->model ||
+            !input->second->mesh_bounds)
+            continue;
+        const auto& model = *input->second->model;
+        const auto& bounds = *input->second->mesh_bounds;
+        if (part->node >= model.nodes.size() || part->mesh >= model.meshes.size() ||
+            part->mesh >= bounds.size() || !bounds[part->mesh] ||
+            model.nodes[part->node].mesh != part->mesh)
+            continue;
+        const auto& primitives = model.meshes[part->mesh].primitives;
+        if (part->primitive >= primitives.size())
+            continue;
+        const auto inverse = core::inverse_affine(draw.world);
+        if (!inverse)
+            continue;
+        const auto origin = core::transform_point(*inverse, ray.origin);
+        const auto direction = core::transform_vector(*inverse, ray.direction);
+        const auto broad = model_bounds_hit(origin, direction, *bounds[part->mesh], ray);
+        if (!broad)
+            continue;
+        const auto& primitive = primitives[part->primitive];
+        const bool double_sided = primitive.material &&
+                                  *primitive.material < model.materials.size() &&
+                                  model.materials[*primitive.material].double_sided;
+        hits[i] = ModelViewportHit{draw.node, part->node, *broad, true};
+        candidates.push_back({i, &primitive, origin, direction, double_sided});
+        const auto triangles = primitive.indices.size() / 3;
+        if (triangles > remaining_triangles - needed)
+            capped = true;
+        else if (!capped)
+            needed += triangles;
+    }
+    if (capped) {
+        remaining_triangles = 0;
+        if (cap_diagnostic)
+            cap_diagnostic();
+        return hits;
+    }
+    remaining_triangles -= needed;
+    for (const auto& candidate : candidates) {
+        auto& hit = hits[candidate.draw];
+        const auto fallback = *hit;
+        hit.reset();
+        const auto& primitive = *candidate.primitive;
+        for (std::size_t i = 0; i + 2 < primitive.indices.size(); i += 3) {
+            const auto a = primitive.indices[i], b = primitive.indices[i + 1],
+                       c = primitive.indices[i + 2];
+            if (a >= primitive.vertices.size() || b >= primitive.vertices.size() ||
+                c >= primitive.vertices.size())
+                continue;
+            const auto t = model_triangle_hit(
+                candidate.origin, candidate.direction, model_vec(primitive.vertices[a].position),
+                model_vec(primitive.vertices[b].position),
+                model_vec(primitive.vertices[c].position), candidate.double_sided, ray);
+            if (t && (!hit || *t <= hit->distance))
+                hit = ModelViewportHit{fallback.occurrence, fallback.model_node, *t, false};
+        }
+    }
+    return hits;
+}
+
+namespace {
+const core::MountedStageNode*
+pick_viewport_output_bounded(const core::StageSnapshot& snapshot, const ViewportPickOutput& output,
+                             Rect visible_viewport, Vec2 point, std::size_t& remaining_triangles,
+                             std::optional<ModelViewportHit>* selected_model = nullptr)
+{
+    if (selected_model)
+        selected_model->reset();
     if (output.surface || !visible_viewport.contains(point) ||
         !output.canvas.viewport.contains(point))
         return nullptr;
     std::optional<core::StageOccurrenceId> hit;
+    std::optional<ModelViewportHit> model_hit;
     if (output.world) {
         const auto& geometry = *output.world;
         const auto ray =
             core::camera_ray(geometry.projection, geometry.camera_world, geometry.viewport, point);
         float nearest = std::numeric_limits<float>::infinity();
-        if (ray)
-            for (const auto& draw : geometry.draws) {
+        if (ray) {
+            const auto model_hits =
+                output.model_inputs
+                    ? pick_model_draws(geometry, *output.model_inputs, *ray, remaining_triangles,
+                                       output.model_triangle_cap_diagnostic)
+                    : std::vector<std::optional<ModelViewportHit>>{};
+            for (std::size_t i = 0; i < geometry.draws.size(); ++i) {
+                const auto& draw = geometry.draws[i];
                 std::optional<core::SpatialIntersection> intersection;
-                if (const auto* rect = std::get_if<Rect>(&draw.shape))
+                if (std::holds_alternative<core::WorldModelPrimitive>(draw.attachment) &&
+                    output.model_inputs) {
+                    if (const auto& model_hit = model_hits[i])
+                        intersection = core::SpatialIntersection{
+                            {},
+                            add(ray->origin, mul(ray->direction, model_hit->distance)),
+                            model_hit->distance,
+                            {},
+                            {}};
+                } else if (const auto* rect = std::get_if<Rect>(&draw.shape))
                     intersection = core::intersect_rectangle(*ray, draw.world, *rect);
                 else {
                     const auto& box = std::get<core::InputBox>(draw.shape);
@@ -720,7 +874,8 @@ const core::MountedStageNode* pick_viewport_output(const core::StageSnapshot& sn
                     }
                     if (output.alpha) {
                         const bool transparent =
-                            output.world_transparent
+                            !std::holds_alternative<core::WorldModelPrimitive>(draw.attachment) &&
+                                    output.world_transparent
                                 ? output.world_transparent(draw.node, draw.attachment_index)
                                 : draw.transparent;
                         // Opaque geometry replaces both color and depth,
@@ -729,15 +884,20 @@ const core::MountedStageNode* pick_viewport_output(const core::StageSnapshot& sn
                         if (!transparent) {
                             nearest = intersection->distance;
                             hit.reset();
+                            model_hit.reset();
                         }
-                        if (visible)
+                        if (visible) {
                             hit = draw.node;
+                            model_hit = model_hits.empty() ? std::nullopt : model_hits[i];
+                        }
                     } else {
                         nearest = intersection->distance;
                         hit = draw.node;
+                        model_hit = model_hits.empty() ? std::nullopt : model_hits[i];
                     }
                 }
             }
+        }
         if (!hit && ray && output.include_markers) {
             const auto stage = std::ranges::find_if(
                 snapshot.stages, [&](const auto& item) { return item.key == geometry.stage; });
@@ -808,10 +968,24 @@ const core::MountedStageNode* pick_viewport_output(const core::StageSnapshot& sn
     for (const auto& stage : snapshot.stages) {
         const auto node =
             std::ranges::find_if(stage.nodes, [&](const auto& n) { return n.occurrence == *hit; });
-        if (node != stage.nodes.end())
+        if (node != stage.nodes.end()) {
+            if (selected_model)
+                *selected_model = model_hit;
             return &*node;
+        }
     }
     return nullptr;
+}
+} // namespace
+
+const core::MountedStageNode* pick_viewport_output(const core::StageSnapshot& snapshot,
+                                                   const ViewportPickOutput& output,
+                                                   Rect visible_viewport, Vec2 point,
+                                                   std::size_t* remaining_triangles)
+{
+    auto remaining = model_pick_triangle_cap;
+    return pick_viewport_output_bounded(snapshot, output, visible_viewport, point,
+                                        remaining_triangles ? *remaining_triangles : remaining);
 }
 
 const core::MountedStageNode* pick_viewport_node(const core::StageSnapshot& snapshot,
@@ -820,10 +994,29 @@ const core::MountedStageNode* pick_viewport_node(const core::StageSnapshot& snap
 {
     if (!visible_viewport.contains(point))
         return nullptr;
+    auto remaining = model_pick_triangle_cap;
     for (auto output = outputs.rbegin(); output != outputs.rend(); ++output)
-        if (const auto* node = pick_viewport_output(snapshot, *output, visible_viewport, point))
+        if (const auto* node =
+                pick_viewport_output_bounded(snapshot, *output, visible_viewport, point, remaining))
             return node;
     return nullptr;
+}
+
+std::optional<ModelViewportHit>
+pick_viewport_model_node(const core::StageSnapshot& snapshot,
+                         std::span<const ViewportPickOutput> outputs, Rect visible_viewport,
+                         Vec2 point)
+{
+    if (!visible_viewport.contains(point))
+        return std::nullopt;
+    auto remaining = model_pick_triangle_cap;
+    for (auto output = outputs.rbegin(); output != outputs.rend(); ++output) {
+        std::optional<ModelViewportHit> hit;
+        if (pick_viewport_output_bounded(snapshot, *output, visible_viewport, point, remaining,
+                                         &hit))
+            return hit;
+    }
+    return std::nullopt;
 }
 
 bool output_occludes_point(const core::StageSnapshot& snapshot,
@@ -832,8 +1025,10 @@ bool output_occludes_point(const core::StageSnapshot& snapshot,
 {
     if (!visible_viewport.contains(point))
         return false;
+    auto remaining = model_pick_triangle_cap;
     for (std::size_t j = output_index + 1; j < outputs.size(); ++j)
-        if (pick_viewport_output(snapshot, outputs[j], visible_viewport, point) != nullptr)
+        if (pick_viewport_output_bounded(snapshot, outputs[j], visible_viewport, point,
+                                         remaining) != nullptr)
             return true;
     return false;
 }
@@ -1117,6 +1312,19 @@ frame_world_selection(const core::MountedStage& stage, const core::WorldStageOut
         ensure_extent(extent, *pose, 1, false);
         points.insert(points.end(), extent.begin(), extent.end());
     }
+    core::StageViewOverride view{output.projection, output.camera_world};
+    return frame_workspace(view, output.viewport, points) ? std::optional{view} : std::nullopt;
+}
+
+std::optional<core::StageViewOverride>
+frame_world_model_selection(const core::WorldStageOutputFrame& output,
+                            core::StageOccurrenceId occurrence, std::uint32_t model_node)
+{
+    std::vector<Vec3> points;
+    for (const auto& draw : output.draws)
+        if (const auto* part = std::get_if<core::WorldModelPrimitive>(&draw.attachment);
+            draw.node == occurrence && part && part->node == model_node)
+            append_shape(points, draw.world, draw.shape);
     core::StageViewOverride view{output.projection, output.camera_world};
     return frame_workspace(view, output.viewport, points) ? std::optional{view} : std::nullopt;
 }
@@ -1805,6 +2013,177 @@ bool ViewportEditOverlay::begin_world_move(const core::MountedStage& stage,
         drag->planar_handle = binding->kind == core::CompositionInputKind::Vec2;
     m_drags.push_back(std::move(*drag));
     return true;
+}
+
+std::optional<ViewportEditOverlay::ModelGestureFrame> ViewportEditOverlay::model_gesture_frame(
+    const core::MountedStage& stage, const core::MountedStageNode& node,
+    const core::WorldStageOutputFrame& output, const core::StageEvaluationSamples& samples,
+    std::uint32_t index) const
+{
+    if (stage.space != core::StageSpace::World3D || stage.key != output.stage ||
+        !writable(stage, node) || !core::stage_node_visible(stage, node))
+        return std::nullopt;
+    const core::Model* model = nullptr;
+    for (const auto& attachment : node.attachments)
+        if (const auto* value = std::get_if<core::Model>(&attachment))
+            model = value;
+    if (!model)
+        return std::nullopt;
+    const auto key = std::ranges::find_if(model->node_keys, [&](const auto& item) {
+        return item.second == index && model->resolve_writable_node(item.first) == index;
+    });
+    if (key == model->node_keys.end())
+        return std::nullopt;
+    // A sampled Motion Track may replace or multiply the very channel that
+    // an authored override would write. Never bake a transient scrub pose
+    // back into an authored value. Neutral restores the writable rest basis.
+    const auto motion_driven = [&](const auto& layer) {
+        const auto occurrence = layer.find(node.occurrence);
+        return occurrence != layer.end() && occurrence->second.contains(index);
+    };
+    if (motion_driven(samples.model_motion_replace) || motion_driven(samples.model_motion_finite) ||
+        motion_driven(samples.model_motion_additive))
+        return std::nullopt;
+    std::optional<core::TransformOverride> additive;
+    for (const auto& entry : model->occurrence.local_overrides)
+        if (entry.node == index && entry.additive)
+            additive = entry.transform;
+    const auto owner = std::ranges::find(output.evaluated_nodes, node.occurrence,
+                                         &core::EvaluatedStageNode::occurrence);
+    const auto input = samples.model_pose_inputs.find(node.occurrence);
+    if (owner == output.evaluated_nodes.end() || input == samples.model_pose_inputs.end() ||
+        !input->second || !input->second->model)
+        return std::nullopt;
+    const auto& input_pose = *input->second;
+    if ((index < input_pose.clips.size() && input_pose.clips[index] != core::TransformOverride{}) ||
+        input_pose.desired.contains(index) || samples.controllers.contains(node.occurrence))
+        return std::nullopt;
+    const auto disposable = samples.model_disposable.find(node.occurrence);
+    const auto cached = output.model_poses.find(node.occurrence);
+    std::optional<core::PreparedModelStaticPose> temporary;
+    const core::PreparedModelStaticPose* pose = nullptr;
+    if (cached != output.model_poses.end() && disposable == samples.model_disposable.end()) {
+        // Reuse the exact evaluated output. A stationary selection must not
+        // recompute the entire hierarchy on every hover and gizmo draw.
+        pose = &cached->second;
+    } else {
+        auto evaluated = core::evaluate_sampled_model_pose(
+            *model, node.occurrence, samples, owner->transform.world,
+            disposable == samples.model_disposable.end()
+                ? std::map<std::uint32_t, core::TransformOverride>{}
+                : disposable->second);
+        if (!evaluated)
+            return std::nullopt;
+        temporary = std::move(evaluated).value();
+        pose = &*temporary;
+    }
+    const auto target = std::ranges::find(pose->nodes, index, &core::PreparedModelNodePose::node);
+    if (target == pose->nodes.end())
+        return std::nullopt;
+    const auto local =
+        target->local_trs ? target->local_trs : core::decompose_model_rest_matrix(target->local);
+    if (!local)
+        return std::nullopt;
+    const auto inverse = core::inverse_affine(target->local);
+    if (!inverse)
+        return std::nullopt;
+    auto parent = core::multiply(target->world, *inverse);
+    if (!core::inverse_affine(parent))
+        return std::nullopt;
+    return ModelGestureFrame{key->first, parent, *local, additive};
+}
+
+bool ViewportEditOverlay::begin_model_move(const core::MountedStage& stage,
+                                           const core::MountedStageNode& node,
+                                           const core::WorldStageOutputFrame& output,
+                                           const core::StageEvaluationSamples& samples,
+                                           std::uint32_t index, Vec2 pointer,
+                                           std::uint64_t generation, EditOperation operation)
+{
+    if (dragging() || operation.tool == EditTool::Pivot || !output.viewport.contains(pointer))
+        return false;
+    // Model ordinals are tied to the current document. Wait for the previous
+    // Model release to be acknowledged before taking another Model baseline.
+    if (std::ranges::any_of(m_released, [](const auto& entry) {
+            return std::ranges::any_of(
+                entry.samples, [](const auto& sample) { return sample.model_node.has_value(); });
+        }))
+        return false;
+    const auto frame = model_gesture_frame(stage, node, output, samples, index);
+    if (!frame)
+        return false;
+    auto drag = make_world_drag({node.authored, node.occurrence, frame->local.position},
+                                frame->local, frame->parent, output, pointer, generation, operation,
+                                core::transform_point(frame->parent, frame->local.position));
+    if (!drag)
+        return false;
+    drag->model_node = index;
+    drag->model_key = frame->key;
+    drag->model_additive = frame->additive;
+    m_drags.push_back(std::move(*drag));
+    return true;
+}
+
+std::optional<std::string> ViewportEditOverlay::active_model_key() const
+{
+    if (m_drags.size() == 1 && m_drags.front().model_node)
+        return m_drags.front().model_key;
+    return std::nullopt;
+}
+
+std::optional<core::TransformOverride> ViewportEditOverlay::active_model_commit() const
+{
+    if (m_drags.size() != 1 || !m_drags.front().model_node)
+        return std::nullopt;
+    const auto& drag = m_drags.front();
+    auto sample = sample_drag(drag);
+    if (!drag.model_additive)
+        return sample;
+    const auto& old = *drag.model_additive;
+    const auto& initial = drag.original_transform;
+    // The preview is an absolute final sample; the durable edit stays in the
+    // authored additive basis. Preserve every untouched sparse channel.
+    if (sample.position)
+        sample.position =
+            add(old.position.value_or(Vec3{}), sub(*sample.position, initial.position));
+    if (sample.scale) {
+        const auto base = old.scale.value_or(Vec3{1, 1, 1});
+        const auto value = *sample.scale;
+        sample.scale = Vec3{base.x * value.x / initial.scale.x, base.y * value.y / initial.scale.y,
+                            base.z * value.z / initial.scale.z};
+    }
+    if (sample.rotation) {
+        const auto q = initial.rotation;
+        const core::Quaternion inverse{-q.x, -q.y, -q.z, q.w};
+        sample.rotation =
+            product(product(old.rotation.value_or(core::Quaternion{}), inverse), *sample.rotation);
+    }
+    return sample;
+}
+
+core::StageEvaluationSamples::ModelMotionSamples
+ViewportEditOverlay::displayed_model_samples(std::uint64_t generation) const
+{
+    core::StageEvaluationSamples::ModelMotionSamples result;
+    const auto merge = [&](core::StageOccurrenceId owner, std::uint32_t index,
+                           const core::TransformOverride& sample) {
+        auto& target = result[owner][index];
+        if (sample.position)
+            target.position = sample.position;
+        if (sample.rotation)
+            target.rotation = sample.rotation;
+        if (sample.scale)
+            target.scale = sample.scale;
+    };
+    for (const auto& entry : m_released)
+        if (entry.generation == generation)
+            for (const auto& sample : entry.samples)
+                if (sample.model_node)
+                    merge(sample.occurrence, *sample.model_node, sample.transform);
+    for (const auto& drag : m_drags)
+        if (drag.generation == generation && drag.model_node)
+            merge(drag.move.occurrence, *drag.model_node, sample_drag(drag));
+    return result;
 }
 
 std::optional<ViewportEditOverlay::Drag>
@@ -2579,7 +2958,7 @@ core::StageTransformSamples ViewportEditOverlay::samples(std::uint64_t generatio
 {
     core::StageTransformSamples result;
     for (const auto& drag : m_drags)
-        if (drag.generation == generation)
+        if (drag.generation == generation && !drag.model_node)
             result.emplace(drag.move.occurrence, sample_drag(drag));
     return result;
 }
@@ -2590,7 +2969,8 @@ ViewportEditOverlay::group_samples(std::uint64_t generation) const
     std::vector<GroupSample> result;
     for (const auto& drag : m_drags)
         if (drag.generation == generation)
-            result.push_back({drag.move.source, drag.move.occurrence, sample_drag(drag)});
+            result.push_back(
+                {drag.move.source, drag.move.occurrence, sample_drag(drag), drag.model_node});
     return result;
 }
 
@@ -2639,7 +3019,8 @@ ViewportEditOverlay::promote_group(std::string id, std::uint64_t generation)
         if (drag.generation != generation)
             return {};
         any_changed |= changed(drag);
-        result.push_back({drag.move.source, drag.move.occurrence, sample_drag(drag)});
+        result.push_back(
+            {drag.move.source, drag.move.occurrence, sample_drag(drag), drag.model_node});
     }
     if (!any_changed)
         return {};
@@ -2675,7 +3056,8 @@ ViewportEditOverlay::samples_after_retirement(std::uint64_t generation,
         if (entry.generation != generation)
             return std::nullopt;
         for (const auto& sample : entry.samples)
-            compose(sample.occurrence, sample.transform);
+            if (!sample.model_node)
+                compose(sample.occurrence, sample.transform);
     }
     for (const auto& [occurrence, sample] : samples(generation))
         compose(occurrence, sample);
@@ -2746,6 +3128,10 @@ bool ViewportEditOverlay::rebind(const core::StageSnapshot& snapshot, std::uint6
     };
     for (auto& entry : released) {
         for (auto& sample : entry.samples) {
+            // Ordinals are generation-local. Only acknowledged Model edits
+            // can retire across a replacement; cancel other speculative edits.
+            if (sample.model_node)
+                return false;
             const auto tool = sample.transform.rotation   ? EditTool::Rotate
                               : sample.transform.scale    ? EditTool::Scale
                               : sample.transform.position ? EditTool::Move
@@ -2770,6 +3156,8 @@ bool ViewportEditOverlay::rebind(const core::StageSnapshot& snapshot, std::uint6
         entry.generation = next;
     }
     for (auto& drag : drags) {
+        if (drag.model_node)
+            return false;
         auto occurrence =
             resolve(drag.move.source, drag.move.occurrence, drag.operation, drag.group_transform);
         if (!occurrence || drag.generation != previous)

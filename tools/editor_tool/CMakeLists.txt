@@ -620,6 +620,13 @@ if(BUILD_TESTING)
             "$<TARGET_FILE:noveltea-native-cli>" "$<TARGET_FILE:noveltea-focused-preparation-certify>"
             "${CMAKE_SOURCE_DIR}" --inspector-only)
     set_tests_properties(native_cli_model_inspector_preview PROPERTIES TIMEOUT 240)
+    if(NOVELTEA_ENABLE_OZZ_ANIMATION)
+        add_test(NAME native_cli_model_audition
+            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tests/native_cli/model_staging.py"
+                "$<TARGET_FILE:noveltea-native-cli>" "$<TARGET_FILE:noveltea-focused-preparation-certify>"
+                "${CMAKE_SOURCE_DIR}" --audition-only)
+        set_tests_properties(native_cli_model_audition PROPERTIES TIMEOUT 240)
+    endif()
     if(NOVELTEA_NATIVE_CLI_COMPILER_IDENTITY)
         add_test(NAME native_cli_model_staging
             COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tests/native_cli/model_staging.py"

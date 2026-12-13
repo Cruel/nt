@@ -261,7 +261,7 @@ describe('Stage editor viewport command boundary', () => {
     event:
       | { phase: 'begin'; nodePath?: string[] }
       | { phase: 'begin'; nodePaths: string[][]; intentKind: 'group' }
-      | { phase: 'begin'; nodePath: string[]; intentKind: 'bounds' | 'attachment' }
+      | { phase: 'begin'; nodePath: string[]; intentKind: 'bounds' | 'attachment' | 'model-node' }
       | { phase: 'cancel' }
       | { phase: 'update' | 'release'; position: [number, number, number] }
       | { phase: 'update' | 'release'; transform: ViewportTransform }
@@ -575,6 +575,179 @@ describe('Stage editor viewport command boundary', () => {
       expect(node().text?.bounds).toEqual(original);
     },
   );
+
+  it('commits Model Node gestures as sparse additive overrides and preserves Stage transforms through Undo/Redo', async () => {
+    const project = createAuthoringProject();
+    project.assets.cabinet = {
+      id: 'cabinet',
+      label: 'Cabinet',
+      data: {
+        kind: 'model',
+        source: { type: 'project-file', path: 'assets/models/cabinet.glb' },
+        aliases: [],
+        imageMetadata: null,
+      },
+    };
+    project.stages.hall = {
+      id: 'hall',
+      label: 'Hall',
+      data: {
+        kind: 'stage',
+        space: 'world-3d',
+        nodes: [
+          {
+            id: 'sprite',
+            transform: { position: [1, 2, 3] },
+            model: {
+              asset: { $ref: { collection: 'assets', id: 'cabinet' } },
+              nodeOverrides: { Door: { mode: 'additive', position: [1, 0, 0], scale: [2, 2, 2] } },
+            },
+          },
+        ],
+      },
+    };
+    admitNativeRendererCommandFixture(project);
+    const inspection = vi.fn<typeof window.noveltea.nativeProjectInspectModelAsset>(async () => ({
+      ok: true,
+      diagnostics: [],
+      model: {
+        sourceRevision: 'sha256:' + 'a'.repeat(64),
+        defaultScene: 0,
+        scenes: [{ name: 'Scene', roots: [0] }],
+        nodes: [{ name: 'Door', children: [], mesh: 0, camera: null, decomposable: true }],
+        clips: [],
+        cameras: [],
+        materials: [],
+        images: [],
+        dependencies: [],
+        bindings: [],
+      },
+    }));
+    Object.defineProperty(window.noveltea, 'nativeProjectInspectModelAsset', {
+      configurable: true,
+      writable: true,
+      value: inspection,
+    });
+    try {
+      render(<StageEditor tab={tab} />);
+      fireEvent.click(screen.getByRole('button', { name: 'sprite' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
+      const config = await editConfiguration();
+      act(() => {
+        emit(config, 'model-drag', {
+          phase: 'begin',
+          nodePath: ['sprite'],
+          intentKind: 'model-node',
+        });
+        emit(config, 'model-drag', {
+          phase: 'release',
+          intent: { kind: 'model-node', key: 'Door', transform: { position: [3, 0, 0] } },
+        });
+      });
+      await act(async () => {
+        await flushSpeculativeGestures();
+      });
+      const read = () => useProjectStore.getState().admittedProject!.stages.hall!.data.nodes[0]!;
+      expect(read().model?.nodeOverrides?.Door).toEqual({
+        mode: 'additive',
+        position: [3, 0, 0],
+        scale: [2, 2, 2],
+      });
+      expect(read().transform?.position).toEqual([1, 2, 3]);
+      await act(async () => expect((await useCommandStore.getState().undoAsync()).ok).toBe(true));
+      expect(read().model?.nodeOverrides?.Door?.position).toEqual([1, 0, 0]);
+      await act(async () => expect((await useCommandStore.getState().redoAsync()).ok).toBe(true));
+      expect(read().model?.nodeOverrides?.Door?.position).toEqual([3, 0, 0]);
+    } finally {
+      Reflect.deleteProperty(window.noveltea, 'nativeProjectInspectModelAsset');
+    }
+  });
+
+  it('attaches a Model and promotes its root transform as one undoable command', async () => {
+    const project = createAuthoringProject();
+    project.assets.cabinet = {
+      id: 'cabinet',
+      label: 'Cabinet',
+      data: {
+        kind: 'model',
+        source: { type: 'project-file', path: 'assets/models/cabinet.glb' },
+        aliases: [],
+        imageMetadata: null,
+      },
+    };
+    project.stages.hall = {
+      id: 'hall',
+      label: 'Hall',
+      data: {
+        kind: 'stage',
+        space: 'world-3d',
+        nodes: [
+          {
+            id: 'sprite',
+            transform: { position: [1, 2, 3] },
+          },
+        ],
+      },
+    };
+    admitNativeRendererCommandFixture(project);
+    Object.defineProperty(window.noveltea, 'nativeProjectInspectModelAsset', {
+      configurable: true,
+      writable: true,
+      value: vi.fn(async () => ({
+        ok: true,
+        diagnostics: [],
+        model: {
+          sourceRevision: 'sha256:' + 'a'.repeat(64),
+          defaultScene: 0,
+          scenes: [{ name: 'Scene', roots: [0] }],
+          nodes: [
+            {
+              name: 'Door',
+              children: [],
+              mesh: 0,
+              camera: null,
+              decomposable: true,
+              localMatrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 2, 3, 4, 1],
+            },
+          ],
+          clips: [],
+          cameras: [],
+          materials: [],
+          images: [],
+          dependencies: [],
+          bindings: [],
+        },
+      })),
+    });
+    try {
+      render(<StageEditor tab={tab} />);
+      fireEvent.click(screen.getByRole('button', { name: 'sprite' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
+      fireEvent.change(screen.getByLabelText('Model Asset'), { target: { value: 'cabinet' } });
+      await waitFor(() =>
+        expect(screen.getByRole('button', { name: 'Attach Model' })).toBeEnabled(),
+      );
+      fireEvent.click(screen.getByRole('button', { name: 'Attach Model' }));
+      const read = () => useProjectStore.getState().admittedProject!.stages.hall!.data.nodes[0]!;
+      await waitFor(() => expect(read().model?.asset.$ref.id).toBe('cabinet'));
+      await waitFor(() => expect(screen.getByLabelText('Root transform ownership')).toBeEnabled());
+      const entries = useCommandStore.getState().history.entries.length;
+      fireEvent.change(screen.getByLabelText('Root transform ownership'), {
+        target: { value: 'stage-owned' },
+      });
+      await waitFor(() => expect(read().model?.rootTransformMode).toBe('stage-owned'));
+      expect(read().transform?.position).toEqual([3, 5, 7]);
+      expect(useCommandStore.getState().history.entries).toHaveLength(entries + 1);
+      await act(async () => expect((await useCommandStore.getState().undoAsync()).ok).toBe(true));
+      expect(read().model?.rootTransformMode).toBeUndefined();
+      expect(read().transform?.position).toEqual([1, 2, 3]);
+      await act(async () => expect((await useCommandStore.getState().redoAsync()).ok).toBe(true));
+      expect(read().model?.rootTransformMode).toBe('stage-owned');
+      expect(read().transform?.position).toEqual([3, 5, 7]);
+    } finally {
+      Reflect.deleteProperty(window.noveltea, 'nativeProjectInspectModelAsset');
+    }
+  });
 
   it('commits named InputBox and Drop Surface viewport geometry without changing node transforms', async () => {
     const project = createAuthoringProject();

@@ -55,6 +55,7 @@ export interface StageViewportEditConfig {
   nodePath: string[];
   selectionPath?: string[];
   selectionPaths?: string[][];
+  modelNode?: number;
   space?: 'canvas-2d' | 'world-3d';
   tool?: 'select' | 'move' | 'rotate' | 'scale' | 'pivot';
   orientation?: 'local' | 'world';
@@ -235,7 +236,8 @@ export type ViewportAttachmentGeometry =
 export type ViewportGestureIntent =
   | { kind: 'group'; transforms: { nodePath: string[]; transform: ViewportTransform }[] }
   | { kind: 'bounds'; bounds: ViewportBounds }
-  | { kind: 'attachment'; geometry: ViewportAttachmentGeometry };
+  | { kind: 'attachment'; geometry: ViewportAttachmentGeometry }
+  | { kind: 'model-node'; key: string; transform: ViewportTransform };
 
 // Group edits carry one common operation, expressed as local TRS fields.
 // Unlike single-node rotation and scale, they also move every root's pivot.
@@ -264,7 +266,7 @@ export type StageViewportDragEvent = {
       phase: 'begin';
       nodePath?: string[];
       nodePaths?: never;
-      intentKind?: 'bounds' | 'attachment';
+      intentKind?: 'bounds' | 'attachment' | 'model-node';
     }
   | { phase: 'begin'; nodePaths: string[][]; nodePath?: never; intentKind: 'group' }
   | { phase: 'cancel' }
@@ -290,6 +292,7 @@ export type StageViewportSelectionEvent = {
   routeId: string;
   selectionPath: string[];
   selectionPaths?: string[][];
+  modelNode?: number;
 };
 export type RoomViewportMount = {
   slotId: string;
@@ -459,6 +462,16 @@ export function isViewportAttachmentGeometry(value: unknown): value is ViewportA
 }
 
 function isViewportGestureIntent(value: unknown): value is ViewportGestureIntent {
+  if (isRecord(value) && value.kind === 'model-node')
+    return (
+      Object.keys(value).length === 3 &&
+      typeof value.key === 'string' &&
+      value.key.length > 0 &&
+      value.key.length <= 1024 &&
+      isViewportTransform(value.transform) &&
+      !value.transform.pivot &&
+      (!value.transform.scale || value.transform.scale.every((axis) => axis !== 0))
+    );
   if (!isRecord(value) || Object.keys(value).length !== 2) return false;
   if (value.kind === 'bounds') return isViewportBounds(value.bounds);
   if (value.kind === 'attachment') return isViewportAttachmentGeometry(value.geometry);
@@ -511,6 +524,17 @@ function isStageViewportEditConfig(value: unknown): value is StageViewportEditCo
         value.selectionPath.every(
           (id) => typeof id === 'string' && (id === 'composition:' || /^[a-z][a-z0-9-]*$/.test(id)),
         ))) &&
+    (value.modelNode === undefined ||
+      (value.space === 'world-3d' &&
+        value.ownerKind !== 'room-preview' &&
+        typeof value.modelNode === 'number' &&
+        Number.isInteger(value.modelNode) &&
+        value.modelNode >= 0 &&
+        value.modelNode <= 0xffffffff &&
+        Array.isArray(value.selectionPath) &&
+        value.selectionPath.length > 0 &&
+        (value.selectionPaths === undefined ||
+          (Array.isArray(value.selectionPaths) && value.selectionPaths.length === 1)))) &&
     (value.hostInput === undefined || typeof value.hostInput === 'boolean') &&
     (value.showGrid === undefined || typeof value.showGrid === 'boolean') &&
     (value.pivotEdit === undefined || typeof value.pivotEdit === 'boolean') &&
@@ -3383,6 +3407,14 @@ export function isPreviewToEditorMessage(value: unknown): value is PreviewToEdit
         value.selectionPath.every(
           (id) => typeof id === 'string' && (id === 'composition:' || /^[a-z][a-z0-9-]*$/.test(id)),
         ) &&
+        (value.modelNode === undefined ||
+          (typeof value.modelNode === 'number' &&
+            Number.isInteger(value.modelNode) &&
+            value.modelNode >= 0 &&
+            value.modelNode <= 0xffffffff &&
+            value.selectionPath.length > 0 &&
+            (value.selectionPaths === undefined ||
+              (Array.isArray(value.selectionPaths) && value.selectionPaths.length === 1)))) &&
         (value.selectionPaths === undefined ||
           (isViewportPaths(value.selectionPaths, true) &&
             JSON.stringify(value.selectionPaths.at(-1) ?? []) ===
@@ -3434,7 +3466,8 @@ export function isPreviewToEditorMessage(value: unknown): value is PreviewToEdit
             value.nodePaths.length > 1) ||
             ((value.intentKind === undefined ||
               value.intentKind === 'bounds' ||
-              value.intentKind === 'attachment') &&
+              value.intentKind === 'attachment' ||
+              value.intentKind === 'model-node') &&
               value.nodePaths === undefined &&
               (value.nodePath === undefined || isViewportEditPath(value.nodePath))))) ||
           value.phase === 'cancel' ||

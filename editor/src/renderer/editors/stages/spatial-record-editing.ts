@@ -210,7 +210,9 @@ export function commitSpatialReactiveDrivers(
   return commitSpatialNodeField(collection, id, nodePath, 'reactiveDrivers', before, after, label);
 }
 
-function commitSpatialNodeField<K extends 'controller' | 'reactiveDrivers'>(
+export function commitSpatialNodeField<
+  K extends 'controller' | 'reactiveDrivers' | 'model' | 'inputRegion' | 'inputRegions',
+>(
   collection: 'stages' | 'compositions',
   id: string,
   nodePath: readonly string[],
@@ -218,6 +220,10 @@ function commitSpatialNodeField<K extends 'controller' | 'reactiveDrivers'>(
   before: StageNodeData[K],
   after: StageNodeData[K],
   label: string,
+  pairedTransform?: {
+    before: StageNodeData['transform'];
+    after: NonNullable<StageNodeData['transform']>;
+  },
 ) {
   const projectId = useProjectStore.getState().projectInstanceId;
   return projectEdits.execute(() => {
@@ -238,6 +244,18 @@ function commitSpatialNodeField<K extends 'controller' | 'reactiveDrivers'>(
     }
     if (!node || !jsonValuesEqual(toJsonValue(node[field]), toJsonValue(before)))
       throw new Error('Spatial node field changed before the edit was applied.');
+    if (
+      field === 'model' &&
+      after !== undefined &&
+      (node.mesh ||
+        node.visual ||
+        node.visualColor ||
+        node.text ||
+        node.layoutSurface ||
+        node.canvasLayout ||
+        node.flatten)
+    )
+      throw new Error('Model is exclusive with other primary drawables.');
     const path = buildJsonPointer([...pathParts, field]);
     const patches =
       after === undefined
@@ -245,6 +263,19 @@ function commitSpatialNodeField<K extends 'controller' | 'reactiveDrivers'>(
         : before === undefined
           ? [{ op: 'add' as const, path, value: toJsonValue(after) }]
           : nativeFieldJsonPatches(toJsonValue(before), toJsonValue(after), path);
+    if (pairedTransform) {
+      if (
+        field !== 'model' ||
+        !jsonValuesEqual(toJsonValue(node.transform), toJsonValue(pairedTransform.before))
+      )
+        throw new Error('Stage transform changed before Model root ownership transfer.');
+      const transformPath = buildJsonPointer([...pathParts, 'transform']);
+      patches.push({
+        op: pairedTransform.before === undefined ? 'add' : 'replace',
+        path: transformPath,
+        value: toJsonValue(pairedTransform.after),
+      });
+    }
     return {
       type: 'project.applyPatch',
       label,

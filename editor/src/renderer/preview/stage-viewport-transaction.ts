@@ -24,12 +24,14 @@ import {
   type StageNodeData,
 } from '../../shared/project-schema/authoring-spatial';
 import type { z } from 'zod';
+import { resolveModelOccurrenceEditor } from '@/editors/stages/model-occurrence-editing';
 
 type Transform = z.infer<typeof spatialTransformSchema>;
 type Gesture = Transform | ViewportGestureIntent;
-type GestureKind = 'transform' | 'group' | 'bounds' | 'attachment';
+type GestureKind = 'transform' | 'group' | 'bounds' | 'attachment' | 'model-node';
 type NodeEdit =
   | { nodePath: readonly string[]; transform: Transform }
+  | { nodePath: readonly string[]; modelKey: string; modelTransform: Transform }
   | { nodePath: readonly string[]; bounds: ViewportBounds }
   | { nodePath: readonly string[]; attachment: ViewportAttachmentGeometry };
 
@@ -48,6 +50,22 @@ function parseEdits(
   paths: readonly (readonly string[])[],
   space: 'canvas-2d' | 'world-3d',
 ): NodeEdit[] | null {
+  if (kind === 'model-node') {
+    if (
+      space !== 'world-3d' ||
+      !('kind' in gesture) ||
+      gesture.kind !== 'model-node' ||
+      !gesture.key ||
+      !isViewportTransform(gesture.transform) ||
+      gesture.transform.pivot ||
+      gesture.transform.scale?.some((axis) => axis === 0)
+    )
+      return null;
+    const parsed = spatialTransformSchema.safeParse(gesture.transform);
+    return parsed.success
+      ? [{ nodePath: paths[0]!, modelKey: gesture.key, modelTransform: parsed.data }]
+      : null;
+  }
   if (kind === 'attachment') {
     if (
       space !== 'world-3d' ||
@@ -256,6 +274,9 @@ export class StageViewportTransactionQueue {
       new Set(paths.map((path) => JSON.stringify(path))).size !== paths.length ||
       !paths.some((path) => JSON.stringify(path) === JSON.stringify(ids)) ||
       (!handle && paths.some((path) => !directNodePath(stage.data.nodes, path))) ||
+      (kind === 'model-node' &&
+        ((stage.data.kind === 'stage' ? stage.data.space : this.previewSpace) !== 'world-3d' ||
+          !directNodePath(stage.data.nodes, ids)?.node.model)) ||
       (kind === 'attachment' &&
         !(() => {
           const node = directNodePath(stage.data.nodes, ids)?.node;
@@ -355,6 +376,38 @@ export class StageViewportTransactionQueue {
       if (!entry) return;
       let result: CommandExecutionResult;
       try {
+        // Resolve the native public key against the same pinned working
+        // revision, including aliases already present in the authored map.
+        let modelKey: string | undefined;
+        const modelEdit = entry.edits.find((edit) => 'modelKey' in edit);
+        if (modelEdit && 'modelKey' in modelEdit) {
+          const project = useProjectStore.getState().admittedProject;
+          const owner = spatialEditOwner(project, this.collection, this.stageId);
+          const model =
+            owner && directNodePath(owner.record.data.nodes, modelEdit.nodePath)?.node.model;
+          const baseline = this.baseline;
+          if (!project || !model || !baseline) throw new Error('Model occurrence disappeared.');
+          const asset = model.asset.$ref.id;
+          const inspected = await window.noveltea.nativeProjectInspectModelAsset(
+            baseline.session,
+            baseline.workingRevision,
+            asset,
+          );
+          if (!inspected.ok || !inspected.model || !this.continuous())
+            throw new Error('Model source or viewport revision changed.');
+          const resolved = resolveModelOccurrenceEditor(
+            inspected.model,
+            project.assets[asset]?.data.modelBindings ?? [],
+            model,
+          );
+          const selected = resolved.writable.find((item) => item.key === modelEdit.modelKey);
+          if (!selected) throw new Error('Model Node is not writable.');
+          modelKey =
+            resolved.writable.find(
+              (item) =>
+                item.index === selected.index && Object.hasOwn(model.nodeOverrides ?? {}, item.key),
+            )?.key ?? selected.key;
+        }
         result = await useCommandStore.getState().executeCommandAsync(
           () => {
             if (!this.released.includes(entry) || !this.continuous())
@@ -402,6 +455,29 @@ export class StageViewportTransactionQueue {
                 };
               }
               const target = directNodePath(record.data.nodes, edit.nodePath)!;
+              if ('modelKey' in edit) {
+                const model = target.node.model;
+                if (!model || !modelKey) throw new Error('Model Node is no longer writable.');
+                const path = buildJsonPointer([
+                  ...owner.dataPath,
+                  'nodes',
+                  ...target.path,
+                  'model',
+                  'nodeOverrides',
+                ]);
+                return {
+                  op: hasJsonAtPointer(document, path) ? 'replace' : 'add',
+                  path,
+                  value: toJsonValue({
+                    ...model.nodeOverrides,
+                    [modelKey]: {
+                      ...model.nodeOverrides?.[modelKey],
+                      ...edit.modelTransform,
+                      mode: model.nodeOverrides?.[modelKey]?.mode ?? 'replace',
+                    },
+                  }),
+                };
+              }
               if ('attachment' in edit) {
                 const geometry = edit.attachment;
                 let fields: string[];
@@ -498,10 +574,12 @@ export class StageViewportTransactionQueue {
                 saveUnitId,
                 label: handle
                   ? 'Set Composition input ' + handle.name
-                  : 'attachment' in entry.edits[0]!
-                    ? 'Resize Stage attachment'
-                    : ('bounds' in entry.edits[0]! ? 'Resize ' : 'Transform ') +
-                      (this.collection === 'compositions' ? 'Composition node' : 'Stage node'),
+                  : 'modelKey' in entry.edits[0]!
+                    ? 'Transform Model Node'
+                    : 'attachment' in entry.edits[0]!
+                      ? 'Resize Stage attachment'
+                      : ('bounds' in entry.edits[0]! ? 'Resize ' : 'Transform ') +
+                        (this.collection === 'compositions' ? 'Composition node' : 'Stage node'),
               },
               patch.value,
             );

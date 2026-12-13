@@ -626,6 +626,7 @@ void StageSurfaceExecutor::submit_editor_masks(
         const auto target_for = [&](const WorldMeshCommand& command) {
             return std::ranges::find_if(request->targets, [&](const auto& target) {
                 return command.editor_occurrence == target.occurrence &&
+                       (!target.model_node || command.editor_model_node == target.model_node) &&
                        (target.selected || target.hovered);
             });
         };

@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { entityIdSchema } from './project-schema/authoring-common';
 import { modelBindingSchema } from './project-schema/authoring-assets';
-import { stageDataSchema } from './project-schema/authoring-spatial';
+import { stageDataSchema, spatialTransformSchema } from './project-schema/authoring-spatial';
 
 const named = z.object({ name: z.string() });
 const index = z.number().int().nonnegative();
@@ -28,6 +28,8 @@ export const modelAssetInspectionSchema = z.object({
           mesh: index.nullable(),
           camera: index.nullable(),
           decomposable: z.boolean(),
+          localMatrix: z.array(z.number().finite()).length(16).optional(),
+          restTransform: spatialTransformSchema.optional(),
         }),
       ),
       clips: z.array(

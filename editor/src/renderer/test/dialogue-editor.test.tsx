@@ -112,6 +112,54 @@ function loadDialogue() {
 }
 
 describe('DialogueEditor', () => {
+  it('adds and edits a Model Clip cue without losing the cue identity or scheduling', async () => {
+    const project = createAuthoringProject();
+    project.dialogues.intro = { id: 'intro', label: 'Intro', data: defaultDialogueData('Intro') };
+    admitNativeRendererCommandFixture(project);
+    render(<DialogueEditor tab={tab} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Add Model playback' }));
+    const read = () => {
+      const block = useProjectStore.getState().admittedProject!.dialogues.intro!.data.blocks[0]!;
+      if (block.type !== 'sequence' || block.segments[0]?.type !== 'line')
+        throw new Error('Expected default Dialogue line.');
+      return block.segments[0].cues.find((cue) => cue.kind === 'model-playback');
+    };
+    await waitFor(() => expect(read()?.action).toBe('stop'));
+    const original = structuredClone(read()!);
+    fireEvent.change(screen.getByLabelText('Stage mount slot'), { target: { value: 'world' } });
+    fireEvent.change(screen.getByLabelText('Stage Node address'), { target: { value: 'cabinet' } });
+    fireEvent.change(screen.getByLabelText('Action', { exact: true }), {
+      target: { value: 'play' },
+    });
+    fireEvent.change(screen.getByLabelText('Model Clip binding or name'), {
+      target: { value: 'open' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Apply Model playback' }));
+    await waitFor(() =>
+      expect(read()).toMatchObject({
+        id: original.id,
+        position: original.position,
+        action: 'play',
+        clip: 'open',
+        target: { slotId: 'world', address: { compositionInstances: [], terminal: ['cabinet'] } },
+      }),
+    );
+    await act(async () => {
+      projectEdits.endFieldSession('/dialogues/intro/data/blocks');
+      expect(await projectEdits.flushField('/dialogues/intro/data/blocks')).toBe(true);
+      expect((await projectEdits.undo()).ok).toBe(true);
+    });
+    // The cue add and edit can share a field-edit session. Redo must restore
+    // the final acknowledged command, including its scheduling identity.
+    await act(async () => expect((await projectEdits.redo()).ok).toBe(true));
+    expect(read()).toMatchObject({
+      id: original.id,
+      position: original.position,
+      action: 'play',
+      clip: 'open',
+    });
+  });
+
   it('authors Voice cue ducking opt-out and restores the implicit default', async () => {
     const project = createAuthoringProject();
     project.assets.bark = {

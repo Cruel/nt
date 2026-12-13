@@ -551,6 +551,13 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
                                   "model.scene_selection");
                 scene_index = scene.value();
             }
+            if (options.model_clip) {
+                const auto& clips = prepared.binding_source.scenes[scene_index].clips;
+                if (*options.model_clip >= prepared.clips.size() ||
+                    std::ranges::find(clips, *options.model_clip) == clips.end())
+                    throw Failure(4, "Model Clip is outside the selected glTF scene.",
+                                  "model.clip_unavailable");
+            }
             const auto pose = core::evaluate_static_model_pose(
                 model, core::prepared_model_geometry_bounds(model),
                 {scene_index, std::nullopt, false, {}}, core::identity_matrix);
@@ -619,9 +626,61 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
         std::optional<std::pair<std::string, std::uint32_t>> preview_scene;
         if (standalone_model && options.model_scene)
             preview_scene = std::pair{options.id, *options.model_scene};
-        const auto model_lowerer = pinned_model_attachment_lowerer(
+        const auto pinned_model_lowerer = pinned_model_attachment_lowerer(
             project, staging.sources, staging.revisions, preview_scene);
+        std::string audition_path;
+        bool audition_found = false;
+        if (!options.model_audition.is_null()) {
+            const auto& audition = options.model_audition;
+            const auto& path = audition.at("nodePath");
+            if (!path.is_array() || path.empty() || path.size() > core::max_stage_node_depth)
+                throw Failure(4, "Invalid Model audition occurrence path.");
+            audition_path =
+                std::string(composition ? "/compositions/" : "/stages/") + local_id + "/data/nodes";
+            for (std::size_t i = 0; i < path.size(); ++i) {
+                if (!path[i].is_string() || !core::StageNodeId::create(path[i].get<std::string>()))
+                    throw Failure(4, "Invalid Model audition node ID.");
+                audition_path += (i ? "/children/@" : "/@") + path[i].get<std::string>();
+            }
+            audition_path += "/model";
+            if (!audition.at("assetId").is_string() || !audition.at("sourceRevision").is_string() ||
+                !audition.at("clip").is_string())
+                throw Failure(4, "Invalid Model audition selectors.");
+            const auto asset = audition.at("assetId").get<std::string>();
+            const auto& assets = project.at("assets");
+            if (!assets.contains(asset))
+                throw Failure(4, "Model audition Asset is unavailable.");
+            const auto prepared = prepare_pinned_model_asset(
+                assets.at(asset).at("data"), staging.sources, staging.revisions, audition_path);
+            if (prepared.binding_source.source_revision !=
+                audition.at("sourceRevision").get<std::string>())
+                throw Failure(4, "Model audition source revision changed.");
+        }
+        const ModelAttachmentLowerer model_lowerer = [&](const Json& attachment,
+                                                         const std::string& path) {
+            auto authored = attachment;
+            if (!audition_path.empty() && path == audition_path) {
+                if (attachment.at("asset").at("$ref").at("id") !=
+                    options.model_audition.at("assetId"))
+                    throw Failure(4, "Model audition occurrence changed.");
+                authored["clips"] = Json::array(
+                    {{{"clip", options.model_audition.at("clip")}, {"loopMode", "once"}}});
+                audition_found = true;
+            }
+            // The normal pinned lowerer validates the selected clip against
+            // this occurrence's subtree, locked root and excludedClips.
+            auto lowered = pinned_model_lowerer(authored, path);
+            // A source-revision-pinned ordinal is private to the synthetic
+            // asset preview. It never enters an authored record or binding.
+            if (standalone_model && options.model_clip &&
+                path == "/stages/" + local_id + "/data/nodes/@object/model")
+                lowered["clips"] =
+                    Json::array({{{"clip", *options.model_clip}, {"loopMode", "once"}}});
+            return lowered;
+        };
         auto spatial = lower_spatial_authoring_project(project, messages, false, model_lowerer);
+        if (!audition_path.empty() && !audition_found)
+            throw Failure(4, "Model audition target is outside the focused owner.");
         const auto controller_source_reader =
             pinned_controller_source_reader(staging.sources, staging.revisions);
         infer_stage_controller_resources(spatial, resources.at("scripts"), controller_source_reader,
@@ -1660,11 +1719,28 @@ nlohmann::json prepare_editor_focused_working(std::string_view request_text)
                 throw Failure(4, "Invalid Model preview scene.");
             options.model_scene = static_cast<std::uint32_t>(index);
             options.model_source_revision = string(inputs, "sourceRevision");
+            if (inputs.contains("clipIndex") && !inputs.at("clipIndex").is_null()) {
+                const auto clip = integer(inputs, "clipIndex");
+                if (clip >= core::model_limits::clips)
+                    throw Failure(4, "Invalid Model preview clip.");
+                options.model_clip = static_cast<std::uint32_t>(clip);
+            }
         }
         if (inputs.contains("hotspotFocus")) {
             if (options.subject != "stage")
                 throw Failure(4, "Hotspot Focus is only supported for Stage previews.");
             options.hotspot_focus = object(inputs, "hotspotFocus");
+        }
+        if (inputs.contains("modelAudition")) {
+            if (options.subject != "stage" && options.subject != "composition")
+                throw Failure(4, "Model occurrence audition requires a Stage or Composition.");
+            options.model_audition = object(inputs, "modelAudition");
+            if (options.model_audition.size() != 4 ||
+                !options.model_audition.contains("nodePath") ||
+                !options.model_audition.contains("clip") ||
+                !options.model_audition.contains("assetId") ||
+                !options.model_audition.contains("sourceRevision"))
+                throw Failure(4, "Invalid Model audition request.");
         }
         if (options.subject != "layout" && options.subject != "room") {
             if (!inputs.contains("sampleTimeMs"))

@@ -122,7 +122,7 @@ function ScheduledLane({
   const label =
     segment.type === 'oscillate'
       ? `${targetName(target)} · ${segment.kind} oscillation`
-      : `${targetName(target)} · ${segment.property}${segment.parameter ? ` / ${segment.parameter}` : ''}`;
+      : `${targetName(target)}${segment.modelNode ? ` / ${segment.modelNode}` : ''} · ${segment.property}${segment.parameter ? ` / ${segment.parameter}` : ''}`;
   return (
     <div className="grid grid-cols-[minmax(100px,1fr)_3fr] items-center gap-3" title={label}>
       <span className="truncate text-xs">{label}</span>
@@ -538,10 +538,23 @@ function SegmentRows({
         )}
         {segment.type === 'keyframes' && (
           <>
+            <Field
+              label="Model Node binding or name"
+              value={segment.modelNode ?? ''}
+              disabled={disabled}
+              onValue={(value) =>
+                change((old) => {
+                  if (old.type !== 'keyframes') return old;
+                  const { modelNode: _, ...rest } = old;
+                  const modelNode = value.trim();
+                  return modelNode ? { ...rest, modelNode } : rest;
+                })
+              }
+            />
             <Choice
               label="Property"
               value={segment.property}
-              options={properties}
+              options={segment.modelNode ? ['position', 'rotationDeg', 'scale'] : properties}
               disabled={disabled}
               onValue={(value) =>
                 change((old) => {
@@ -596,7 +609,8 @@ function SegmentRows({
         <>
           <div className="grid grid-cols-[minmax(100px,1fr)_3fr] items-center gap-3">
             <span className="truncate">
-              {targetName(displayTarget ?? segment.target)} · {segment.property}
+              {targetName(displayTarget ?? segment.target)}
+              {segment.modelNode ? ' / ' + segment.modelNode : ''} · {segment.property}
               {segment.parameter ? ` / ${segment.parameter}` : ''}
             </span>
             <Lane>
@@ -825,6 +839,8 @@ export function MotionTrackTimeline({
   edit,
   lease,
   generation,
+  previewDurationMs,
+  autoPlay,
   onPlayingChange,
   onError,
 }: {
@@ -835,6 +851,8 @@ export function MotionTrackTimeline({
   edit: boolean;
   lease?: PreviewHostLease | null;
   generation?: number;
+  previewDurationMs?: number;
+  autoPlay?: boolean;
   onPlayingChange?: (playing: boolean) => void;
   onError: (message: string | null) => void;
 }) {
@@ -1122,7 +1140,9 @@ export function MotionTrackTimeline({
             <FocusedPreviewPlayhead
               lease={lease ?? null}
               generation={generation}
-              durationMs={duration || 1000}
+              durationMs={previewDurationMs ?? (duration || 1000)}
+              autoPlay={autoPlay}
+              neutralLabel={nodes.some((node) => !!node.model)}
               onError={onError}
               onViewChange={setView}
               onPlayingChange={onPlayingChange}

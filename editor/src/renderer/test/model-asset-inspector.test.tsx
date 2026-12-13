@@ -14,8 +14,15 @@ import type { ImportedAssetMetadata } from '../../shared/asset-import';
 // The native WebGL2 witness independently checks the real host; this fixture
 // observes the renderer's requested scene and its CommandBus boundary.
 vi.mock('@/preview/DerivedPreviewPane', () => ({
-  DerivedPreviewPane: ({ inputs }: { inputs: { sceneIndex: number } }) => (
-    <output data-testid="model-preview-scene">{inputs.sceneIndex}</output>
+  DerivedPreviewPane: ({
+    inputs,
+  }: {
+    inputs: { sceneIndex: number; clipIndex?: number | null };
+  }) => (
+    <>
+      <output data-testid="model-preview-scene">{inputs.sceneIndex}</output>
+      <output data-testid="model-preview-clip">{inputs.clipIndex ?? 'none'}</output>
+    </>
   ),
 }));
 
@@ -274,11 +281,16 @@ describe('Model Asset Inspector', () => {
     expect(hierarchy.getByText('Main / Door [1]')).toBeInTheDocument();
     expect(hierarchy.getByText('Main / Door [2]')).toBeInTheDocument();
     expect(screen.getByText('Open · 1 s')).toBeInTheDocument();
+    await user.click(screen.getByText('Open · 1 s').closest('details')!.querySelector('summary')!);
+    await user.click(screen.getByRole('button', { name: 'Audition clip' }));
+    expect(screen.getByTestId('model-preview-clip')).toHaveTextContent('0');
+    expect(fixture.patch).not.toHaveBeenCalled();
     expect(screen.getByText('Wood · opaque')).toBeInTheDocument();
     expect(screen.getByText('assets/models/source.bin')).toBeInTheDocument();
     await user.click(screen.getByRole('combobox'));
     await user.click(await screen.findByRole('option', { name: 'Other [2]' }));
     expect(screen.getByTestId('model-preview-scene')).toHaveTextContent('1');
+    expect(screen.getByTestId('model-preview-clip')).toHaveTextContent('none');
     expect(screen.getByText('Other / Window')).toBeInTheDocument();
     expect(hierarchy.queryByText('Main / Door [1]')).not.toBeInTheDocument();
     expect(fixture.patch).not.toHaveBeenCalled();

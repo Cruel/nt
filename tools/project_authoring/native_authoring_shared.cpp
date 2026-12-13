@@ -2130,31 +2130,51 @@ pinned_model_attachment_lowerer(const Json& project, const std::filesystem::path
                         if (subtree_nodes.contains(child))
                             parents[child] = node;
                 result["playbackCatalog"]["nodeParents"] = std::move(parents);
+                const auto& binding_source = record.prepared.binding_source;
+                const auto& scene = binding_source.scenes[occurrence.scene];
+                std::set<std::string> binding_keys;
+                for (const auto& binding : record.bindings)
+                    binding_keys.insert(binding.key);
                 std::map<std::string, std::size_t> clip_name_counts;
-                for (const auto& clip : record.prepared.clips)
-                    if (!clip.name.empty())
-                        ++clip_name_counts[clip.name];
+                for (const auto index : scene.clips)
+                    if (!binding_source.clips[index].empty())
+                        ++clip_name_counts[binding_source.clips[index]];
                 Json clip_keys = Json::object();
-                for (std::uint32_t i = 0; i < record.prepared.clips.size(); ++i) {
-                    const auto& name = record.prepared.clips[i].name;
-                    if (!name.empty() && clip_name_counts[name] == 1)
+                for (const auto i : scene.clips) {
+                    const auto& name = binding_source.clips[i];
+                    if (!name.empty() && !binding_keys.contains(name) &&
+                        clip_name_counts[name] == 1)
                         clip_keys[name] = i;
                 }
                 std::map<std::string, std::size_t> node_name_counts;
-                for (const auto node : subtree_nodes) {
-                    const auto& name = record.prepared.model.nodes[node].name;
+                std::set<std::uint32_t> scene_nodes;
+                auto pending = scene.roots;
+                while (!pending.empty()) {
+                    const auto node = pending.back();
+                    pending.pop_back();
+                    if (!scene_nodes.insert(node).second)
+                        continue;
+                    const auto& entry = binding_source.nodes[node];
+                    pending.insert(pending.end(), entry.children.begin(), entry.children.end());
+                    const auto& name = entry.name;
                     if (!name.empty())
                         ++node_name_counts[name];
                 }
                 Json node_keys = Json::object();
                 for (const auto node : subtree_nodes) {
                     const auto& name = record.prepared.model.nodes[node].name;
-                    if (!name.empty() && node_name_counts[name] == 1)
+                    if (!name.empty() && !binding_keys.contains(name) &&
+                        node_name_counts[name] == 1)
                         node_keys[name] = node;
                 }
                 for (const auto& binding : record.bindings) {
-                    const auto target =
-                        resolve_model_binding(record.prepared.binding_source, binding);
+                    const auto kind = std::holds_alternative<ModelNodeSelector>(binding.selector)
+                                          ? ModelBindingKind::Node
+                                      : std::holds_alternative<ModelClipSelector>(binding.selector)
+                                          ? ModelBindingKind::Clip
+                                          : ModelBindingKind::Texture;
+                    const auto target = resolve_model_name(binding_source, record.bindings, kind,
+                                                           occurrence.scene, binding.key);
                     if (!target)
                         continue;
                     if (target.value().kind == ModelBindingKind::Clip)

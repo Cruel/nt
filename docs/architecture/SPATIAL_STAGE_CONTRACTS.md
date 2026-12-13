@@ -494,6 +494,24 @@ Motion Track cannot write to gameplay-tracked Model ancestry.
 The strict V1 codec rejects retired 5-key rows, unknown keys,
 all-null rows, and former family arrays.
 
+In focused editor previews, clip audition is a disposable presentation sample, not
+a runtime Model playback command or an authored record edit. The Model Asset
+preview pins its glTF scene and clip ordinal to the inspected source revision.
+Detached initial clip clocks are owned by the candidate realization and use
+absolute elapsed time for fixed timeline samples. Viewport Model picking borrows
+prepared geometry from the admitted frame, and Model Node drill-down identifies
+the owning Stage occurrence and source-local node index. It is not an additional
+gameplay hit region or a durable Model Binding. An ordinal is discarded when the
+focused document revision changes; authoring must resolve a binding/name before
+writing an override. Neutral previews leave Model clips and Model Motion Track
+lanes unsampled; explicit scrub and Live modes evaluate the detached clocks.
+Stage/Composition audition replaces initial clips only in the focused projection
+of the selected occurrence and uses the same pinned selector/exclusion validation
+as authored playback. A Model Node gizmo uses a final disposable TRS layer for
+rendering and emits a sparse authored override through the CommandBus; additive
+overrides stay in their additive basis. Explicit gameplay Input Regions never
+consume that editor-only layer.
+
 Canvas output evaluation uses the same camera/parallax and hierarchical transform matrices
 for Sprite corners and Input Region picking, including source UVs for alpha sampling.
 Input Regions compare their threshold against the retained source alpha sample. Images with

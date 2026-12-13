@@ -841,6 +841,164 @@ TEST_CASE("Native viewport World selection favors the later exact depth tie", "[
     CHECK(std::ranges::find(pivot, first_id) != pivot.end());
 }
 
+TEST_CASE("Editor Model picking uses prepared triangles and bounded local geometry",
+          "[viewport-edit][model]")
+{
+    using namespace noveltea::editor_preview;
+    SpatialDefinitions source;
+    const auto stage_id = id<StageId>("world");
+    StageNode camera{.id = id<StageNodeId>("camera")};
+    camera.transform.position = {0, 0, 5};
+    camera.attachments.emplace_back(Camera{Perspective3D{60, .1f, 100}});
+    StageNode owner{.id = id<StageNodeId>("model")};
+    Model attachment{id<AssetId>("triangle"), {.scene = 0}, {}, {}};
+    attachment.playback_catalog = ModelPlaybackCatalog{{}, {}, {true}};
+    attachment.node_keys = {{"triangle", 0}};
+    owner.attachments.emplace_back(attachment);
+    const auto composition = id<CompositionId>("nested");
+    source.compositions.emplace(composition, Composition{composition, {owner}});
+    StageNode instance{.id = id<StageNodeId>("instance")};
+    instance.composition = composition;
+    source.stages.emplace(stage_id, Stage{stage_id,
+                                          StageSpace::World3D,
+                                          {camera, owner, instance},
+                                          {{{{}, {camera.id}}, ViewportOutput{}}}});
+    StageMount mount{{ShellPresentationOwner{ShellPresentationScopeId::from_number(1)},
+                      id<StageMountSlotId>("main")},
+                     stage_id};
+    StageOccurrences occurrences;
+    REQUIRE(occurrences.recompose(source, {mount}));
+    const auto& snapshot = occurrences.snapshot();
+    const auto& stage = snapshot.stages.front();
+    const auto node = std::ranges::find_if(stage.nodes, [&](const auto& n) {
+        return n.key.address.terminal == StageNodePath{owner.id};
+    });
+    REQUIRE(node != stage.nodes.end());
+    const Rect viewport{0, 0, 100, 100};
+    auto world = evaluate_world_output(stage, snapshot.outputs.front(), viewport, {});
+    REQUIRE(world);
+    auto model = std::make_shared<PreparedModel>();
+    model->scenes = {{"scene", {0}}};
+    model->nodes.push_back({.name = "triangle", .mesh = 0});
+    model->materials.push_back({});
+    PreparedModelPrimitive triangle;
+    triangle.material = 0;
+    triangle.vertices = {{{-1, -1, 0}}, {{1, -1, 0}}, {{-1, 1, 0}}};
+    triangle.indices = {0, 1, 2};
+    model->meshes.push_back({{triangle}});
+    auto bounds = std::make_shared<std::vector<std::optional<PreparedModelBounds>>>(
+        prepared_model_geometry_bounds(*model));
+    REQUIRE((*bounds)[0]);
+    const auto local_bounds = *(*bounds)[0];
+    ModelPoseInputMap inputs;
+    inputs.emplace(node->occurrence,
+                   std::make_shared<ModelPoseInputs>(ModelPoseInputs{model, bounds, {}, {}}));
+    StageEvaluationSamples samples;
+    samples.model_pose_inputs = inputs;
+    ViewportEditOverlay overlay;
+    CHECK(overlay.model_gesture_frame(stage, *node, world.value(), samples, 0));
+    REQUIRE(overlay.begin_model_move(stage, *node, world.value(), samples, 0, {50, 50}, 1,
+                                     {EditTool::Move, EditAxis::Free}));
+    REQUIRE(overlay.update({60, 50}, 1));
+    CHECK(overlay.displayed_samples(1).empty());
+    REQUIRE(overlay.displayed_model_samples(1).at(node->occurrence).at(0).position);
+    CHECK(overlay.active_model_key() == "triangle");
+    REQUIRE(overlay.promote("model-edit", 1));
+    CHECK_FALSE(overlay.displayed_model_samples(1).empty());
+    CHECK(overlay.rebind(snapshot, 1, 2, {"model-edit"}));
+    CHECK(overlay.displayed_model_samples(2).empty());
+    // An additive edit displays an absolute pose but commits only the delta
+    // relative to the rest transform. Untouched channels stay sparse.
+    auto additive_stage = stage;
+    auto additive_owner =
+        std::ranges::find(additive_stage.nodes, node->occurrence, &MountedStageNode::occurrence);
+    REQUIRE(additive_owner != additive_stage.nodes.end());
+    auto& additive_model = std::get<Model>(additive_owner->attachments.front());
+    additive_model.occurrence.local_overrides = {
+        {0, {.position = Vec3{.25f, 0, 0}, .scale = Vec3{2, 2, 2}}, true}};
+    model->nodes[0].rest_trs = Transform{.position = {1, 0, 0}};
+    model->nodes[0].local = *local_matrix(*model->nodes[0].rest_trs);
+    const auto additive_frame =
+        overlay.model_gesture_frame(additive_stage, *additive_owner, world.value(), samples, 0);
+    REQUIRE(additive_frame);
+    CHECK(additive_frame->local.position.x == Approx(1.25));
+    REQUIRE(overlay.begin_model_move(additive_stage, *additive_owner, world.value(), samples, 0,
+                                     {50, 50}, 2, {EditTool::Move, EditAxis::Free}));
+    REQUIRE(overlay.update({60, 50}, 2));
+    const auto commit = overlay.active_model_commit();
+    REQUIRE(commit);
+    REQUIRE(commit->position);
+    const auto visual = overlay.displayed_model_samples(2).at(node->occurrence).at(0);
+    REQUIRE(visual.position);
+    CHECK(commit->position->x == Approx(visual.position->x - 1));
+    CHECK_FALSE(commit->scale);
+    overlay.cancel();
+    model->nodes[0].rest_trs.reset();
+    model->nodes[0].local = identity_matrix;
+    const auto nested = std::ranges::find_if(stage.nodes, [&](const auto& n) {
+        return !n.key.address.composition_instances.empty() &&
+               n.key.address.terminal == StageNodePath{owner.id};
+    });
+    REQUIRE(nested != stage.nodes.end());
+    samples.model_pose_inputs[nested->occurrence] = inputs.at(node->occurrence);
+    CHECK_FALSE(overlay.model_gesture_frame(stage, *nested, world.value(), samples, 0));
+    CHECK_FALSE(overlay.begin_model_move(stage, *nested, world.value(), samples, 0, {50, 50}, 2,
+                                         {EditTool::Move, EditAxis::Free}));
+    world.value().draws.push_back(
+        {node->occurrence, 0, WorldModelPrimitive{0, 0, 0, identity_matrix, local_bounds, false},
+         identity_matrix, InputBox{{-1, -1, 0}, {1, 1, 0}}, false});
+    const CanvasStageOutputFrame canvas{mount.key, world.value().camera, viewport, false, {}, {}};
+    ViewportPickOutput output{canvas, &world.value()};
+    output.model_inputs = &inputs;
+    CHECK(pick_viewport_output(snapshot, output, viewport, {45, 55}) == &*node);
+    const std::array outputs{output};
+    const auto selected = pick_viewport_model_node(snapshot, outputs, viewport, {45, 55});
+    REQUIRE(selected);
+    CHECK(selected->occurrence == node->occurrence);
+    CHECK(selected->model_node == 0);
+    CHECK_FALSE(pick_viewport_model_node(snapshot, outputs, viewport, {60, 40}));
+    CHECK(frame_world_model_selection(world.value(), node->occurrence, 0));
+    CHECK_FALSE(frame_world_model_selection(world.value(), node->occurrence, 1));
+    // The empty corner of the AABB is not rendered.
+    CHECK_FALSE(pick_viewport_output(snapshot, output, viewport, {60, 40}));
+    CHECK_FALSE(pick_world_output(world.value(), {45, 55}));
+
+    const SpatialRay front{{-.25f, -.25f, 5}, {0, 0, -1}, .1f, 100};
+    const SpatialRay back{{-.25f, -.25f, -5}, {0, 0, 1}, .1f, 100};
+    auto remaining = model_pick_triangle_cap;
+    auto hits = pick_model_draws(world.value(), inputs, front, remaining);
+    REQUIRE(hits.front());
+    CHECK(hits.front()->model_node == 0);
+    CHECK(hits.front()->distance == Approx(5));
+    CHECK_FALSE(hits.front()->bounds_only);
+    CHECK(remaining == model_pick_triangle_cap - 1);
+    CHECK_FALSE(pick_model_draws(world.value(), inputs, back, remaining).front());
+    model->materials[0].double_sided = true;
+    CHECK(pick_model_draws(world.value(), inputs, back, remaining).front());
+    model->materials[0].double_sided = false;
+    world.value().draws.front().world[0] = -1;
+    const SpatialRay mirrored{{.25f, -.25f, 5}, {0, 0, -1}, .1f, 100};
+    CHECK(pick_model_draws(world.value(), inputs, mirrored, remaining).front());
+    world.value().draws.front().world = identity_matrix;
+
+    // Broad-phase rejection spends no triangle budget, even with a large mesh.
+    model->meshes[0].primitives[0].indices.resize(3 * model_pick_triangle_cap, 0);
+    const SpatialRay miss{{2, 2, 5}, {0, 0, -1}, .1f, 100};
+    remaining = model_pick_triangle_cap;
+    CHECK_FALSE(pick_model_draws(world.value(), inputs, miss, remaining).front());
+    CHECK(remaining == model_pick_triangle_cap);
+    world.value().draws.push_back(world.value().draws.front());
+    int diagnostics = 0;
+    hits = pick_model_draws(world.value(), inputs, front, remaining, [&] { ++diagnostics; });
+    REQUIRE(hits.size() == 2);
+    REQUIRE(hits[0]);
+    REQUIRE(hits[1]);
+    CHECK(hits[0]->bounds_only);
+    CHECK(hits[1]->bounds_only);
+    CHECK(remaining == 0);
+    CHECK(diagnostics == 1);
+}
+
 TEST_CASE("Room viewport selects exact repeated mount and nested Composition without granting edit "
           "authority",
           "[viewport-edit]")

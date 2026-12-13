@@ -550,7 +550,7 @@ TEST_CASE("Mounted Model Motion Track scrubs mesh and bounds without moving the 
     auto mesh_bounds = std::make_shared<std::vector<std::optional<PreparedModelBounds>>>(1, bounds);
     auto parts = std::make_shared<std::vector<WorldModelPrimitive>>(
         std::vector<WorldModelPrimitive>{{1, 0, 0, identity_matrix, bounds, false}});
-    const auto sample_at = [&](double time, bool articulated = false) {
+    const auto sample_at = [&](double time, bool articulated = false, bool editor = false) {
         auto samples = sample_static_stage_motion(snapshot, snapshot.stages.front(), time);
         REQUIRE(samples);
         auto& eval = samples.value().eval;
@@ -559,6 +559,8 @@ TEST_CASE("Mounted Model Motion Track scrubs mesh and bounds without moving the 
             std::make_shared<ModelPoseInputs>(ModelPoseInputs{prepared, mesh_bounds, {}, {}});
         if (articulated)
             eval.controllers[key].model_nodes[1].position = Vec3{0, 0, 0};
+        if (editor)
+            eval.model_disposable[key][1].position = Vec3{-2, 0, 0};
         auto frame = evaluate_world_output(snapshot.stages.front(), snapshot.outputs.front(),
                                            {0, 0, 100, 100}, {}, eval);
         REQUIRE(frame);
@@ -587,6 +589,11 @@ TEST_CASE("Mounted Model Motion Track scrubs mesh and bounds without moving the 
     CHECK(articulated.regions.front().world == frame.regions.front().world);
     CHECK_FALSE(pick_world_output(articulated, {50, 50}));
     CHECK(pick_world_output(articulated, {79, 50}));
+    const auto edited = sample_at(500, true, true);
+    CHECK(edited.draws.front().world[12] == Approx(-2));
+    CHECK(edited.regions.front().world == frame.regions.front().world);
+    CHECK(edited.model_poses.at(key).world_bounds == frame.model_poses.at(key).world_bounds);
+    CHECK(pick_world_output(edited, {79, 50}));
     const auto& stage = snapshot.stages.front();
     const auto missing_pose =
         evaluate_world_output(stage, snapshot.outputs.front(), {0, 0, 100, 100}, {});

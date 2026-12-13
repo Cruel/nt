@@ -167,6 +167,16 @@ struct RealizedStageFrame {
         core::PreparedMotionTrack prepared;
     };
     std::map<core::StageOccurrenceId, AmbientMotion> ambient_motions = {};
+    // Detached editor-only clip clocks. Runtime poses always come from the
+    // authoritative StageSnapshot playback state, never this preview state.
+    struct FocusedModelPlayback {
+        core::StageNodeKey owner;
+        core::ModelPlayback base;
+        std::optional<std::chrono::microseconds> gameplay_start;
+        std::optional<std::chrono::microseconds> ambient_start;
+    };
+    std::map<core::StageOccurrenceId, FocusedModelPlayback> focused_model_playbacks = {};
+    bool focused_model_sample_clips = false;
     StageMotionNodeSamples ambient_samples = {};
     // Hidden mounted Animation occurrences retain clock anchors, not media
     // leases or decoders. A reappearance resumes its elapsed phase without keeping an
@@ -285,6 +295,7 @@ public:
     [[nodiscard]] core::Result<void, core::Diagnostics>
     apply_focused_transform_snapshot(std::shared_ptr<const core::StageSnapshot> snapshot);
     [[nodiscard]] bool set_focused_preview_sample_time(std::optional<std::uint64_t> time_ms);
+    void set_focused_model_live(bool live);
     [[nodiscard]] bool sample_focused_text_playback(std::uint64_t time_ms, bool seek, bool click);
     [[nodiscard]] const core::RuntimeClockUpdate* fixed_clock() const noexcept
     {
@@ -322,14 +333,16 @@ public:
     [[nodiscard]] core::Result<RealizedStageFrame, core::Diagnostics>
     sample_disposable(const core::StageTransformSamples& transforms,
                       const core::StageViewOverrides& views = {},
-                      const core::StageBoundsSamples& bounds = {});
+                      const core::StageBoundsSamples& bounds = {},
+                      const core::StageEvaluationSamples::ModelMotionSamples& models = {});
     // Also used to prepare a replacement or resize with an editor workspace
     // lens before its first GPU surface submission.
     [[nodiscard]] core::Result<RealizedStageFrame, core::Diagnostics> sample_disposable(
         const RealizedStageFrame& source, const core::StageTransformSamples& transforms,
         const core::StageViewOverrides& views, const core::StageBoundsSamples& bounds = {},
         std::optional<Size> camera_preview_viewport = std::nullopt,
-        const std::function<RenderSurfaceLease(Rect, bool)>& camera_preview_surface = {});
+        const std::function<RenderSurfaceLease(Rect, bool)>& camera_preview_surface = {},
+        const core::StageEvaluationSamples::ModelMotionSamples& models = {});
     [[nodiscard]] const RealizedStageFrame*
     frame(core::PresentationSnapshotRevision revision) const noexcept;
     [[nodiscard]] std::optional<core::PresentationSnapshotRevision> revision() const noexcept
@@ -420,6 +433,7 @@ private:
     bool m_resources_dirty = false;
     bool m_fixed_sample = false;
     bool m_focused_replacement = false;
+    bool m_focused_model_live = false;
     struct ReactiveEpoch {
         core::ReactiveDriver driver;
         core::ReactiveFilterState filter;

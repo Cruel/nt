@@ -4,6 +4,7 @@
 #include "../project_authoring/native_authoring_shared.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <fstream>
 #include <set>
 
@@ -149,6 +150,22 @@ Json native_project_model_inspection(const fs::path& root, const Json& record)
                   {"mesh", nullable(node.mesh)},
                   {"camera", nullable(details.camera)},
                   {"decomposable", details.decomposable}};
+        if (const auto rest =
+                node.rest_trs ? node.rest_trs : decompose_model_rest_matrix(node.local)) {
+            const auto rotation = local_matrix(Transform{.rotation = rest->rotation});
+            if (rotation) {
+                const auto& m = *rotation;
+                constexpr float degrees = 57.29577951308232f;
+                const float x = std::asin(std::clamp(-m[9], -1.0f, 1.0f));
+                const bool regular = std::abs(std::cos(x)) > 1e-5f;
+                const float y = regular ? std::atan2(m[8], m[10]) : std::atan2(-m[2], m[0]);
+                const float z = regular ? std::atan2(m[1], m[5]) : 0;
+                item["restTransform"] = {
+                    {"position", {rest->position.x, rest->position.y, rest->position.z}},
+                    {"rotationDeg", {x * degrees, y * degrees, z * degrees}},
+                    {"scale", {rest->scale.x, rest->scale.y, rest->scale.z}}};
+            }
+        }
         if (details.local_bounds)
             item["localBounds"] = {{"min", details.local_bounds->min},
                                    {"max", details.local_bounds->max}};

@@ -5,6 +5,7 @@ import {
 } from '../scene-dialogue-fields';
 import { SeenTrackingFields } from '../SeenTrackingFields';
 import { AudioFilterFields } from '../AudioFilterFields';
+import { ModelPlaybackFields, replaceModelPlayback } from '../ModelPlaybackFields';
 import { DialogueSettingsFields, DialogueWindowFields } from './DialogueWindowFields';
 import { buildJsonPointer } from '@/project/json-pointer';
 import { recordSaveUnitId } from '@/project/save-unit-registry';
@@ -2229,6 +2230,44 @@ export function DialogueEditor({ tab }: WorkbenchEditorProps) {
                           size="sm"
                           variant="outline"
                           onClick={() => {
+                            const ids = data.blocks.flatMap((block) =>
+                              block.type === 'sequence'
+                                ? block.segments.flatMap((segment) =>
+                                    segment.type === 'line'
+                                      ? segment.cues.map((cue) => cue.id)
+                                      : [],
+                                  )
+                                : [],
+                            );
+                            replaceLineCues(activeBlock, activeSegment, [
+                              ...activeSegment.cues,
+                              {
+                                id: nextUniqueId(ids, 'model-playback'),
+                                kind: 'model-playback',
+                                position: {
+                                  offset: 0,
+                                  order:
+                                    Math.max(
+                                      -1,
+                                      ...activeSegment.cues.map((cue) => cue.position.order),
+                                    ) + 1,
+                                },
+                                owner: 'active-room',
+                                target: {
+                                  slotId: 'default',
+                                  address: { compositionInstances: [], terminal: ['node'] },
+                                },
+                                action: 'stop',
+                              },
+                            ]);
+                          }}
+                        >
+                          Add Model playback
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          onClick={() => {
                             const existingIds = data.blocks.flatMap((block) =>
                               block.type === 'sequence'
                                 ? block.segments.flatMap((segment) =>
@@ -2462,6 +2501,19 @@ export function DialogueEditor({ tab }: WorkbenchEditorProps) {
                             </div>
                           </div>
                         ) : null}
+                        {cue.kind === 'model-playback' && (
+                          <ModelPlaybackFields
+                            value={cue}
+                            onCommit={(fields) =>
+                              replaceLineCueAt(
+                                activeBlock,
+                                activeSegment,
+                                cueIndex,
+                                replaceModelPlayback(cue, fields),
+                              )
+                            }
+                          />
+                        )}
                         {cue.kind === 'audio-filter' && (
                           <AudioFilterFields
                             value={cue}

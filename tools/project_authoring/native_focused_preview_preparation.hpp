@@ -43,6 +43,8 @@ struct FocusedStageOptions {
     nlohmann::json hotspot_focus = nullptr;
     std::optional<std::uint32_t> model_scene;
     std::optional<std::string> model_source_revision;
+    std::optional<std::uint32_t> model_clip;
+    nlohmann::json model_audition = nullptr;
 };
 
 struct PreparedFocusedStage {

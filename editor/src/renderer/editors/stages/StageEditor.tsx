@@ -9,7 +9,10 @@ import {
 } from '@/preview/stage-viewport-transaction';
 import { useCommandStore } from '@/commands/command-store';
 import { measureProjectEdit } from '@/commands/project-edit-timings';
-import type { AppliedPreviewDocumentResult } from '../../../shared/focused-preview-contracts';
+import type {
+  AppliedPreviewDocumentResult,
+  ModelAudition,
+} from '../../../shared/focused-preview-contracts';
 import {
   defaultStageViewportSnap,
   isStageViewportSnapConfig,
@@ -28,6 +31,7 @@ import {
   expandedInlineStage,
   commitMountedCompositionInput,
   commitSpatialNodes,
+  commitSpatialNodeField,
   commitSpatialController,
   commitSpatialReactiveDrivers,
   editSpatialChildren,
@@ -35,6 +39,7 @@ import {
 import { StageTextInspector } from './StageTextInspector';
 import { StageOwnershipPanel } from './StageOwnershipPanel';
 import { StageAttachmentInspector } from './StageAttachmentInspector';
+import { StageModelInspector } from './StageModelInspector';
 import { StageControllerInspector } from './StageControllerInspector';
 import { StageReactiveDriverInspector } from './StageReactiveDriverInspector';
 import { stageActivityContracts } from './stage-activity-contract';
@@ -101,30 +106,48 @@ export function StageEditor({
   const rootKind = composition ? 'composition-preview' : 'stage-preview';
   const compositionSpace = composition?.space;
   const compositionTestInputs = composition?.testInputs;
+  const [edit, setEdit] = useState(true);
+  const [audition, setAudition] = useState<{ request: ModelAudition; durationMs: number } | null>(
+    null,
+  );
+  const modelAudition = edit ? undefined : audition?.request;
   const inputs = useMemo(
     () =>
       compositionSpace
-        ? { space: compositionSpace, testInputs: compositionTestInputs, sampleTimeMs: null }
-        : { sampleTimeMs: null },
-    [compositionSpace, compositionTestInputs],
+        ? {
+            space: compositionSpace,
+            testInputs: compositionTestInputs,
+            sampleTimeMs: null,
+            ...(modelAudition ? { modelAudition } : {}),
+          }
+        : { sampleTimeMs: null, ...(modelAudition ? { modelAudition } : {}) },
+    [compositionSpace, compositionTestInputs, modelAudition],
   );
   const [selectedKeys, setSelectedKeys] = useState<string[]>([]);
   const selectedKey = selectedKeys.at(-1);
+  const [modelDrill, setModelDrill] = useState<{
+    key: string;
+    index: number;
+    revision: string;
+  } | null>(null);
   // Only an explicit selection change reconfigures a live viewport. A native
   // pointer-down can select its picked node and begin a gesture atomically.
   const selectedKeysRef = useRef<string[]>([]);
   const [selectionEpoch, setSelectionEpoch] = useState(0);
   const selectNodes = useCallback((keys: string[], reconfigure = true) => {
     if (JSON.stringify(selectedKeysRef.current) === JSON.stringify(keys)) return;
+    setModelDrill(null);
     selectedKeysRef.current = keys;
     setSelectedKeys(keys);
     if (reconfigure) setSelectionEpoch((value) => value + 1);
   }, []);
   const selectNode = useCallback(
-    (key: string | undefined) => selectNodes(key ? [key] : []),
+    (key: string | undefined) => {
+      setModelDrill(null);
+      selectNodes(key ? [key] : []);
+    },
     [selectNodes],
   );
-  const [edit, setEdit] = useState(true);
   const [timelinePlaying, setTimelinePlaying] = useState(false);
   const [lease, setLease] = useState<PreviewHostLease | null>(null);
   const [proof, setProof] = useState<{
@@ -406,6 +429,11 @@ export function StageEditor({
           .map((path) => JSON.stringify(path))
           .filter((key) => layersRef.current.some((layer) => layer.key === key));
         selectNodes(keys, false);
+        setModelDrill(
+          event.modelNode !== undefined && keys.length === 1 && space === 'world-3d'
+            ? { key: keys[0]!, index: event.modelNode, revision: configuration.revision }
+            : null,
+        );
         return;
       }
       if (event.phase === 'begin') {
@@ -476,7 +504,7 @@ export function StageEditor({
             });
           } else if (event.intent?.kind === 'bounds') {
             setActiveReadout({ key, bounds: event.intent.bounds });
-          } else if (event.intent?.kind === 'attachment') {
+          } else if (event.intent?.kind === 'attachment' || event.intent?.kind === 'model-node') {
             // Native viewport readout and helper geometry are authoritative.
             setActiveReadout(null);
           } else {
@@ -529,8 +557,14 @@ export function StageEditor({
     )
       return;
     const previous = configRef.current;
+    const modelNode =
+      modelDrill?.revision === proof.result.revision &&
+      modelDrill.key === selectedKeysRef.current.at(-1)
+        ? modelDrill.index
+        : undefined;
     if (
       previous &&
+      previous.modelNode === modelNode &&
       previous.tool === singleTool &&
       previous.pivotEdit === pivotEnabled &&
       previous.axis === axis &&
@@ -562,6 +596,7 @@ export function StageEditor({
       pivotEdit: pivotEnabled,
       snap,
       selectionPath,
+      ...(modelNode !== undefined ? { modelNode } : {}),
       ...(selectedKeysRef.current.length > 1
         ? {
             selectionPaths: selectedKeysRef.current
@@ -623,6 +658,7 @@ export function StageEditor({
     projectInstanceId,
     projectRevision,
     selectionEpoch,
+    modelDrill,
     stageId,
     space,
     rootKind,
@@ -869,7 +905,10 @@ export function StageEditor({
           <button
             type="button"
             aria-pressed={edit}
-            onClick={() => setEdit(true)}
+            onClick={() => {
+              setAudition(null);
+              setEdit(true);
+            }}
             className="rounded px-2 py-1 aria-pressed:bg-accent"
           >
             Edit
@@ -925,11 +964,23 @@ export function StageEditor({
           ))}
         </aside>
         <main className="flex min-h-0 min-w-0 flex-1 flex-col">
+          {modelAudition && (
+            <div className="flex items-center justify-between border-b px-3 py-1 text-xs">
+              <span>Audition: {modelAudition.clip}</span>
+              <button
+                type="button"
+                className="rounded px-2 py-1 hover:bg-accent"
+                onClick={() => setAudition(null)}
+              >
+                {t('stageModel.stopAudition')}
+              </button>
+            </div>
+          )}
           {!edit &&
             lease &&
             generation &&
             project &&
-            layers.some(({ node }) => node.controller) && (
+            layers.some(({ node }) => node.controller || node.model) && (
               <FocusedControllerControls
                 key={generation}
                 lease={lease}
@@ -938,6 +989,7 @@ export function StageEditor({
                 contract={activity}
                 timelinePlaying={timelinePlaying}
                 onError={setError}
+                modelOnly={!layers.some(({ node }) => !!node.controller)}
               />
             )}
           <DerivedPreviewPane
@@ -952,7 +1004,7 @@ export function StageEditor({
             onFocusedDocumentFailure={handlePreviewFailure}
           />
           <MotionTrackTimeline
-            key={stageId}
+            key={stageId + ':' + (modelAudition ? JSON.stringify(modelAudition) : '')}
             owner={{ collection, id: stageId }}
             tracks={stage.data.motionTracks ?? []}
             nodes={stage.data.nodes}
@@ -960,6 +1012,8 @@ export function StageEditor({
             edit={edit}
             lease={lease}
             generation={generation}
+            previewDurationMs={modelAudition ? audition?.durationMs : undefined}
+            autoPlay={!!modelAudition}
             onPlayingChange={setTimelinePlaying}
             onError={setError}
           />
@@ -971,7 +1025,7 @@ export function StageEditor({
                 ? ' · V: Pivot Edit · Shift+click: toggle selection · Shift+drag: constrain · Alt+resize: symmetric · Drag empty space: marquee · Space+drag: pan'
                 : ''}
               {space === 'world-3d'
-                ? ' · V: Pivot · Right-drag: orbit · Shift+right-drag: look · Hold right mouse + WASD/QE: fly'
+                ? ' · Alt+click: Model Node · V: Pivot · Right-drag: orbit · Shift+right-drag: look · Hold right mouse + WASD/QE: fly'
                 : ''}
               {multiple
                 ? ' · ' +
@@ -1076,6 +1130,75 @@ export function StageEditor({
                   >
                     {t('hotspots.focus.editRegions')}
                   </button>
+                )}
+              {space === 'world-3d' &&
+                project &&
+                (!selection.compositionId || selection.node.model) && (
+                  <StageModelInspector
+                    key={`model:${selection.key}`}
+                    node={selection.node}
+                    pickedNode={
+                      modelDrill?.key === selection.key &&
+                      modelDrill.revision === proof?.result.revision
+                        ? modelDrill.index
+                        : undefined
+                    }
+                    project={project}
+                    onAudition={
+                      selection.compositionId
+                        ? undefined
+                        : (clip, assetId, sourceRevision, durationMs) => {
+                            setAudition({
+                              request: {
+                                nodePath: JSON.parse(selection.key) as string[],
+                                assetId,
+                                sourceRevision,
+                                clip,
+                              },
+                              durationMs,
+                            });
+                            setEdit(false);
+                          }
+                    }
+                    disabled={!edit || !!selection.compositionId || selectedKeys.length !== 1}
+                    onError={setError}
+                    onCommit={async (model, transform) => {
+                      if (selection.compositionId || !edit) return false;
+                      const result = await commitSpatialNodeField(
+                        collection,
+                        stageId,
+                        JSON.parse(selection.key) as string[],
+                        'model',
+                        selection.node.model,
+                        model,
+                        t('stageModel.editCommand'),
+                        transform
+                          ? { before: selection.node.transform, after: transform }
+                          : undefined,
+                      );
+                      if (!result.ok)
+                        setError(result.diagnostics[0]?.message ?? t('stageModel.unavailable'));
+                      return result.ok;
+                    }}
+                    onRegion={async (field, value) => {
+                      if (selection.compositionId || !edit) return false;
+                      const result = await commitSpatialNodeField(
+                        collection,
+                        stageId,
+                        JSON.parse(selection.key) as string[],
+                        field,
+                        selection.node[field],
+                        value,
+                        t('stageModel.editCommand'),
+                      );
+                      setError(
+                        result.ok
+                          ? null
+                          : (result.diagnostics[0]?.message ?? t('stageModel.unavailable')),
+                      );
+                      return result.ok;
+                    }}
+                  />
                 )}
               {!composition && !selection.compositionId && project && (
                 <StageAttachmentInspector

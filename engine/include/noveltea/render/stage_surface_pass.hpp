@@ -38,6 +38,7 @@ struct WorldMeshCommand {
     std::optional<QuadCommand> hotspot_overlay = std::nullopt;
 #if NOVELTEA_ENABLE_EDITOR_VIEWPORT
     std::optional<core::StageOccurrenceId> editor_occurrence = std::nullopt;
+    std::optional<std::uint32_t> editor_model_node = std::nullopt;
 #endif
 };
 
@@ -47,6 +48,7 @@ struct EditorWorldOutlineTarget {
     bool selected = false;
     bool hovered = false;
     bool read_only = false;
+    std::optional<std::uint32_t> model_node = std::nullopt;
 };
 
 // Identifies the exact generation of a screen-bound World output. Offscreen

@@ -30,6 +30,9 @@ import type { AuthoringProject } from '../../../shared/project-schema/authoring-
 import { isAuthoringProjectView } from '../../../shared/project-schema/authoring-project-view';
 import { ModelStageImportDialog } from './ModelStageImportDialog';
 import { DerivedPreviewPane } from '@/preview/DerivedPreviewPane';
+import type { PreviewHostLease } from '@/preview/preview-host-pool';
+import { FocusedPreviewPlayhead } from '../stages/FocusedPreviewPlayhead';
+import { FocusedControllerControls } from '../stages/FocusedControllerControls';
 import { entityIdPattern } from '../../../shared/project-schema/authoring-common';
 
 interface Props {
@@ -37,6 +40,73 @@ interface Props {
   data: AssetData;
   ownerTabId: string;
   graphRevision: number | null;
+}
+
+function ModelClipPreview({
+  ownerTabId,
+  assetId,
+  sceneIndex,
+  sourceRevision,
+  clipIndex,
+  durationMs,
+  onError,
+}: {
+  ownerTabId: string;
+  assetId: string;
+  sceneIndex: number;
+  sourceRevision: string;
+  clipIndex: number | null;
+  durationMs: number;
+  onError: (message: string) => void;
+}) {
+  const [lease, setLease] = useState<PreviewHostLease | null>(null);
+  const [applied, setApplied] = useState<number>();
+  const [timelinePlaying, setTimelinePlaying] = useState(false);
+  const project = useProjectStore((state) => state.admittedProject);
+  const generation =
+    lease?.committedFocusedResult()?.sampleGeneration === applied ? applied : undefined;
+  return (
+    <>
+      <DerivedPreviewPane
+        ownerTabId={ownerTabId}
+        paneId="model-inspection"
+        previewMode="stage"
+        root={{ kind: 'model-preview', recordId: assetId }}
+        inputs={{ sceneIndex, sourceRevision, sampleTimeMs: null, clipIndex }}
+        className="h-72 min-w-0 overflow-hidden rounded"
+        onLease={setLease}
+        onFocusedDocumentApplied={(result) => {
+          if (result.disposition !== 'superseded') setApplied(result.sampleGeneration);
+        }}
+        onFocusedDocumentFailure={onError}
+      />
+      {clipIndex !== null && (
+        <>
+          {lease && generation && project && (
+            <FocusedControllerControls
+              lease={lease}
+              generation={generation}
+              project={project}
+              timelinePlaying={timelinePlaying}
+              onError={(error) => {
+                if (error) onError(error);
+              }}
+              modelOnly
+            />
+          )}
+          <FocusedPreviewPlayhead
+            lease={lease}
+            generation={generation}
+            durationMs={Math.min(86_400_000, durationMs)}
+            autoPlay
+            neutralLabel
+            onPlayingChange={setTimelinePlaying}
+            onError={onError}
+          />
+        </>
+      )}
+    </>
+  );
 }
 
 export function ModelAssetInspector({ assetId, data, ownerTabId, graphRevision }: Props) {
@@ -56,6 +126,11 @@ export function ModelAssetInspector({ assetId, data, ownerTabId, graphRevision }
   const [error, setError] = useState<string | null>(null);
   const [extracting, setExtracting] = useState(false);
   const [scene, setScene] = useState<{ index: number; sourceRevision: string } | null>(null);
+  const [audition, setAudition] = useState<{
+    index: number;
+    scene: number;
+    sourceRevision: string;
+  } | null>(null);
   const [editing, setEditing] = useState<{ key: string | null; targetId?: string } | null>(null);
 
   useEffect(() => {
@@ -100,6 +175,23 @@ export function ModelAssetInspector({ assetId, data, ownerTabId, graphRevision }
       ? scene.index
       : (model?.defaultScene ?? (model?.scenes.length ? 0 : null));
   const bindings = data.modelBindings ?? [];
+  const clipIndex =
+    model &&
+    audition?.sourceRevision === model.sourceRevision &&
+    audition.scene === sceneIndex &&
+    model.clips[audition.index]
+      ? audition.index
+      : null;
+  const sceneNodes = new Set<number>();
+  if (model && sceneIndex !== null) {
+    const pending = [...model.scenes[sceneIndex]!.roots];
+    while (pending.length) {
+      const index = pending.pop()!;
+      if (sceneNodes.has(index)) continue;
+      sceneNodes.add(index);
+      pending.push(...(model.nodes[index]?.children ?? []));
+    }
+  }
   const current = editing?.key
     ? bindings.find((binding) => binding.bindingKey === editing.key)
     : undefined;
@@ -233,8 +325,10 @@ export function ModelAssetInspector({ assetId, data, ownerTabId, graphRevision }
           <Select
             value={sceneIndex === null ? null : String(sceneIndex)}
             onValueChange={(value) => {
-              if (value !== null)
+              if (value !== null) {
+                setAudition(null);
                 setScene({ index: Number(value), sourceRevision: model.sourceRevision });
+              }
             }}
           >
             {model.scenes.map((item, index) => (
@@ -244,13 +338,17 @@ export function ModelAssetInspector({ assetId, data, ownerTabId, graphRevision }
             ))}
           </Select>
           {sceneIndex !== null && (
-            <DerivedPreviewPane
+            <ModelClipPreview
+              key={`${assetId}:${model.sourceRevision}:${sceneIndex}:${clipIndex}`}
               ownerTabId={ownerTabId}
-              paneId="model-inspection"
-              previewMode="stage"
-              root={{ kind: 'model-preview', recordId: assetId }}
-              inputs={{ sceneIndex, sourceRevision: model.sourceRevision, sampleTimeMs: null }}
-              className="h-72 min-w-0 overflow-hidden rounded"
+              assetId={assetId}
+              sceneIndex={sceneIndex}
+              sourceRevision={model.sourceRevision}
+              clipIndex={clipIndex}
+              durationMs={
+                clipIndex === null ? 0 : Math.round(model.clips[clipIndex]!.durationSeconds * 1000)
+              }
+              onError={setError}
             />
           )}
           {session && revision !== null && sceneIndex !== null && (
@@ -292,6 +390,32 @@ export function ModelAssetInspector({ assetId, data, ownerTabId, graphRevision }
                   {clip.name || t('modelInspector.unnamed')} ·{' '}
                   {t('modelInspector.duration', { seconds: clip.durationSeconds })}
                 </div>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  aria-pressed={clipIndex === index}
+                  disabled={
+                    sceneIndex === null ||
+                    !clip.channels.length ||
+                    clip.durationSeconds <= 0 ||
+                    !clip.channels.every(
+                      ({ node }) => sceneNodes.has(node) && model.nodes[node]?.decomposable,
+                    )
+                  }
+                  onClick={() =>
+                    setAudition(
+                      clipIndex === index || sceneIndex === null
+                        ? null
+                        : {
+                            index,
+                            scene: sceneIndex,
+                            sourceRevision: model.sourceRevision,
+                          },
+                    )
+                  }
+                >
+                  {t(clipIndex === index ? 'stageModel.stopAudition' : 'stageModel.audition')}
+                </Button>
                 {clip.channels.map((channel, channelIndex) => (
                   <div key={channelIndex} className="text-muted-foreground">
                     {model.nodes[channel.node]?.name || `#${channel.node}`} · {channel.path} ·{' '}

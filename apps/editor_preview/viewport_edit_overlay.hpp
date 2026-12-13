@@ -66,14 +66,35 @@ struct ViewportPickOutput {
     // Effective depth-write policy of the admitted World draw, including
     // evaluated opacity changes. Absent means use its structural policy.
     std::function<bool(core::StageOccurrenceId, std::size_t)> world_transparent = {};
+    // Borrowed from the same committed frame as the evaluated World draws.
+    const core::ModelPoseInputMap* model_inputs = nullptr;
+    std::function<void()> model_triangle_cap_diagnostic = {};
 };
+
+inline constexpr std::size_t model_pick_triangle_cap = 262144;
+struct ModelViewportHit {
+    core::StageOccurrenceId occurrence;
+    std::uint32_t model_node;
+    float distance;
+    bool bounds_only;
+};
+
+// Results are indexed by World draw order; no geometry is retained here.
+[[nodiscard]] std::vector<std::optional<ModelViewportHit>>
+pick_model_draws(const core::WorldStageOutputFrame& output, const core::ModelPoseInputMap& inputs,
+                 const core::SpatialRay& ray, std::size_t& remaining_triangles,
+                 const std::function<void()>& cap_diagnostic = {});
 
 [[nodiscard]] const core::MountedStageNode*
 pick_viewport_output(const core::StageSnapshot& snapshot, const ViewportPickOutput& output,
-                     Rect visible_viewport, Vec2 point);
+                     Rect visible_viewport, Vec2 point, std::size_t* remaining_triangles = nullptr);
 [[nodiscard]] const core::MountedStageNode*
 pick_viewport_node(const core::StageSnapshot& snapshot, std::span<const ViewportPickOutput> outputs,
                    Rect visible_viewport, Vec2 point);
+[[nodiscard]] std::optional<ModelViewportHit>
+pick_viewport_model_node(const core::StageSnapshot& snapshot,
+                         std::span<const ViewportPickOutput> outputs, Rect visible_viewport,
+                         Vec2 point);
 // True when any later visible non-surface output has opaque/visible coverage
 // at point, occluding earlier targets and gizmo handles at that location.
 [[nodiscard]] bool output_occludes_point(const core::StageSnapshot& snapshot,
@@ -117,6 +138,9 @@ frame_canvas_selection(const core::MountedStage& stage, const core::CanvasStageO
 frame_world_selection(const core::MountedStage& stage, const core::WorldStageOutputFrame& output,
                       std::span<const core::StageNodeAddress> selection,
                       const std::map<core::StageOccurrenceId, bool>& visibility = {});
+[[nodiscard]] std::optional<core::StageViewOverride>
+frame_world_model_selection(const core::WorldStageOutputFrame& output,
+                            core::StageOccurrenceId occurrence, std::uint32_t model_node);
 [[nodiscard]] bool navigate_workspace(core::StageViewOverride& view, Rect viewport,
                                       WorkspaceCameraAction action, Vec3 delta,
                                       std::optional<Vec3> orbit_target = std::nullopt,
@@ -229,6 +253,26 @@ public:
                                         core::StageOccurrenceId occurrence, Vec2 pointer,
                                         std::uint64_t generation, EditOperation operation = {},
                                         std::optional<Vec3> shared_anchor = {});
+    struct ModelGestureFrame {
+        std::string key;
+        core::Mat4 parent;
+        core::Transform local;
+        std::optional<core::TransformOverride> additive;
+    };
+    [[nodiscard]] std::optional<ModelGestureFrame>
+    model_gesture_frame(const core::MountedStage& stage, const core::MountedStageNode& node,
+                        const core::WorldStageOutputFrame& output,
+                        const core::StageEvaluationSamples& samples, std::uint32_t index) const;
+    [[nodiscard]] bool begin_model_move(const core::MountedStage& stage,
+                                        const core::MountedStageNode& node,
+                                        const core::WorldStageOutputFrame& output,
+                                        const core::StageEvaluationSamples& samples,
+                                        std::uint32_t index, Vec2 pointer, std::uint64_t generation,
+                                        EditOperation operation);
+    [[nodiscard]] core::StageEvaluationSamples::ModelMotionSamples
+    displayed_model_samples(std::uint64_t generation) const;
+    [[nodiscard]] std::optional<std::string> active_model_key() const;
+    [[nodiscard]] std::optional<core::TransformOverride> active_model_commit() const;
     [[nodiscard]] bool begin_world_group_move(const core::MountedStage& stage,
                                               const core::WorldStageOutputFrame& output,
                                               std::span<const core::StageOccurrenceId> occurrences,
@@ -270,6 +314,7 @@ public:
         core::AuthoredStageNodeId source;
         core::StageOccurrenceId occurrence;
         core::TransformOverride transform;
+        std::optional<std::uint32_t> model_node = std::nullopt;
     };
     [[nodiscard]] std::vector<GroupSample> group_samples(std::uint64_t generation) const;
     [[nodiscard]] std::vector<GroupSample> promote_group(std::string id, std::uint64_t generation);
@@ -353,6 +398,9 @@ private:
         std::optional<Vec2> canvas_scale_direction;
         std::optional<EditAxis> readout_axis;
         bool group_transform = false;
+        std::optional<std::uint32_t> model_node = std::nullopt;
+        std::string model_key = {};
+        std::optional<core::TransformOverride> model_additive = std::nullopt;
     };
     [[nodiscard]] static std::optional<Drag>
     make_world_drag(Move move, const core::Transform& local, const core::Mat4& parent,

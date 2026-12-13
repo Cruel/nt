@@ -211,7 +211,7 @@
         const config=room ? null : configuration;
         const ok=Module.ccall('noveltea_viewport_edit_configure','number',
           ['string','string','string','string','string','string','string','string','number','number','string'],
-          config ? [config.projectInstanceId,config.recordId,config.revision,JSON.stringify(config.selectionPaths || config.selectionPath || config.nodePath),config.tool||'select',config.axis||'free',config.routeId,config.orientation||'world',config.showGrid===false?0:1,Number(config.pivotEdit===true),JSON.stringify(config.snap??null)] : ['','','','[]','select','free','','world',1,0,'null']);
+          config ? [config.projectInstanceId,config.recordId,config.revision,JSON.stringify(config.modelNode===undefined ? (config.selectionPaths || config.selectionPath || config.nodePath) : {paths:stageSelectionPaths(config),modelNode:config.modelNode}),config.tool||'select',config.axis||'free',config.routeId,config.orientation||'world',config.showGrid===false?0:1,Number(config.pivotEdit===true),JSON.stringify(config.snap??null)] : ['','','','[]','select','free','','world',1,0,'null']);
         if (!ok && config) throw new Error('Native Stage revision no longer matches the Edit configuration.');
 
       }
@@ -325,18 +325,19 @@
       return a.length===b.length && a.every((id,i)=>id===b[i]);
     }
 
-    function publishStageSelection(paths) {
+    function publishStageSelection(paths,modelNode) {
       const config=stageEditConfiguration;
       if (!config) return;
       const primary=paths.at(-1) || [];
-      if (!Module.ccall('noveltea_viewport_edit_set_selection','number',['string'],[JSON.stringify(paths)]))
+      if (!Module.ccall('noveltea_viewport_edit_set_selection','number',['string'],[JSON.stringify(modelNode===undefined ? paths : {paths,modelNode})]))
         return false;
       config.selectionPaths=paths;
       config.selectionPath=primary;
+      if (modelNode===undefined) delete config.modelNode; else config.modelNode=modelNode;
       config.nodePath=primary.includes('composition:') ? [] : primary;
       send({version:protocolVersion,type:'stage-viewport-selection',
         configurationId:config.configurationId,routeId:config.routeId,
-        selectionPath:primary,selectionPaths:paths});
+        selectionPath:primary,selectionPaths:paths,...(modelNode===undefined?{}:{modelNode})});
       return true;
     }
 
@@ -390,6 +391,15 @@
         const picked=Module.ccall('noveltea_viewport_edit_pick','string',['number','number'],[x,y]);
         return picked ? JSON.parse(picked) : [];
       };
+      if (config.space==='world-3d' && event.altKey &&
+          nativeExportAvailable('noveltea_viewport_edit_pick_model_node')) {
+        const result=Module.ccall('noveltea_viewport_edit_pick_model_node','string',['number','number'],[x,y]);
+        if (result) {
+          const hit=JSON.parse(result);
+          publishStageSelection([hit.nodePath],hit.modelNode);
+          return;
+        }
+      }
       const beginMarquee=()=>{
         if (!stageMarquee('begin',[x,y])) return false;
         stageNavigation={pointerId:event.pointerId,point:[x,y],origin:stagePointerOrigin(event),
@@ -400,7 +410,15 @@
       const begin = (path, handlesOnly=false) => path.length && Module.ccall('noveltea_viewport_edit_begin', 'number',
         ['string', 'string', 'string', 'string', 'number', 'number', 'string', 'string','number'],
         [config.projectInstanceId, config.recordId, config.revision, JSON.stringify(path), x, y, config.tool || 'select', config.axis || 'free',Number(handlesOnly)]);
-      if (event.shiftKey && config.space==='world-3d' && paths.length<=1) {
+      if (config.modelNode!==undefined) {
+        started=begin(nodePath,true);
+        if (started!==5) {
+          const picked=pick();
+          publishStageSelection(picked.length?[picked]:[]);
+          return;
+        }
+      }
+      if (!started && event.shiftKey && config.space==='world-3d' && paths.length<=1) {
         started=begin(nodePath,true);
         if (!started) {
           const picked=pick();
@@ -471,7 +489,7 @@
         origin: stagePointerOrigin(event),
         nodePath,
         nodePaths:groupPaths,
-        intentKind:started===2?'bounds':started===4?'attachment':undefined,
+        intentKind:started===2?'bounds':started===4?'attachment':started===5?'model-node':undefined,
         localFallback:started===3,
         shiftToggle: shiftToggle && started!==2 && started!==4 ? shiftPicked : undefined,
         originalSelection: paths,

@@ -198,6 +198,64 @@ int main(int argc, char** argv)
             std::cout << prepared.prepared->request_wire.dump();
             return 0;
         }
+        if ((argc == 6 || argc == 7) && std::string_view(argv[1]) == "--model-audition-witness") {
+            Fixture fixture(fs::canonical(argv[2]));
+            const auto root = fixture.directory / "project";
+            const std::string input{std::istreambuf_iterator<char>(std::cin),
+                                    std::istreambuf_iterator<char>()};
+            const auto request = nlohmann::json::parse(input);
+            std::string error;
+            auto session = authoring::ProjectSession::open_editor(root, error);
+            require(session != nullptr, error);
+            const auto snapshot =
+                session->prepare_focused_working(0, argv[3], argv[4], argv[5], {}, true);
+            require(snapshot.accepted, snapshot.error);
+            cli::FocusedStageOptions options{.id = argv[4], .request_id = "model-audition-witness"};
+            options.subject = argv[3];
+            options.locale = snapshot.locale;
+            options.shader_variant = argc == 7 ? "essl-300" : "glsl-330";
+            options.context = cli::FocusedPreparationContext::InteractiveEditor;
+            if (options.subject == "composition")
+                options.space = "world-3d";
+            if (options.subject == "model") {
+                options.model_scene = request.at("sceneIndex").get<std::uint32_t>();
+                options.model_clip = request.at("clipIndex").get<std::uint32_t>();
+                options.model_source_revision = request.at("sourceRevision").get<std::string>();
+            } else {
+                options.model_audition = request;
+            }
+            const auto prepared =
+                cli::prepare_focused_stage(snapshot, root, fixture.directory / "private", options);
+            auto result = nlohmann::json{{"ok", prepared.prepared.has_value()},
+                                         {"diagnostics", nlohmann::json::array()}};
+            for (const auto& item : prepared.diagnostics)
+                result["diagnostics"].push_back({{"code", item.code}, {"message", item.message}});
+            if (prepared.prepared) {
+                result["document"] = prepared.prepared->request_wire;
+                if (argc == 7) {
+                    const auto output = fs::absolute(argv[6]);
+                    require(fs::is_directory(output) && fs::is_empty(output),
+                            "Model audition witness needs an empty directory.");
+                    const auto& envelope = prepared.prepared->request_wire;
+                    const auto fetch = output / "__focused-prepared" / std::string(32, 'a');
+                    fs::create_directories(fetch);
+                    for (std::size_t i = 0; i < envelope.at("resources").size(); ++i) {
+                        const auto logical =
+                            envelope.at("resources").at(i).at("logicalPath").get<std::string>();
+                        require(logical.starts_with("project:/"), "Invalid Model witness path.");
+                        fs::copy_file(prepared.prepared->resource_root / logical.substr(9),
+                                      fetch / std::to_string(i));
+                    }
+                    std::ofstream(output / "focused-document.json") << envelope.dump();
+                }
+            }
+            const auto after =
+                session->prepare_focused_working(0, argv[3], argv[4], argv[5], {}, true);
+            require(after.accepted && snapshot.project_json == after.project_json,
+                    "Model audition must not mutate the working source.");
+            std::cout << result.dump();
+            return 0;
+        }
         if ((argc == 7 || argc == 8 || argc == 10) &&
             std::string_view(argv[1]) == "--emit-interactive-witness") {
             Fixture fixture(fs::canonical(argv[2]));

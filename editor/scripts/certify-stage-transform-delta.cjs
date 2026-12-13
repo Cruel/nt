@@ -998,6 +998,168 @@ async function main() {
     });
     assert.equal(ack.disposition, 'applied');
     assert.equal(ack.projectInstanceId, document.projectInstanceId);
+    if (process.argv.includes('--model-audition')) {
+      const generation = ack.sampleGeneration ?? sequence;
+      let sampleSequence = 0;
+      let controllerSequence = 0;
+      const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+      const read = async () => {
+        const image = await win.webContents.capturePage();
+        const pixels = image.toBitmap();
+        const { width, height } = image.getSize();
+        let count = 0;
+        let x = 0;
+        let y = 0;
+        for (let i = 0; i < pixels.length; i += 4) {
+          const [b, g, r] = [pixels[i], pixels[i + 1], pixels[i + 2]];
+          if (b > r + 40 && g > r + 30) {
+            count++;
+            x += (i / 4) % width;
+            y += Math.floor(i / 4 / width);
+          }
+        }
+        return {
+          count,
+          x: count ? x / count : 0,
+          point: count ? [x / count / width, y / count / height] : [0, 0],
+        };
+      };
+      const stable = async () => {
+        let last = null;
+        let repeats = 0;
+        for (let i = 0; i < 100; i++) {
+          await sleep(50);
+          const current = await read();
+          repeats =
+            last &&
+            current.count > 100 &&
+            Math.abs(current.x - last.x) < 0.05 &&
+            Math.abs(current.count - last.count) < 5
+              ? repeats + 1
+              : 0;
+          if (i >= 5 && repeats >= 3) return current;
+          last = current;
+        }
+        throw new Error(
+          'Model audition did not produce a stable visible sample: ' + JSON.stringify(last),
+        );
+      };
+      const sample = async (time) => {
+        await send({
+          type: 'set-focused-preview-sample-time',
+          generation,
+          requestSeq: ++sampleSequence,
+          sampleTimeMs: time,
+        });
+        return stable();
+      };
+      const mode = async (action, expected) => {
+        const start = await evaluate('window.messages.length');
+        await send({
+          type: 'set-focused-controller-mode',
+          generation,
+          requestSeq: ++controllerSequence,
+          action,
+        });
+        await wait(
+          (m, i) =>
+            i >= start &&
+            m.type === 'focused-controller-state' &&
+            m.generation === generation &&
+            m.mode === expected,
+          'Model preview ' + expected,
+        );
+      };
+      const neutral = await stable();
+      const zero = await sample(0);
+      const half = await sample(500);
+      const end = await sample(1000);
+      const repeated = await sample(500);
+      assert.ok(Math.abs(neutral.x - zero.x) < 1, 'Neutral pose matches authored rest');
+      assert.ok(half.x > zero.x + 10, 'Model clip visibly translates at 500 ms');
+      assert.ok(end.x > half.x + 10, 'Model clip visibly translates at 1000 ms');
+      assert.ok(Math.abs(repeated.x - half.x) < 0.1, 'Repeated scrub is deterministic');
+      const restored = await sample(null);
+      assert.ok(Math.abs(restored.x - neutral.x) < 1, 'Neutral restores authored rest');
+      if (document.kind === 'stage-preview') {
+        await mode('play', 'live-play');
+        let moved = null;
+        for (let i = 0; i < 30; i++) {
+          await sleep(50);
+          moved = await read();
+          if (moved.x > neutral.x + 10) break;
+        }
+        assert.ok(moved && moved.x > neutral.x + 10, 'Live Model clock advances');
+        await mode('pause', 'live-paused');
+        const paused = await stable();
+        await sleep(250);
+        assert.ok(Math.abs((await read()).x - paused.x) < 1, 'Paused Model clock is stable');
+        await mode('reset', 'neutral');
+        assert.ok(Math.abs((await stable()).x - neutral.x) < 1, 'Live reset returns to Neutral');
+        const configuration = {
+          configurationId: 'model-audition-edit',
+          routeId: 'model-audition',
+          projectInstanceId: document.projectInstanceId,
+          recordId: document.recordId,
+          revision: ack.revision,
+          space: 'world-3d',
+          nodePath: [],
+          selectionPath: [],
+          tool: 'select',
+          axis: 'free',
+          hostInput: true,
+          showGrid: false,
+        };
+        await send({ type: 'set-stage-viewport-edit', configuration });
+        const { point } = await stable();
+        const picked = await evaluate(`(() => {
+          const m = document.querySelector('iframe').contentWindow.Module;
+          return JSON.parse(m.ccall('noveltea_viewport_edit_pick','string',
+            ['number','number'], ${JSON.stringify(point)}));
+        })()`);
+        assert.deepEqual(picked, ['first'], 'Model surface selects its owning Stage Node');
+        const start = await evaluate('window.messages.length');
+        await evaluate(
+          'port.postMessage(' +
+            JSON.stringify({
+              version: 1,
+              type: 'stage-viewport-input',
+              kind: 'down',
+              point,
+              configurationId: configuration.configurationId,
+              routeId: configuration.routeId,
+              pointerId: 99,
+              button: 0,
+              buttons: 1,
+              altKey: true,
+            }) +
+            ')',
+        );
+        const drilled = await wait(
+          (m, i) =>
+            i >= start &&
+            m.type === 'stage-viewport-selection' &&
+            m.configurationId === configuration.configurationId &&
+            m.modelNode !== undefined,
+          'Model Node drill selection',
+        );
+        assert.deepEqual(drilled.selectionPath, ['first']);
+        assert.equal(drilled.modelNode, 0);
+        await send({ type: 'set-stage-viewport-edit', configuration: null });
+      }
+      console.log(
+        JSON.stringify({
+          phase: 'model-audition-wasm',
+          kind: document.kind,
+          zero: zero.x,
+          half: half.x,
+          end: end.x,
+          repeated: repeated.x,
+        }),
+      );
+      win.destroy();
+      return;
+    }
     if (document.kind === 'model-preview') {
       assert.equal(ack.kind, 'model-preview');
       assert.equal(ack.recordId, document.recordId);

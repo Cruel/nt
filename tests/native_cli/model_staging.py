@@ -68,10 +68,96 @@ with tempfile.TemporaryDirectory(prefix="noveltea-model-staging-") as folder:
         "textures": [{"source": 0, "sampler": i} for i in range(2)],
         "images": [{"uri": "color.png"}],
     }), encoding="utf-8")
+    if "--audition-only" in sys.argv:
+        # One second of translation in the first scene. The second scene
+        # deliberately does not own this clip.
+        animated = json.loads(source.read_text())
+        times = struct.pack("<2f", 0, 1)
+        values = struct.pack("<6f", 0, 0, 0, 1, 0, 0)
+        (root / "mesh.bin").write_bytes(positions + times + values)
+        animated["buffers"][0]["byteLength"] = len(positions + times + values)
+        animated["bufferViews"].extend([
+            {"buffer": 0, "byteOffset": len(positions), "byteLength": len(times)},
+            {"buffer": 0, "byteOffset": len(positions + times), "byteLength": len(values)},
+        ])
+        animated["accessors"].extend([
+            {"bufferView": 1, "componentType": 5126, "count": 2, "type": "SCALAR",
+             "min": [0], "max": [1]},
+            {"bufferView": 2, "componentType": 5126, "count": 2, "type": "VEC3"},
+        ])
+        animated["animations"] = [{
+            "name": "Slide", "samplers": [{"input": 1, "output": 2}],
+            "channels": [{"sampler": 0, "target": {"node": 0, "path": "translation"}}],
+        }]
+        source.write_text(json.dumps(animated), encoding="utf-8")
     base = [cli, "--json", "--project", project]
     imported = invoke([*base, "asset", "import", source])
     asset = next(item for item in imported["assets"] if item["kind"] == "model")
     asset_id = asset["assetId"]
+    if "--audition-only" in sys.argv:
+        inspected = invoke([*base, "asset", "inspect", asset_id])["model"]
+        stage = project / "records/stages/model-world.yaml"
+        original = f"""id: model-world
+label: Model World
+data:
+  space: world-3d
+  nodes:
+    - id: camera
+      transform: {{position: [0, 0, 6]}}
+      camera: {{projection: perspective-3d, fovDeg: 50, near: 0.1, far: 100}}
+    - id: first
+      model: {{asset: {asset_id}, scene: First}}
+"""
+        stage.write_text(original, encoding="utf-8")
+        request = {"nodePath": ["first"], "assetId": asset_id,
+                   "sourceRevision": inspected["sourceRevision"], "clip": "Slide"}
+        stage_args = [focused, "--model-audition-witness", project, "stage", "model-world", "en"]
+        result = invoke(stage_args, request=request)
+        assert result["ok"], result
+        occurrences = [node["model"] for stage_doc in result["document"]["data"]["stages"]
+                       for node in stage_doc["nodes"] if "model" in node]
+        assert occurrences[0]["clips"][0]["clip"] == 0
+        assert stage.read_text() == original
+        assert not invoke(stage_args, request={**request, "sourceRevision": "sha256:" + "0" * 64})["ok"]
+        stage.write_text(original.replace("scene: First", "scene: First, excludedClips: [Slide]"))
+        denied = invoke(stage_args, request=request)
+        assert not denied["ok"], denied
+        composition = project / "records/compositions/model-prop.yaml"
+        composition.write_text(f"""id: model-prop
+label: Model Prop
+data:
+  nodes:
+    - id: first
+      model: {{asset: {asset_id}, scene: First}}
+""", encoding="utf-8")
+        composition_args = [focused, "--model-audition-witness", project, "composition", "model-prop", "en"]
+        composition_result = invoke(composition_args, request=request)
+        assert composition_result["ok"], composition_result
+        occurrences = [node["model"] for comp_doc in composition_result["document"]["data"]["compositions"]
+                       for node in comp_doc["nodes"] if "model" in node]
+        assert occurrences[0]["clips"][0]["clip"] == 0
+        composition.write_text(composition.read_text().replace("scene: First", "scene: First, excludedClips: [Slide]"))
+        assert not invoke(composition_args, request=request)["ok"]
+        asset_args = [focused, "--model-audition-witness", project, "model", asset_id, "en"]
+        asset_request = {"sceneIndex": 0, "clipIndex": 0,
+                         "sourceRevision": inspected["sourceRevision"]}
+        assert invoke(asset_args, request=asset_request)["ok"]
+        assert not invoke(asset_args, request={**asset_request, "sceneIndex": 1})["ok"]
+        web = os.environ.get("NOVELTEA_MODEL_WASM_ROOT")
+        if web:
+            stage.write_text(original, encoding="utf-8")
+            for subject, args, inputs in (("stage", stage_args, request),
+                                          ("asset", asset_args, asset_request)):
+                witness = root / ("audition-" + subject)
+                witness.mkdir()
+                result = invoke([*args, witness], request=inputs)
+                assert result["ok"], result
+                invoke(["xvfb-run", "-a", repo / "editor/node_modules/.bin/electron",
+                        "--no-sandbox", repo / "editor/scripts/certify-stage-transform-delta.cjs",
+                        web, witness, "--native-prepared-only", "--model-audition"],
+                       json_output=False)
+        print("Model Asset and Stage audition source pins, scene ownership, exclusions, and non-mutation passed.")
+        sys.exit(0)
     if "--inspector-only" in sys.argv:
         web = os.environ.get("NOVELTEA_MODEL_WASM_ROOT")
         # A separate static GLB with two visible scenes and no default: the

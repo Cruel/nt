@@ -21,6 +21,7 @@ export function FocusedControllerControls({
   contract,
   timelinePlaying,
   onError,
+  modelOnly = false,
 }: {
   lease: PreviewHostLease;
   generation: number;
@@ -28,6 +29,7 @@ export function FocusedControllerControls({
   contract?: ActivityContract;
   timelinePlaying: boolean;
   onError: (message: string | null) => void;
+  modelOnly?: boolean;
 }) {
   const { t } = useTranslation('workspace');
   const [state, setState] = useState<FocusedControllerState | null>(null);
@@ -114,14 +116,16 @@ export function FocusedControllerControls({
   return (
     <div className="border-b px-3 py-2 text-xs">
       <div className="flex flex-wrap items-center gap-2">
-        <span className="font-medium">{t('stageController.preview.title')}</span>
+        <span className="font-medium">
+          {t(modelOnly ? 'stageModel.previewTitle' : 'stageController.preview.title')}
+        </span>
         <button
           type="button"
           className={button}
           disabled={busy || timelinePlaying || mode === 'live-play' || !ready}
           onClick={() => void command('play')}
         >
-          {t('stageController.preview.play')}
+          {t(modelOnly ? 'stageModel.live' : 'stageController.preview.play')}
         </button>
         <button
           type="button"
@@ -137,7 +141,7 @@ export function FocusedControllerControls({
           disabled={busy || mode === 'neutral'}
           onClick={() => void command('reset')}
         >
-          {t('stageController.preview.reset')}
+          {t(modelOnly ? 'stageModel.neutral' : 'stageController.preview.reset')}
         </button>
         <span role="status" className="text-muted-foreground">
           {result?.kind === 'finished'
@@ -145,16 +149,20 @@ export function FocusedControllerControls({
               (result.payload === undefined ? '' : ' · ' + JSON.stringify(result.payload))
             : result
               ? t('stageController.preview.' + result.kind)
-              : t('stageController.preview.' + mode)}
+              : modelOnly && mode === 'neutral'
+                ? t('stageModel.neutral')
+                : t('stageController.preview.' + mode)}
         </span>
-        <button
-          type="button"
-          className={button}
-          aria-pressed={inspect}
-          onClick={() => setInspect((previous) => !previous)}
-        >
-          {t('stageController.preview.inspect')}
-        </button>
+        {!modelOnly && (
+          <button
+            type="button"
+            className={button}
+            aria-pressed={inspect}
+            onClick={() => setInspect((previous) => !previous)}
+          >
+            {t('stageController.preview.inspect')}
+          </button>
+        )}
       </div>
       {!!Object.keys(contract?.inputs ?? {}).length && (
         <div className="mt-2 grid grid-cols-2 gap-2">

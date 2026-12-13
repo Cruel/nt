@@ -215,6 +215,8 @@ function validateTimeline(track: InlineTrack, validTargets?: readonly Target[]) 
     } else {
       property = segment.property;
       parameter = segment.parameter ?? '';
+      if (segment.modelNode && !['position', 'rotationDeg', 'scale'].includes(property))
+        throw new Error('Model Node lanes support local position, rotation and scale only.');
       if ((property === 'materialParameter') !== !!parameter)
         throw new Error('Material parameters require a parameter name.');
       if (property === 'textReveal' && track.blend === 'additive')
@@ -256,7 +258,12 @@ function validateTimeline(track: InlineTrack, validTargets?: readonly Target[]) 
           throw new Error('Scale values must be nonzero.');
       }
     }
-    const channel = JSON.stringify([target, property, parameter]);
+    const channel = JSON.stringify([
+      target,
+      segment.type === 'keyframes' ? (segment.modelNode ?? null) : null,
+      property,
+      parameter,
+    ]);
     const end = start + segment.durationMs;
     for (const writer of writers) {
       if (channel !== writer.channel) continue;
