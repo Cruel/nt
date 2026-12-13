@@ -2219,6 +2219,105 @@ StageOccurrences::bind_desired_motion(const StageMotionState& desired_motion)
     return Result<std::vector<StageNodeKey>, Diagnostics>::success(std::move(missing));
 }
 
+Result<Model, Diagnostics> select_spawn_model(const ModelSpawnCatalog& catalog,
+                                              std::optional<std::string_view> scene,
+                                              const std::optional<std::vector<std::string>>& roots,
+                                              const std::map<std::string, AssetId>& textures)
+{
+    using Output = Result<Model, Diagnostics>;
+    std::optional<std::uint32_t> selected;
+    if (scene) {
+        for (std::uint32_t i = 0; i < catalog.scenes.size(); ++i)
+            if (catalog.scenes[i].name == *scene) {
+                if (selected)
+                    return fail<Model>("model.scene_selection", "Ambiguous Model scene.");
+                selected = i;
+            }
+    } else
+        selected = catalog.default_scene        ? catalog.default_scene
+                   : catalog.scenes.size() == 1 ? std::optional<std::uint32_t>{0}
+                                                : std::nullopt;
+    if (!selected || *selected >= catalog.scenes.size())
+        return fail<Model>("model.scene_selection", "Missing or ambiguous Model scene.");
+    const auto& source = catalog.scenes[*selected];
+    auto result = source.model;
+    if (!result.playback_catalog || !result.playback_catalog->parents) {
+        if (result.active_node_count == 0 && !roots && textures.empty() && source.roots.empty() &&
+            source.node_materials.empty())
+            return Output::success(std::move(result));
+        return fail<Model>("model.spawn_catalog", "Model spawn metadata is incomplete.");
+    }
+    auto& playback = *result.playback_catalog;
+    auto& parents = *playback.parents;
+    if (parents.size() != playback.writable.size())
+        return fail<Model>("model.spawn_catalog", "Invalid Model hierarchy catalog.");
+    std::vector<std::uint32_t> selected_roots;
+    if (roots) {
+        for (const auto& key : *roots) {
+            const auto found = source.root_keys.find(key);
+            if (found == source.root_keys.end())
+                return fail<Model>("model.selection_invalid", "Unknown or ambiguous Model root.");
+            selected_roots.push_back(found->second);
+        }
+        result.occurrence.roots = selected_roots;
+    } else
+        selected_roots = source.roots;
+    if (roots && selected_roots.empty())
+        return fail<Model>("model.selection_invalid", "Empty Model root selection.");
+    std::set<std::uint32_t> included;
+    std::set<std::uint32_t> materials;
+    auto pending = selected_roots;
+    while (!pending.empty()) {
+        const auto node = pending.back();
+        pending.pop_back();
+        const auto slots = source.node_materials.find(node);
+        if (node >= parents.size() || slots == source.node_materials.end() ||
+            !included.insert(node).second)
+            return fail<Model>("model.selection_invalid", "Invalid or overlapping Model roots.");
+        materials.insert(slots->second.begin(), slots->second.end());
+        for (std::uint32_t i = 0; i < parents.size(); ++i)
+            if (parents[i] == node)
+                pending.push_back(i);
+    }
+    for (std::uint32_t i = 0; i < parents.size(); ++i)
+        if (!included.contains(i)) {
+            playback.writable[i] = false;
+            parents[i].reset();
+        } else if (parents[i] && !included.contains(*parents[i]))
+            parents[i].reset();
+    if (!source.node_names.empty()) {
+        std::map<std::string, std::size_t> counts;
+        for (const auto index : included)
+            if (const auto name = source.node_names.find(index);
+                name != source.node_names.end() && !name->second.empty())
+                ++counts[name->second];
+        result.node_keys.clear();
+        for (const auto index : included)
+            if (const auto name = source.node_names.find(index); name != source.node_names.end() &&
+                                                                 !name->second.empty() &&
+                                                                 counts[name->second] == 1)
+                result.node_keys.emplace(name->second, index);
+        for (const auto& [name, index] : source.node_bindings)
+            if (included.contains(index))
+                result.node_keys.insert_or_assign(name, index);
+    } else
+        std::erase_if(result.node_keys,
+                      [&](const auto& entry) { return !included.contains(entry.second); });
+    std::erase_if(result.textures,
+                  [&](const auto& entry) { return !materials.contains(entry.first); });
+    std::set<std::uint32_t> overridden;
+    for (const auto& [key, image] : textures) {
+        const auto found = source.texture_keys.find(key);
+        if (found == source.texture_keys.end() || !materials.contains(found->second) ||
+            !overridden.insert(found->second).second)
+            return fail<Model>("model.texture_slot_invalid",
+                               "Unknown, duplicate or unselected Model texture slot.");
+        result.textures.insert_or_assign(found->second, image);
+    }
+    result.active_node_count = static_cast<std::uint32_t>(included.size());
+    return Output::success(std::move(result));
+}
+
 Result<ModelPlayback, Diagnostics>
 apply_model_playback_command(const Model& model, const ModelPlayback* previous,
                              const compiled::ModelPlaybackCommand& command, bool skipping)
@@ -2782,26 +2881,8 @@ evaluate_world_output(const MountedStage& stage, const StageOutputSnapshot& outp
                         return fail<WorldStageOutputFrame>("model.pose_invalid",
                                                            "Missing Model pose inputs.");
                     const auto& source = *input->second;
-                    const auto layer = [&](const StageEvaluationSamples::ModelMotionSamples& values)
-                        -> std::map<std::uint32_t, TransformOverride> {
-                        const auto found = values.find(node.occurrence);
-                        return found == values.end() ? std::map<std::uint32_t, TransformOverride>{}
-                                                     : found->second;
-                    };
-                    auto replace = layer(samples.model_motion_replace);
-                    for (const auto& [index, finite] : layer(samples.model_motion_finite)) {
-                        auto& value = replace[index];
-                        if (finite.position)
-                            value.position = finite.position;
-                        if (finite.rotation)
-                            value.rotation = finite.rotation;
-                        if (finite.scale)
-                            value.scale = finite.scale;
-                    }
-                    const auto pose =
-                        evaluate_model_pose(*source.model, *source.mesh_bounds, model->occurrence,
-                                            identity_matrix, source.clips, source.desired, replace,
-                                            layer(samples.model_motion_additive));
+                    const auto pose = evaluate_sampled_model_pose(*model, node.occurrence, samples,
+                                                                  identity_matrix);
                     if (!pose)
                         return Result::failure({pose.error()});
                     if (model->playback_catalog && model->playback_catalog->parents) {
@@ -2822,11 +2903,45 @@ evaluate_world_output(const MountedStage& stage, const StageOutputSnapshot& outp
                                 "model.tracked_region_target",
                                 "Compiled Model ancestry does not match prepared geometry.");
                     }
-                    PreparedModelStaticPose world_pose;
-                    for (const auto& local : pose.value().nodes) {
+                    // All render draws use the disposable layer. Authored gameplay
+                    // picking retains the reconstructible pose, while transient
+                    // and Activity-local regions/bounds follow the visual pose.
+                    std::optional<PreparedModelStaticPose> visual_pose;
+                    bool disposable_picking = false;
+                    if (const auto controller = samples.controllers.find(node.occurrence);
+                        controller != samples.controllers.end() &&
+                        (!controller->second.model_nodes.empty() ||
+                         !controller->second.model_clip_nodes.empty())) {
+                        auto disposable = controller->second.model_clip_nodes;
+                        for (const auto& [index, channels] : controller->second.model_nodes) {
+                            auto& value = disposable[index];
+                            if (channels.position)
+                                value.position = channels.position;
+                            if (channels.rotation)
+                                value.rotation = channels.rotation;
+                            if (channels.scale)
+                                value.scale = channels.scale;
+                        }
+                        auto evaluated = evaluate_sampled_model_pose(
+                            *model, node.occurrence, samples, identity_matrix, disposable);
+                        if (!evaluated)
+                            return Result::failure({evaluated.error()});
+                        visual_pose = std::move(evaluated).value();
+                        disposable_picking =
+                            node.transient || controller->second.model_activity_local;
+                    }
+                    for (const auto& local : (visual_pose ? *visual_pose : pose.value()).nodes)
                         local_poses.emplace(local.node, local.world);
-                        auto& sample = world_pose.nodes.emplace_back(PreparedModelNodePose{
-                            local.node, multiply(*world, local.world), {}, false});
+                    const auto& picking_pose = disposable_picking ? *visual_pose : pose.value();
+                    PreparedModelStaticPose world_pose;
+                    for (const auto& local : picking_pose.nodes) {
+                        auto& sample = world_pose.nodes.emplace_back(
+                            PreparedModelNodePose{local.node,
+                                                  multiply(*world, local.world),
+                                                  {},
+                                                  false,
+                                                  local.local,
+                                                  local.local_trs});
                         if (!inverse_affine(sample.world))
                             return fail<WorldStageOutputFrame>("model.pose_invalid",
                                                                "Invalid Model world matrix.");
@@ -2902,8 +3017,9 @@ evaluate_world_output(const MountedStage& stage, const StageOutputSnapshot& outp
             }
         }
         // Resolve after all attachments, independent of attachment order. These
-        // matrices contain only the authoritative Model pose layers; imported
-        // geometry and its AABB are never promoted to gameplay hit shapes.
+        // matrices are the admitted picking pose (authoritative for authored
+        // gameplay nodes, disposable for transient/Activity-local nodes).
+        // Imported geometry and its AABB never become implicit hit shapes.
         for (auto& region : regions) {
             if (!region.region.model_node)
                 continue;
@@ -2935,6 +3051,38 @@ evaluate_world_output(const MountedStage& stage, const StageOutputSnapshot& outp
     return Result::success(std::move(frame));
 }
 
+DiagnosticResult<PreparedModelStaticPose>
+evaluate_sampled_model_pose(const Model& model, StageOccurrenceId occurrence,
+                            const StageEvaluationSamples& samples, const Mat4& world,
+                            const std::map<std::uint32_t, TransformOverride>& disposable)
+{
+    const auto input = samples.model_pose_inputs.find(occurrence);
+    if (input == samples.model_pose_inputs.end() || !input->second || !input->second->model ||
+        !input->second->mesh_bounds)
+        return DiagnosticResult<PreparedModelStaticPose>::failure(
+            {"model.pose_invalid", "Missing Model pose inputs."});
+    const auto& source = *input->second;
+    const auto layer = [&](const StageEvaluationSamples::ModelMotionSamples& values)
+        -> const std::map<std::uint32_t, TransformOverride>& {
+        static const std::map<std::uint32_t, TransformOverride> empty;
+        const auto found = values.find(occurrence);
+        return found == values.end() ? empty : found->second;
+    };
+    auto replace = layer(samples.model_motion_replace);
+    for (const auto& [index, finite] : layer(samples.model_motion_finite)) {
+        auto& value = replace[index];
+        if (finite.position)
+            value.position = finite.position;
+        if (finite.rotation)
+            value.rotation = finite.rotation;
+        if (finite.scale)
+            value.scale = finite.scale;
+    }
+    return evaluate_model_pose(*source.model, *source.mesh_bounds, model.occurrence, world,
+                               source.clips, source.desired, replace,
+                               layer(samples.model_motion_additive), disposable);
+}
+
 DiagnosticResult<std::shared_ptr<const ModelPoseInputs>> sample_model_pose_inputs(
     const StageSnapshot& snapshot, const MountedStageNode& node,
     std::shared_ptr<const PreparedModel> model,
@@ -2944,7 +3092,7 @@ DiagnosticResult<std::shared_ptr<const ModelPoseInputs>> sample_model_pose_input
     using R = DiagnosticResult<std::shared_ptr<const ModelPoseInputs>>;
     if (!model || !bounds)
         return R::failure({"model.tracked_pose_missing", "Missing prepared Model pose source."});
-    ModelPoseInputs inputs{std::move(model), std::move(bounds), {}, {}};
+    ModelPoseInputs inputs{std::move(model), std::move(bounds), {}, {}, evaluator};
     if (const auto playback = snapshot.model_playback.find(node.key);
         playback != snapshot.model_playback.end()) {
         auto clips = playback->second.sample_clips(*inputs.model, evaluator);

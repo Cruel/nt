@@ -486,10 +486,11 @@ void infer_stage_controller_resources(Json& spatial, const Json& scripts,
                     entries.push_back(id);
                     continue;
                 }
-                const auto kind = family == "images" || family == "audio" ? "asset"
-                                  : family == "animations"                ? "animation"
-                                  : family == "materials"                 ? "material"
-                                                                          : "composition";
+                const auto kind = family == "images" || family == "audio" || family == "models"
+                                      ? "asset"
+                                  : family == "animations" ? "animation"
+                                  : family == "materials"  ? "material"
+                                                           : "composition";
                 entries.push_back({{"kind", kind}, {"id", id}});
             }
         }
@@ -531,6 +532,79 @@ void infer_stage_controller_resources(Json& spatial, const Json& scripts,
             }
 }
 
+void lower_controller_model_catalogs(Json& assets, const Json& spatial,
+                                     const ModelAttachmentLowerer& lower_model)
+{
+    std::set<std::string> models;
+    std::set<std::string> compositions;
+    const auto visit = [&](const auto& self, const Json& value) -> void {
+        if (value.is_object()) {
+            if (const auto controller = value.find("controller"); controller != value.end())
+                for (const auto* family : {"dependencies", "inferredDependencies"})
+                    if (const auto deps = controller->find(family); deps != controller->end()) {
+                        for (const auto* kind : {"models", "assets"})
+                            if (const auto ids = deps->find(kind); ids != deps->end())
+                                for (const Json& ref : *ids)
+                                    models.insert(ref.at("id").get<std::string>());
+                        if (const auto ids = deps->find("compositions"); ids != deps->end())
+                            for (const Json& ref : *ids)
+                                compositions.insert(ref.at("id").get<std::string>());
+                    }
+            for (const auto& [key, child] : value.items()) {
+                (void)key;
+                self(self, child);
+            }
+        } else if (value.is_array())
+            for (const auto& child : value)
+                self(self, child);
+    };
+    for (const auto* field : {"stages", "compositions"})
+        if (spatial.contains(field))
+            visit(visit, spatial.at(field));
+    // A transient Composition can itself carry Models. Prepare those
+    // resource closures without granting the caller direct spawn permission.
+    if (spatial.contains("compositions")) {
+        std::set<std::string> visited;
+        const auto collect = [&](const auto& self, const Json& nodes) -> void {
+            for (const auto& node : nodes) {
+                if (node.contains("model"))
+                    models.insert(node.at("model").at("asset").at("id").get<std::string>());
+                if (node.contains("composition"))
+                    compositions.insert(node.at("composition").at("id").get<std::string>());
+                if (node.contains("children"))
+                    self(self, node.at("children"));
+            }
+        };
+        while (visited.size() < compositions.size()) {
+            for (const auto& definition : spatial.at("compositions")) {
+                const auto id = definition.at("id").get<std::string>();
+                if (compositions.contains(id) && visited.insert(id).second)
+                    collect(collect, definition.at("nodes"));
+            }
+            // Missing dependencies are diagnosed by the compiled graph.
+            const auto previous = visited.size();
+            for (const auto& id : compositions)
+                if (std::ranges::none_of(spatial.at("compositions"),
+                                         [&](const auto& record) { return record.at("id") == id; }))
+                    visited.insert(id);
+            if (visited.size() == previous && visited.size() == compositions.size())
+                break;
+        }
+    }
+    for (auto& asset : assets) {
+        const auto id = asset.at("id").get<std::string>();
+        if (asset.at("kind") != "model" || !models.contains(id))
+            continue;
+        if (!lower_model)
+            throw NativeCompileDiagnostic("/assets/" + id, "model.preparation_required",
+                                          "Controller Model requires pinned physical preparation.");
+        asset["modelSpawn"] =
+            lower_model(Json{{"asset", {{"$ref", {{"collection", "assets"}, {"id", id}}}}},
+                             {"_controllerSpawnCatalog", true}},
+                        "/assets/" + id + "/data");
+    }
+}
+
 Json compile_native_compiled_project(const Json& project, const Json* source_revisions,
                                      const ControllerSourceReader& read_source,
                                      const ModelAttachmentLowerer& lower_model)
@@ -557,6 +631,7 @@ Json compile_native_compiled_project(const Json& project, const Json* source_rev
     wire.update(lower_spatial_authoring_project(project, messages, true, lower_model));
     infer_stage_controller_resources(wire, wire["resources"]["scripts"], read_source,
                                      object(project, "inputActions"));
+    lower_controller_model_catalogs(wire["resources"]["assets"], wire, lower_model);
     validate_closure(wire);
     if (const auto flow = compile_native_flow_prediction(wire, object(project, "prefetchHints")))
         wire["flowPrediction"] = *flow;

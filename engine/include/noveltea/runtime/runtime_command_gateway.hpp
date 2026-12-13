@@ -95,6 +95,10 @@ public:
     apply_controller_state_command(const core::CompiledProject& project, core::SessionState& state,
                                    const core::ControllerStateCommand& command,
                                    const DropMoveSource& drop_source = {});
+    [[nodiscard]] static core::Result<void, core::Diagnostics>
+    apply_controller_model_command(const core::CompiledProject& project, core::SessionState& state,
+                                   const core::MountedStageNode& node,
+                                   const core::ControllerModelCommand& command);
     [[nodiscard]] core::Result<void, core::Diagnostics>
     validate_controller_transition(const core::ControllerTransition& transition,
                                    std::span<const core::ControllerCommand> prior = {}) const;

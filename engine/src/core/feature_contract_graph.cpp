@@ -86,6 +86,7 @@ void append_controller_dependencies(std::set<FeatureDependency>& edges,
     const auto append = [&](const auto& ids) { edges.insert(ids.begin(), ids.end()); };
     for (const auto* dependencies : {&controller.dependencies, &controller.inferred_dependencies}) {
         append(dependencies->assets);
+        append(dependencies->models);
         append(dependencies->materials);
         append(dependencies->animations);
         append(dependencies->text_styles);
@@ -313,8 +314,16 @@ compiled_feature_resources(std::span<const compiled::AssetResource> assets,
                            const compiled::Typography& typography)
 {
     FeatureResources result;
-    for (const auto& asset : assets)
-        result.try_emplace(asset.id);
+    for (const auto& asset : assets) {
+        auto& edges = result[asset.id];
+        if (asset.model_spawn)
+            for (const auto& scene : asset.model_spawn->scenes)
+                for (const auto& [slot, image] : scene.model.textures) {
+                    (void)slot;
+                    if (std::ranges::find(edges, FeatureResource{image}) == edges.end())
+                        edges.emplace_back(image);
+                }
+    }
     for (const auto& material : materials) {
         auto& edges = result[material.id];
         for (const auto& asset : material.texture_assets)
@@ -469,6 +478,17 @@ collect_scene_composition_override_roots(const SpatialDefinitions& definitions,
     return Result<std::vector<CompositionOverrideRoot>, Diagnostics>::success(std::move(roots));
 }
 
+std::set<FeatureResource>
+compiled_model_ozz_resources(std::span<const compiled::AssetResource> assets)
+{
+    std::set<FeatureResource> result;
+    for (const auto& asset : assets)
+        if (asset.model_spawn && !asset.model_spawn->scenes.empty() &&
+            asset.model_spawn->scenes.front().model.ozz_clip_count > 0)
+            result.emplace(asset.id);
+    return result;
+}
+
 Result<FeatureContractGraph, Diagnostics> FeatureContractGraph::compile(
     const SpatialDefinitions& definitions, const FeatureResources& resources,
     std::span<const MotionTrackId> extra_motion_roots,
@@ -477,7 +497,8 @@ Result<FeatureContractGraph, Diagnostics> FeatureContractGraph::compile(
     std::span<const FeatureDependency> extra_resource_roots,
     std::span<const compiled::InteractableDefinition> interactables,
     std::span<const compiled::ArchetypeDefinition> archetypes,
-    std::span<const compiled::SceneDefinition> scenes, const compiled::Localization* localization)
+    std::span<const compiled::SceneDefinition> scenes, const compiled::Localization* localization,
+    const std::set<FeatureResource>& model_ozz_resources)
 {
     FeatureContractGraph graph;
     if (localization)
@@ -500,6 +521,14 @@ Result<FeatureContractGraph, Diagnostics> FeatureContractGraph::compile(
     for (const auto& [key, edges] : resources) {
         auto& node = graph.m_nodes[dependency(key)];
         node.requires_spatial_3d = spatial_3d_resources.contains(key);
+        if (assets)
+            if (const auto* asset = std::get_if<AssetId>(&key))
+                if (const auto found = assets->find(*asset);
+                    found != assets->end() && found->second == compiled::AssetKind::Model) {
+                    node.requires_spatial_3d = true;
+                    node.requires_model_3d = true;
+                    node.requires_model_ozz = model_ozz_resources.contains(key);
+                }
         for (const auto& edge : edges) {
             node.edges.insert(dependency(edge));
             if (const auto* animation = std::get_if<AnimationId>(&key))

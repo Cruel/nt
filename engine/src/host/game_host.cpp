@@ -2031,10 +2031,22 @@ bool GameHost::advance(GameHostAdvanceInput input)
 
     // Dispatch may retire the currently realized frame, so retain its logical
     // motion sample before advancing the runtime.
-    const auto stage_samples = input.stage_samples && m_stage_controllers
+    const auto has_controllers = [](const core::StageSnapshot& snapshot) {
+        return std::ranges::any_of(snapshot.stages, [](const auto& stage) {
+            return std::ranges::any_of(stage.nodes, [](const auto& node) {
+                return std::ranges::any_of(node.attachments, [](const auto& attachment) {
+                    return std::holds_alternative<core::StageControllerAttachment>(attachment);
+                });
+            });
+        });
+    };
+    const bool retain_samples =
+        m_stage_controllers || (m_runtime_publication && m_runtime_publication->stages &&
+                                has_controllers(*m_runtime_publication->stages));
+    const auto stage_samples = input.stage_samples && retain_samples
                                    ? *input.stage_samples
                                    : core::StageEvaluationSamples{};
-    const auto motion_samples = input.stage_motion_samples && m_stage_controllers
+    const auto motion_samples = input.stage_motion_samples && retain_samples
                                     ? std::optional{*input.stage_motion_samples}
                                     : std::nullopt;
 
@@ -2054,14 +2066,7 @@ bool GameHost::advance(GameHostAdvanceInput input)
         m_runtime_publication->stages && !mandatory_assets_pending() &&
         m_running_game->session().controller_snapshot_settled()) {
         const auto snapshot = m_runtime_publication->stages;
-        const bool has_controllers = std::ranges::any_of(snapshot->stages, [](const auto& stage) {
-            return std::ranges::any_of(stage.nodes, [](const auto& node) {
-                return std::ranges::any_of(node.attachments, [](const auto& attachment) {
-                    return std::holds_alternative<core::StageControllerAttachment>(attachment);
-                });
-            });
-        });
-        if (has_controllers && !m_stage_controllers) {
+        if (has_controllers(*snapshot) && !m_stage_controllers) {
             m_stage_controllers =
                 std::make_unique<StageControllerHost>(&m_stage_controller_work_counts);
             auto initialized = m_stage_controllers->initialize(
@@ -2079,6 +2084,9 @@ bool GameHost::advance(GameHostAdvanceInput input)
                 [this](core::StageOccurrenceId owner) {
                     m_runtime_audio_adapter.retire_controller(owner);
                 });
+            if (initialized)
+                m_stage_controllers->set_model_pose_lookup(
+                    m_dependencies.controller_model_pose_lookup);
             if (!initialized) {
                 report_runtime_diagnostics(HostFrameStage::AdvanceRuntime,
                                            one({.code = "stage.controller_vm_initialization",

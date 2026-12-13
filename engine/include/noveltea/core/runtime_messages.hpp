@@ -166,6 +166,12 @@ struct ControllerTransformCommand {
     TransformOverride transform;
     bool operator==(const ControllerTransformCommand&) const = default;
 };
+struct ControllerModelCommand {
+    StageOccurrenceId occurrence;
+    StageNodeKey key;
+    compiled::ModelPlaybackCommand command;
+    bool operator==(const ControllerModelCommand&) const = default;
+};
 struct ControllerMoveInteractable {
     InteractableInstanceId instance;
     compiled::InteractableLocation location;
@@ -403,7 +409,8 @@ struct ControllerAudioCommand {
 };
 using ControllerCommand =
     std::variant<ControllerPropertyCommand, ControllerTransformCommand, ControllerStateCommand,
-                 ControllerTransition, MountedCompositionSignal, ControllerAudioCommand>;
+                 ControllerTransition, MountedCompositionSignal, ControllerAudioCommand,
+                 ControllerModelCommand>;
 struct ControllerCommandBatchInput {
     StageOccurrenceId occurrence;
     StageNodeKey key;

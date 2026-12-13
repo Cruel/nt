@@ -133,6 +133,9 @@ struct Model {
     std::vector<ModelClipRequest> initial_clips = {};
     std::map<std::string, std::uint32_t> clip_keys = {};
     std::map<std::string, std::uint32_t> node_keys = {};
+    // Host-certified number of included glTF nodes, including empty/sheared
+    // nodes. Missing denotes legacy compiled data, never valid for transient use.
+    std::optional<std::uint32_t> active_node_count = std::nullopt;
 
     [[nodiscard]] ModelPlaybackCatalog effective_playback_catalog() const
     {
@@ -164,6 +167,28 @@ struct Model {
     }
     bool operator==(const Model&) const = default;
 };
+
+// Immutable per-Asset spawn metadata, prepared against the same pinned source
+// as the geometry artifact. No physical source parsing is performed in Lua.
+struct ModelSpawnScene {
+    std::string name;
+    Model model;
+    std::vector<std::uint32_t> roots;
+    std::map<std::uint32_t, std::vector<std::uint32_t>> node_materials;
+    std::map<std::string, std::uint32_t> texture_keys;
+    std::map<std::string, std::uint32_t> root_keys;
+    std::map<std::uint32_t, std::string> node_names = {};
+    std::map<std::string, std::uint32_t> node_bindings = {};
+};
+struct ModelSpawnCatalog {
+    std::optional<std::uint32_t> default_scene;
+    std::vector<ModelSpawnScene> scenes;
+};
+
+[[nodiscard]] Result<Model, Diagnostics>
+select_spawn_model(const ModelSpawnCatalog& catalog, std::optional<std::string_view> scene,
+                   const std::optional<std::vector<std::string>>& roots,
+                   const std::map<std::string, AssetId>& textures);
 
 // All durable playback entrypoints share selector resolution and arbitration.
 [[nodiscard]] Result<ModelPlayback, Diagnostics>
@@ -341,6 +366,7 @@ struct StageActivityContract {
 
 struct StageControllerDependencies {
     std::set<AssetId> assets;
+    std::set<AssetId> models;
     std::set<MaterialId> materials;
     std::set<AnimationId> animations;
     std::set<TextStyleId> text_styles;
@@ -833,6 +859,9 @@ struct StageControllerSample {
     std::optional<float> camera_zoom = std::nullopt;
     std::optional<float> camera_fov = std::nullopt;
     std::map<std::string, compiled::MaterialParameterValue> material_parameters = {};
+    std::map<std::uint32_t, TransformOverride> model_nodes = {};
+    std::map<std::uint32_t, TransformOverride> model_clip_nodes = {};
+    bool model_activity_local = false;
     bool operator==(const StageControllerSample&) const = default;
 };
 
@@ -852,6 +881,7 @@ struct ModelPoseInputs {
     std::shared_ptr<const std::vector<std::optional<PreparedModelBounds>>> mesh_bounds;
     ModelClipPose clips;
     std::map<std::uint32_t, ModelNodeOverride> desired;
+    ModelClipEvaluator evaluator = {};
 };
 using ModelPoseInputMap = std::map<StageOccurrenceId, std::shared_ptr<const ModelPoseInputs>>;
 
@@ -881,6 +911,13 @@ struct StageEvaluationSamples {
     std::map<StageOccurrenceId, float> text_effect_padding = {};
     std::map<StageOccurrenceId, StageControllerSample> controllers = {};
 };
+
+// Shared pose composition for rendering and controller queries. Callers must
+// explicitly supply disposable channels; authoritative picking leaves them empty.
+[[nodiscard]] DiagnosticResult<PreparedModelStaticPose>
+evaluate_sampled_model_pose(const Model& model, StageOccurrenceId occurrence,
+                            const StageEvaluationSamples& samples, const Mat4& world,
+                            const std::map<std::uint32_t, TransformOverride>& disposable = {});
 
 [[nodiscard]] Result<std::vector<EvaluatedStageNode>, Diagnostics>
 evaluate_stage(const MountedStage& stage, const StageDesiredState& desired,

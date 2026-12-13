@@ -95,6 +95,11 @@ Json resource_contract(const Json& compiled)
         if (item.contains("audioLoop"))
             result["assets"].push_back(
                 {{"id", item.at("id")}, {"audioLoop", item.at("audioLoop")}});
+        else if (item.contains("modelSpawn") && !item.at("modelSpawn").at("scenes").empty())
+            result["assets"].push_back(
+                {{"id", item.at("id")},
+                 {"modelStructure",
+                  item.at("modelSpawn").at("scenes").front().at("model").at("structureHash")}});
         else
             result["assets"].push_back(item.at("id"));
     }

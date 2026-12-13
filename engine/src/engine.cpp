@@ -451,16 +451,28 @@ Engine::Impl::Impl()
                                             m_frame_count);
 #endif
               },
-          .controller_transient_admission = [this](const core::StageSnapshot& candidate) {
-              if (!m_stage_presentation.frame())
-                  return core::Result<void, core::Diagnostics>::failure(
-                      {{.code = "spatial.transient_unavailable",
-                        .message = "No committed Stage presentation"}});
-              m_stage_presentation.set_controller_samples(m_game_host.stage_controller_samples());
-              m_controller_transient_candidate = &candidate;
-              auto result = m_game_host.runtime_presentation().reapply_published_snapshot_backend();
-              m_controller_transient_candidate = nullptr;
-              return result;
+          .controller_transient_admission =
+              [this](const core::StageSnapshot& candidate) {
+                  if (!m_stage_presentation.frame())
+                      return core::Result<void, core::Diagnostics>::failure(
+                          {{.code = "spatial.transient_unavailable",
+                            .message = "No committed Stage presentation"}});
+                  m_stage_presentation.set_controller_samples(
+                      m_game_host.stage_controller_samples());
+                  m_controller_transient_candidate = &candidate;
+                  auto result =
+                      m_game_host.runtime_presentation().reapply_published_snapshot_backend();
+                  m_controller_transient_candidate = nullptr;
+                  return result;
+              },
+          .controller_model_pose_lookup =
+              [this](core::StageOccurrenceId id) -> std::shared_ptr<const core::ModelPoseInputs> {
+              const auto* frame = m_stage_presentation.frame();
+              if (!frame)
+                  return {};
+              const auto& inputs = frame->ambient_samples.eval.model_pose_inputs;
+              const auto found = inputs.find(id);
+              return found == inputs.end() ? nullptr : found->second;
           },
       }),
       m_presentation_layouts(m_game_host.runtime_layouts(), m_layout_realizer),

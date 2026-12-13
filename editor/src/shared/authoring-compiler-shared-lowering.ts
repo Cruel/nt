@@ -564,6 +564,7 @@ export function lowerSpatialAuthoringProject(
                   ? {
                       dependencies: {
                         assets: lower('asset', dependencies.assets),
+                        models: lower('asset', dependencies.models),
                         materials: lower('material', dependencies.materials),
                         animations: lower('animation', dependencies.animations),
                         textStyles: dependencies.textStyles,

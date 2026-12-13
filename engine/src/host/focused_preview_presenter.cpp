@@ -1709,19 +1709,29 @@ FocusedPreviewPresenter::build_asset_requests(
     }
     if (room && room->snapshot && room->snapshot->stages) {
         core::Diagnostics errors;
-        assets::collect_model_demands(
-            result, *room->snapshot->stages,
+        const auto images =
             [&](const core::AssetId& id) -> std::optional<assets::TextureAssetRequest> {
-                for (const auto& entry : request.resources)
-                    if (entry.kind == "image" && entry.asset_id == id.text())
-                        return assets::TextureAssetRequest{
-                            .path = entry.logical_path,
-                            .sampler = entry.sampling == "nearest"
-                                           ? MaterialTextureSampler::ClampNearest
-                                           : MaterialTextureSampler::ClampLinear};
-                return std::nullopt;
-            },
-            errors);
+            for (const auto& entry : request.resources)
+                if (entry.kind == "image" && entry.asset_id == id.text())
+                    return assets::TextureAssetRequest{
+                        .path = entry.logical_path,
+                        .sampler = entry.sampling == "nearest"
+                                       ? MaterialTextureSampler::ClampNearest
+                                       : MaterialTextureSampler::ClampLinear};
+            return std::nullopt;
+        };
+        assets::collect_model_demands(result, *room->snapshot->stages, images, errors);
+        if (room->controllers && room->controllers->catalog.graph) {
+            const auto& catalog = room->controllers->catalog;
+            assets::collect_controller_model_demands(
+                result, *room->snapshot->stages, *catalog.graph,
+                [&](const core::AssetId& id) -> const core::compiled::AssetResource* {
+                    const auto found =
+                        std::ranges::find(catalog.assets, id, &core::compiled::AssetResource::id);
+                    return found == catalog.assets.end() ? nullptr : &*found;
+                },
+                images, errors);
+        }
         if (!errors.empty())
             return core::Result<std::vector<assets::StructuredAssetRequestDescriptor>,
                                 core::Diagnostics>::failure(std::move(errors));
@@ -3228,6 +3238,15 @@ bool FocusedPreviewPresenter::set_controller_mode(
             m_dependencies.report(script_error(initialized.error()));
             return false;
         }
+        host->set_model_pose_lookup(
+            [this](core::StageOccurrenceId id) -> std::shared_ptr<const core::ModelPoseInputs> {
+                const auto* frame = m_dependencies.stage.frame();
+                if (!frame)
+                    return {};
+                const auto& inputs = frame->ambient_samples.eval.model_pose_inputs;
+                const auto found = inputs.find(id);
+                return found == inputs.end() ? nullptr : found->second;
+            });
         if (primary)
             host->set_preview_activity(primary->occurrence, inputs);
         const auto generation =

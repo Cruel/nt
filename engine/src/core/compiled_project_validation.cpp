@@ -1180,6 +1180,29 @@ private:
                 error("compiled_project.invalid_asset_kind",
                       "Spatial texture or mask must reference an image Asset.", path);
         };
+        for (std::size_t i = 0; i < m_input.assets.size(); ++i) {
+            const auto& resource = m_input.assets[i];
+            if (!resource.model_spawn)
+                continue;
+            const auto path = item("/resources/assets", i) + "/modelSpawn";
+            if (resource.kind != AssetKind::Model || resource.model_spawn->scenes.empty()) {
+                error("model.spawn_catalog", "Invalid Model Asset spawn catalog.", path);
+                continue;
+            }
+            const auto& metadata = resource.model_spawn->scenes.front().model;
+            model_metadata.emplace(resource.id,
+                                   std::pair{metadata.ozz_clip_count, metadata.structure_hash});
+            for (const auto& scene : resource.model_spawn->scenes) {
+                if (scene.model.asset != resource.id ||
+                    scene.model.ozz_clip_count != metadata.ozz_clip_count ||
+                    scene.model.structure_hash != metadata.structure_hash)
+                    error("model.inconsistent_metadata", "Conflicting Model spawn metadata.", path);
+                for (const auto& [slot, texture] : scene.model.textures) {
+                    (void)slot;
+                    image(texture, path + "/textures");
+                }
+            }
+        }
         const auto material = [&](const std::optional<MaterialApplication>& application,
                                   const std::string& path) {
             if (!application)
@@ -1356,6 +1379,14 @@ private:
                                     error("compiled_project.invalid_asset_kind",
                                           "Controller audio dependency must be an Audio Asset.",
                                           path + "/audio");
+                            }
+                            for (const auto& id : deps->models) {
+                                require(m_assets, id, "asset", path + "/models");
+                                if (const auto* source = asset(id);
+                                    source && source->kind != AssetKind::Model)
+                                    error("compiled_project.invalid_asset_kind",
+                                          "Controller model dependency must be a Model Asset.",
+                                          path + "/models");
                             }
                             for (const auto& id : deps->animations)
                                 require(m_animations, id, "animation", path + "/animations");

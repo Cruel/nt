@@ -4,6 +4,7 @@
 #include "noveltea/assets/asset_manager.hpp"
 #include "noveltea/assets/typed_assets.hpp"
 #include "noveltea/core/compiled_package.hpp"
+#include "noveltea/core/feature_contract_graph.hpp"
 #include "noveltea/core/diagnostic.hpp"
 #include "noveltea/core/result.hpp"
 #include "noveltea/core/runtime_presentation_contracts.hpp"
@@ -37,6 +38,7 @@ using StructuredAssetRequest =
 struct ModelTextureDemand {
     core::PreparedModelStaticOccurrence selection;
     std::map<std::uint32_t, TextureAssetRequest> images;
+    std::vector<TextureAssetRequest> override_images = {};
 };
 
 struct StructuredAssetRequestDescriptor {
@@ -49,8 +51,18 @@ using ModelImageLookup = std::function<std::optional<TextureAssetRequest>(const 
 void collect_model_demands(std::vector<StructuredAssetRequestDescriptor>& requests,
                            const core::StageSnapshot& snapshot, const ModelImageLookup& lookup,
                            core::Diagnostics& diagnostics);
+using ModelAssetLookup = std::function<const core::compiled::AssetResource*(const core::AssetId&)>;
+void collect_controller_model_demands(std::vector<StructuredAssetRequestDescriptor>& requests,
+                                      const core::StageSnapshot& snapshot,
+                                      const core::FeatureContractGraph& graph,
+                                      const ModelAssetLookup& assets,
+                                      const ModelImageLookup& images,
+                                      core::Diagnostics& diagnostics);
 core::DiagnosticResult<std::map<std::uint32_t, TextureAssetRequest>>
 model_texture_requests(const ModelAsset& asset, const ModelTextureDemand& demand);
+std::vector<TextureAssetRequest>
+model_override_texture_requests(const ModelAsset& asset, const ModelTextureDemand& demand,
+                                const std::map<std::uint32_t, TextureAssetRequest>& defaults);
 
 struct MandatoryAssetDependencyClosure {
     std::vector<StructuredAssetRequestDescriptor> requests;

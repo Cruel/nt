@@ -663,7 +663,13 @@ void MandatoryAssetRequestGroup::poll_on_owner(Clock::time_point now) noexcept
                 m_impl->close_wait(now, core::AssetWaitResult::Failed);
                 return;
             }
+            auto variants =
+                model_override_texture_requests(model->asset(), demand, textures.value());
             for (auto& [slot, request] : textures.value()) {
+                (void)slot;
+                variants.push_back(std::move(request));
+            }
+            for (auto& request : variants) {
                 auto key =
                     make_texture_cache_key(request, record.descriptor.cache_key.source_generation);
                 if (!seen.insert(key.stable_identity).second)

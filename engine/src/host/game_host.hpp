@@ -118,6 +118,8 @@ public:
         std::function<void(HostFrameStage, const core::Diagnostic&)> diagnostic_sink;
         std::function<core::Result<void, core::Diagnostics>(const core::StageSnapshot&)>
             controller_transient_admission;
+        std::function<std::shared_ptr<const core::ModelPoseInputs>(core::StageOccurrenceId)>
+            controller_model_pose_lookup = {};
     };
 
     explicit GameHost(Dependencies dependencies) noexcept;

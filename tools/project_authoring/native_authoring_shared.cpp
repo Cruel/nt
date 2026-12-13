@@ -1992,210 +1992,280 @@ pinned_model_attachment_lowerer(const Json& project, const std::filesystem::path
             found = cache.emplace(id, std::move(record)).first;
         }
         const auto& record = found->second;
-        ModelOccurrenceSelectors selectors;
-        if (authored.contains("scene"))
-            selectors.scene = authored.at("scene").get<std::string>();
-        if (authored.contains("roots"))
-            selectors.roots = authored.at("roots").get<std::vector<std::string>>();
-        if (authored.value("rootTransformMode", "model-owned") == "stage-owned")
-            selectors.root_transform_mode = ModelRootTransformMode::StageOwned;
-        selectors.excluded_clips = authored.value("excludedClips", std::vector<std::string>{});
-        std::vector<AuthoredModelNodeOverride> overrides;
-        const auto vec = [](const Json& value) -> Vec3 {
-            return {value[0].get<float>(), value[1].get<float>(), value[2].get<float>()};
-        };
-        for (const auto& [key, value] : object(authored, "nodeOverrides").items()) {
-            selectors.node_overrides.push_back(key);
-            TransformOverride transform;
-            if (value.contains("position"))
-                transform.position = vec(value.at("position"));
-            if (value.contains("rotationDeg"))
-                transform.rotation = euler_yxz_degrees(vec(value.at("rotationDeg")));
-            if (value.contains("scale"))
-                transform.scale = vec(value.at("scale"));
-            overrides.push_back({key, transform, value.value("mode", "replace") == "additive"});
-        }
-        for (const auto& [key, value] : object(authored, "textureOverrides").items()) {
-            (void)value;
-            selectors.texture_overrides.push_back(key);
-        }
-        if (preview_scene && preview_scene->first == id)
-            selectors.preview_scene = preview_scene->second;
-        const auto resolved = resolve_model_occurrence(record.prepared, record.bindings, selectors);
-        if (!resolved)
-            fail(resolved.error().code, resolved.error().message);
-        const auto lowered =
-            lower_static_model_occurrence(record.prepared, record.bindings, selectors, overrides);
-        if (!lowered)
-            fail(lowered.error().code, lowered.error().message);
-        const auto& occurrence = lowered.value();
-        Json result{{"asset", asset},
-                    {"scene", occurrence.scene},
-                    {"ozzClipCount", record.prepared.clips.size()},
-                    {"structureHash", record.structure_hash}};
-        if (occurrence.roots)
-            result["roots"] = *occurrence.roots;
-        if (occurrence.stage_owned_root)
-            result["rootTransformMode"] = "stage-owned";
-        if (!resolved.value().excluded_clips.empty())
-            result["excludedClips"] = resolved.value().excluded_clips;
-        for (const auto& entry : occurrence.local_overrides) {
-            if (!result.contains("nodeOverrides"))
-                result["nodeOverrides"] = Json::array();
-            Json wire{{"node", entry.node}};
-            const auto& transform = entry.transform;
-            if (transform.position)
-                wire["position"] = {transform.position->x, transform.position->y,
-                                    transform.position->z};
-            if (transform.rotation)
-                wire["rotation"] = {transform.rotation->x, transform.rotation->y,
-                                    transform.rotation->z, transform.rotation->w};
-            if (transform.scale)
-                wire["scale"] = {transform.scale->x, transform.scale->y, transform.scale->z};
-            if (entry.additive)
-                wire["additive"] = true;
-            result["nodeOverrides"].push_back(std::move(wire));
-        }
-        std::map<std::uint32_t, Json> images;
-        for (const auto node : resolved.value().subtrees.nodes)
-            if (const auto mesh = record.prepared.model.nodes[node].mesh)
-                for (const auto& primitive : record.prepared.model.meshes[*mesh].primitives)
-                    if (primitive.material && record.images.contains(*primitive.material))
-                        images.emplace(*primitive.material, record.images.at(*primitive.material));
-        for (std::size_t i = 0; i < selectors.texture_overrides.size(); ++i)
-            images.insert_or_assign(
-                resolved.value().texture_overrides[i],
-                require_image(authored.at("textureOverrides").at(selectors.texture_overrides[i])));
-        for (const auto& [slot, image] : images) {
-            if (!result.contains("textures"))
-                result["textures"] = Json::array();
-            result["textures"].push_back({{"slot", slot}, {"image", image}});
-        }
-        const auto node_count = static_cast<std::uint32_t>(record.prepared.model.nodes.size());
-        if (node_count > 0) {
-            ModelPlaybackCatalog catalog;
-            catalog.writable.assign(node_count, false);
-            for (const auto excluded_clip : resolved.value().excluded_clips)
-                catalog.excluded.insert(excluded_clip);
-            std::vector<std::uint32_t> writable_nodes;
-            std::set<std::uint32_t> subtree_nodes(resolved.value().subtrees.nodes.begin(),
-                                                  resolved.value().subtrees.nodes.end());
-            for (const auto node : subtree_nodes) {
-                if (occurrence.stage_owned_root && node == resolved.value().subtrees.roots.front())
-                    continue;
-                if (decompose_model_rest_matrix(record.prepared.model.nodes[node].local)) {
-                    catalog.writable[node] = true;
-                    writable_nodes.push_back(node);
-                }
+        const auto lower_occurrence = [&](const Json& authored,
+                                          std::optional<std::uint32_t> forced_scene) -> Json {
+            ModelOccurrenceSelectors selectors;
+            if (authored.contains("scene"))
+                selectors.scene = authored.at("scene").get<std::string>();
+            if (authored.contains("roots"))
+                selectors.roots = authored.at("roots").get<std::vector<std::string>>();
+            if (authored.value("rootTransformMode", "model-owned") == "stage-owned")
+                selectors.root_transform_mode = ModelRootTransformMode::StageOwned;
+            selectors.excluded_clips = authored.value("excludedClips", std::vector<std::string>{});
+            std::vector<AuthoredModelNodeOverride> overrides;
+            const auto vec = [](const Json& value) -> Vec3 {
+                return {value[0].get<float>(), value[1].get<float>(), value[2].get<float>()};
+            };
+            for (const auto& [key, value] : object(authored, "nodeOverrides").items()) {
+                selectors.node_overrides.push_back(key);
+                TransformOverride transform;
+                if (value.contains("position"))
+                    transform.position = vec(value.at("position"));
+                if (value.contains("rotationDeg"))
+                    transform.rotation = euler_yxz_degrees(vec(value.at("rotationDeg")));
+                if (value.contains("scale"))
+                    transform.scale = vec(value.at("scale"));
+                overrides.push_back({key, transform, value.value("mode", "replace") == "additive"});
             }
-            Json catalog_clips = Json::array();
-            for (const auto& clip : record.prepared.clips) {
-                ModelClipDefinition def{clip.duration, {}};
-                Json channels = Json::array();
-                for (const auto& channel : clip.channels) {
-                    const auto prop =
-                        channel.path == ModelChannelPath::Translation ? ModelProperty::Translation
-                        : channel.path == ModelChannelPath::Rotation  ? ModelProperty::Rotation
-                                                                      : ModelProperty::Scale;
-                    def.channels.insert({channel.node, prop});
-                }
-                for (const auto ch : def.channels) {
-                    const char* prop_name = ch.property == ModelProperty::Translation
-                                                ? "translation"
-                                            : ch.property == ModelProperty::Rotation ? "rotation"
-                                                                                     : "scale";
-                    channels.push_back({{"node", ch.node}, {"property", prop_name}});
-                }
-                catalog_clips.push_back({{"duration", clip.duration}, {"channels", channels}});
-                catalog.clips.push_back(std::move(def));
+            for (const auto& [key, value] : object(authored, "textureOverrides").items()) {
+                (void)value;
+                selectors.texture_overrides.push_back(key);
             }
-            result["playbackCatalog"] = {{"nodeCount", node_count},
-                                         {"writableNodes", writable_nodes},
-                                         {"clips", std::move(catalog_clips)}};
-            Json parents = Json::array();
-            for (std::uint32_t i = 0; i < node_count; ++i)
-                parents.push_back(nullptr);
-            for (const auto node : subtree_nodes)
-                for (const auto child : record.prepared.model.nodes[node].children)
-                    if (subtree_nodes.contains(child))
-                        parents[child] = node;
-            result["playbackCatalog"]["nodeParents"] = std::move(parents);
-            std::map<std::string, std::size_t> clip_name_counts;
-            for (const auto& clip : record.prepared.clips)
-                if (!clip.name.empty())
-                    ++clip_name_counts[clip.name];
-            Json clip_keys = Json::object();
-            for (std::uint32_t i = 0; i < record.prepared.clips.size(); ++i) {
-                const auto& name = record.prepared.clips[i].name;
-                if (!name.empty() && clip_name_counts[name] == 1)
-                    clip_keys[name] = i;
+            if (forced_scene)
+                selectors.preview_scene = forced_scene;
+            else if (preview_scene && preview_scene->first == id)
+                selectors.preview_scene = preview_scene->second;
+            const auto resolved =
+                resolve_model_occurrence(record.prepared, record.bindings, selectors);
+            if (!resolved)
+                fail(resolved.error().code, resolved.error().message);
+            const auto lowered = lower_static_model_occurrence(record.prepared, record.bindings,
+                                                               selectors, overrides);
+            if (!lowered)
+                fail(lowered.error().code, lowered.error().message);
+            const auto& occurrence = lowered.value();
+            Json result{{"asset", asset},
+                        {"scene", occurrence.scene},
+                        {"ozzClipCount", record.prepared.clips.size()},
+                        {"activeNodeCount", resolved.value().subtrees.nodes.size()},
+                        {"structureHash", record.structure_hash}};
+            if (occurrence.roots)
+                result["roots"] = *occurrence.roots;
+            if (occurrence.stage_owned_root)
+                result["rootTransformMode"] = "stage-owned";
+            if (!resolved.value().excluded_clips.empty())
+                result["excludedClips"] = resolved.value().excluded_clips;
+            for (const auto& entry : occurrence.local_overrides) {
+                if (!result.contains("nodeOverrides"))
+                    result["nodeOverrides"] = Json::array();
+                Json wire{{"node", entry.node}};
+                const auto& transform = entry.transform;
+                if (transform.position)
+                    wire["position"] = {transform.position->x, transform.position->y,
+                                        transform.position->z};
+                if (transform.rotation)
+                    wire["rotation"] = {transform.rotation->x, transform.rotation->y,
+                                        transform.rotation->z, transform.rotation->w};
+                if (transform.scale)
+                    wire["scale"] = {transform.scale->x, transform.scale->y, transform.scale->z};
+                if (entry.additive)
+                    wire["additive"] = true;
+                result["nodeOverrides"].push_back(std::move(wire));
             }
-            std::map<std::string, std::size_t> node_name_counts;
-            for (const auto node : subtree_nodes) {
-                const auto& name = record.prepared.model.nodes[node].name;
-                if (!name.empty())
-                    ++node_name_counts[name];
+            std::map<std::uint32_t, Json> images;
+            for (const auto node : resolved.value().subtrees.nodes)
+                if (const auto mesh = record.prepared.model.nodes[node].mesh)
+                    for (const auto& primitive : record.prepared.model.meshes[*mesh].primitives)
+                        if (primitive.material && record.images.contains(*primitive.material))
+                            images.emplace(*primitive.material,
+                                           record.images.at(*primitive.material));
+            for (std::size_t i = 0; i < selectors.texture_overrides.size(); ++i)
+                images.insert_or_assign(
+                    resolved.value().texture_overrides[i],
+                    require_image(
+                        authored.at("textureOverrides").at(selectors.texture_overrides[i])));
+            for (const auto& [slot, image] : images) {
+                if (!result.contains("textures"))
+                    result["textures"] = Json::array();
+                result["textures"].push_back({{"slot", slot}, {"image", image}});
             }
-            Json node_keys = Json::object();
-            for (const auto node : subtree_nodes) {
-                const auto& name = record.prepared.model.nodes[node].name;
-                if (!name.empty() && node_name_counts[name] == 1)
-                    node_keys[name] = node;
-            }
-            for (const auto& binding : record.bindings) {
-                const auto target = resolve_model_binding(record.prepared.binding_source, binding);
-                if (!target)
-                    continue;
-                if (target.value().kind == ModelBindingKind::Clip)
-                    clip_keys[binding.key] = target.value().index;
-                else if (target.value().kind == ModelBindingKind::Node &&
-                         subtree_nodes.contains(target.value().index))
-                    node_keys[binding.key] = target.value().index;
-            }
-            if (!clip_keys.empty())
-                result["clipKeys"] = std::move(clip_keys);
-            if (!node_keys.empty())
-                result["nodeKeys"] = std::move(node_keys);
-            if (authored.contains("clips")) {
-                ModelPlayback probe;
-                Json lowered_clips = Json::array();
-                for (const auto& raw_clip : array(authored, "clips")) {
-                    const auto selector = raw_clip.at("clip").get<std::string>();
-                    const auto resolved_clip =
-                        resolve_model_name(record.prepared.binding_source, record.bindings,
-                                           ModelBindingKind::Clip, occurrence.scene, selector);
-                    if (!resolved_clip) {
-                        const auto diag = model_binding_diagnostic(resolved_clip.error());
-                        fail(diag.code, diag.message);
+            const auto node_count = static_cast<std::uint32_t>(record.prepared.model.nodes.size());
+            if (node_count > 0) {
+                ModelPlaybackCatalog catalog;
+                catalog.writable.assign(node_count, false);
+                for (const auto excluded_clip : resolved.value().excluded_clips)
+                    catalog.excluded.insert(excluded_clip);
+                std::vector<std::uint32_t> writable_nodes;
+                std::set<std::uint32_t> subtree_nodes(resolved.value().subtrees.nodes.begin(),
+                                                      resolved.value().subtrees.nodes.end());
+                for (const auto node : subtree_nodes) {
+                    if (occurrence.stage_owned_root &&
+                        node == resolved.value().subtrees.roots.front())
+                        continue;
+                    if (decompose_model_rest_matrix(record.prepared.model.nodes[node].local)) {
+                        catalog.writable[node] = true;
+                        writable_nodes.push_back(node);
                     }
-                    ModelClipRequest req{resolved_clip.value().index};
-                    const auto loop_str = raw_clip.value("loopMode", std::string("once"));
-                    req.loop = loop_str == "loop"        ? MotionTrackLoop::Loop
-                               : loop_str == "ping-pong" ? MotionTrackLoop::PingPong
-                                                         : MotionTrackLoop::Once;
-                    const auto clock_str = raw_clip.value("clock", std::string("gameplay"));
-                    req.clock = clock_str == "ambient" ? ModelClock::Ambient : ModelClock::Gameplay;
-                    req.rate = raw_clip.value("rate", 1.0);
-                    req.paused = raw_clip.value("paused", false);
-                    auto played = probe.play(catalog, req, false);
-                    if (!played)
-                        fail(played.error().code, played.error().message);
-                    Json item{{"clip", req.clip}};
-                    if (loop_str != "once")
-                        item["loopMode"] = loop_str;
-                    if (clock_str != "gameplay")
-                        item["clock"] = clock_str;
-                    if (req.rate != 1.0)
-                        item["rate"] = req.rate;
-                    if (req.paused)
-                        item["paused"] = true;
-                    lowered_clips.push_back(std::move(item));
                 }
-                if (!lowered_clips.empty())
-                    result["clips"] = std::move(lowered_clips);
+                Json catalog_clips = Json::array();
+                for (const auto& clip : record.prepared.clips) {
+                    ModelClipDefinition def{clip.duration, {}};
+                    Json channels = Json::array();
+                    for (const auto& channel : clip.channels) {
+                        const auto prop = channel.path == ModelChannelPath::Translation
+                                              ? ModelProperty::Translation
+                                          : channel.path == ModelChannelPath::Rotation
+                                              ? ModelProperty::Rotation
+                                              : ModelProperty::Scale;
+                        def.channels.insert({channel.node, prop});
+                    }
+                    for (const auto ch : def.channels) {
+                        const char* prop_name =
+                            ch.property == ModelProperty::Translation ? "translation"
+                            : ch.property == ModelProperty::Rotation  ? "rotation"
+                                                                      : "scale";
+                        channels.push_back({{"node", ch.node}, {"property", prop_name}});
+                    }
+                    catalog_clips.push_back({{"duration", clip.duration}, {"channels", channels}});
+                    catalog.clips.push_back(std::move(def));
+                }
+                result["playbackCatalog"] = {{"nodeCount", node_count},
+                                             {"writableNodes", writable_nodes},
+                                             {"clips", std::move(catalog_clips)}};
+                Json parents = Json::array();
+                for (std::uint32_t i = 0; i < node_count; ++i)
+                    parents.push_back(nullptr);
+                for (const auto node : subtree_nodes)
+                    for (const auto child : record.prepared.model.nodes[node].children)
+                        if (subtree_nodes.contains(child))
+                            parents[child] = node;
+                result["playbackCatalog"]["nodeParents"] = std::move(parents);
+                std::map<std::string, std::size_t> clip_name_counts;
+                for (const auto& clip : record.prepared.clips)
+                    if (!clip.name.empty())
+                        ++clip_name_counts[clip.name];
+                Json clip_keys = Json::object();
+                for (std::uint32_t i = 0; i < record.prepared.clips.size(); ++i) {
+                    const auto& name = record.prepared.clips[i].name;
+                    if (!name.empty() && clip_name_counts[name] == 1)
+                        clip_keys[name] = i;
+                }
+                std::map<std::string, std::size_t> node_name_counts;
+                for (const auto node : subtree_nodes) {
+                    const auto& name = record.prepared.model.nodes[node].name;
+                    if (!name.empty())
+                        ++node_name_counts[name];
+                }
+                Json node_keys = Json::object();
+                for (const auto node : subtree_nodes) {
+                    const auto& name = record.prepared.model.nodes[node].name;
+                    if (!name.empty() && node_name_counts[name] == 1)
+                        node_keys[name] = node;
+                }
+                for (const auto& binding : record.bindings) {
+                    const auto target =
+                        resolve_model_binding(record.prepared.binding_source, binding);
+                    if (!target)
+                        continue;
+                    if (target.value().kind == ModelBindingKind::Clip)
+                        clip_keys[binding.key] = target.value().index;
+                    else if (target.value().kind == ModelBindingKind::Node &&
+                             subtree_nodes.contains(target.value().index))
+                        node_keys[binding.key] = target.value().index;
+                }
+                if (!clip_keys.empty())
+                    result["clipKeys"] = std::move(clip_keys);
+                if (!node_keys.empty())
+                    result["nodeKeys"] = std::move(node_keys);
+                if (authored.contains("clips")) {
+                    ModelPlayback probe;
+                    Json lowered_clips = Json::array();
+                    for (const auto& raw_clip : array(authored, "clips")) {
+                        const auto selector = raw_clip.at("clip").get<std::string>();
+                        const auto resolved_clip =
+                            resolve_model_name(record.prepared.binding_source, record.bindings,
+                                               ModelBindingKind::Clip, occurrence.scene, selector);
+                        if (!resolved_clip) {
+                            const auto diag = model_binding_diagnostic(resolved_clip.error());
+                            fail(diag.code, diag.message);
+                        }
+                        ModelClipRequest req{resolved_clip.value().index};
+                        const auto loop_str = raw_clip.value("loopMode", std::string("once"));
+                        req.loop = loop_str == "loop"        ? MotionTrackLoop::Loop
+                                   : loop_str == "ping-pong" ? MotionTrackLoop::PingPong
+                                                             : MotionTrackLoop::Once;
+                        const auto clock_str = raw_clip.value("clock", std::string("gameplay"));
+                        req.clock =
+                            clock_str == "ambient" ? ModelClock::Ambient : ModelClock::Gameplay;
+                        req.rate = raw_clip.value("rate", 1.0);
+                        req.paused = raw_clip.value("paused", false);
+                        auto played = probe.play(catalog, req, false);
+                        if (!played)
+                            fail(played.error().code, played.error().message);
+                        Json item{{"clip", req.clip}};
+                        if (loop_str != "once")
+                            item["loopMode"] = loop_str;
+                        if (clock_str != "gameplay")
+                            item["clock"] = clock_str;
+                        if (req.rate != 1.0)
+                            item["rate"] = req.rate;
+                        if (req.paused)
+                            item["paused"] = true;
+                        lowered_clips.push_back(std::move(item));
+                    }
+                    if (!lowered_clips.empty())
+                        result["clips"] = std::move(lowered_clips);
+                }
             }
+            return result;
+        };
+        if (!authored.value("_controllerSpawnCatalog", false))
+            return lower_occurrence(authored, std::nullopt);
+        Json catalog{{"scenes", Json::array()}};
+        if (record.prepared.model.default_scene)
+            catalog["defaultScene"] = *record.prepared.model.default_scene;
+        const auto& source = record.prepared.binding_source;
+        const auto collect_keys = [&](ModelBindingKind kind, std::uint32_t scene,
+                                      const std::vector<std::string>& names) {
+            Json keys = Json::object();
+            std::set<std::string> candidates(names.begin(), names.end());
+            for (const auto& binding : record.bindings)
+                candidates.insert(binding.key);
+            for (const auto& name : candidates)
+                if (!name.empty()) {
+                    auto resolved = resolve_model_name(source, record.bindings, kind, scene, name);
+                    if (resolved)
+                        keys[name] = resolved.value().index;
+                }
+            return keys;
+        };
+        std::vector<std::string> node_names;
+        for (const auto& node : source.nodes)
+            node_names.push_back(node.name);
+        for (std::uint32_t scene = 0; scene < source.scenes.size(); ++scene) {
+            auto model = lower_occurrence(Json{{"asset", authored.at("asset")}}, scene);
+            const auto subtrees =
+                resolve_model_subtrees(source, record.bindings, scene, std::nullopt);
+            if (!subtrees)
+                fail("model.spawn_catalog", "Unable to resolve full Model scene.");
+            Json materials = Json::array();
+            for (const auto node : subtrees.value().nodes) {
+                std::set<std::uint32_t> slots;
+                if (const auto mesh = record.prepared.model.nodes[node].mesh)
+                    for (const auto& primitive : record.prepared.model.meshes[*mesh].primitives)
+                        if (primitive.material &&
+                            record.prepared.model.materials[*primitive.material].base_color_texture)
+                            slots.insert(*primitive.material);
+                materials.push_back(
+                    {{"node", node}, {"slots", slots}, {"name", source.nodes[node].name}});
+            }
+            Json node_bindings = Json::object();
+            for (const auto& binding : record.bindings)
+                if (const auto target = resolve_model_name(
+                        source, record.bindings, ModelBindingKind::Node, scene, binding.key);
+                    target)
+                    node_bindings[binding.key] = target.value().index;
+            catalog["scenes"].push_back(
+                {{"name", source.scenes[scene].name},
+                 {"model", std::move(model)},
+                 {"roots", subtrees.value().roots},
+                 {"nodeMaterials", std::move(materials)},
+                 {"rootKeys", collect_keys(ModelBindingKind::Node, scene, node_names)},
+                 {"nodeBindings", std::move(node_bindings)},
+                 {"textureKeys",
+                  collect_keys(ModelBindingKind::Texture, scene, source.materials)}});
         }
-        return result;
+        return catalog;
     };
 }
 
@@ -2281,6 +2351,7 @@ Json lower_spatial_authoring_project(const Json& project, const NativeMessagePro
             controller["script"] = reference(controller.at("script"), "script");
             if (controller.contains("dependencies"))
                 for (const auto& [field, kind] : {std::pair{"assets", "asset"},
+                                                  {"models", "asset"},
                                                   {"materials", "material"},
                                                   {"animations", "animation"},
                                                   {"compositions", "composition"},

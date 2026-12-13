@@ -46,6 +46,11 @@ public:
     [[nodiscard]] std::shared_ptr<const core::StageSnapshot>
     compose_transients(std::shared_ptr<const core::StageSnapshot> base) const;
     void reset() noexcept;
+    void set_model_pose_lookup(script::StageControllerTransientForest::ModelPoseLookup lookup)
+    {
+        if (m_transients)
+            m_transients->set_model_pose_lookup(std::move(lookup));
+    }
     void set_preview_activity(core::StageOccurrenceId owner, core::CompositionInputs inputs)
     {
         m_preview_activity = owner;

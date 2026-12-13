@@ -238,6 +238,33 @@ std::optional<bool> StageControllerHost::invoke(
                                                 m_capture && m_capture->owner == node.occurrence);
     if (m_counters)
         ++m_counters->first;
+    // Event dispatch starts from the last merged frame rather than the
+    // parent-first frame accumulator. Reconstruct the Model channels without
+    // this owner so a stop/replace cannot resurrect an earlier clip sample.
+    std::optional<core::StageEvaluationSamples> event_samples;
+    if (callback != "on_mount" && callback != "on_fixed_update" && callback != "on_update" &&
+        std::ranges::any_of(occurrence.context->samples(), [](const auto& entry) {
+            return !entry.second.model_clip_nodes.empty();
+        })) {
+        event_samples = samples;
+        script::ControllerSamples others;
+        for (const auto& stage : snapshot.stages)
+            for (const auto& target : stage.nodes) {
+                const auto found = m_occurrences.find(target.occurrence);
+                if (target.occurrence != node.occurrence && found != m_occurrences.end() &&
+                    !found->second.faulted)
+                    script::merge_controller_samples(others, found->second.context->samples());
+            }
+        for (auto& [id, sample] : event_samples->controllers) {
+            const auto found = others.find(id);
+            sample.model_nodes = found == others.end()
+                                     ? std::map<std::uint32_t, core::TransformOverride>{}
+                                     : found->second.model_nodes;
+            sample.model_clip_nodes.clear();
+            sample.model_activity_local =
+                found != others.end() && found->second.model_activity_local;
+        }
+    }
     auto invoked = m_scripts.invoke_controller_callback(
         occurrence.environment,
         {.source = std::move(source),
@@ -251,7 +278,7 @@ std::optional<bool> StageControllerHost::invoke(
         (m_preview || read_only || snapshot.activity)
             ? std::nullopt
             : std::optional{core::ControllerCommandBatchInput{node.occurrence, node.key, {}}},
-        occurrence.context, &snapshot, &samples);
+        occurrence.context, &snapshot, event_samples ? &*event_samples : &samples);
     for (auto& diagnostic : occurrence.context->take_diagnostics())
         result.diagnostics.push_back(
             controller_diagnostic(node, attachment, std::move(diagnostic.code),
@@ -421,6 +448,7 @@ StageControllerHost::advance(const core::StageSnapshot& snapshot,
         }
         if (occurrence.activity_settled || result.terminal())
             continue;
+        occurrence.context->advance_model_clips(snapshot, samples, clock);
         if (clock.gameplay_paused && attachment.clock == core::LayoutClockDomain::Gameplay)
             occurrence.context->clear_input();
         if (!occurrence.mounted) {

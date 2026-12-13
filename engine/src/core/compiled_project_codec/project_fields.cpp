@@ -1608,6 +1608,9 @@ std::optional<AssetResource> decode_asset(Decoder& decoder, const nlohmann::json
             {"aliases", "height", "id", "kind", "localized", "path", "sampling", "width"});
     } else if (*kind == AssetKind::Audio) {
         decoder.object(value, pointer, {"aliases", "audioLoop", "id", "kind", "localized", "path"});
+    } else if (*kind == AssetKind::Model) {
+        decoder.object(value, pointer,
+                       {"aliases", "id", "kind", "localized", "path", "modelSpawn"});
     } else {
         decoder.object(value, pointer, {"aliases", "id", "kind", "localized", "path"});
     }
@@ -1706,11 +1709,16 @@ std::optional<AssetResource> decode_asset(Decoder& decoder, const nlohmann::json
         (*kind == AssetKind::Image &&
          (!sampling || !width || !height || *width == 0 || *height == 0)))
         return std::nullopt;
-    return AssetResource{std::move(*id),       *kind,
-                         std::move(*path),     std::move(*aliases),
-                         std::move(sampling),  std::move(width),
-                         std::move(height),    std::move(*localized),
-                         std::move(audio_loop)};
+    const auto* spawn_wire = json_access::member(value, "modelSpawn");
+    auto spawn = *kind == AssetKind::Model && spawn_wire
+                     ? decode_model_spawn_catalog(decoder, *spawn_wire,
+                                                  pointer_child(pointer, "modelSpawn"), *id)
+                     : nullptr;
+    return AssetResource{std::move(*id),        *kind,
+                         std::move(*path),      std::move(*aliases),
+                         std::move(sampling),   std::move(width),
+                         std::move(height),     std::move(*localized),
+                         std::move(audio_loop), std::move(spawn)};
 }
 
 std::optional<Visual> decode_visual(Decoder& decoder, const nlohmann::json& value,

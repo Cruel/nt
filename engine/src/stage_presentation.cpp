@@ -464,6 +464,10 @@ StagePresentationBackend::prepare(std::shared_ptr<const core::StageSnapshot> sna
                                                   core::identity_matrix, samples, desired);
                     if (!pose)
                         return Result::failure({pose.error()});
+                    if (model->active_node_count &&
+                        *model->active_node_count != pose.value().nodes.size())
+                        return failure<std::shared_ptr<RealizedStageFrame>>(
+                            "model.spawn_catalog", "Prepared Model node count changed.");
                     auto parts = std::make_shared<std::vector<core::WorldModelPrimitive>>();
                     for (const auto& sample : pose.value().nodes) {
                         const auto mesh = asset.model.nodes[sample.node].mesh;
@@ -509,7 +513,8 @@ StagePresentationBackend::prepare(std::shared_ptr<const core::StageSnapshot> sna
                             std::shared_ptr<
                                 const std::vector<std::optional<core::PreparedModelBounds>>>(
                                 pin, &asset.mesh_bounds),
-                            std::move(samples), std::move(desired)}));
+                            std::move(samples), std::move(desired),
+                            core::default_model_clip_evaluator()}));
                     candidate->models.emplace(node.occurrence, std::move(resource).value());
 #else
                     return failure<std::shared_ptr<RealizedStageFrame>>(

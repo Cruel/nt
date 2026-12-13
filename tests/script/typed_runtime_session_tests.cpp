@@ -7621,6 +7621,421 @@ TEST_CASE("Runtime tracked Model clickability reconstructs after Load and semant
     check(replay.session->dispatch(core::EndPlaybackInput{}));
 }
 
+TEST_CASE("Stage Controller Model queries and commits preserve callback and durable boundaries",
+          "[model-controller]")
+{
+    Fixture fixture("comprehensive.json", {}, [](nlohmann::json& document) {
+        add_model_playback_stage(document);
+        document["sessionStages"] = model_playback_mounts();
+        auto& prop = document["stages"].back()["nodes"].front();
+        prop["controller"] = {{"script", {{"kind", "script"}, {"id", "controller"}}}};
+        document["resources"]["scripts"].push_back(
+            {{"id", "controller"}, {"source", {{"kind", "inline-lua"}, {"source", "return {}"}}}});
+    });
+    const auto started = dispatch_settled(*fixture.session, core::StartRuntimeInput{});
+    REQUIRE(started.diagnostics.empty());
+    REQUIRE(started.publication);
+    REQUIRE(started.publication->stages);
+    const auto snapshot = started.publication->stages;
+    const core::MountedStageNode* left = nullptr;
+    const core::MountedStageNode* right = nullptr;
+    for (const auto& stage : snapshot->stages)
+        for (const auto& node : stage.nodes)
+            if (node.authored.path.back().text() == "prop") {
+                if (stage.key.slot.text() == "left")
+                    left = &node;
+                if (stage.key.slot.text() == "right")
+                    right = &node;
+            }
+    REQUIRE(left);
+    REQUIRE(right);
+    auto prepared = std::make_shared<core::PreparedModel>();
+    prepared->scenes = {{"world", {0}}};
+    prepared->nodes.resize(1);
+    prepared->nodes[0].local[12] = 2;
+    prepared->clips.resize(2);
+    auto bounds = std::make_shared<std::vector<std::optional<core::PreparedModelBounds>>>();
+    core::StageEvaluationSamples samples;
+    for (auto* target : {left, right})
+        samples.model_pose_inputs[target->occurrence] = std::make_shared<core::ModelPoseInputs>(
+            core::ModelPoseInputs{prepared,
+                                  bounds,
+                                  {},
+                                  {},
+                                  [](std::span<const std::byte>, std::uint32_t count, float time) {
+                                      core::ModelClipPose pose(count);
+                                      pose[0].position = Vec3{6 + time, 0, 0};
+                                      return std::optional{pose};
+                                  }});
+    auto& gateway = fixture.session->gateway();
+    runtime::RuntimeCapabilityIssuer issuer(gateway, gateway.generation());
+    ScriptRuntime controllers;
+    REQUIRE(controllers.initialize({&fixture.sources}));
+    REQUIRE(controllers.prepare_project_modules(fixture.project));
+    const auto environment = controllers.create_controller_environment();
+    REQUIRE(environment);
+    auto context = std::make_shared<StageControllerContext>(left->occurrence, &fixture.project);
+    const auto invoked = controllers.invoke_controller_callback(
+        environment.value(),
+        {.source = R"(
+            local root = assert(__nt_controller_ctx:root())
+            door = assert(root:model_node("door"))
+            assert(not root:model_node("absent"))
+            assert(door:local_matrix()[13] == 2)
+            assert(root:model_clip({action="play", clip="open"}))
+            assert(door:local_matrix()[13] == 6)
+            assert(root:model_clip({action="seek", clip="open", seconds=1}))
+            assert(door:local_matrix()[13] == 7)
+            assert(not root:model_clip({action="play", clip="excluded", replace=true}))
+            assert(door:local_matrix()[13] == 7)
+            assert(root:model_clip({action="stop", clip="open"}))
+            assert(door:local_matrix()[13] == 2)
+            assert(root:set_position(10, 0, 0))
+            assert(door:set_position(4, 0, 0))
+            assert(door:local_matrix()[13] == 4)
+            assert(door:world_matrix()[13] == 14)
+            assert(not door:set_scale(0, 1, 1))
+            assert(door:world_matrix()[13] == 14)
+            assert(door:commit_transform())
+            assert(root:commit_model_clip({action="seek", clip="open", seconds=1}))
+            assert(root:commit_model_clip({action="pause", clip="open"}))
+            assert(not root:commit_model_clip({action="play", clip="excluded"}))
+        )",
+         .chunk_name = "controller-model"},
+        issuer, core::ControllerCommandBatchInput{left->occurrence, left->key, {}}, context,
+        snapshot.get(), &samples);
+    if (!invoked)
+        UNSCOPED_INFO(invoked.error().message);
+    REQUIRE(invoked);
+    REQUIRE(invoked.value().batch);
+    CHECK(invoked.value().batch->commands.size() == 3);
+    CHECK_FALSE(context->model_pose(left->occurrence, 0)); // Outside callback.
+    const auto before = fixture.session->presentation_state().model_playback_state();
+    CHECK(before.at(left->key).overrides().empty());
+    auto second = std::make_shared<StageControllerContext>(left->occurrence, &fixture.project);
+    second->begin(*snapshot, samples, {});
+    REQUIRE(second->model_pose(left->occurrence, 0));
+    CHECK(second->model_pose(left->occurrence, 0)->world[12] == 2);
+    CHECK_FALSE(second->model_pose(right->occurrence, 0));
+    second->end();
+    merge_controller_samples(samples.controllers, context->samples());
+    second->begin(*snapshot, samples, {});
+    REQUIRE(second->model_pose(left->occurrence, 0));
+    CHECK(second->model_pose(left->occurrence, 0)->world[12] == 14);
+    CHECK_FALSE(second->commit_model_node(left->occurrence, 0));
+    second->end();
+    auto accepted = dispatch_settled(*fixture.session, *invoked.value().batch);
+    REQUIRE(accepted.diagnostics.empty());
+    const auto& committed = fixture.session->presentation_state().model_playback_state();
+    REQUIRE(committed.at(left->key).overrides().contains(0));
+    CHECK(committed.at(left->key).overrides().at(0).transform.position == Vec3{4, 0, 0});
+    const auto entry = committed.at(left->key).find_clip(0);
+    REQUIRE(entry);
+    CHECK(committed.at(left->key).time(*entry) == 1);
+    CHECK(committed.at(left->key).entries().at(*entry).request.paused);
+    CHECK(committed.at(right->key) == before.at(right->key));
+    const auto saved = committed.at(left->key).save_snapshot();
+    const auto slot = core::TypedSaveSlotId::manual(1);
+    REQUIRE(dispatch_settled(*fixture.session, core::SaveRuntimeInput{slot}).diagnostics.empty());
+    context->retire();
+    CHECK(context->samples().empty());
+    commit_load_candidate(fixture, slot);
+    CHECK(playback_at(*fixture.session, "left").save_snapshot() == saved);
+}
+
+TEST_CASE("Durable Model Controller batches reconstruct through semantic Rollback",
+          "[model-controller]")
+{
+    Fixture fixture("scene-program.json", {}, [](nlohmann::json& document) {
+        add_model_playback_stage(document);
+        document["sessionStages"] = model_playback_mounts();
+        auto& prop = document["stages"].back()["nodes"].front();
+        prop["controller"] = {{"script", {{"kind", "script"}, {"id", "controller"}}}};
+        document["resources"]["scripts"].push_back(
+            {{"id", "controller"}, {"source", {{"kind", "inline-lua"}, {"source", "return {}"}}}});
+        auto& opening = document["definitions"]["scenes"][1];
+        const auto text = [](const char* id) {
+            return nlohmann::json{
+                {"id", id},
+                {"kind", "show-text"},
+                {"text", {{"markup", "plain"}, {"source", {{"kind", "inline"}, {"text", id}}}}},
+                {"speaker", nullptr},
+                {"autosaveSafePoint", false},
+                {"wait", "input"}};
+        };
+        opening["program"]["events"] =
+            scene_events(nlohmann::json::array({text("first"), text("second"), text("third")}));
+        opening["terminal"] = {{"kind", "complete-game"}};
+        document["flowPrediction"] = nullptr;
+    });
+    const auto check = [](const auto& result) {
+        for (const auto& diagnostic : result.diagnostics)
+            UNSCOPED_INFO(diagnostic.code + ": " + diagnostic.message);
+        REQUIRE(result.diagnostics.empty());
+    };
+    const auto settle = [&](std::uint64_t id) {
+        const auto& history = fixture.session->checkpoint_service().rollback_history();
+        for (unsigned tick = 0; tick < 16 && !history.find(id); ++tick)
+            check(dispatch_settled(*fixture.session, core::AdvanceTimeInput{}));
+        REQUIRE(history.find(id));
+    };
+    auto start = dispatch_settled(*fixture.session, core::StartRuntimeInput{});
+    check(start);
+    settle(1);
+    REQUIRE(start.publication);
+    REQUIRE(start.publication->stages);
+    const auto snapshot = start.publication->stages;
+    const core::MountedStageNode* prop = nullptr;
+    for (const auto& stage : snapshot->stages)
+        if (stage.key.slot.text() == "left")
+            for (const auto& node : stage.nodes)
+                if (node.authored.path.back().text() == "prop")
+                    prop = &node;
+    REQUIRE(prop);
+    const auto apply = [&](float x, double time) {
+        using Action = core::compiled::ModelPlaybackAction;
+        core::compiled::ModelPlaybackCommand move{
+            .target = {prop->key.mount.slot, prop->key.address}};
+        move.action = Action::OverrideNode;
+        move.node = std::uint32_t{0};
+        move.transform = core::TransformOverride{};
+        move.transform->position = Vec3{x, 0, 0};
+        core::compiled::ModelPlaybackCommand seek{.target = move.target};
+        seek.action = Action::Seek;
+        seek.clip = std::uint32_t{0};
+        seek.seconds = time;
+        auto pause = seek;
+        pause.action = Action::Pause;
+        pause.seconds.reset();
+        check(dispatch_settled(
+            *fixture.session,
+            core::ControllerCommandBatchInput{
+                prop->occurrence,
+                prop->key,
+                {core::ControllerModelCommand{prop->occurrence, prop->key, move},
+                 core::ControllerModelCommand{prop->occurrence, prop->key, seek},
+                 core::ControllerModelCommand{prop->occurrence, prop->key, pause}}}));
+    };
+    apply(4, .5);
+    check(dispatch_settled(*fixture.session, core::ContinueInput{}));
+    settle(2);
+    const auto saved = playback_at(*fixture.session, "left").save_snapshot();
+    REQUIRE(saved.overrides.contains(0));
+    CHECK(saved.overrides.at(0).transform.position == Vec3{4, 0, 0});
+    apply(8, 1.5);
+    check(dispatch_settled(*fixture.session, core::ContinueInput{}));
+    settle(3);
+    CHECK(playback_at(*fixture.session, "left").save_snapshot() != saved);
+    const auto* target = fixture.session->rollback_target(core::RollbackInput{1});
+    REQUIRE(target);
+    ScriptRuntime rollback_runtime;
+    REQUIRE(rollback_runtime.initialize({&fixture.sources}));
+    prepare_project_scripts(rollback_runtime, fixture.project);
+    RecordingScriptPort rollback_scripts{rollback_runtime};
+    FakePresentationRuntime rollback_presentation;
+    auto rewound = fixture.session->prepare_rollback_candidate(
+        target->id, rollback_scripts, rollback_presentation, fixture.saves);
+    REQUIRE(rewound);
+    check(rewound.value()->publish_initial_state());
+    CHECK(playback_at(*rewound.value(), "left").save_snapshot() == saved);
+}
+
+TEST_CASE("Stage Controller Model spawning selects pinned subtrees and charges weighted budgets",
+          "[model-controller]")
+{
+    Fixture fixture("comprehensive.json", {}, [](nlohmann::json& document) {
+        add_model_playback_stage(document);
+        document["sessionStages"] = model_playback_mounts();
+        auto& prop = document["stages"].back()["nodes"].front();
+        prop["controller"] = nlohmann::json::parse(R"({
+            "script":{"kind":"script","id":"controller"},
+            "maxTransientNodes":4,
+            "dependencies":{"models":[{"kind":"asset","id":"model-prop"}]}
+        })");
+        auto other = document["stages"].back();
+        other["id"] = "model-world-right";
+        other["nodes"][0]["controller"].erase("dependencies");
+        document["stages"].push_back(std::move(other));
+        document["sessionStages"][1]["stage"]["id"] = "model-world-right";
+        document["resources"]["scripts"].push_back(
+            {{"id", "controller"}, {"source", {{"kind", "inline-lua"}, {"source", "return {}"}}}});
+        auto& asset = document["resources"]["assets"].back();
+        auto model = nlohmann::json::parse(R"({
+            "asset":{"kind":"asset","id":"model-prop"},"scene":0,"activeNodeCount":3,
+            "ozzClipCount":2,"structureHash":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "clipKeys":{"open":0,"excluded":1},"nodeKeys":{"door":0,"knob":1,"other":2},
+            "textures":[{"slot":0,"image":{"kind":"asset","id":"image-main"}}],
+            "playbackCatalog":{"nodeCount":3,"writableNodes":[0,1,2],
+                "nodeParents":[null,0,null],"clips":[
+                {"duration":2,"channels":[{"node":0,"property":"translation"}]},
+                {"duration":1,"channels":[{"node":2,"property":"scale"}]}]}
+        })");
+        asset["modelSpawn"] = {
+            {"defaultScene", 0},
+            {"scenes",
+             nlohmann::json::array({{{"name", "world"},
+                                     {"model", model},
+                                     {"roots", {0, 2}},
+                                     {"nodeMaterials", nlohmann::json::parse(R"([
+                 {"node":0,"slots":[0]},{"node":1,"slots":[]},{"node":2,"slots":[]}
+             ])")},
+                                     {"rootKeys", {{"door", 0}, {"knob", 1}, {"other", 2}}},
+                                     {"textureKeys", {{"paint", 0}}}}})}};
+    });
+    const auto started = dispatch_settled(*fixture.session, core::StartRuntimeInput{});
+    REQUIRE(started.diagnostics.empty());
+    REQUIRE(started.publication);
+    REQUIRE(started.publication->stages);
+    const auto snapshot = started.publication->stages;
+    const core::MountedStageNode* left = nullptr;
+    const core::MountedStageNode* right = nullptr;
+    for (const auto& stage : snapshot->stages)
+        for (const auto& node : stage.nodes)
+            if (node.authored.path.back().text() == "prop") {
+                if (stage.key.slot.text() == "left")
+                    left = &node;
+                if (stage.key.slot.text() == "right")
+                    right = &node;
+            }
+    REQUIRE(left);
+    REQUIRE(right);
+    const auto* graph = fixture.project.feature_contract();
+    REQUIRE(graph);
+    const auto allowlist = graph->controller_allowlist(*snapshot, left->occurrence);
+    REQUIRE(allowlist);
+    const auto image = core::AssetId::create("image-main").value();
+    CHECK_FALSE(allowlist.value().admitted.contains(image));
+    CHECK(allowlist.value().readiness.resources.contains(image));
+    CHECK(allowlist.value().readiness.required_features.contains("model-3d-ozz"));
+    const auto denied_scope = graph->controller_allowlist(*snapshot, right->occurrence);
+    REQUIRE(denied_scope);
+    CHECK_FALSE(
+        denied_scope.value().admitted.contains(core::AssetId::create("model-prop").value()));
+    auto& gateway = fixture.session->gateway();
+    runtime::RuntimeCapabilityIssuer issuer(gateway, gateway.generation());
+    ScriptRuntime controllers;
+    REQUIRE(controllers.initialize({&fixture.sources}));
+    REQUIRE(controllers.prepare_project_modules(fixture.project));
+    const auto environment = controllers.create_controller_environment();
+    REQUIRE(environment);
+    auto prepared = std::make_shared<core::PreparedModel>();
+    prepared->scenes = {{"world", {0, 2}}};
+    prepared->nodes.resize(3);
+    prepared->nodes[0].children = {1};
+    prepared->nodes[1].local[12] = 3;
+    auto bounds = std::make_shared<std::vector<std::optional<core::PreparedModelBounds>>>();
+    core::StageSnapshot published = *snapshot;
+    core::ModelPoseInputMap inputs;
+    bool reject = false;
+    std::size_t admissions = 0;
+    auto forest =
+        std::make_shared<StageControllerTransientForest>([&](const core::StageSnapshot& candidate) {
+            using Result = core::Result<void, core::Diagnostics>;
+            if (reject)
+                return Result::failure({{"test.reject", "Injected admission failure"}});
+            ++admissions;
+            published = candidate;
+            inputs.clear();
+            for (const auto& stage : candidate.stages)
+                for (const auto& node : stage.nodes)
+                    if (node.transient)
+                        inputs.emplace(node.occurrence,
+                                       std::make_shared<core::ModelPoseInputs>(
+                                           core::ModelPoseInputs{prepared, bounds, {}, {}}));
+            return Result::success();
+        });
+    forest->set_model_pose_lookup([&](core::StageOccurrenceId id) {
+        const auto found = inputs.find(id);
+        return found == inputs.end() ? std::shared_ptr<const core::ModelPoseInputs>{}
+                                     : found->second;
+    });
+    auto context = std::make_shared<StageControllerContext>(left->occurrence, &fixture.project,
+                                                            nullptr, forest);
+    core::StageEvaluationSamples samples;
+    const auto invoke = [&](std::string source) {
+        const auto result = controllers.invoke_controller_callback(
+            environment.value(), {.source = std::move(source), .chunk_name = "spawn-model"}, issuer,
+            core::ControllerCommandBatchInput{left->occurrence, left->key, {}}, context,
+            snapshot.get(), &samples);
+        if (!result)
+            UNSCOPED_INFO(result.error().message);
+        REQUIRE(result);
+        CHECK_FALSE((result.value().batch && !result.value().batch->commands.empty()));
+    };
+    invoke(R"(
+        local ctx = __nt_controller_ctx
+        local wrong, err = ctx:spawn_model({asset="image-main"})
+        assert(not wrong and err == "spatial.resource_not_admitted")
+        assert(not ctx:spawn_model({asset="model-prop", scene="missing"}))
+        assert(not ctx:spawn_model({asset="model-prop", roots={"door","knob"}}))
+        assert(not ctx:spawn_model({asset="model-prop", textureOverrides={paint="image-main"}}))
+        first = assert(ctx:spawn_model({asset="model-prop",roots={"door"},
+            inputRegions={{id="grab",modelNode="knob",shape="box"}}}))
+        local knob = assert(first:model_node("knob"))
+        assert(knob:local_matrix()[13] == 3)
+        assert(not first:model_node("other"))
+        assert(knob:set_position(5,0,0))
+        assert(knob:local_matrix()[13] == 5)
+        assert(not knob:commit_transform())
+        second = assert(ctx:spawn_model({asset="model-prop",roots={"door"}}))
+        local full, why = ctx:spawn_model({asset="model-prop",roots={"other"}})
+        assert(not full and why == "spatial.node_limit")
+    )");
+    CHECK(admissions == 2);
+    {
+        auto other = std::make_shared<StageControllerContext>(right->occurrence, &fixture.project,
+                                                              nullptr, forest);
+        const auto other_environment = controllers.create_controller_environment();
+        REQUIRE(other_environment);
+        auto denied = controllers.invoke_controller_callback(
+            other_environment.value(),
+            {.source = R"(
+                local model, err = __nt_controller_ctx:spawn_model({asset="model-prop"})
+                assert(not model and err == "spatial.resource_not_admitted")
+            )",
+             .chunk_name = "cross-controller-spawn"},
+            issuer, core::ControllerCommandBatchInput{right->occurrence, right->key, {}}, other,
+            snapshot.get(), &samples);
+        if (!denied)
+            UNSCOPED_INFO(denied.error().message);
+        REQUIRE(denied);
+        CHECK(admissions == 2);
+    }
+    {
+        auto live_samples = samples;
+        live_samples.controllers = context->samples();
+        live_samples.model_pose_inputs = inputs;
+        const auto stage =
+            std::ranges::find(published.stages, left->key.mount, &core::MountedStage::key);
+        const auto output = std::ranges::find(published.outputs, left->key.mount,
+                                              &core::StageOutputSnapshot::stage);
+        REQUIRE(stage != published.stages.end());
+        REQUIRE(output != published.outputs.end());
+        auto frame = core::evaluate_world_output(*stage, *output, {0, 0, 100, 100},
+                                                 published.desired, live_samples);
+        REQUIRE(frame);
+        REQUIRE(frame.value().regions.size() == 1);
+        CHECK(frame.value().regions.front().region.id.text() == "grab");
+        CHECK(frame.value().regions.front().world[12] == 5);
+    }
+    reject = true;
+    const auto before = published;
+    invoke(R"(
+        assert(not first:destroy())
+        assert(first:model_node("knob"))
+    )");
+    CHECK(published == before);
+    reject = false;
+    invoke(R"(
+        local ctx = __nt_controller_ctx
+        assert(first:destroy())
+        assert(not first:model_node("knob"))
+        third = assert(ctx:spawn_model({asset="model-prop",roots={"other"}}))
+    )");
+    CHECK(admissions == 4);
+    CHECK(fixture.session->presentation_state().model_playback_state().size() == 2);
+}
+
 TEST_CASE("runtime Lua Model playback commands share ordered durable arbitration", "[model-ozz]")
 {
     Fixture fixture("comprehensive.json", {}, [](nlohmann::json& document) {

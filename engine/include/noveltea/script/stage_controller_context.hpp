@@ -5,6 +5,7 @@
 #include "noveltea/core/stage_controller_input.hpp"
 #include "noveltea/core/stage_motion.hpp"
 #include "noveltea/core/runtime_messages.hpp"
+#include "noveltea/core/runtime_clock.hpp"
 #include "noveltea/runtime/runtime_capabilities.hpp"
 
 #include <memory>
@@ -25,12 +26,20 @@ class StageControllerTransientForest final {
 public:
     using Admission =
         std::function<core::Result<void, core::Diagnostics>(const core::StageSnapshot&)>;
+    using ModelPoseLookup =
+        std::function<std::shared_ptr<const core::ModelPoseInputs>(core::StageOccurrenceId)>;
     explicit StageControllerTransientForest(Admission admit,
                                             std::uint32_t* allocated_nodes = nullptr)
         : m_admit(std::move(admit)), m_allocated_nodes(allocated_nodes)
     {
     }
     [[nodiscard]] bool empty() const noexcept { return m_owned.empty(); }
+    void set_model_pose_lookup(ModelPoseLookup lookup) { m_model_pose_lookup = std::move(lookup); }
+    [[nodiscard]] std::shared_ptr<const core::ModelPoseInputs>
+    model_pose_input(core::StageOccurrenceId id) const
+    {
+        return m_model_pose_lookup ? m_model_pose_lookup(id) : nullptr;
+    }
     [[nodiscard]] core::StageSnapshot compose(const core::StageSnapshot& base) const;
     [[nodiscard]] const core::MountedStageNode* resolve(core::StageOccurrenceId owner,
                                                         core::StageOccurrenceId id) const;
@@ -51,6 +60,7 @@ private:
                     const std::set<core::StageOccurrenceId>& excluded) const;
     std::map<core::StageOccurrenceId, core::StageTransientSubtree> m_owned;
     Admission m_admit;
+    ModelPoseLookup m_model_pose_lookup;
     std::uint32_t* m_allocated_nodes;
 };
 
@@ -129,6 +139,10 @@ public:
     [[nodiscard]] core::Result<core::StageOccurrenceId, core::Diagnostics>
     spawn(core::StageNode root, std::span<const core::FeatureDependency> resources,
           std::optional<core::StageOccurrenceId> parent = std::nullopt);
+    [[nodiscard]] core::Result<core::Model, core::Diagnostics>
+    prepare_spawn_model(const core::AssetId& asset, std::optional<std::string_view> scene,
+                        const std::optional<std::vector<std::string>>& roots,
+                        const std::map<std::string, core::AssetId>& textures) const;
     [[nodiscard]] core::Result<void, core::Diagnostics> destroy(core::StageOccurrenceId id);
     [[nodiscard]] core::Result<void, core::Diagnostics>
     play_sfx(const core::AssetId& asset, std::optional<core::LayoutClockDomain> clock, double gain,
@@ -137,6 +151,20 @@ public:
     [[nodiscard]] bool is_preview() const noexcept { return m_preview; }
     [[nodiscard]] core::Diagnostics take_diagnostics() { return std::exchange(m_diagnostics, {}); }
     [[nodiscard]] std::optional<core::Transform> transform(core::StageOccurrenceId id) const;
+    [[nodiscard]] std::optional<std::uint32_t> model_node(core::StageOccurrenceId id,
+                                                          std::string_view selector) const;
+    [[nodiscard]] std::optional<core::PreparedModelNodePose> model_pose(core::StageOccurrenceId id,
+                                                                        std::uint32_t index) const;
+    [[nodiscard]] bool write_model_node(core::StageOccurrenceId id, std::uint32_t index,
+                                        const core::TransformOverride& value);
+    [[nodiscard]] bool commit_model_node(core::StageOccurrenceId id, std::uint32_t index);
+    [[nodiscard]] bool commit_model_command(core::StageOccurrenceId id,
+                                            core::compiled::ModelPlaybackCommand command);
+    [[nodiscard]] bool disposable_model_command(core::StageOccurrenceId id,
+                                                core::compiled::ModelPlaybackCommand command);
+    void advance_model_clips(const core::StageSnapshot& snapshot,
+                             const core::StageEvaluationSamples& samples,
+                             const core::RuntimeClockUpdate& clock);
     [[nodiscard]] std::optional<bool> visible(core::StageOccurrenceId id) const;
     [[nodiscard]] bool write(core::StageOccurrenceId id, const core::TransformOverride& value);
     [[nodiscard]] bool set_visible(core::StageOccurrenceId id, bool value);
@@ -217,6 +245,12 @@ public:
     [[nodiscard]] std::optional<Vec2> pointer() const noexcept;
 
 private:
+    [[nodiscard]] std::optional<core::PreparedModelStaticPose>
+    evaluate_model(core::StageOccurrenceId id,
+                   std::optional<std::pair<std::uint32_t, core::TransformOverride>> write =
+                       std::nullopt) const;
+    [[nodiscard]] std::shared_ptr<const core::ModelPoseInputs>
+    model_pose_input(core::StageOccurrenceId id, const core::StageEvaluationSamples& samples) const;
     template<class T>
     [[nodiscard]] std::optional<T>
     sample(core::StageOccurrenceId id, std::optional<T> core::StageControllerSample::*field) const
@@ -239,6 +273,7 @@ private:
     std::shared_ptr<runtime::ControllerCommandBatch> m_batch;
     std::optional<core::CompleteStageActivityInput> m_activity_completion;
     ControllerSamples m_writes;
+    std::map<core::StageOccurrenceId, core::ModelPlayback> m_model_clips;
     std::set<core::StageControllerKey> m_held;
     std::set<std::string, std::less<>> m_held_actions;
     std::optional<Vec2> m_pointer;
