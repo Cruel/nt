@@ -207,10 +207,52 @@ revision's Web certification. The host is concurrently copying its home
 filesystem to a new storage volume. Do not use timing data taken during that
 copy as matched performance evidence.
 
+## Physical Voice and rebuilt Web editor-preview checkpoint
+
+Physical Voice pixel witness: `1b188e0f5`. Authored Fixture G preview
+comparison: `535fed370480a472f74190ab374cae307d3320a1`, fast-forwarded
+into local master. The preview was freshly built at that clean revision;
+the native reference CLI and preparation executable were reused from the
+earlier integration build. The report binds both native executable hashes
+and the freshly built Web artifacts. This is a component parity result,
+not the full exact-revision V2 result.
+
+| Check | Outcome |
+| --- | --- |
+| Physical Voice (`speech-pixel-witness.log`) | Passed: reactive sprite coverage 14,400 pixels, displaced seven pixels during the authored Voice cue; speaking Character 36,380 red pixels, zero neutral green pixels, and exact neutral restoration. Registered separately as `native_cli_spatial_reference_g_speech_pixels`. Existing Debug player used. |
+| Fresh Web editor-preview build (`preview-final-build-resume.log`) | Passed at `535fed370`; production preview shaders and WebGL2 runtime compiled. |
+| Authored native/Web scrub comparison (`preview-icon-final/report.json`) | Passed at 0, 500, and 1,000 ms with exact repeat-scrub stability. Canvas 6,400/6,400 native/Web icon pixels; World 15,622/15,621; zero unmatched pixels within the existing spatial tolerance. The zero-time masks were both empty. |
+| Editor static checks (`final-editor-static.log`) | Passed on Node 24.18.0, including generated inventory, format, lint, and TypeScript. |
+| Benchmark preparation/comparator tests (`final-benchmark-tests.log`) | All 12 passed. |
+| Motion benchmark preparation (`motion-preparation-probe.log`) | Package export and archive hash, features, Save Contract, Stage mount and asset readback passed; existing empty Room description warning. The three workloads are admissible; timing remains unmeasured. |
+| Native repository policy checks (`sealed-native-build.log`) | JSON boundary and dependency isolation, schema version policy and self-tests, C++ dependency compiler flags/link inputs, and pinned clang-format 18.1.8 (902 files) passed. The PCM witness formatting was corrected before the successful check. |
+| Exact-revision native domain suite (`final-domain-tests.log`) | Passed: 46 cases, 540 assertions, with the newly linked Debug executable from `535fed370`. |
+
+Reproduce the authored preview witness (substitute the exact-revision
+native compiler and preparation paths when available):
+
+```sh
+xvfb-run -a python3 tests/native_cli/spatial_reference_g_wasm.py \
+  --cli build/linux-debug/tools/editor_tool/native-cli/noveltea \
+  --preparation build/linux-debug/tools/editor_tool/noveltea-focused-preparation-certify \
+  --web build/web-editor-preview/apps/editor_preview \
+  --output build/reports/issue-794/preview-icon-repeat
+```
+
+The clean preview WASM SHA-256 is
+`809ac4515b1b7c6c55d6736c2ed35f90e645254cab28653446aa1ca4e14a93d9`.
+The host dependency fingerprint is now regenerated without disabling the
+cache guard. The clean final native certification build has compiler
+identity `1.0.0:git:535fed370480a472f74190ab374cae307d3320a1` in
+`build/linux-debug-794-refresh`; the production CLI build uses the
+checksum-verified r6 shaderc closure. A DevTools-disabled Debug benchmark
+is configured in `build/linux-benchmark-debug`, matching the historical
+Debug baseline rather than comparing unlike Release and Debug builds.
+
 ## Remaining acceptance work
 
-- Certify GPU speech-driven rendering. Repeat the six-axis witnesses and
-  Editor/CLI round-trip as part of the exact final-revision gates.
+- Repeat the six-axis witnesses, physical speech pixels, native/Web preview
+  comparison, and Editor/CLI round-trip with the exact final native artifacts.
 - Complete the full Editor recheck with final native artifacts; the historical
   benchmark static and active archives now export with the audited canonical
   source conversion. Run the complete preparation (including motion) and
