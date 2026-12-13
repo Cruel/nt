@@ -5,6 +5,10 @@ project:
   name: Spatial Reference G
   version: 0.1.0
 settings:
+  ui:
+    systemLayouts:
+      pause-menu: profile-pause
+      settings-menu: profile-settings
   app:
     displayName: Spatial Reference G
     applicationId: org.noveltea.spatial-reference-g

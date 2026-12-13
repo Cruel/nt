@@ -1,0 +1,10 @@
+<rml><head><title>Fixture G settings</title></head>
+<body data-model="noveltea"><main>
+<p>Playback settings</p>
+<button id="music" data-event-click="shell_set_volume('music', 0.5)">Music 50%</button>
+<button id="voice" data-event-click="shell_set_volume('voice', 0.7)">Voice 70%</button>
+<button id="locale" data-event-click="shell_set_voice_locale('en')">English Voice</button>
+<button id="delay" data-event-click="shell_set_auto_delay(250)">Auto delay 250 ms</button>
+<button id="capture" data-event-click="shell_capture_binding('continue', false, 0)">Capture Continue key</button>
+<button id="close" data-event-click="shell_close()">Back</button>
+</main></body></rml>

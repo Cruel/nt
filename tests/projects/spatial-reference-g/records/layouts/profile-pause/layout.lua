@@ -1,0 +1,1 @@
+-- Shell actions use the shared declarative data model.

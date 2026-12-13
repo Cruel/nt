@@ -1,0 +1,13 @@
+id: profile-pause
+label: Profile and pause controls
+data:
+  displayName: Profile and pause controls
+  target: menu-ui
+  rml:
+    sourceMode: file
+  rcss:
+    sourceMode: file
+  lua:
+    sourceMode: file
+  script:
+    namespace: profile_pause

@@ -1,0 +1,10 @@
+body { font-family: Liberation Sans; font-size: 24px; color: #ffffff; }
+main { position: absolute; left: 360px; top: 180px; width: 1200px; height: 720px; background-color: #14191f; }
+button { position: absolute; left: 100px; width: 960px; height: 72px; background-color: #26323d; text-align: center; }
+button:hover { background-color: #314452; }
+#settings { top: 100px; }
+#create { top: 200px; }
+#rename { top: 300px; }
+#switch { top: 400px; }
+#resume { top: 500px; }
+p { margin: 24px; }

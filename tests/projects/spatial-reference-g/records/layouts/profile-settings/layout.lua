@@ -1,0 +1,1 @@
+-- The fixture uses real shell preference and input-capture callbacks.

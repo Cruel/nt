@@ -1,0 +1,9 @@
+<rml><head><title>Fixture G player profiles</title></head>
+<body data-model="noveltea"><main>
+<p>Player Profiles</p>
+<button id="settings" data-event-click="shell_open_settings()">Settings</button>
+<button id="create" data-if="shell.profiles_allow_multiple" data-event-click="shell_profile_create('other', 'Other', '')">Create other Profile</button>
+<button id="rename" data-if="shell.profiles_allow_multiple" data-event-click="shell_profile_rename('other', 'Alternate')">Rename other Profile</button>
+<button id="switch" data-if="shell.profiles_allow_multiple" data-event-click="shell_profile_switch('other')">Switch to other Profile</button>
+<button id="resume" data-event-click="shell_resume()">Resume</button>
+</main></body></rml>

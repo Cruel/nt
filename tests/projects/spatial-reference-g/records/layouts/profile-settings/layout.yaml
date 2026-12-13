@@ -1,0 +1,13 @@
+id: profile-settings
+label: Profile playback settings
+data:
+  displayName: Profile playback settings
+  target: menu-ui
+  rml:
+    sourceMode: file
+  rcss:
+    sourceMode: file
+  lua:
+    sourceMode: file
+  script:
+    namespace: profile_settings

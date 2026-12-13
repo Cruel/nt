@@ -1,0 +1,11 @@
+body { font-family: Liberation Sans; font-size: 24px; color: #ffffff; }
+main { position: absolute; left: 360px; top: 100px; width: 1200px; height: 880px; background-color: #14191f; }
+button { position: absolute; left: 100px; width: 960px; height: 64px; background-color: #26323d; text-align: center; }
+button:hover { background-color: #314452; }
+#music { top: 80px; }
+#voice { top: 170px; }
+#locale { top: 260px; }
+#delay { top: 350px; }
+#capture { top: 440px; }
+#close { top: 530px; }
+p { margin: 24px; }
