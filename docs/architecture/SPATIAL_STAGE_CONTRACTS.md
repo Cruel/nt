@@ -27,6 +27,13 @@ and stable authored traversal order. The presentation backend publishes
 Stage tone mapping defaults
 to ACES; explicit tone mapping is only legal for World3D. The lighting result
 is backend-neutral and does not itself implement GPU lighting or shadows.
+Evaluated World draw primitives carry effective shadow participation separately
+from authored attachment flags. Blend geometry never casts; unlit Model slots
+neither cast nor receive; unlit opaque primitive Meshes may still cast. Explicit
+casting on a blend-only Model produces a nonblocking admission diagnostic.
+The Prepared Model unlit-slot metadata and effective Material overrides are
+introduced by the Model material cutover (#800); Engine3D realization (#798)
+consumes the per-primitive eligibility.
 
 A Canvas group may opt into `flatten`, compositing its subtree through a color Render
 Surface. Its optional grid mesh specifies nonzero column/row subdivisions (at most

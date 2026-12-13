@@ -174,6 +174,7 @@ std::optional<Model> decode_model(Decoder& decoder, const Json& value, const std
     Model result{*asset, {*scene, std::nullopt, false, {}}, {}, {}};
     result.cast_shadows = boolean_field(decoder, value, path, "castShadows", true);
     result.receive_shadows = boolean_field(decoder, value, path, "receiveShadows", true);
+    result.explicit_cast_shadows = field(value, "castShadows") && result.cast_shadows;
     if (const auto* count = field(value, "activeNodeCount")) {
         auto n =
             decoder.unsigned_integer<std::uint32_t>(*count, pointer_child(path, "activeNodeCount"));

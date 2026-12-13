@@ -514,7 +514,32 @@ TEST_CASE("Model primitives follow the Stage transform without occluding input",
     REQUIRE(frame.value().draws.size() == 1);
     CHECK(frame.value().draws.front().world[14] == Approx(-3));
     CHECK_FALSE(frame.value().draws.front().transparent);
+    CHECK(frame.value().draws.front().shadows == WorldShadowParticipation{true, true});
     CHECK(pick_world_output(frame.value(), {50, 50}, [](auto, const auto&, auto) { return 1.f; }));
+
+    // The same attachment can contain both opaque and blend slots. Filtering
+    // operates on the effective primitive, not the whole Model.
+    samples.models[key] = std::make_shared<std::vector<WorldModelPrimitive>>(
+        std::vector<WorldModelPrimitive>{{0, 0, 0, local, {{-1, -1, -1}, {1, 1, 1}}, false},
+                                         {0, 0, 1, local, {{-1, -1, -1}, {1, 1, 1}}, true},
+                                         {0, 0, 2, local, {{-1, -1, -1}, {1, 1, 1}}, false, true}});
+    frame = evaluate_world_output(snapshot.stages.front(), snapshot.outputs.front(),
+                                  {0, 0, 100, 100}, {}, samples);
+    REQUIRE(frame);
+    REQUIRE(frame.value().draws.size() == 3);
+    for (const auto& draw : frame.value().draws) {
+        const auto& part = std::get<WorldModelPrimitive>(draw.attachment);
+        CHECK(draw.shadows.cast == (!part.blended && !part.unlit));
+        CHECK(draw.shadows.receive == !part.unlit);
+    }
+    auto disabled = std::get<Model>(prop.attachments.front());
+    disabled.cast_shadows = false;
+    disabled.receive_shadows = false;
+    CHECK(model_shadow_participation(disabled, false, false) == WorldShadowParticipation{});
+    CHECK(mesh_shadow_participation(Mesh{MeshPrimitive::Box}, false, true) ==
+          WorldShadowParticipation{true, false});
+    CHECK(mesh_shadow_participation(Mesh{MeshPrimitive::Box}, true, false) ==
+          WorldShadowParticipation{false, true});
 }
 
 TEST_CASE("Initial Model clips seed each mount independently and never reseed stopped entries",

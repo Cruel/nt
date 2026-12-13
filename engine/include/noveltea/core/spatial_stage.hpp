@@ -145,6 +145,9 @@ struct Model {
     std::optional<std::uint32_t> active_node_count = std::nullopt;
     bool cast_shadows = true;
     bool receive_shadows = true;
+    // Preserve whether the author explicitly requested casting, for diagnostics
+    // after the selected Prepared Model geometry has been admitted.
+    bool explicit_cast_shadows = false;
 
     [[nodiscard]] ModelPlaybackCatalog effective_playback_catalog() const
     {
@@ -906,7 +909,28 @@ struct WorldModelPrimitive {
     Mat4 local;
     PreparedModelBounds bounds;
     bool blended;
+    // Populated from effective slot shading by the Model material realization.
+    bool unlit = false;
 };
+
+struct WorldShadowParticipation {
+    bool cast = false;
+    bool receive = false;
+    bool operator==(const WorldShadowParticipation&) const = default;
+};
+
+// Blend surfaces cannot cast; unlit Model surfaces neither cast nor receive.
+// Legacy unlit Mesh surfaces may still cast opaque geometry.
+[[nodiscard]] constexpr WorldShadowParticipation
+mesh_shadow_participation(const Mesh& mesh, bool blended, bool unlit) noexcept
+{
+    return {mesh.cast_shadows && !mesh.transparent && !blended, mesh.receive_shadows && !unlit};
+}
+[[nodiscard]] constexpr WorldShadowParticipation
+model_shadow_participation(const Model& model, bool blended, bool unlit) noexcept
+{
+    return {model.cast_shadows && !blended && !unlit, model.receive_shadows && !unlit};
+}
 
 // Immutable candidate-owned pose inputs. Geometry is borrowed from the same
 // retained prepared Model lease that owns the draw buffers.
@@ -994,6 +1018,7 @@ struct WorldDraw {
     bool transparent;
     std::optional<LayoutSurface> layout_surface = std::nullopt;
     bool text_culled = false;
+    WorldShadowParticipation shadows = {};
 };
 
 struct WorldInputTarget {

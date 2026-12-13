@@ -3511,6 +3511,46 @@ export const compiledProjectWireSchema = strict({
       ids.add(record.id);
     });
   });
+  // A Composition is space-neutral until mounted. A Canvas Stage must not
+  // acquire a Light indirectly through any depth of Composition expansion.
+  const compositionById = new Map(project.compositions?.map((entry) => [entry.id, entry.nodes]));
+  const lightCompositions = new Set<string>();
+  const parents = new Map<string, Set<string>>();
+  const inspectLights = (nodes: StageNodeWire[], visitRef: (id: string) => void): boolean => {
+    let found = false;
+    for (const node of nodes) {
+      if (node.light) found = true;
+      if (node.composition) visitRef(node.composition.id);
+      if (node.children && inspectLights(node.children, visitRef)) found = true;
+    }
+    return found;
+  };
+  for (const [id, nodes] of compositionById) {
+    if (
+      inspectLights(nodes, (dependency) => {
+        const dependents = parents.get(dependency) ?? new Set<string>();
+        dependents.add(id);
+        parents.set(dependency, dependents);
+      })
+    )
+      lightCompositions.add(id);
+  }
+  // Reverse reachability is cycle-safe and independent of record ordering.
+  for (const id of lightCompositions)
+    for (const parent of parents.get(id) ?? []) lightCompositions.add(parent);
+  project.stages?.forEach((stage, index) => {
+    if (stage.space !== 'canvas-2d') return;
+    let expandsLight = false;
+    inspectLights(stage.nodes, (dependency) => {
+      if (lightCompositions.has(dependency)) expandsLight = true;
+    });
+    if (expandsLight)
+      context.addIssue({
+        code: 'custom',
+        message: 'Canvas2D Stage cannot instantiate a Composition containing a Light.',
+        path: ['stages', index, 'nodes'],
+      });
+  });
   const inlineStages = new Set(
     project.stages
       ?.filter((stage) => stage.id.startsWith('room:') || stage.id.startsWith('archetype:'))

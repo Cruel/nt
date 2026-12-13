@@ -16,6 +16,34 @@ using namespace noveltea::core;
 namespace compiled = noveltea::core::compiled;
 using Catch::Approx;
 
+TEST_CASE("Light patches preserve kind, validate combined bounds and filter shadows", "[lighting]")
+{
+    const Light spot{.kind = LightKind::Spot, .cast_shadows = true};
+    LightOverride desired{.enabled = false, .intensity = 2.f};
+    merge_light_override(desired, LightOverride{.range = 12.f});
+    const auto effective = apply_light_override(spot, desired);
+    REQUIRE(effective);
+    CHECK(effective->kind == LightKind::Spot);
+    CHECK(effective->cast_shadows);
+    CHECK_FALSE(effective->enabled);
+    CHECK(effective->intensity == 2.f);
+    CHECK(effective->range == 12.f);
+    CHECK_FALSE(apply_light_override(spot, {.range = .1f}));
+    CHECK_FALSE(apply_light_override(spot, {.outer_cone_angle_deg = 0.f}));
+    CHECK_FALSE(apply_light_override(spot, {.ground_color = noveltea::Color{}}));
+    const auto point = Light{.kind = LightKind::Point};
+    CHECK_FALSE(apply_light_override(point, {.inner_cone_angle_deg = 10.f}));
+    CHECK(light_range_attenuation(5, 10) == Approx(.03515625f));
+    CHECK(light_spot_attenuation(1, 20, 20) == 1.f);
+    CHECK(light_spot_attenuation(0, 20, 20) == 0.f);
+    CHECK(parse_light_color("#abc") == noveltea::Color::from_rgba8(170, 187, 204));
+    CHECK_FALSE(parse_light_color("#ab-"));
+    const Mesh mesh{MeshPrimitive::Box};
+    CHECK(mesh_shadow_participation(mesh, false, false) == WorldShadowParticipation{true, true});
+    CHECK(mesh_shadow_participation(mesh, true, false) == WorldShadowParticipation{false, true});
+    CHECK(mesh_shadow_participation(mesh, false, true) == WorldShadowParticipation{true, false});
+}
+
 namespace {
 template<class Id> Id id(std::string value)
 {
@@ -220,7 +248,9 @@ TEST_CASE("compiled project vocabulary exposes every closed wire family")
     STATIC_REQUIRE(std::is_same_v<decltype(compiled::InteractionRule::guard), Condition>);
     STATIC_REQUIRE(std::is_same_v<decltype(compiled::InteractionRule::priority), std::int64_t>);
     STATIC_REQUIRE(std::variant_size_v<compiled::SubjectSelector> == 7);
-    STATIC_REQUIRE(std::variant_size_v<compiled::SceneInstruction> == 34);
+    STATIC_REQUIRE(std::variant_size_v<compiled::SceneInstruction> == 35);
+    STATIC_REQUIRE(std::is_same_v<std::variant_alternative_t<34, compiled::SceneInstruction>,
+                                  compiled::SetStageLightInstruction>);
     STATIC_REQUIRE(std::variant_size_v<compiled::DialogueSegment> == 5);
     STATIC_REQUIRE(std::variant_size_v<compiled::DialogueBlock> == 3);
     STATIC_REQUIRE(std::variant_size_v<compiled::DialogueEdge> == 2);

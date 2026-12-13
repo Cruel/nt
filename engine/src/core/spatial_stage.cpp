@@ -3260,6 +3260,8 @@ evaluate_world_output(const MountedStage& stage, const StageOutputSnapshot& outp
                                       (lo[2] + hi[2]) / 2};
                     append_draw(i, part, InputBox{{a[0], a[1], a[2]}, {b[0], b[1], b[2]}},
                                 part.blended, {});
+                    frame.draws.back().shadows = model_shadow_participation(
+                        *model, frame.draws.back().transparent, part.unlit);
                     frame.draws.back().world = matrix;
                     ordering.back().camera_depth = -transform_point(matrices->view, center).z;
                 }
@@ -3271,6 +3273,10 @@ evaluate_world_output(const MountedStage& stage, const StageOutputSnapshot& outp
                         : WorldPrimitive{InputBox{{-s.x / 2, -s.y / 2, -s.z / 2},
                                                   {s.x / 2, s.y / 2, s.z / 2}}};
                 append_draw(i, *mesh, shape, mesh->transparent || panel.has_value(), {});
+                // Omitted Material is the legacy unlit Mesh path. The Engine3D
+                // realization supplies effective slot shading when available.
+                frame.draws.back().shadows = mesh_shadow_participation(
+                    *mesh, frame.draws.back().transparent, !mesh->material || panel.has_value());
                 if (panel && std::holds_alternative<Rect>(shape))
                     frame.draws.back().layout_surface = *layout_surface;
             } else if (const auto* text = std::get_if<StageText>(&attachment)) {

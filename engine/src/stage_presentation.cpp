@@ -1818,6 +1818,7 @@ void StagePresentationBackend::retain_only(
         retired.push_back(std::move(it->second));
         m_snapshots.erase(it->first);
         m_light_cap_reports.erase(it->first);
+        m_blend_shadow_checked.erase(it->first);
         it = m_frames.erase(it);
     }
     retire_unreferenced_streams(retired);
@@ -1842,6 +1843,7 @@ void StagePresentationBackend::reset() noexcept
     m_focused_model_live = false;
     m_diagnostics.clear();
     m_light_cap_reports.clear();
+    m_blend_shadow_checked.clear();
     m_resources_dirty = false;
     if (m_generation != std::numeric_limits<std::uint64_t>::max())
         ++m_generation;
@@ -1850,6 +1852,30 @@ void StagePresentationBackend::reset() noexcept
 core::Diagnostics StagePresentationBackend::take_diagnostics()
 {
     const auto* current = frame();
+    // Prepared slot alpha modes are structural; inspect each admitted revision
+    // only once rather than traversing the entire Model graph every tick.
+    if (current && m_revision && m_blend_shadow_checked.insert(*m_revision).second) {
+        for (const auto& stage : current->snapshot->stages) {
+            for (const auto& node : stage.nodes) {
+                const auto parts = current->ambient_samples.eval.models.find(node.occurrence);
+                if (parts == current->ambient_samples.eval.models.end() || !parts->second ||
+                    parts->second->empty() ||
+                    !std::ranges::all_of(*parts->second,
+                                         [](const auto& part) { return part.blended; }))
+                    continue;
+                const bool requested = std::ranges::any_of(node.attachments, [](const auto& item) {
+                    const auto* model = std::get_if<core::Model>(&item);
+                    return model && model->explicit_cast_shadows && model->cast_shadows;
+                });
+                if (requested)
+                    m_diagnostics.push_back(
+                        {.code = "spatial.blend_model_shadow_ignored",
+                         .message = "Explicit castShadows on blend-only Model '" +
+                                    node.key.address.terminal.back().text() + "' is ignored.",
+                         .severity = core::ErrorSeverity::Warning});
+            }
+        }
+    }
     if (current && m_revision)
         for (const auto& output : current->outputs) {
             if (!output.world || !output.world->geometry.lighting.cap_exceeded)

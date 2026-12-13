@@ -429,6 +429,7 @@ private:
     std::uint64_t m_input_sample_generation = 0;
     core::Diagnostics m_diagnostics;
     std::map<core::PresentationSnapshotRevision, std::set<core::StageMountKey>> m_light_cap_reports;
+    std::set<core::PresentationSnapshotRevision> m_blend_shadow_checked;
     std::uint64_t m_generation = 0;
     std::uint32_t m_retained_structure_rebuilds = 0;
     std::uint32_t m_clock_batch_rebuilds = 0;

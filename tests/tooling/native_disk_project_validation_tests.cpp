@@ -100,6 +100,33 @@ TEST_CASE("Voice ducking default timings retain the native Save Contract")
     CHECK(noveltea::cli::compiled_project_save_contract(document) != baseline);
 }
 
+TEST_CASE("World3D lighting defaults preserve the native and editor Save Contract", "[lighting]")
+{
+    auto document =
+        Json::parse(read(std::filesystem::path(NOVELTEA_SOURCE_DIR) /
+                         "editor/src/renderer/test/fixtures/compiled-project-golden/minimal.json"));
+    CHECK(noveltea::cli::compiled_project_save_contract(document) ==
+          "sc2:d10b8a2c1704d33e625412fc2e6cb69a");
+    document["stages"].push_back(Json::parse(R"({
+        "id":"world","space":"world-3d","nodes":[{"id":"box","mesh":{"primitive":"box"}}]
+    })"));
+    const auto baseline = noveltea::cli::compiled_project_save_contract(document);
+    // Identical fixture and oracle in compiled-project-wire.test.ts.
+    CHECK(baseline == "sc2:ff73a271a0b4153fe14e8c2186332293");
+    auto& stage = document["stages"].back();
+    stage["toneMapping"] = "aces";
+    stage["nodes"][0]["mesh"]["castShadows"] = true;
+    stage["nodes"][0]["mesh"]["receiveShadows"] = true;
+    CHECK(noveltea::cli::compiled_project_save_contract(document) == baseline);
+    stage["nodes"][0]["light"] = Json::object();
+    CHECK(noveltea::cli::compiled_project_save_contract(document) == baseline);
+    stage["nodes"][0]["light"] = {{"kind", "point"}};
+    CHECK(noveltea::cli::compiled_project_save_contract(document) != baseline);
+    stage["nodes"][0].erase("light");
+    stage["nodes"][0]["mesh"]["castShadows"] = false;
+    CHECK(noveltea::cli::compiled_project_save_contract(document) != baseline);
+}
+
 TEST_CASE("Voice ducking timing bounds are strict in native authoring and compiled decoding")
 {
     auto document =

@@ -2029,6 +2029,25 @@ pinned_model_attachment_lowerer(const Json& project, const std::filesystem::path
                 resolve_model_occurrence(record.prepared, record.bindings, selectors);
             if (!resolved)
                 fail(resolved.error().code, resolved.error().message);
+            // The selected subtree, not the entire source Asset, determines
+            // whether an attachment consists exclusively of blend geometry.
+            if (authored.value("castShadows", false)) {
+                bool has_surface = false;
+                bool all_blend = true;
+                for (const auto node : resolved.value().subtrees.nodes)
+                    if (const auto mesh = record.prepared.model.nodes[node].mesh)
+                        for (const auto& primitive :
+                             record.prepared.model.meshes[*mesh].primitives) {
+                            has_surface = true;
+                            all_blend &=
+                                primitive.material &&
+                                record.prepared.model.materials[*primitive.material].alpha_mode ==
+                                    ModelAlphaMode::Blend;
+                        }
+                if (has_surface && all_blend)
+                    fail("spatial.blend_model_shadow_ignored",
+                         "Explicit castShadows requires at least one non-blend Model surface.");
+            }
             const auto lowered = lower_static_model_occurrence(record.prepared, record.bindings,
                                                                selectors, overrides);
             if (!lowered)

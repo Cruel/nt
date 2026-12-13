@@ -8036,6 +8036,125 @@ TEST_CASE("Stage Controller Model spawning selects pinned subtrees and charges w
     CHECK(fixture.session->presentation_state().model_playback_state().size() == 2);
 }
 
+TEST_CASE("Scene Light cues reconstruct through semantic Rollback", "[lighting]")
+{
+    Fixture fixture("scene-program.json", {}, [](nlohmann::json& document) {
+        document["stages"].push_back(nlohmann::json::parse(R"({
+          "id":"light-world","space":"world-3d","nodes":[
+            {"id":"lamp","light":{"kind":"point"}},
+            {"id":"camera","camera":{"projection":"perspective-3d"}}
+          ]
+        })"));
+        document["roomStageMounts"]["start"].push_back(nlohmann::json::parse(R"(
+          {"slotId":"lighting","stage":{"kind":"stage","id":"light-world"}}
+        )"));
+        auto& opening = document["definitions"]["scenes"][1];
+        opening["stage"] = {{"kind", "staged-room"}, {"room", {{"kind", "room"}, {"id", "start"}}}};
+        auto cue = [](const char* id, float intensity) {
+            return nlohmann::json{
+                {"id", id},
+                {"kind", "set-stage-light"},
+                {"owner", "invocation"},
+                {"target",
+                 {{"slotId", "lighting"},
+                  {"address",
+                   {{"compositionInstances", nlohmann::json::array()}, {"terminal", {"lamp"}}}}}},
+                {"patch", {{"intensity", intensity}}}};
+        };
+        auto line = [](const char* id) {
+            return nlohmann::json{
+                {"id", id},
+                {"kind", "show-text"},
+                {"autosaveSafePoint", true},
+                {"speaker", nullptr},
+                {"text", {{"markup", "plain"}, {"source", {{"kind", "inline"}, {"text", id}}}}},
+                {"wait", "input"}};
+        };
+        opening["program"]["events"] = scene_events(nlohmann::json::array(
+            {cue("dim", 0.5f), line("first"), cue("bright", 4.f), line("second")}));
+        opening["terminal"] = {{"kind", "complete-game"}};
+        document["flowPrediction"] = nullptr;
+    });
+    const auto check = [](const auto& result) {
+        for (const auto& diagnostic : result.diagnostics)
+            UNSCOPED_INFO(diagnostic.code + ": " + diagnostic.message);
+        REQUIRE(result.diagnostics.empty());
+    };
+    const auto intensity = [](const TypedRuntimeSession& session) {
+        const auto& state = session.presentation_state().stage_light_state();
+        REQUIRE(state.size() == 1);
+        REQUIRE(state.begin()->second.intensity);
+        return *state.begin()->second.intensity;
+    };
+    const auto settle = [&](std::uint64_t id) {
+        const auto& history = fixture.session->checkpoint_service().rollback_history();
+        for (unsigned tick = 0; tick < 16 && !history.find(id); ++tick)
+            check(dispatch_settled(*fixture.session, core::AdvanceTimeInput{}));
+        REQUIRE(history.find(id));
+    };
+    check(dispatch_settled(*fixture.session, core::StartRuntimeInput{}));
+    settle(1);
+    CHECK(intensity(*fixture.session) == 0.5f);
+    check(dispatch_settled(*fixture.session, core::ContinueInput{}));
+    settle(2);
+    CHECK(intensity(*fixture.session) == 4.f);
+    const auto* target = fixture.session->rollback_target(core::RollbackInput{1});
+    REQUIRE(target);
+    ScriptRuntime rollback_runtime;
+    REQUIRE(rollback_runtime.initialize({&fixture.sources}));
+    REQUIRE(rollback_runtime.execute("function key_label() return 'Key' end", "light-rollback"));
+    prepare_project_scripts(rollback_runtime, fixture.project);
+    RecordingScriptPort rollback_scripts{rollback_runtime};
+    FakePresentationRuntime rollback_presentation;
+    auto rewound = fixture.session->prepare_rollback_candidate(
+        target->id, rollback_scripts, rollback_presentation, fixture.saves);
+    REQUIRE(rewound);
+    check(rewound.value()->publish_initial_state());
+    CHECK(intensity(*rewound.value()) == 0.5f);
+}
+
+TEST_CASE("Runtime Lua Light writes merge in order and survive Save Load", "[lighting]")
+{
+    Fixture fixture("comprehensive.json", {}, [](nlohmann::json& document) {
+        document["stages"].push_back(nlohmann::json::parse(R"({
+          "id":"light-world","space":"world-3d","nodes":[
+            {"id":"lamp","light":{"kind":"spot","castShadows":true}},
+            {"id":"camera","camera":{"projection":"perspective-3d"}}
+          ]
+        })"));
+        document["sessionStages"] = nlohmann::json::parse(R"([
+          {"slotId":"lighting","stage":{"kind":"stage","id":"light-world"}}
+        ])");
+    });
+    REQUIRE(dispatch_settled(*fixture.session, core::StartRuntimeInput{}).diagnostics.empty());
+    REQUIRE(execute_session_lua(fixture, R"(
+        assert(noveltea.stages.set_light('light-world', 'lamp', {intensity=4}))
+        assert(noveltea.stages.set_light('light-world', 'lamp', {enabled=false, range=20}))
+        local ok, err = noveltea.stages.set_light('light-world', 'lamp', {outerConeAngleDeg=0})
+        assert(not ok and err ~= nil)
+        assert(not noveltea.stages.set_light('light-world', 'camera', {enabled=false}))
+    )",
+                                "stage-light-write"));
+    REQUIRE(dispatch_settled(*fixture.session, core::AdvanceTimeInput{}).diagnostics.empty());
+    const auto& lights = fixture.session->presentation_state().stage_light_state();
+    REQUIRE(lights.size() == 1);
+    const auto expected = lights.begin()->second;
+    CHECK(expected.intensity == 4);
+    CHECK(expected.range == 20);
+    CHECK(expected.enabled == false);
+    const auto slot = core::TypedSaveSlotId::manual(1);
+    REQUIRE(dispatch_settled(*fixture.session, core::SaveRuntimeInput{slot}).diagnostics.empty());
+    REQUIRE(execute_session_lua(fixture,
+                                "assert(noveltea.stages.set_light('light-world', 'lamp', {}))",
+                                "stage-light-clear"));
+    REQUIRE(dispatch_settled(*fixture.session, core::AdvanceTimeInput{}).diagnostics.empty());
+    CHECK(fixture.session->presentation_state().stage_light_state().empty());
+    commit_load_candidate(fixture, slot);
+    const auto& restored = fixture.session->presentation_state().stage_light_state();
+    REQUIRE(restored.size() == 1);
+    CHECK(restored.begin()->second == expected);
+}
+
 TEST_CASE("runtime Lua Model playback commands share ordered durable arbitration", "[model-ozz]")
 {
     Fixture fixture("comprehensive.json", {}, [](nlohmann::json& document) {

@@ -1076,6 +1076,62 @@ TEST_CASE("Compiled Model attachments validate references and declare only reach
     }
 }
 
+TEST_CASE("Compiled World3D lighting validates kind bounds and expanded space",
+          "[spatial][lighting]")
+{
+    auto document = fixture("minimal");
+    document["stages"] = nlohmann::json::parse(R"([
+      {"id":"world","space":"world-3d","toneMapping":"reinhard","nodes":[
+        {"id":"cam","camera":{"projection":"perspective-3d"}},
+        {"id":"box","mesh":{"primitive":"box","castShadows":false,"receiveShadows":false}},
+        {"id":"lamp","light":{"kind":"spot","castShadows":true,"range":20,"innerConeAngleDeg":15}}
+      ]}
+    ])");
+    document["roomStageMounts"] = nlohmann::json::parse(R"({
+      "start":[{"slotId":"world","stage":{"kind":"stage","id":"world"}}]
+    })");
+    auto decoded = decode_compiled_project(document);
+    REQUIRE(decoded);
+    const auto& stage = decoded.value().spatial()->stages.at(StageId::create("world").value());
+    CHECK(stage.tone_mapping == ToneMapping::Reinhard);
+    const auto& mesh = std::get<Mesh>(stage.nodes[1].attachments.front());
+    CHECK_FALSE(mesh.cast_shadows);
+    CHECK_FALSE(mesh.receive_shadows);
+    const auto& light = std::get<Light>(stage.nodes[2].attachments.front());
+    CHECK(light.kind == LightKind::Spot);
+    CHECK(light.cast_shadows);
+    CHECK(light.range == 20);
+    SECTION("degenerate outer cone")
+    {
+        document["stages"][0]["nodes"][2]["light"]["outerConeAngleDeg"] = 0;
+    }
+    SECTION("range at near plane") { document["stages"][0]["nodes"][2]["light"]["range"] = 0.1; }
+    SECTION("explicit blend casting")
+    {
+        document["stages"][0]["nodes"][1]["mesh"]["transparent"] = true;
+        document["stages"][0]["nodes"][1]["mesh"]["castShadows"] = true;
+    }
+    SECTION("Canvas tone mapping")
+    {
+        document["stages"][0]["space"] = "canvas-2d";
+        document["stages"][0]["nodes"] =
+            nlohmann::json::parse(R"([{"id":"cam","camera":{"projection":"canvas-2d"}}])");
+    }
+    SECTION("Canvas composition with Light")
+    {
+        document["stages"][0]["space"] = "canvas-2d";
+        document["stages"][0].erase("toneMapping");
+        document["stages"][0]["nodes"] = nlohmann::json::parse(R"([
+            {"id":"cam","camera":{"projection":"canvas-2d"}},
+            {"id":"instance","composition":{"kind":"composition","id":"lighting"}}
+        ])");
+        document["compositions"] = nlohmann::json::parse(R"([
+            {"id":"lighting","nodes":[{"id":"lamp","light":{"kind":"hemisphere"}}]}
+        ])");
+    }
+    CHECK_FALSE(decode_compiled_project(document));
+}
+
 TEST_CASE("Compiled Stage continuity and Room camera selection are validated", "[spatial]")
 {
     auto document = fixture("minimal");

@@ -25,6 +25,8 @@ it('strips default lighting fields from Save Contract but retains nondefaults', 
     ],
   });
   const hash = computeCompiledProjectSaveContract(baseline);
+  // Shared oracle with native_disk_project_validation_tests.cpp.
+  expect(hash).toBe('sc2:ff73a271a0b4153fe14e8c2186332293');
   const stage = baseline.stages!.at(-1)!;
   const existing = baseline.stages!.slice(0, -1);
   const withFlags = parseCompiledProjectWire({
@@ -55,6 +57,27 @@ it('strips default lighting fields from Save Contract but retains nondefaults', 
     ],
   });
   expect(computeCompiledProjectSaveContract(lit)).not.toBe(hash);
+});
+
+it('rejects Canvas mounts of transitively light-bearing Compositions', () => {
+  const wire = {
+    ...minimalGolden,
+    stages: [
+      ...minimalGolden.stages,
+      {
+        id: 'nested',
+        space: 'canvas-2d',
+        nodes: [{ id: 'instance', composition: { kind: 'composition', id: 'outer' } }],
+      },
+    ],
+    compositions: [
+      { id: 'outer', nodes: [{ id: 'child', composition: { kind: 'composition', id: 'inner' } }] },
+      { id: 'inner', nodes: [{ id: 'lamp', light: { kind: 'hemisphere' } }] },
+    ],
+  };
+  expect(compiledProjectWireSchema.safeParse(wire).success).toBe(false);
+  wire.stages.at(-1)!.space = 'world-3d';
+  expect(compiledProjectWireSchema.safeParse(wire).success).toBe(true);
 });
 
 it('requires consistent Asset-wide Model metadata in every compiled placement', () => {
