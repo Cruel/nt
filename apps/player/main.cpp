@@ -94,11 +94,12 @@ std::optional<std::vector<SmokeRuntimeAction>> read_smoke_runtime_actions(const 
             action.action != "load-autosave" && action.action != "continue" &&
             action.action != "skip" && action.action != "skip-blocked" &&
             action.action != "observe" && action.action != "observe-stages" &&
-            action.action != "observe-resources" && action.action != "capture-signal" &&
-            action.action != "replay-signal" && action.action != "capture-dialogue-advance" &&
-            action.action != "record-begin" && action.action != "record-capture" &&
-            action.action != "replay-begin" && action.action != "replay-batches" &&
-            action.action != "replay-activity" && action.action != "rate-30" &&
+            action.action != "observe-resources" && action.action != "observe-models" &&
+            action.action != "capture-signal" && action.action != "replay-signal" &&
+            action.action != "capture-dialogue-advance" && action.action != "record-begin" &&
+            action.action != "record-capture" && action.action != "replay-begin" &&
+            action.action != "replay-batches" && action.action != "replay-activity" &&
+            action.action != "rate-30" && action.action != "rate-60" &&
             action.action != "rate-120" && action.action != "replay-dialogue-advance" &&
             !action.action.starts_with("navigate:") &&
             !action.action.starts_with("inspect-feature:") &&
@@ -226,8 +227,11 @@ bool run_smoke_runtime_action(noveltea::Engine& engine, const SmokeRuntimeAction
         ok = EngineTooling::replay_smoke_controller_batches(engine);
     else if (action.action == "replay-activity")
         ok = EngineTooling::replay_smoke_activity_outcomes(engine);
-    else if (action.action == "rate-30" || action.action == "rate-120")
-        ok = EngineTooling::set_smoke_fixed_rate(engine, action.action == "rate-30" ? 30 : 120);
+    else if (action.action == "rate-30" || action.action == "rate-60" ||
+             action.action == "rate-120")
+        ok = EngineTooling::set_smoke_fixed_rate(engine, action.action == "rate-30"   ? 30
+                                                         : action.action == "rate-60" ? 60
+                                                                                      : 120);
     else if (action.action.starts_with("navigate:")) {
         const auto exit = core::RoomExitId::create(action.action.substr(9));
         ok = exit && dispatch(core::NavigateRoomInput{*exit.value_if()});
@@ -252,6 +256,8 @@ bool run_smoke_runtime_action(noveltea::Engine& engine, const SmokeRuntimeAction
         EngineTooling::arm_smoke_dialogue_advance_capture(engine);
     else if (action.action == "replay-dialogue-advance")
         ok = EngineTooling::replay_smoke_dialogue_advance(engine);
+    else if (action.action == "observe-models")
+        ok = EngineTooling::observe_smoke_models(engine, action.frame);
     else if (action.action == "observe-resources") {
         static std::vector<core::PresentationSnapshotRevision> revisions;
         ok = EngineTooling::observe_smoke_stage_resources(engine, action.frame, revisions);

@@ -23,12 +23,28 @@ The focused preparation/admission helper SHA-256 was
 `4c6209ac6ecde118d380171d26ac7db829fbebaa2a17c1481a30320c71ec57c0`.
 These are development artifact identities, not clean final-candidate provenance.
 
+Third development checkpoint: `a5ed369a83d03a6af75e50272dfb3e961bf6d64b`
+with working Debug-observer/driver changes. Fresh `web-editor-preview`
+(Emscripten, optimized, `NOVELTEA_ENABLE_MODEL_3D=ON`,
+`NOVELTEA_ENABLE_OZZ_ANIMATION=ON`) built in the same isolated worktree.
+The WASM SHA-256 was
+`931e9f3223726bbfcb52f7f15be8ce95af9bf2a539415d4dea44fbeb94ea42e2`.
+The native CLI and preparation helper were reused from the second checkpoint.
+The full artifact/fixture digests, renderer identities and individual
+subregion results are retained in
+`build/reports/issue-786/web-ozz-static/report.json`. Its `dirty` is true;
+this successful development parity run must be repeated on the clean final
+candidate. The reachable imported-Stage package, built from the revised
+five-color fixture, is
+`build/reports/issue-786/import-runtime-package/fixture.ntpkg` (SHA-256
+`a24812bb1716ce4af49425b18039f58b6ddaf89d01d2552bf539554e3791214c`).
+
 | Gate | Development result |
 | --- | --- |
-| Static material witness | Native 1280×720 French-locale software OpenGL (Mesa llvmpipe) readback: all eight named regions and both auxiliary subtree regions met the semantic checks, 100% in all 13 subregions. Focused native transport preparation passed. Exploratory Web run with the older local Web build rejected the newer `activeNodeCount` field; fresh matching Web build required. No parity result. |
+| Static material witness | Native 1280×720 French-locale software OpenGL (Mesa llvmpipe) versus actual Electron WebGL2 (SwiftShader) readback passed: all eight named regions and both auxiliary subtree regions met the semantic checks; 100% matching pixels in all 13 subregions. Maximum channel error 1/255 (blend interleave); all others 0/255. Fresh Ozz-enabled Web build resolved earlier stale-binary schema rejection. Mounted resource sharing and picking still require the Debug player witness. |
 | Articulated rigid | Native validation plus unique-index reorder, swapped duplicate ordinal rejection, and unchanged binding-key rename/reparent repair passed. Ozz-enabled native static scrub passed at 0, 500, 1200 and 2000 ms and a repeated 500 ms sample, with independent projected centroid, extent and area checks for disjoint Door translation/rotation, bound Marker Motion Track, Lever override and ambient Dial loop. Authored Controller and tracked region present. Comparison against live-ref and other live runtime axes remains outstanding. |
-| Stage import | Native dry-run/commit equality, A+B/C/D and descendant-only ownership, camera conversion and warnings, rejection of split clip and overwrite passed. Animated drawing and zero double-applied translation still require a runtime witness. |
-| Negative diagnostics | Native truncated glTF, unsupported skin/morph/Draco/lines, valid 513-node scene budget rejection, ambient tracked-ancestry and excluded clip rejection passed. The actual exported Prepared Model rejects a truncated artifact and outer-framed corrupt Ozz clip. Actual package bootstrap with either required Model feature removed rejects at `/package/required_features`. Spawn/lease preservation, actual feature-disabled player binaries and remaining promotion cases still require integrated checks. |
+| Stage import | Native dry-run/commit equality, A+B/C/D and descendant-only ownership, camera conversion and warnings, rejection of split clip and overwrite passed. Independent five-color readbacks at 0, 500, 1200 and 2000 ms verified expected projected centroids/extents/areas for A, B, C, D and Child without double-applied translation. The imported Stage is now reachable in the retained package. Exact mounted draw counts and resource identity await the Debug player run. |
+| Negative diagnostics | Native truncated glTF, unsupported skin/morph/Draco/lines, valid 513-node scene budget rejection, sheared-ancestor promotion rejection, ambient tracked-ancestry and excluded clip rejection passed. The actual exported Prepared Model rejects a truncated artifact and outer-framed corrupt Ozz clip. Actual package bootstrap with either required Model feature removed rejects at `/package/required_features`. Spawn/lease preservation and actual feature-disabled player binaries still require integrated checks. |
 | Authoring/schema | Native validation, record/manifest schema checks, authoring graph metadata check (9995 fields), Python oracle unit tests (3), JavaScript syntax check and editor typecheck passed. |
 | Animated package and feature closure | Ozz-off export correctly rejected with `model.evaluator_unavailable`. Ozz-on export passed with explicit acknowledgement of expected development localization fallback warnings. Five actual packages (animated, static-only, static root of animated Asset, primitive-only, Canvas-only) passed their expected Model feature closure and player bootstrap verification. 2D/primitive-only packages contain no Prepared Model geometry. Mounted player and actual disabled-binary checks remain open. |
 | Full Editor check/test | `pnpm -C editor run check` failed on pre-existing #607 JSX control-coverage drift in Model Asset, Model Playback, Scene/Dialogue, Stage and Motion Track editors. Full test suite not run. |
@@ -57,15 +73,19 @@ oracle unit tests also passed.
 
 ## Remaining V2 acceptance
 
-- Execute the Linux native and independent Editor WebGL2/WASM comparator with
-  all eight regions at <=3/255 per channel and >=99.5% matching pixels.
+- Repeat the passing Linux native and independent Editor WebGL2/WASM comparator
+  on the clean final candidate with all eight regions at <=3/255 per channel
+  and >=99.5% matching pixels.
   Prove shared geometry and sampler identity as well as behind-Model hit
   behavior, not just matching visible color.
-- Implement the live-ref / save-load / rollback / static-scrub / semantic-skip /
-  replay-cadence / pause-clock articulated comparisons at 500 and 1200 ms,
-  with equal authoritative Stage transform and Camera. Prove durable commit
-  and disposable pose isolation, bounded spawn atomicity and tracked hit geometry.
-- Complete the remaining Stage import and negative-diagnostics runtime witnesses.
+- Execute the new Debug-only actual player observer/driver for live-ref,
+  save-load, static-scrub oracle comparison, 30/60 Hz cadence, pause-clock,
+  durable/disposable Controller samples and bounded spawn at 500/1200 ms.
+  The driver is not yet validated against a matching Debug player; rollback,
+  semantic-skip and recorded semantic replay are still to be completed.
+  Keep authoritative Stage transform and Camera equal across all legs.
+- Complete the remaining exact mounted Stage import draw/lease and
+  negative-diagnostics runtime witnesses.
 - Recheck #778 cgltf host-only and #780 optional Ozz admission and mounted/packaged
   integration, exact configuration, actual disabled templates and link/binary
   closure. Development package/bootstrap mixed-source, Canvas and primitive-3D

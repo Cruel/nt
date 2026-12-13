@@ -5979,6 +5979,124 @@ bool EngineTooling::observe_smoke_stage_resources(
     return true;
 }
 
+bool EngineTooling::observe_smoke_models(const Engine& engine, std::uint32_t tick)
+{
+    using Json = nlohmann::json;
+    const auto& backend = engine.m_impl->m_stage_presentation;
+    const auto* frame = backend.input_resource_frame();
+    if (!frame || !frame->snapshot)
+        return false;
+    const auto& snapshot = *frame->snapshot;
+    Json outputs = Json::array();
+    for (const auto& output : backend.input_outputs()) {
+        if (!output.world)
+            continue;
+        const auto& world = output.world->geometry;
+        const auto stage = std::ranges::find_if(
+            snapshot.stages, [&](const auto& item) { return item.key == world.stage; });
+        if (stage == snapshot.stages.end())
+            return false;
+        Json result = {{"stage", stage->stage.text()}, {"cameraWorld", world.camera_world},
+                       {"view", world.matrices.view},  {"projection", world.matrices.projection},
+                       {"models", Json::array()},      {"regions", Json::array()}};
+        for (const auto& node : stage->nodes) {
+            const auto resource = frame->models.find(node.occurrence);
+            const auto pose = world.model_poses.find(node.occurrence);
+            if (resource == frame->models.end() || pose == world.model_poses.end())
+                continue;
+            const auto& asset = resource->second.geometry.asset();
+            const auto transform = std::ranges::find(world.evaluated_nodes, node.occurrence,
+                                                     &core::EvaluatedStageNode::occurrence);
+            if (transform == world.evaluated_nodes.end())
+                return false;
+            Json model = {{"node", node.key.address.terminal.back().text()},
+                          {"occurrence", node.occurrence.number()},
+                          {"transient", node.transient},
+                          {"stageWorld", transform->transform.world},
+                          {"asset", asset.path},
+                          {"geometry", reinterpret_cast<std::uintptr_t>(&asset)},
+                          {"pose", Json::object()},
+                          {"draws", Json::array()},
+                          {"textures", Json::array()},
+                          {"clips", Json::array()}};
+            for (const auto& sample : pose->second.nodes)
+                model["pose"][asset.model.nodes.at(sample.node).name] = sample.world;
+            for (const auto& draw : world.draws) {
+                if (draw.node != node.occurrence)
+                    continue;
+                const auto* part = std::get_if<core::WorldModelPrimitive>(&draw.attachment);
+                if (!part)
+                    continue;
+                const auto& buffers = asset.buffers.at(part->mesh).at(part->primitive);
+                model["draws"].push_back({{"node", asset.model.nodes.at(part->node).name},
+                                          {"world", draw.world},
+                                          {"vertices", buffers.vertices},
+                                          {"indices", buffers.indices}});
+            }
+            for (const auto& [slot, texture] : resource->second.textures) {
+                const auto& paint = texture.asset();
+                Json item = {{"slot", slot}, {"path", paint.path}, {"handle", paint.handle}};
+                if (paint.model_sampling) {
+                    item["wrapU"] = static_cast<unsigned>(paint.model_sampling->wrap_u);
+                    item["colorSpace"] = static_cast<unsigned>(paint.model_sampling->color_space);
+                }
+                model["textures"].push_back(std::move(item));
+            }
+            if (const auto playback = snapshot.model_playback.find(node.key);
+                playback != snapshot.model_playback.end()) {
+                for (const auto& [id, entry] : playback->second.entries())
+                    model["clips"].push_back(
+                        {{"clip", entry.request.clip},
+                         {"clock", entry.request.clock == core::ModelClock::Gameplay ? "gameplay"
+                                                                                     : "ambient"},
+                         {"elapsed", entry.elapsed},
+                         {"sample", playback->second.time(id).value_or(-1)}});
+            }
+            if (const auto motion = snapshot.model_motion_phases.find(node.key);
+                motion != snapshot.model_motion_phases.end())
+                model["motionUs"] = motion->second.elapsed_us;
+            result["models"].push_back(std::move(model));
+        }
+        if (result["models"].empty())
+            continue;
+        // Project explicit Region centers through the exact admitted camera,
+        // and query the same Stage stack picker used by normal input routing.
+        const auto vp = core::multiply(world.matrices.projection, world.matrices.view);
+        for (const auto& region : world.regions) {
+            const auto* box = std::get_if<core::InputBox>(&region.region.shape);
+            if (!box)
+                continue;
+            const auto center =
+                core::transform_point(region.world, {(box->minimum.x + box->maximum.x) / 2,
+                                                     (box->minimum.y + box->maximum.y) / 2,
+                                                     (box->minimum.z + box->maximum.z) / 2});
+            const auto clip = core::transform_point(vp, center);
+            const auto w = vp[3] * center.x + vp[7] * center.y + vp[11] * center.z + vp[15];
+            if (!std::isfinite(w) || w <= 0)
+                continue;
+            const Vec2 pointer{world.viewport.x + (clip.x / w + 1) * world.viewport.width / 2,
+                               world.viewport.y + (1 - clip.y / w) * world.viewport.height / 2};
+            const auto hit = backend.pick(pointer);
+            const auto owner =
+                std::ranges::find(stage->nodes, region.node, &core::MountedStageNode::occurrence);
+            if (owner == stage->nodes.end())
+                return false;
+            result["regions"].push_back(
+                {{"node", owner->key.address.terminal.back().text()},
+                 {"id", region.region.id.text()},
+                 {"world", region.world},
+                 {"pointer", {pointer.x, pointer.y}},
+                 {"hit", hit && hit->node == region.node && hit->region == region.region.id}});
+        }
+        outputs.push_back(std::move(result));
+    }
+    if (outputs.empty())
+        return false;
+    const auto report = Json{{"frame", tick}, {"outputs", std::move(outputs)}}.dump();
+    std::fprintf(stderr, "NOVELTEA_SMOKE_MODELS %s\n", report.c_str());
+    return true;
+}
+
 void EngineTooling::arm_smoke_dialogue_advance_capture(Engine& engine)
 {
     engine.m_impl->m_game_host.arm_smoke_dialogue_advance_capture();

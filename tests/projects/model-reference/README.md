@@ -31,6 +31,10 @@ scrub at 0, 500, 1200 and 2000 ms, including a repeated 500 ms seek. The oracle
 measures independent expected color centroids, projected extents and area for
 the rotating/translating Door, Motion Track Marker, Lever override and ambient
 Dial. It is a static-scrub witness, not proof of live Save/Load or Replay.
+The imported Stage is also rendered at four times with independent solid-color
+centroid/extent/area assertions for A, B, C, D and the promoted root's Child.
+The negative import case wraps C in a valid but sheared ancestor and verifies
+that selected-root promotion rejects it.
 
 Append `--package --preparation <noveltea-focused-preparation-certify>` with an
 Ozz-enabled native CLI and runtime package compiler identity to check animated,
@@ -38,6 +42,24 @@ static, mixed-source, primitive-only and Canvas-only feature closure, bootstrap
 admission and corrupt Prepared Model rejection. Append `--output <new-directory>`
 to retain the actual package variants, images and disposable Project after the
 run (the Project is intentionally mutated by the negative/closure tests).
+
+With the retained `fixture.ntpkg` and an Ozz-enabled **Debug** native player
+built from the same candidate, run the live Model witness:
+
+```sh
+xvfb-run -a python3 tests/native_cli/model_reference_player.py \
+  --player build/linux-debug/apps/player/noveltea-player \
+  --package <retained-output>/fixture.ntpkg \
+  --output <new-player-report-directory>
+```
+
+The Debug-only `observe-models` action reads the actual admitted World output:
+authoritative Model and region matrices, normal Stage picking, visual draw
+matrices, resource handles and durable playback phases. The driver checks
+static resource sharing/picking, imported draw counts, live 500/1200 ms pose,
+cadence and pause behavior, save/load, Controller commits and spawn bounds.
+It is under development; a successful static-scrub or package check is not a
+successful live-player run or full semantic Replay/Rollback/Skip witness.
 
 Static rendering (Linux with Xvfb):
 
