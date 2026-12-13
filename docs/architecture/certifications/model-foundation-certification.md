@@ -205,6 +205,12 @@ remain enabled.
 | Model ON, Ozz OFF | Animated | PASS: missing `model-3d-ozz` | `ff37f584e997aa38df61c20f740677d53fbf597f69e290f0a1332a671f8828e1` |
 | Model OFF, Ozz OFF | Static only | PASS: missing `model-3d` | `340708f4c5b0b7d2c26ae5dfcc1599e6d6749d7bfc1d96a69940a9d038ee8309` |
 
+The Model-disabled player also boots and renders the Canvas-only and
+primitive-3D packages successfully (five actual runtime frames each with
+retained screenshots, exit 0), without Model feature requirements. Reports
+are in `local-final-model-off-admit-canvas-only/` and
+`local-final-model-off-admit-primitive-only/`.
+
 The actual package hashes match the integrated checkpoint. Reports are in
 `local-final-ozz-off-template/` and `local-final-model-off-template/`, with
 build logs and configuration snapshots under `build/reports/issue-786/`.
