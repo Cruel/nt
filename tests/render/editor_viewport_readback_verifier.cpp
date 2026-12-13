@@ -89,7 +89,8 @@ struct Fixture {
                             std::optional<CameraMatrices> grid_camera = std::nullopt,
                             const StageSurfacePass* right_output = nullptr,
                             WorldSelectionStyle style = {},
-                            std::vector<EditorWorldBoundsEdge> bounds = {})
+                            std::vector<EditorWorldBoundsEdge> bounds = {},
+                            std::vector<EditorWorldBoundsEdge> light_markers = {})
     {
         const auto allocations_before = renderer.spatial_render_counters();
         renderer.begin_frame();
@@ -99,10 +100,10 @@ struct Fixture {
         if (exhaust_pool)
             while (auto lease = renderer.allocate_stage_surface({0, 0, 1, 1}))
                 occupied.push_back(std::move(lease).value());
-        if (!targets.empty() || grid_camera || !bounds.empty())
+        if (!targets.empty() || grid_camera || !bounds.empty() || !light_markers.empty())
             renderer.set_editor_world_overlays(
                 {{pass.target->surface, std::move(targets), grid_camera, std::move(fallback), style,
-                  std::move(bounds)}});
+                  std::move(bounds), std::move(light_markers)}});
         if (right_output) {
             const std::array passes{pass, *right_output};
             REQUIRE(renderer.draw_stage_surface_passes(passes, {}));
@@ -230,6 +231,16 @@ TEST_CASE("World editor depth replay retains visible and hidden coverage and rel
     CHECK(Fixture::changed_region(neutral, bounds_on, 36, 76, 62, 66) > 20);
     CHECK(Fixture::changed_region(bounds_on, bounds_visible, 82, 96, 62, 66) > 5);
     CHECK(Fixture::changed_region(neutral, bounds_visible, 82, 96, 62, 66) == 0);
+
+    // Passive light icons must not use the x-ray bounds channel, even when
+    // the user enables occluded selection bounds.
+    bounds_style.occluded_bounds = true;
+    const auto passive = fixture.draw(pass, {}, true, false, {}, false, std::nullopt, nullptr,
+                                      bounds_style, {}, bounds);
+    CHECK(Fixture::changed_region(neutral, passive, 36, 76, 62, 66) > 20);
+    CHECK(Fixture::changed_region(neutral, passive, 82, 96, 62, 66) == 0);
+    const auto suppressed = fixture.draw(pass, {}, false);
+    CHECK(Fixture::changed_region(neutral, suppressed, 0, size, 0, size) == 0);
 
     // A blended foreground mesh is normally depth-write disabled, but opaque
     // portions still conceal the rear silhouette in the presented image.

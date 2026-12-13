@@ -837,6 +837,7 @@ pick_viewport_output_bounded(const core::StageSnapshot& snapshot, const Viewport
         const auto ray =
             core::camera_ray(geometry.projection, geometry.camera_world, geometry.viewport, point);
         float nearest = std::numeric_limits<float>::infinity();
+        float marker_occluder = nearest;
         if (ray) {
             const auto model_hits =
                 output.model_inputs
@@ -861,23 +862,29 @@ pick_viewport_output_bounded(const core::StageSnapshot& snapshot, const Viewport
                     const auto& box = std::get<core::InputBox>(draw.shape);
                     intersection = core::intersect_box(*ray, draw.world, box.minimum, box.maximum);
                 }
+                if (!intersection ||
+                    (intersection->distance > nearest &&
+                     (!output.include_markers || intersection->distance > marker_occluder)))
+                    continue;
+                float alpha = 1.f;
+                if (output.alpha && intersection->uv) {
+                    auto uv = *intersection->uv;
+                    if (const auto* visual = std::get_if<core::Visual>(&draw.attachment))
+                        uv = {visual->source_uv.x + uv.x * visual->source_uv.width,
+                              visual->source_uv.y + uv.y * visual->source_uv.height};
+                    alpha = output.alpha(draw.node, draw.attachment_index, uv).value_or(1.f);
+                }
+                const bool transparent =
+                    !std::holds_alternative<core::WorldModelPrimitive>(draw.attachment) &&
+                            output.world_transparent
+                        ? output.world_transparent(draw.node, draw.attachment_index)
+                        : draw.transparent;
+                // Match the editor mask's alpha-tested depth replay for passive markers.
+                if (output.include_markers && alpha >= (transparent ? .5f : .05f))
+                    marker_occluder = std::min(marker_occluder, intersection->distance);
                 // Match LEQUAL and sequential draw order: the later draw wins exact ties.
-                if (intersection && intersection->distance <= nearest) {
-                    bool visible = true;
-                    if (output.alpha && intersection->uv) {
-                        auto uv = *intersection->uv;
-                        if (const auto* visual = std::get_if<core::Visual>(&draw.attachment))
-                            uv = {visual->source_uv.x + uv.x * visual->source_uv.width,
-                                  visual->source_uv.y + uv.y * visual->source_uv.height};
-                        const auto alpha = output.alpha(draw.node, draw.attachment_index, uv);
-                        visible = !alpha || *alpha >= 1.f / 255.f;
-                    }
+                if (intersection->distance <= nearest) {
                     if (output.alpha) {
-                        const bool transparent =
-                            !std::holds_alternative<core::WorldModelPrimitive>(draw.attachment) &&
-                                    output.world_transparent
-                                ? output.world_transparent(draw.node, draw.attachment_index)
-                                : draw.transparent;
                         // Opaque geometry replaces both color and depth,
                         // including zero-alpha fragments. Transparent
                         // geometry blends in render order without depth writes.
@@ -886,7 +893,7 @@ pick_viewport_output_bounded(const core::StageSnapshot& snapshot, const Viewport
                             hit.reset();
                             model_hit.reset();
                         }
-                        if (visible) {
+                        if (alpha >= 1.f / 255.f) {
                             hit = draw.node;
                             model_hit = model_hits.empty() ? std::nullopt : model_hits[i];
                         }
@@ -898,18 +905,43 @@ pick_viewport_output_bounded(const core::StageSnapshot& snapshot, const Viewport
                 }
             }
         }
-        if (!hit && ray && output.include_markers) {
+        if (ray && output.include_markers) {
             const auto stage = std::ranges::find_if(
                 snapshot.stages, [&](const auto& item) { return item.key == geometry.stage; });
-            if (stage != snapshot.stages.end())
+            if (stage != snapshot.stages.end()) {
+                const bool had_draw_hit = hit.has_value();
+                std::optional<core::StageOccurrenceId> front_marker;
                 for (const auto& node : stage->nodes) {
-                    if (!core::stage_node_visible(*stage, node))
+                    const bool front = output.front_light_marker && output.front_light_marker(node);
+                    if (!front && !core::stage_node_visible(*stage, node))
                         continue;
                     const auto pose = std::ranges::find(geometry.evaluated_nodes, node.occurrence,
                                                         &core::EvaluatedStageNode::occurrence);
                     if (pose == geometry.evaluated_nodes.end())
                         continue;
                     for (const auto& attachment : node.attachments) {
+                        if (const auto* light = std::get_if<core::Light>(&attachment)) {
+                            const auto world = world_light_transform(*stage, geometry, node);
+                            const auto marker =
+                                world ? world_light_marker(geometry, *world, light->kind,
+                                                           output.reference_per_logical)
+                                      : std::nullopt;
+                            const auto distance =
+                                marker ? pick_world_light_marker(geometry, *marker, *ray, point)
+                                       : std::nullopt;
+                            if (distance && front) {
+                                // The selected icon is painted in front, in node order.
+                                front_marker = node.occurrence;
+                            } else if (distance && *distance <= marker_occluder) {
+                                marker_occluder = *distance;
+                                nearest = std::min(nearest, *distance);
+                                hit = node.occurrence;
+                                model_hit.reset();
+                            }
+                            continue;
+                        }
+                        if (had_draw_hit || !core::stage_node_visible(*stage, node))
+                            continue;
                         const auto shape = world_attachment_edit_geometry(attachment);
                         if (!shape)
                             continue;
@@ -924,10 +956,16 @@ pick_viewport_output_bounded(const core::StageSnapshot& snapshot, const Viewport
                         }
                         if (intersection && intersection->distance <= nearest) {
                             nearest = intersection->distance;
+                            marker_occluder = std::min(marker_occluder, nearest);
                             hit = node.occurrence;
                         }
                     }
                 }
+                if (front_marker) {
+                    hit = front_marker;
+                    model_hit.reset();
+                }
+            }
         }
     } else {
         for (auto draw = output.canvas.sprites.rbegin(); draw != output.canvas.sprites.rend();

@@ -67,6 +67,9 @@ struct EditorWorldOverlayOutput {
     QuadBatch fallback;
     WorldSelectionStyle selection_style;
     std::vector<EditorWorldBoundsEdge> bounds;
+    // Passive light icons use the depth-tested channel only, never the x-ray
+    // bounds channel or the unoccluded fallback.
+    std::vector<EditorWorldBoundsEdge> light_markers;
 };
 #endif
 

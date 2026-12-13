@@ -69,6 +69,8 @@ struct ViewportPickOutput {
     // Borrowed from the same committed frame as the evaluated World draws.
     const core::ModelPoseInputMap* model_inputs = nullptr;
     std::function<void()> model_triangle_cap_diagnostic = {};
+    float reference_per_logical = 1.f;
+    std::function<bool(const core::MountedStageNode&)> front_light_marker = {};
 };
 
 inline constexpr std::size_t model_pick_triangle_cap = 262144;

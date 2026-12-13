@@ -723,6 +723,133 @@ TEST_CASE("World attachment-only nodes have native authoring pick and marquee ge
     }
 }
 
+TEST_CASE("World light markers remain screen sized and are selectable only in Edit",
+          "[viewport-edit]")
+{
+    using namespace noveltea::editor_preview;
+    SpatialDefinitions source;
+    const auto stage_id = id<StageId>("world");
+    StageNode camera{.id = id<StageNodeId>("camera")};
+    camera.transform.position = {0, 0, 5};
+    camera.attachments.emplace_back(Camera{Perspective3D{60, .1f, 100}});
+    StageNode light{.id = id<StageNodeId>("light")};
+    light.attachments.emplace_back(Light{LightKind::Point});
+    source.stages.emplace(stage_id,
+                          Stage{stage_id,
+                                StageSpace::World3D,
+                                {camera, light},
+                                {{{{}, {camera.id}}, ViewportOutput{.admits_input = false}}}});
+    StageMount mount{{ShellPresentationOwner{ShellPresentationScopeId::from_number(1)},
+                      id<StageMountSlotId>("main")},
+                     stage_id};
+    StageOccurrences occurrences;
+    REQUIRE(occurrences.recompose(source, {mount}));
+    const auto& snapshot = occurrences.snapshot();
+    const Rect viewport{0, 0, 200, 200};
+    const auto& stage = snapshot.stages.front();
+    auto world = evaluate_world_output(stage, snapshot.outputs.front(), viewport, {});
+    REQUIRE(world);
+    auto& frame = world.value();
+    const CanvasStageOutputFrame canvas{mount.key, frame.camera, viewport, false, {}, {}};
+    ViewportPickOutput output{canvas, &frame};
+    const auto* node = pick_viewport_output(snapshot, output, viewport, {110, 100});
+    REQUIRE(node);
+    CHECK(node->key.address.terminal == StageNodePath{light.id});
+    CHECK_FALSE(pick_viewport_output(snapshot, output, viewport, {113, 100}));
+    output.reference_per_logical = 2;
+    CHECK(pick_viewport_output(snapshot, output, viewport, {120, 100}) == node);
+    output.include_markers = false;
+    CHECK_FALSE(pick_viewport_output(snapshot, output, viewport, {100, 100}));
+    CHECK_FALSE(pick_world_output(frame, {100, 100}));
+    output.include_markers = true;
+    output.reference_per_logical = 1;
+
+    for (auto kind :
+         {LightKind::Hemisphere, LightKind::Directional, LightKind::Point, LightKind::Spot}) {
+        for (float depth : {0.f, -10.f, 4.f}) {
+            auto matrix = identity_matrix;
+            matrix[14] = depth;
+            const auto marker = world_light_marker(frame, matrix, kind);
+            REQUIRE(marker);
+            CHECK(marker->radius == Approx(12));
+            REQUIRE_FALSE(marker->edges.empty());
+            for (const auto& edge : marker->edges)
+                for (const auto p : {edge.a, edge.b}) {
+                    const auto screen = project_world_point(frame, p);
+                    REQUIRE(screen);
+                    CHECK(std::hypot(screen->x - marker->center.x, screen->y - marker->center.y) <=
+                          12.001f);
+                }
+        }
+    }
+
+    // A visible foreground draw blocks the marker, but the same draw behind
+    // the marker does not. Picking the proxy never adds a runtime draw.
+    auto blocker = identity_matrix;
+    blocker[14] = 1;
+    frame.draws.push_back({frame.camera, 0, Visual{}, blocker, Rect{-1, -1, 2, 2}, false});
+    const auto* foreground = pick_viewport_output(snapshot, output, viewport, {100, 100});
+    REQUIRE(foreground);
+    CHECK(foreground->occurrence == frame.camera);
+    output.front_light_marker = [&](const auto& item) {
+        return item.occurrence == node->occurrence;
+    };
+    CHECK(pick_viewport_output(snapshot, output, viewport, {100, 100}) == node);
+    output.front_light_marker = {};
+    frame.draws.back().world[14] = -1;
+    CHECK(pick_viewport_output(snapshot, output, viewport, {100, 100}) == node);
+}
+
+TEST_CASE("World light guides use authored light dimensions rather than node scale",
+          "[viewport-edit]")
+{
+    using namespace noveltea::editor_preview;
+    auto matrix = identity_matrix;
+    matrix[0] = 2;
+    matrix[5] = 3;
+    matrix[10] = 4;
+    matrix[12] = 5;
+    const Vec3 anchor{5, 0, 0};
+    const auto distance = [&](Vec3 p) {
+        return std::hypot(p.x - anchor.x, p.y - anchor.y, p.z - anchor.z);
+    };
+    const auto point =
+        world_light_wireframe(matrix, Light{.kind = LightKind::Point, .range = 3}, .2f);
+    REQUIRE(point.size() == 96);
+    for (const auto& edge : point) {
+        CHECK(distance(edge.a) == Approx(3));
+        CHECK(distance(edge.b) == Approx(3));
+    }
+    const auto spot = world_light_wireframe(matrix,
+                                            Light{.kind = LightKind::Spot,
+                                                  .range = 4,
+                                                  .inner_cone_angle_deg = 15,
+                                                  .outer_cone_angle_deg = 45},
+                                            .2f);
+    REQUIRE(spot.size() == 56);
+    for (const auto& edge : spot) {
+        CHECK(distance(edge.b) == Approx(4));
+        CHECK(edge.b.z < 0);
+    }
+    const auto directional = world_light_wireframe(matrix,
+                                                   Light{.kind = LightKind::Directional,
+                                                         .cast_shadows = true,
+                                                         .shadow_extent = 2,
+                                                         .shadow_near = 1,
+                                                         .shadow_far = 6},
+                                                   .2f);
+    REQUIRE(directional.size() == 17);
+    CHECK(directional.front().b.z == Approx(-.8f));
+    CHECK(std::ranges::count_if(directional, [](const auto& edge) { return edge.dashed; }) == 12);
+    for (const auto& edge : directional)
+        if (edge.dashed)
+            for (const auto p : {edge.a, edge.b}) {
+                CHECK(std::abs(p.x - anchor.x) == Approx(2));
+                CHECK(std::abs(p.y) == Approx(2));
+                CHECK((p.z == -1 || p.z == -6));
+            }
+}
+
 TEST_CASE("Native viewport World selection favors the later exact depth tie", "[viewport-edit]")
 {
     SpatialDefinitions source;

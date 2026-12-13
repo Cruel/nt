@@ -745,7 +745,8 @@ void world_helper_box(QuadBatch& batch, const core::WorldStageOutputFrame& geome
         }
 }
 
-void world_node_helpers(QuadBatch& batch, const core::WorldStageOutputFrame& geometry,
+void world_node_helpers(QuadBatch& batch, const core::MountedStage& stage,
+                        const core::WorldStageOutputFrame& geometry,
                         const core::MountedStageNode& node, Color color)
 {
     const auto pose = std::ranges::find(geometry.evaluated_nodes, node.occurrence,
@@ -759,6 +760,23 @@ void world_node_helpers(QuadBatch& batch, const core::WorldStageOutputFrame& geo
     };
     bool has_helper = false;
     for (const auto& attachment : node.attachments) {
+        if (const auto* authored = std::get_if<core::Light>(&attachment)) {
+            const auto light = core::apply_light_override(*authored, node.desired_light);
+            if (const auto light_world = world_light_transform(stage, geometry, node)) {
+                const auto marker = world_light_marker(
+                    geometry, *light_world, authored->kind,
+                    EngineTooling::focused_stage_reference_per_logical_pixel(*g_engine));
+                if (marker)
+                    for (const auto& edge : marker->edges)
+                        world_helper_segment(batch, geometry, edge.a, edge.b, color);
+                if (light)
+                    for (const auto& edge : world_light_wireframe(
+                             *light_world, *light, marker ? marker->world_radius : .2f))
+                        world_helper_segment(batch, geometry, edge.a, edge.b, color, edge.dashed);
+            }
+            has_helper = true;
+            continue;
+        }
         const auto* camera = std::get_if<core::Camera>(&attachment);
         if (!camera)
             continue;
@@ -841,6 +859,29 @@ std::vector<EditorWorldOverlayOutput> world_overlay(const RealizedStageFrame& fr
         EditorWorldOverlayOutput overlay_output{output.world->pass.target->surface, {}};
         const auto& style = current_viewport_style().selection;
         overlay_output.selection_style = style;
+        const auto reference_per_logical =
+            EngineTooling::focused_stage_reference_per_logical_pixel(*g_engine);
+        for (const auto& node : stage->nodes) {
+            if (selected(node) && !selected_model_node)
+                continue;
+            if (!core::stage_node_visible(*stage, node))
+                continue;
+            for (const auto& attachment : node.attachments)
+                if (const auto* light = std::get_if<core::Light>(&attachment)) {
+                    const auto world = world_light_transform(*stage, output.world->geometry, node);
+                    if (!world)
+                        continue;
+                    if (auto marker = world_light_marker(output.world->geometry, *world,
+                                                         light->kind, reference_per_logical)) {
+                        const bool read_only = !overlay.writable(*stage, node);
+                        for (auto& edge : marker->edges)
+                            edge.read_only = read_only;
+                        overlay_output.light_markers.insert(overlay_output.light_markers.end(),
+                                                            marker->edges.begin(),
+                                                            marker->edges.end());
+                    }
+                }
+        }
         if (show_grid)
             overlay_output.grid_camera = output.world->geometry.matrices;
         std::vector<core::StageOccurrenceId> selection;
@@ -943,7 +984,7 @@ std::vector<EditorWorldOverlayOutput> world_overlay(const RealizedStageFrame& fr
             }
         }
         if (!overlay_output.targets.empty() || !overlay_output.bounds.empty() ||
-            overlay_output.grid_camera)
+            !overlay_output.light_markers.empty() || overlay_output.grid_camera)
             result.push_back(std::move(overlay_output));
     }
     return result;
@@ -991,7 +1032,9 @@ ViewportPickOutput make_pick_output(const RealizedStageFrame& frame,
             [] {
                 emscripten_log(EM_LOG_WARN,
                                "model.editor_pick_triangle_cap: Model picking used bounds.");
-            }};
+            },
+            EngineTooling::focused_stage_reference_per_logical_pixel(*g_engine),
+            [](const auto& node) { return selected(node) && !selected_model_node; }};
 }
 
 std::vector<EditorGizmoDraw> gizmo_overlay(const RealizedStageFrame& frame)
@@ -1351,7 +1394,7 @@ QuadBatch selection_overlay_for_output(const RealizedStageFrame& frame, std::siz
                 }
             }
             if (is_selected)
-                world_node_helpers(batch, geometry, *node, color);
+                world_node_helpers(batch, *stage, geometry, *node, color);
         } else
             for (const auto& draw : output.geometry.sprites) {
                 if (draw.node != node->occurrence)

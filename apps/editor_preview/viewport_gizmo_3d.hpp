@@ -136,6 +136,30 @@ struct WorldSelectionBounds {
     core::StageOccurrenceId root;
     std::vector<std::array<Vec3, 2>> edges;
 };
+
+struct WorldLightMarker {
+    Vec3 anchor;
+    Vec2 center;
+    float radius;
+    float world_radius;
+    std::vector<EditorWorldBoundsEdge> edges;
+};
+struct WorldLightWireEdge {
+    Vec3 a;
+    Vec3 b;
+    bool dashed = false;
+};
+[[nodiscard]] std::optional<core::Mat4>
+world_light_transform(const core::MountedStage& stage, const core::WorldStageOutputFrame& output,
+                      const core::MountedStageNode& node);
+[[nodiscard]] std::optional<WorldLightMarker>
+world_light_marker(const core::WorldStageOutputFrame& output, const core::Mat4& world,
+                   core::LightKind kind, float reference_per_logical = 1.f);
+[[nodiscard]] std::optional<float>
+pick_world_light_marker(const core::WorldStageOutputFrame& output, const WorldLightMarker& marker,
+                        const core::SpatialRay& ray, Vec2 pointer);
+[[nodiscard]] std::vector<WorldLightWireEdge>
+world_light_wireframe(const core::Mat4& world, const core::Light& light, float icon_radius);
 [[nodiscard]] std::vector<WorldSelectionBounds>
 world_selection_bounds(const core::MountedStage& stage, const core::WorldStageOutputFrame& output,
                        std::span<const core::StageOccurrenceId> selection);

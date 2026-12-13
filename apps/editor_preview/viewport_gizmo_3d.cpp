@@ -192,6 +192,176 @@ Vec3 add(Vec3 a, Vec3 b) { return {a.x + b.x, a.y + b.y, a.z + b.z}; }
 Vec3 sub(Vec3 a, Vec3 b) { return add(a, scaled(b, -1)); }
 constexpr float pi = std::numbers::pi_v<float>;
 
+} // namespace
+
+std::optional<core::Mat4> world_light_transform(const core::MountedStage& stage,
+                                                const core::WorldStageOutputFrame& output,
+                                                const core::MountedStageNode& node)
+{
+    const auto pose = std::ranges::find(output.evaluated_nodes, node.occurrence,
+                                        &core::EvaluatedStageNode::occurrence);
+    if (pose == output.evaluated_nodes.end())
+        return std::nullopt;
+    if (pose->transform.local.billboard == core::Billboard::None)
+        return pose->transform.world;
+    // Lights use the logical pose, never the camera-facing drawable pose.
+    const auto parent = authored_parent_world(stage, output, node);
+    const auto local = core::local_matrix(pose->transform.local);
+    return parent && local ? std::optional{core::multiply(*parent, *local)} : std::nullopt;
+}
+
+std::optional<WorldLightMarker> world_light_marker(const core::WorldStageOutputFrame& output,
+                                                   const core::Mat4& world, core::LightKind kind,
+                                                   float reference_per_logical)
+{
+    const auto anchor = core::transform_point(world, {});
+    const auto center = project_world_point(output, anchor);
+    const auto camera = core::inverse_affine(output.matrices.view);
+    if (!center || !camera || !std::isfinite(reference_per_logical) || reference_per_logical <= 0 ||
+        output.viewport.width <= 0 || output.viewport.height <= 0)
+        return std::nullopt;
+    const float radius = 12.f * reference_per_logical;
+    const auto& p = output.matrices.projection;
+    const auto view = core::transform_point(output.matrices.view, anchor);
+    const float w = p[11] * view.z + p[15];
+    const float sx = 2 * radius * w / (p[0] * output.viewport.width);
+    const float sy = 2 * radius * w / (p[5] * output.viewport.height);
+    if (!std::isfinite(sx) || !std::isfinite(sy) || sx <= 0 || sy <= 0)
+        return std::nullopt;
+    WorldLightMarker result{anchor, *center, radius, sy, {}};
+    const auto point = [&](Vec2 v) {
+        return add(anchor, core::transform_vector(*camera, {v.x * sx, v.y * sy, 0}));
+    };
+    const auto edge = [&](Vec2 a, Vec2 b) { result.edges.push_back({point(a), point(b), false}); };
+    const auto arc = [&](float r, float start, float end, int segments) {
+        for (int i = 0; i < segments; ++i) {
+            const float a = start + (end - start) * i / segments;
+            const float b = start + (end - start) * (i + 1) / segments;
+            edge({r * std::cos(a), r * std::sin(a)}, {r * std::cos(b), r * std::sin(b)});
+        }
+    };
+    switch (kind) {
+    case core::LightKind::Hemisphere:
+        arc(.85f, 0, pi, 12);
+        arc(.85f, pi, 2 * pi, 12);
+        edge({-.85f, 0}, {.85f, 0});
+        break;
+    case core::LightKind::Directional:
+        for (float y : {-.45f, 0.f, .45f}) {
+            edge({-.8f, y}, {.8f, y});
+            edge({.8f, y}, {.45f, y + .25f});
+            edge({.8f, y}, {.45f, y - .25f});
+        }
+        break;
+    case core::LightKind::Point:
+        arc(.45f, 0, 2 * pi, 16);
+        for (int i = 0; i < 8; ++i) {
+            const float a = i * pi / 4;
+            edge({.65f * std::cos(a), .65f * std::sin(a)}, {std::cos(a), std::sin(a)});
+        }
+        break;
+    case core::LightKind::Spot:
+        edge({0, .85f}, {-.8f, -.5f});
+        edge({0, .85f}, {.8f, -.5f});
+        edge({-.8f, -.5f}, {.8f, -.5f});
+        edge({0, .85f}, {0, -.5f});
+        break;
+    }
+    return result;
+}
+
+std::optional<float> pick_world_light_marker(const core::WorldStageOutputFrame& output,
+                                             const WorldLightMarker& marker,
+                                             const core::SpatialRay& ray, Vec2 pointer)
+{
+    if (std::hypot(pointer.x - marker.center.x, pointer.y - marker.center.y) > marker.radius)
+        return std::nullopt;
+    // The icon lies in the view-space plane through the evaluated light origin.
+    const auto origin = core::transform_point(output.matrices.view, ray.origin);
+    const auto direction = core::transform_vector(output.matrices.view, ray.direction);
+    if (std::abs(direction.z) < tolerance)
+        return std::nullopt;
+    const float t =
+        (core::transform_point(output.matrices.view, marker.anchor).z - origin.z) / direction.z;
+    if (!std::isfinite(t) || t < ray.minimum_distance || t > ray.maximum_distance)
+        return std::nullopt;
+    return t;
+}
+
+std::vector<WorldLightWireEdge> world_light_wireframe(const core::Mat4& world,
+                                                      const core::Light& light, float icon_radius)
+{
+    const auto anchor = core::transform_point(world, {});
+    // Match lighting's normalized transformed -Z; node scale does not change range.
+    const auto z = unit(core::transform_vector(world, {0, 0, -1})).value_or(Vec3{0, 0, -1});
+    const Vec3 up = std::abs(z.y) > .99f ? Vec3{1, 0, 0} : Vec3{0, 1, 0};
+    const auto x = unit(cross(z, up)).value_or(Vec3{1, 0, 0});
+    const auto y = cross(x, z);
+    const auto point = [&](Vec3 p) {
+        return add(anchor, add(scaled(x, p.x), add(scaled(y, p.y), scaled(z, p.z))));
+    };
+    std::vector<WorldLightWireEdge> edges;
+    const auto edge = [&](Vec3 a, Vec3 b, bool dashed = false) {
+        if (a != b)
+            edges.push_back({point(a), point(b), dashed});
+    };
+    const auto ring = [&](Vec3 center, Vec3 a, Vec3 b, float radius, int segments,
+                          float start = 0.f, float end = 2 * pi) {
+        const auto at = [&](int i) {
+            const float angle = start + (end - start) * i / segments;
+            return add(center, add(scaled(a, radius * std::cos(angle)),
+                                   scaled(b, radius * std::sin(angle))));
+        };
+        for (int i = 0; i < segments; ++i)
+            edge(at(i), at(i + 1));
+    };
+    switch (light.kind) {
+    case core::LightKind::Hemisphere:
+        // Hemisphere irradiance is aligned to global Y, not the node rotation.
+        // The selected billboard icon supplies the two arcs instead.
+        break;
+    case core::LightKind::Directional: {
+        const float length = 4 * icon_radius;
+        edge({}, {0, 0, length});
+        for (const auto side : {Vec3{1, 0, 0}, Vec3{-1, 0, 0}, Vec3{0, 1, 0}, Vec3{0, -1, 0}})
+            edge({0, 0, length}, add(scaled(side, icon_radius), {0, 0, length - icon_radius}));
+        if (light.cast_shadows) {
+            const float e = light.shadow_extent;
+            std::array<Vec3, 8> corners;
+            for (int i = 0; i < 8; ++i)
+                corners[i] = {i & 1 ? e : -e, i & 2 ? e : -e,
+                              i & 4 ? light.shadow_far : light.shadow_near};
+            for (int i = 0; i < 8; ++i)
+                for (int bit : {1, 2, 4})
+                    if ((i ^ bit) > i)
+                        edge(corners[i], corners[i ^ bit], true);
+        }
+        break;
+    }
+    case core::LightKind::Point:
+        ring({}, basis[0], basis[1], light.range, 32);
+        ring({}, basis[0], basis[2], light.range, 32);
+        ring({}, basis[1], basis[2], light.range, 32);
+        break;
+    case core::LightKind::Spot:
+        for (const float degrees : {light.inner_cone_angle_deg, light.outer_cone_angle_deg}) {
+            const float angle = degrees * pi / 180;
+            const float radius = light.range * std::sin(angle);
+            const float depth = light.range * std::cos(angle);
+            if (radius > 0)
+                ring({0, 0, depth}, basis[0], basis[1], radius, 24);
+            for (int i = 0; i < (radius > 0 ? 4 : 1); ++i) {
+                const float a = i * pi / 2;
+                edge({}, {radius * std::cos(a), radius * std::sin(a), depth});
+            }
+        }
+        break;
+    }
+    return edges;
+}
+
+namespace {
+
 void face(EditorGizmoMesh& mesh, Vec3 a, Vec3 b, Vec3 c, Vec3 d, Color color)
 {
     const auto normal = unit(cross(sub(b, a), sub(c, a)));

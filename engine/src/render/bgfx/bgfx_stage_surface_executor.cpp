@@ -653,7 +653,7 @@ void StageSurfaceExecutor::submit_editor_masks(
         const auto request = std::ranges::find(m_editor_overlays, pass.target->surface,
                                                &EditorWorldOverlayOutput::output);
         if (request == m_editor_overlays.end() ||
-            (request->targets.empty() && request->bounds.empty()))
+            (request->targets.empty() && request->bounds.empty() && request->light_markers.empty()))
             continue;
         const auto target_for = [&](const WorldMeshCommand& command) {
             return std::ranges::find_if(request->targets, [&](const auto& target) {
@@ -662,7 +662,7 @@ void StageSurfaceExecutor::submit_editor_masks(
                        (target.selected || target.hovered);
             });
         };
-        if (request->bounds.empty() &&
+        if (request->bounds.empty() && request->light_markers.empty() &&
             std::ranges::none_of(world->commands, [&](const auto& command) {
                 return target_for(command) != request->targets.end();
             }))
@@ -680,6 +680,8 @@ void StageSurfaceExecutor::submit_editor_masks(
         }
         vertices += 4 * request->bounds.size();
         indices += 4 * request->bounds.size();
+        vertices += 2 * request->light_markers.size();
+        indices += 2 * request->light_markers.size();
         if (!world_transient_capacity(vertices, indices))
             continue;
         // WebGL2 cannot attach the runtime write-only depth renderbuffer to
@@ -729,7 +731,8 @@ void StageSurfaceExecutor::submit_editor_masks(
         if (complete)
             complete = m_geometry.submit_editor_bounds(view, request->bounds, false) &&
                        (!request->selection_style.occluded_bounds ||
-                        m_geometry.submit_editor_bounds(view, request->bounds, true));
+                        m_geometry.submit_editor_bounds(view, request->bounds, true)) &&
+                       m_geometry.submit_editor_bounds(view, request->light_markers, false);
         m_editor_masks.back().complete = complete;
     }
 }

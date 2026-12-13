@@ -1046,6 +1046,14 @@ depend on the mask pool or allocate World surfaces. The unified hover path
 clears both states before each pick and returns on a gizmo hit before
 testing the underlying scene.
 
+World3D Edit also shows screen-sized Light attachment icons. Passive icons
+share the output's alpha-tested depth mask and a bounded viewport pick proxy;
+selected icons and kind-specific direction, range, cone, and directional
+shadow-volume guides use the front authoring overlay. The guides are not
+attachment handles: edit Light properties in the Inspector and use ordinary
+node TRS tools to position or aim a Light. Preview and runtime captures have
+no Light authoring overlays.
+
 Canvas Pivot Edit is a lease configuration flag (default off) for a single
 writable Canvas2D Stage or standalone Composition selection. Both position
 and pivot must be unbound and writable, including during speculative replay.
