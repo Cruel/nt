@@ -71,6 +71,9 @@ struct YamlValueEdit {
     // Commented defaults remain explicitly present for Keep, as in #449.
     std::optional<std::string> omission_default_json;
     YamlEditOperation operation = YamlEditOperation::Upsert;
+    // Opt in to canonical emitter spelling for a root mapping's flow value,
+    // without formatting unrelated source fields.
+    bool canonical_root_flow = false;
 };
 
 // Parallel certification-only host codec: no production writer, schema or workspace authority.

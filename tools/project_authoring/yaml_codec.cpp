@@ -1013,6 +1013,19 @@ std::string apply_one(std::string_view source, const YamlValueEdit& edit)
         throw SourceFailure("Cannot replace a commented YAML subtree as one value.", *start);
     std::string result(source);
     auto encoded = emit_source_value(replacement, node);
+    if (edit.canonical_root_flow) {
+        if (parts.size() != 1 || !replacement.is_object() || fy_node_get_style(node) != FYNS_FLOW)
+            throw SourceFailure("Canonical flow replacement requires a root flow mapping value.");
+        // Format a standalone value at the same indentation as the actual
+        // root mapping. The surrounding source and annotations stay intact.
+        const std::string prefix = "value: ";
+        const auto formatted = format_yaml_source(prefix + encoded + "\n");
+        if (!formatted.accepted || !formatted.source.starts_with(prefix) ||
+            !formatted.source.ends_with('\n'))
+            throw SourceFailure("Cannot format canonical flow mapping replacement.");
+        encoded =
+            formatted.source.substr(prefix.size(), formatted.source.size() - prefix.size() - 1);
+    }
     // The end mark of a block mapping/sequence can point to the following
     // sibling's token. When replacing its entire multi-line value with a
     // compact JSON-flow value, preserve the consumed line boundary rather

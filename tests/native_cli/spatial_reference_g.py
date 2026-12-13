@@ -221,6 +221,26 @@ def main():
         print("Fixture G: Canvas, World and Text Style icon pixels and random-access scrub passed.",
               flush=True)
 
+        # Only mutate the disposable copy after the read-only witnesses. A
+        # structured Text identity must survive both owner renames, and the
+        # generated mapping must already be canonical without a repair pass.
+        messages = root / "i18n/messages.yaml"
+        invoke("entity", "rename", "stages", "canvas", "canvas-renamed")
+        assert invoke("fmt", "--check", "--strip-defaults")["changed"] == 0
+        identity = re.search(
+            r'"/stages/canvas-renamed/data/nodes/@caption/text/content": "([^"]+)"',
+            messages.read_text(encoding="utf-8"))
+        assert identity, "Stage rename did not preserve its derived Text identity"
+        invoke("entity", "rename", "stages", "canvas-renamed", "canvas")
+        assert invoke("fmt", "--check", "--strip-defaults")["changed"] == 0
+        assert f'"/stages/canvas/data/nodes/@caption/text/content": "{identity[1]}"' in (
+            messages.read_text(encoding="utf-8"))
+        assert (root / "records/rooms/hall.yaml").read_bytes() == (
+            fixture / "records/rooms/hall.yaml").read_bytes()
+        assert not invoke("validate")["diagnostics"]
+        print("Fixture G: canonical structured Text identity and bare reference rename passed.",
+              flush=True)
+
 
 if __name__ == "__main__":
     main()

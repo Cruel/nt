@@ -287,6 +287,18 @@ int main(int argc, char** argv)
         "editor: # parent annotation retained\n"
         "  recordMetadata: {\"rooms\":{\"first\":{\"tags\":[],\"color\":null}}}\n"
         "other: {untouched: 2} # untouched annotation\n";
+    const std::string identity_source = "other: {untouched: 2} # untouched annotation\n"
+                                        "structuredMessageIds: {}\n";
+    const auto identity_edit = edit_yaml_source(
+        identity_source,
+        {{"/structuredMessageIds", R"({"/stages/canvas/text":"id"})", YamlCommentDisposition::Keep,
+          std::nullopt, YamlEditOperation::Replace, true}});
+    require(
+        identity_edit.accepted &&
+            identity_edit.source.starts_with("other: {untouched: 2} # untouched annotation\n") &&
+            identity_edit.source.ends_with("structuredMessageIds: {\n"
+                                           "    \"/stages/canvas/text\": \"id\"\n  }\n"),
+        "canonical root flow replacement retains unrelated bytes");
     const auto flow_added = edit_yaml_source(
         generated_flow, {{"/editor/recordMetadata/rooms/second", R"({"tags":[],"color":null})"}});
     require(flow_added.accepted &&

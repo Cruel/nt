@@ -52,15 +52,42 @@ full native target build had not completed its schema certification target at
 this checkpoint; the successful individual executable tests and Fixture G do
 not establish completion of that build or the full V2 selection.
 
+## Expanded Fixture G checkpoint
+
+Implementation checkpoint: `2982bfacd36b45cec3d56bad47144fa8116b7cac`.
+The native build finished all original targets. The following additional
+witnesses ran with the reused native CLI/player built from the initial
+implementation and the expanded fixture; they are not a substitute for
+retesting the eventual exact V2 revision.
+
+| Check | Outcome |
+| --- | --- |
+| Initial Fixture G repeat | Passed in 61.11 s. |
+| Expanded `player-loop` | Passed 12 handled steps, including seen credit surviving load and the rollback barrier. |
+| Expanded `dialogue-window-ui` | Passed red/green NVL retention, clear-window removal, and active text retention. |
+| Packaged native player witness (`fixture-g-player.log`) | Passed actual ADV, NVL and TextLog icon pixels, remapped physical Continue, seen-only toggle Skip respecting/bypassing a locked pause, and independent persisted Profile settings and progress. The alternate Profile/settings are seeded in a disposable store, not created through the UI. |
+| Native authoring contracts, Dialogue/Scene, Project Session, typography, focused preview preparation | Passed. |
+| `native_cli_focused_stage_text` | Passed in 83.67 s. |
+| Public CLI contract, native player loop, agent tools | Passed in 210.57 s, 11.92 s and 23.37 s respectively. |
+| Generated native schema `--check` | Passed (60 roots, 3800 nodes, 44 operations). |
+| `native_cli_focused_render` | Timed out at 240.27 s on shared llvmpipe host; not passed and timeout unchanged. |
+| Native YAML codec, canonical root flow replacement | Passed targeted regression. |
+| Editor/CLI scoped save, rename, reopen, no-op save | Passed with rebuilt native addon and CLI in 9.14 s (`g-editor-roundtrip.log`); no corrective fmt pass needed. |
+| CLI Stage rename and reverse rename | Passed; both fmt checks clean, same structured Text UUID, exact original Room reference bytes restored, validation clean. |
+
+The real Editor/CLI round-trip exposed formatting churn in the structured
+Message identity map on Stage rename. The opt-in canonical flow replacement
+formats that map without touching unrelated source bytes; semantic validation,
+comment checks and exact-revision transaction ownership remain in force.
+
 ## Remaining acceptance work
 
-- Extend Fixture G beyond this initial witness: multi-profile isolation and
-  user-settings persistence, real remapped input dispatch, shell TextLog jump,
-  rollback barrier, Hide UI, Auto-Advance, hold/toggle skip and locked-pause
-  behavior; integrated physical DSP/ducking, seek and speech-driven rendering.
+- Extend Fixture G beyond these witnesses: shell-driven Profile creation and
+  settings changes, shell TextLog jump, Hide UI, Auto-Advance and hold Skip;
+  integrated physical DSP/ducking, seek and speech-driven rendering.
   The headless test port intentionally does not provide physical audio seek.
-- Complete all six joint invariance axes and actual pixel witnesses for active
-  text and sanitized history; verify CLI/Electron round-trip on Fixture G.
+- Complete all six joint invariance axes; repeat the Editor/CLI round-trip
+  as part of the exact final-revision gates.
 - Run the complete required native and CLI certification selection including
   Feature Lab cold/warm tests, agent kit synchronization and generated-schema
   hash parity, and all repository policy checks.

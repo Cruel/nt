@@ -1,4 +1,5 @@
 import { copyFile, cp, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vite-plus/test';
@@ -18,6 +19,7 @@ import { defaultStageData } from '../../shared/project-schema/authoring-spatial'
 import type { AuthoringCollectionKey } from '../../shared/project-schema/authoring-collections';
 
 const addon = process.env.NOVELTEA_AUTHORING_NODE_ADDON;
+const cli = process.env.NOVELTEA_CLI_PATH ?? process.env.NOVELTEA_NATIVE_CLI_BINARY;
 const roomId = 'room-lifecycle-roundtrip';
 const owner = `rooms/${roomId}`;
 const labelPath = `/rooms/${roomId}/label`;
@@ -77,6 +79,79 @@ const cleanups: Array<() => Promise<void>> = [];
 afterEach(async ({ task }) => {
   await Promise.all(cleanups.splice(0).map((cleanup) => cleanup()));
   if (traceWindowsCI) process.stderr.write(`[native-reconciliation] END ${task.name}\n`);
+});
+
+describe.skipIf(!addon || !cli)('Fixture G native Editor/CLI sparse YAML round trip', () => {
+  it('preserves canonical source through scoped editor Save and a CLI reference rename', async () => {
+    const root = await mkdtemp(path.join(tmpdir(), 'noveltea-fixture-g-roundtrip-'));
+    const bridge = new NativeAuthoringSessionBridge(
+      { requireActiveProjectRoot: () => root, isCurrent: () => true },
+      { addonPath: path.resolve(addon!), workerScript, pollIntervalMs: 0 },
+    );
+    cleanups.push(async () => {
+      await bridge.closeAndWait();
+      await rm(root, { recursive: true, force: true });
+    });
+    await cp(path.resolve(process.cwd(), '../tests/projects/spatial-reference-g'), root, {
+      recursive: true,
+      filter: (file) => !file.split(path.sep).includes('.noveltea'),
+    });
+    const command = (...args: string[]) => {
+      const result = spawnSync(
+        path.resolve(cli!),
+        ['--no-daemon', '--json', '--project', root, ...args],
+        { encoding: 'utf8', timeout: 60_000 },
+      );
+      expect(result.status, result.stdout + result.stderr).toBe(0);
+      const response = JSON.parse(result.stdout);
+      expect(response.success).toBe(true);
+      return response;
+    };
+    const stageFile = path.join(root, 'records/stages/canvas.yaml');
+    const hallFile = path.join(root, 'records/rooms/hall.yaml');
+    const originalStage = await readFile(stageFile, 'utf8');
+    const originalHall = await readFile(hallFile, 'utf8');
+    const working = new NativeAuthoringWorkingProject(bridge);
+    await working.open('fixture-g-first');
+    const initial = await working.inspectRecord('stages/canvas');
+    expect(initial.accepted, initial.error).toBe(true);
+    const textPath = '/stages/canvas/data/nodes/1/text/content/source/text';
+    const newText = '[size=120][icon=red tint=#aaffff][/size]';
+    const edit = await working.applyRevisionedPatches(working.snapshot()!.workingRevision, [
+      { op: 'replace', path: textPath, value: newText },
+    ]);
+    expect(edit.accepted, edit.error).toBe(true);
+    expect(await readFile(stageFile, 'utf8')).toBe(originalStage);
+    const saved = await working.saveOwners(['stages/canvas']);
+    expect(saved.accepted, saved.error).toBe(true);
+    expect(await readFile(stageFile, 'utf8')).toContain(newText);
+    expect(await readFile(hallFile, 'utf8')).toBe(originalHall);
+    await bridge.closeAndWait();
+    expect(command('fmt', '--check', '--strip-defaults').changed).toBe(0);
+    command('validate');
+    const stage = command('entity', 'inspect', 'stages', 'canvas').record;
+    expect(stage.data.nodes[1].text.content.source.text).toBe(newText);
+    command('entity', 'rename', 'stages', 'canvas', 'canvas-renamed');
+    const renamedHall = await readFile(hallFile, 'utf8');
+    expect(renamedHall).toContain('stage: canvas-renamed');
+    expect(renamedHall).not.toContain('$ref');
+    expect(command('fmt', '--check', '--strip-defaults').changed).toBe(0);
+
+    const reopened = new NativeAuthoringWorkingProject(bridge);
+    await reopened.open('fixture-g-second');
+    const hall = await reopened.inspectRecord('rooms/hall');
+    expect(hall.accepted, hall.error).toBe(true);
+    expect(hall.snapshot.recordSnapshots?.['rooms/hall']?.normalized).toMatchObject({
+      data: { stages: [{ stage: { $ref: { collection: 'stages', id: 'canvas-renamed' } } }] },
+    });
+    const noOp = await reopened.saveOwners(['rooms/hall']);
+    expect(noOp.accepted, noOp.error).toBe(true);
+    expect(await readFile(hallFile, 'utf8')).toBe(renamedHall);
+    await bridge.closeAndWait();
+    expect(command('fmt', '--strip-defaults').changed).toBe(0);
+    command('validate');
+    expect(await readFile(hallFile, 'utf8')).toBe(renamedHall);
+  }, 120_000);
 });
 
 describe.skipIf(!addon)('native dirty Project reconciliation and transactional Save (#498)', () => {

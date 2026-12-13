@@ -762,7 +762,7 @@ Json relocate_or_remove(const Json& request, ProjectSession& session,
         if (next_identities != identities)
             identity_edits.push_back({"/structuredMessageIds", next_identities.dump(),
                                       YamlCommentDisposition::Keep, std::nullopt,
-                                      YamlEditOperation::Replace});
+                                      YamlEditOperation::Replace, true});
     }
     if (!identity_edits.empty())
         targets.push_back({.path = messages_path,
