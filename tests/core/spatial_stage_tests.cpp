@@ -929,13 +929,22 @@ TEST_CASE("Mounted Model Motion Track scrubs mesh and bounds without moving the 
     auto mesh_bounds = std::make_shared<std::vector<std::optional<PreparedModelBounds>>>(1, bounds);
     auto parts = std::make_shared<std::vector<WorldModelPrimitive>>(
         std::vector<WorldModelPrimitive>{{1, 0, 0, identity_matrix, bounds, false}});
-    const auto sample_at = [&](double time, bool articulated = false, bool editor = false) {
+    const auto sample_at = [&](double time, bool articulated = false, bool editor = false,
+                               bool hidden = false, bool controller_visible = false,
+                               bool hidden_parent = false) {
         auto samples = sample_static_stage_motion(snapshot, snapshot.stages.front(), time);
         REQUIRE(samples);
         auto& eval = samples.value().eval;
         eval.models[key] = parts;
-        eval.model_pose_inputs[key] =
+        auto pose_inputs =
             std::make_shared<ModelPoseInputs>(ModelPoseInputs{prepared, mesh_bounds, {}, {}});
+        if (hidden)
+            pose_inputs->node_visibility[1] = false;
+        eval.model_pose_inputs[key] = pose_inputs;
+        if (controller_visible)
+            eval.controllers[key].model_node_visibility[1] = true;
+        if (hidden_parent)
+            eval.controllers[key].model_node_visibility[0] = false;
         if (articulated)
             eval.controllers[key].model_nodes[1].position = Vec3{0, 0, 0};
         if (editor)
@@ -973,6 +982,18 @@ TEST_CASE("Mounted Model Motion Track scrubs mesh and bounds without moving the 
     CHECK(edited.regions.front().world == frame.regions.front().world);
     CHECK(edited.model_poses.at(key).world_bounds == frame.model_poses.at(key).world_bounds);
     CHECK(pick_world_output(edited, {79, 50}));
+    const auto hidden = sample_at(500, false, false, true);
+    CHECK(hidden.draws.empty());
+    CHECK(hidden.regions.front().world == frame.regions.front().world);
+    const auto& hidden_nodes = hidden.model_poses.at(key).nodes;
+    const auto& original_nodes = frame.model_poses.at(key).nodes;
+    REQUIRE(hidden_nodes.size() == original_nodes.size());
+    for (std::size_t index = 0; index < hidden_nodes.size(); ++index) {
+        CHECK(hidden_nodes[index].node == original_nodes[index].node);
+        CHECK(hidden_nodes[index].world == original_nodes[index].world);
+    }
+    CHECK(sample_at(500, false, false, true, true).draws.size() == 1);
+    CHECK(sample_at(500, false, false, true, true, true).draws.empty());
     const auto& stage = snapshot.stages.front();
     const auto missing_pose =
         evaluate_world_output(stage, snapshot.outputs.front(), {0, 0, 100, 100}, {});
@@ -2949,6 +2970,40 @@ TEST_CASE("V1 stageNodes 7-key contract round-trips motion overrides and rejects
     REQUIRE(saved_playback.overrides.size() == 1);
     CHECK(saved_playback.overrides.at(0).transform.position == Vec3{1, 2, 3});
     CHECK(saved_playback.overrides.at(0).additive_delta.scale == Vec3{2, 1, 1});
+    CHECK(saved_playback.layers.empty());
+    CHECK(saved_playback.entries.front().request.layer == 0);
+    auto layered_wire = model_wire;
+    auto& layered_playback = layered_wire["presentation"]["stageNodes"][0]["modelPlayback"];
+    layered_playback["layers"] = nlohmann::json::array(
+        {{{"layer", 3}, {"mode", "additive"}, {"weight", 0.5}, {"mask", {0}}}});
+    auto second_clip = layered_playback["entries"][0];
+    second_clip["id"] = 5;
+    second_clip["layer"] = 3;
+    second_clip["channels"] = nlohmann::json::array();
+    second_clip["morphChannels"] = nlohmann::json::array({{{"mesh", 0}, {"target", 1}}});
+    layered_playback["morphWeights"] =
+        nlohmann::json::array({{{"target", "smile"}, {"weight", .5}}});
+    layered_playback["nodeVisibility"] = nlohmann::json::array({{{"node", 0}, {"visible", false}}});
+    layered_playback["lastId"] = 5;
+    layered_playback["entries"].push_back(second_clip);
+    auto layered_decoded = decode_save_state_wire(layered_wire, "layered-model-playback.json");
+    REQUIRE(layered_decoded);
+    const auto& layered = layered_decoded.value().model_playback.begin()->second;
+    CHECK(layered.entries.back().request.layer == 3);
+    CHECK(layered.layers.at(3) == ModelLayerSettings{ModelLayerMode::Additive, 0.5, {0}});
+    CHECK(layered.entries.back().definition.morph_channels.contains({0, 1}));
+    CHECK(layered.morph_weights.at("smile") == .5);
+    CHECK_FALSE(layered.node_visibility.at(0));
+    auto invalid_morph = layered_wire;
+    invalid_morph["presentation"]["stageNodes"][0]["modelPlayback"]["morphWeights"][0]["weight"] =
+        5;
+    CHECK_FALSE(decode_save_state_wire(invalid_morph, "invalid-model-morph-weight.json"));
+    auto duplicate_layer = layered_wire;
+    duplicate_layer["presentation"]["stageNodes"][0]["modelPlayback"]["layers"].push_back(
+        layered_playback["layers"][0]);
+    CHECK_FALSE(decode_save_state_wire(duplicate_layer, "duplicate-model-layer.json"));
+    layered_playback["layers"][0]["weight"] = 1.01;
+    CHECK_FALSE(decode_save_state_wire(layered_wire, "invalid-model-layer-weight.json"));
     auto conflicting = model_wire;
     conflicting["presentation"]["stageNodes"][0]["modelPlayback"]["overrides"][0]["additiveDelta"]
                ["position"] = {0, 0, 0};

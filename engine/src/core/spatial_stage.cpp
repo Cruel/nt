@@ -3365,12 +3365,40 @@ evaluate_world_output(const MountedStage& stage, const StageOutputSnapshot& outp
             } else if (const auto* model = std::get_if<Model>(&attachment)) {
                 const auto parts = samples.models.find(node.occurrence);
                 std::map<std::uint32_t, Mat4> local_poses;
+                std::set<std::uint32_t> hidden_model_nodes;
                 if (const auto input = samples.model_pose_inputs.find(node.occurrence);
                     input != samples.model_pose_inputs.end()) {
                     if (!input->second || !input->second->model || !input->second->mesh_bounds)
                         return fail<WorldStageOutputFrame>("model.pose_invalid",
                                                            "Missing Model pose inputs.");
                     const auto& source = *input->second;
+                    auto visibility = model->node_visibility;
+                    for (const auto& [index, visible] : source.node_visibility)
+                        visibility.insert_or_assign(index, visible);
+                    if (const auto controller = samples.controllers.find(node.occurrence);
+                        controller != samples.controllers.end())
+                        for (const auto& [index, visible] :
+                             controller->second.model_node_visibility)
+                            visibility.insert_or_assign(index, visible);
+                    std::vector<std::uint32_t> pending;
+                    for (const auto& [index, visible] : visibility) {
+                        if (index >= source.model->nodes.size())
+                            return fail<WorldStageOutputFrame>("model.pose_invalid",
+                                                               "Invalid Model visibility node.");
+                        if (!visible && hidden_model_nodes.insert(index).second)
+                            pending.push_back(index);
+                    }
+                    while (!pending.empty()) {
+                        const auto index = pending.back();
+                        pending.pop_back();
+                        for (const auto child : source.model->nodes[index].children) {
+                            if (child >= source.model->nodes.size())
+                                return fail<WorldStageOutputFrame>("model.pose_invalid",
+                                                                   "Invalid Model node hierarchy.");
+                            if (hidden_model_nodes.insert(child).second)
+                                pending.push_back(child);
+                        }
+                    }
                     const auto pose = evaluate_sampled_model_pose(*model, node.occurrence, samples,
                                                                   identity_matrix);
                     if (!pose)
@@ -3476,6 +3504,8 @@ evaluate_world_output(const MountedStage& stage, const StageOutputSnapshot& outp
                 if (parts == samples.models.end())
                     continue;
                 for (auto part : *parts->second) {
+                    if (hidden_model_nodes.contains(part.node))
+                        continue;
                     if (const auto pose = local_poses.find(part.node); pose != local_poses.end())
                         part.local = pose->second;
                     const auto& a = part.bounds.min;
@@ -3614,6 +3644,7 @@ DiagnosticResult<std::shared_ptr<const ModelPoseInputs>> sample_model_pose_input
             return R::failure({"model.pose_invalid", "Durable Model Clip sample is unavailable."});
         inputs.clips = std::move(*clips);
         inputs.desired = playback->second.overrides();
+        inputs.node_visibility = playback->second.node_visibility();
     }
     return R::success(std::make_shared<const ModelPoseInputs>(std::move(inputs)));
 }

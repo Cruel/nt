@@ -2230,6 +2230,14 @@ nlohmann::json encode_model_playback(const SavedModelPlayback& playback)
                            {"elapsed", entry.elapsed},
                            {"duration", entry.definition.duration},
                            {"channels", std::move(channels)}});
+        if (entry.request.layer != 0)
+            entries.back()["layer"] = entry.request.layer;
+        if (!entry.definition.morph_channels.empty()) {
+            auto morph_channels = nlohmann::json::array();
+            for (const auto channel : entry.definition.morph_channels)
+                morph_channels.push_back({{"mesh", channel.mesh}, {"target", channel.target}});
+            entries.back()["morphChannels"] = std::move(morph_channels);
+        }
     }
     auto overrides = nlohmann::json::array();
     for (const auto& [node, value] : playback.overrides) {
@@ -2239,15 +2247,39 @@ nlohmann::json encode_model_playback(const SavedModelPlayback& playback)
         if (value.additive_delta != TransformOverride{})
             overrides.back()["additiveDelta"] = encode_stage_transform(value.additive_delta);
     }
-    return {{"lastId", playback.last_id},
-            {"entries", std::move(entries)},
-            {"overrides", std::move(overrides)}};
+    nlohmann::json result = {{"lastId", playback.last_id},
+                             {"entries", std::move(entries)},
+                             {"overrides", std::move(overrides)}};
+    if (!playback.layers.empty()) {
+        auto layers = nlohmann::json::array();
+        for (const auto& [layer, settings] : playback.layers)
+            layers.push_back(
+                {{"layer", layer},
+                 {"mode", settings.mode == ModelLayerMode::Additive ? "additive" : "override"},
+                 {"weight", settings.weight},
+                 {"mask", settings.mask}});
+        result["layers"] = std::move(layers);
+    }
+    if (!playback.morph_weights.empty()) {
+        auto weights = nlohmann::json::array();
+        for (const auto& [target, weight] : playback.morph_weights)
+            weights.push_back({{"target", target}, {"weight", weight}});
+        result["morphWeights"] = std::move(weights);
+    }
+    if (!playback.node_visibility.empty()) {
+        auto visibility = nlohmann::json::array();
+        for (const auto& [node, visible] : playback.node_visibility)
+            visibility.push_back({{"node", node}, {"visible", visible}});
+        result["nodeVisibility"] = std::move(visibility);
+    }
+    return result;
 }
 
 std::optional<SavedModelPlayback> decode_model_playback(Decoder& d, const nlohmann::json& value,
                                                         std::string_view pointer)
 {
-    if (!d.object(value, pointer, {"lastId", "entries", "overrides"}))
+    if (!d.object(value, pointer,
+                  {"lastId", "entries", "overrides", "layers", "morphWeights", "nodeVisibility"}))
         return std::nullopt;
     const auto* last_v = d.member(value, "lastId", pointer);
     const auto* entries_v = d.member(value, "entries", pointer);
@@ -2256,7 +2288,8 @@ std::optional<SavedModelPlayback> decode_model_playback(Decoder& d, const nlohma
                           : std::nullopt;
     if (!last_id || !entries_v || !overrides_v)
         return std::nullopt;
-    if (!entries_v->is_array() || entries_v->size() > model_limits::clips ||
+    if (!entries_v->is_array() ||
+        entries_v->size() > model_limits::clips + model_layer_count - 1u ||
         !overrides_v->is_array() || overrides_v->size() > model_limits::scene_nodes) {
         d.error(k_value, "Invalid saved Model playback dimensions.", std::string(pointer));
         return std::nullopt;
@@ -2267,7 +2300,7 @@ std::optional<SavedModelPlayback> decode_model_playback(Decoder& d, const nlohma
         const auto path = child(child(pointer, "entries"), std::to_string(i));
         if (!d.object(item, path,
                       {"id", "clip", "loopMode", "clock", "rate", "paused", "elapsed", "duration",
-                       "channels"}))
+                       "channels", "layer", "morphChannels"}))
             return std::nullopt;
         const auto number = [&](std::string_view key) -> std::optional<double> {
             const auto* field = d.member(item, key, path);
@@ -2291,8 +2324,7 @@ std::optional<SavedModelPlayback> decode_model_playback(Decoder& d, const nlohma
         auto duration = number("duration");
         if (!id || !clip || !loop || !clock || !paused || !rate || !elapsed || !duration)
             return std::nullopt;
-        if (!channels_v->is_array() || channels_v->empty() ||
-            channels_v->size() > model_limits::scene_nodes * 3u) {
+        if (!channels_v->is_array() || channels_v->size() > model_limits::scene_nodes * 3u) {
             d.error(k_value, "Invalid saved Model Clip channel count.", child(path, "channels"));
             return std::nullopt;
         }
@@ -2316,8 +2348,43 @@ std::optional<SavedModelPlayback> decode_model_playback(Decoder& d, const nlohma
                 return std::nullopt;
             }
         }
+        if (const auto morph = item.find("morphChannels"); morph != item.end()) {
+            const auto mp = child(path, "morphChannels");
+            if (!morph->is_array() || morph->empty() ||
+                morph->size() > model_limits::scene_nodes * 64u) {
+                d.error(k_value, "Invalid saved Model morph channel count.", mp);
+                return std::nullopt;
+            }
+            for (std::size_t j = 0; j < morph->size(); ++j) {
+                const auto& channel = (*morph)[j];
+                const auto cp = child(mp, std::to_string(j));
+                if (!d.object(channel, cp, {"mesh", "target"}))
+                    return std::nullopt;
+                const auto* mesh_v = d.member(channel, "mesh", cp);
+                const auto* target_v = d.member(channel, "target", cp);
+                if (!mesh_v || !target_v)
+                    return std::nullopt;
+                const auto mesh = d.unsigned_integer<std::uint32_t>(*mesh_v, child(cp, "mesh"));
+                const auto target =
+                    d.unsigned_integer<std::uint32_t>(*target_v, child(cp, "target"));
+                if (!mesh || !target ||
+                    !definition.morph_channels.insert({*mesh, *target}).second) {
+                    d.error(k_value, "Invalid or duplicate saved Model morph channel.", cp);
+                    return std::nullopt;
+                }
+            }
+        }
+        std::uint8_t layer = 0;
+        if (const auto field = item.find("layer"); field != item.end()) {
+            const auto parsed = d.unsigned_integer<std::uint8_t>(*field, child(path, "layer"));
+            if (!parsed || *parsed == 0 || *parsed >= model_layer_count) {
+                d.error(k_value, "Invalid saved Model Clip layer.", child(path, "layer"));
+                return std::nullopt;
+            }
+            layer = *parsed;
+        }
         result.entries.push_back({ModelEntryId::from_number(*id),
-                                  {*clip, *loop, *clock, *rate, *paused},
+                                  {*clip, *loop, *clock, *rate, *paused, layer},
                                   *elapsed,
                                   std::move(definition)});
     }
@@ -2349,11 +2416,101 @@ std::optional<SavedModelPlayback> decode_model_playback(Decoder& d, const nlohma
             return std::nullopt;
         }
     }
+    if (const auto layers = value.find("layers"); layers != value.end()) {
+        const auto path = child(pointer, "layers");
+        if (!layers->is_array() || layers->empty() || layers->size() > model_layer_count) {
+            d.error(k_value, "Invalid saved Model layer count.", path);
+            return std::nullopt;
+        }
+        for (std::size_t i = 0; i < layers->size(); ++i) {
+            const auto& item = (*layers)[i];
+            const auto lp = child(path, std::to_string(i));
+            if (!d.object(item, lp, {"layer", "mode", "weight", "mask"}))
+                return std::nullopt;
+            const auto* layer_v = d.member(item, "layer", lp);
+            const auto* mode_v = d.member(item, "mode", lp);
+            const auto* weight_v = d.member(item, "weight", lp);
+            const auto* mask_v = d.member(item, "mask", lp);
+            if (!layer_v || !mode_v || !weight_v || !mask_v)
+                return std::nullopt;
+            const auto layer = d.unsigned_integer<std::uint8_t>(*layer_v, child(lp, "layer"));
+            const auto weight = d.finite_number(*weight_v, child(lp, "weight"));
+            if (!layer || !weight || (*mode_v != "override" && *mode_v != "additive") ||
+                !mask_v->is_array() || mask_v->size() > 512) {
+                d.error(k_value, "Invalid saved Model layer.", lp);
+                return std::nullopt;
+            }
+            ModelLayerSettings settings{*mode_v == "additive" ? ModelLayerMode::Additive
+                                                              : ModelLayerMode::Override,
+                                        *weight};
+            for (std::size_t j = 0; j < mask_v->size(); ++j) {
+                const auto node = d.unsigned_integer<std::uint32_t>(
+                    (*mask_v)[j], child(child(lp, "mask"), std::to_string(j)));
+                if (!node || !settings.mask.insert(*node).second) {
+                    d.error(k_value, "Invalid or duplicate saved Model layer mask node.", lp);
+                    return std::nullopt;
+                }
+            }
+            if (!result.layers.emplace(*layer, std::move(settings)).second) {
+                d.error(k_value, "Duplicate saved Model layer.", lp);
+                return std::nullopt;
+            }
+        }
+    }
+    if (const auto weights = value.find("morphWeights"); weights != value.end()) {
+        const auto path = child(pointer, "morphWeights");
+        if (!weights->is_array() || weights->empty() ||
+            weights->size() > model_limits::scene_nodes * 64u) {
+            d.error(k_value, "Invalid saved Model morph override count.", path);
+            return std::nullopt;
+        }
+        for (std::size_t i = 0; i < weights->size(); ++i) {
+            const auto& item = (*weights)[i];
+            const auto wp = child(path, std::to_string(i));
+            if (!d.object(item, wp, {"target", "weight"}))
+                return std::nullopt;
+            const auto* target_v = d.member(item, "target", wp);
+            const auto* weight_v = d.member(item, "weight", wp);
+            if (!target_v || !weight_v)
+                return std::nullopt;
+            const auto target = d.string(*target_v, child(wp, "target"));
+            const auto weight = d.finite_number(*weight_v, child(wp, "weight"));
+            if (!target || !weight || !result.morph_weights.emplace(*target, *weight).second) {
+                d.error(k_value, "Invalid or duplicate saved Model morph override.", wp);
+                return std::nullopt;
+            }
+        }
+    }
+    if (const auto visibility = value.find("nodeVisibility"); visibility != value.end()) {
+        const auto path = child(pointer, "nodeVisibility");
+        if (!visibility->is_array() || visibility->empty() ||
+            visibility->size() > model_limits::scene_nodes) {
+            d.error(k_value, "Invalid saved Model visibility override count.", path);
+            return std::nullopt;
+        }
+        for (std::size_t i = 0; i < visibility->size(); ++i) {
+            const auto& item = (*visibility)[i];
+            const auto vp = child(path, std::to_string(i));
+            if (!d.object(item, vp, {"node", "visible"}))
+                return std::nullopt;
+            const auto* node_v = d.member(item, "node", vp);
+            const auto* visible_v = d.member(item, "visible", vp);
+            if (!node_v || !visible_v)
+                return std::nullopt;
+            const auto node = d.unsigned_integer<std::uint32_t>(*node_v, child(vp, "node"));
+            const auto visible = d.boolean(*visible_v, child(vp, "visible"));
+            if (!node || !visible || !result.node_visibility.emplace(*node, *visible).second) {
+                d.error(k_value, "Invalid or duplicate saved Model visibility override.", vp);
+                return std::nullopt;
+            }
+        }
+    }
     if (auto restored = ModelPlayback::restore(result); !restored) {
         d.error(k_value, restored.error().message, std::string(pointer));
         return std::nullopt;
     }
-    if (result.last_id == 0 && result.entries.empty() && result.overrides.empty()) {
+    if (result.last_id == 0 && result.entries.empty() && result.overrides.empty() &&
+        result.layers.empty() && result.morph_weights.empty() && result.node_visibility.empty()) {
         d.error(k_value, "Empty saved Model playback must be omitted.", std::string(pointer));
         return std::nullopt;
     }

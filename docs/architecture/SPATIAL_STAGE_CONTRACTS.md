@@ -515,6 +515,15 @@ admission, Rollback and Replay.
 An optional `modelPlayback` field is present only for a durable clip/override record retaining the entry identity sequence,
 clip policy, phase (including the ping-pong return leg), resolved channel definitions and desired
 Model Node overrides. It must be omitted when no such record exists, preserving model-free saves.
+The native playback domain supports eight ordered sparse clip layers. Layer 0 retains
+disjoint writers; higher layers admit one active writer each. Override layers interpolate
+only written channels; additive layers use rest-relative deltas. Layer masks include
+descendants of the selected Model Nodes. Save V1 records non-default layer settings,
+nonzero entry layers, resolved morph channels, logical morph weights and node visibility
+only when present. The scalar morph sampler accepts validated STEP, LINEAR and CUBICSPLINE
+tracks independently of Ozz; the prepared morph payload is supplied by the asset pipeline.
+Model node visibility filters draw primitives by subtree without dropping the node's
+evaluated transform or changing explicit tracked Input Region transforms.
 Committed finite Model Node Motion Tracks update only their targeted desired channels.
 An override with mixed replacement and additive policies stores its disjoint additive
 channels in the optional `additiveDelta` transform. Ordinary overrides retain the

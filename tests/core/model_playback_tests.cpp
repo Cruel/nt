@@ -1,9 +1,147 @@
 #include <noveltea/core/model_playback.hpp>
 #include <noveltea/core/spatial_stage.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/catch_approx.hpp>
 
 namespace {
 using namespace noveltea::core;
+
+TEST_CASE("Model scalar morph tracks sample glTF interpolation in random access", "[model-ozz]")
+{
+    using Catch::Approx;
+    ModelMorphTrack track{
+        0, 0, ModelMorphInterpolation::Step, {{1, 0, 0, 2}, {3, 1, 0, 0}, {4, -1}}};
+    REQUIRE(valid_model_morph_track(track));
+    CHECK(sample_model_morph_track(track, 4) == -1);
+    CHECK(sample_model_morph_track(track, 2.5f) == 0);
+    CHECK(sample_model_morph_track(track, 3) == 1);
+    CHECK(sample_model_morph_track(track, -1) == 0);
+    track.interpolation = ModelMorphInterpolation::Linear;
+    CHECK(sample_model_morph_track(track, 2) == .5f);
+    CHECK(sample_model_morph_track(track, 3.5f) == 0);
+    track.interpolation = ModelMorphInterpolation::CubicSpline;
+    const auto value = sample_model_morph_track(track, 2);
+    REQUIRE(value);
+    // Tangents are derivatives per second, not already multiplied by the segment duration.
+    CHECK(*value == Approx(1.0f));
+    CHECK(sample_model_morph_track(track, 3) == 1);
+    CHECK_FALSE(sample_model_morph_track(track, std::numeric_limits<float>::infinity()));
+    track.keys[1].time = 1;
+    CHECK_FALSE(valid_model_morph_track(track));
+}
+
+TEST_CASE("Model layers preserve sparse channels and blend in layer order", "[model-ozz]")
+{
+    using namespace noveltea;
+    using Catch::Approx;
+    const ModelChannel translation{1, ModelProperty::Translation};
+    const ModelChannel rotation{1, ModelProperty::Rotation};
+    const ModelChannel scale{2, ModelProperty::Scale};
+    ModelPlaybackCatalog catalog{
+        {{1, {translation}}, {1, {rotation, scale}}, {1, {translation}}, {1, {translation}}},
+        {},
+        {true, true, true}};
+    catalog.parents = std::vector<std::optional<std::uint32_t>>{std::nullopt, 0, 0};
+    PreparedModel model;
+    model.nodes.resize(3);
+    model.nodes[0].children = {1, 2};
+    model.nodes[1].rest_trs = Transform{.position = {2, 0, 0}};
+    model.nodes[2].rest_trs = Transform{};
+    model.clips = {{std::byte{0}}, {std::byte{1}}, {std::byte{2}}, {std::byte{3}}};
+    const auto turn = euler_yxz_degrees({0, 90, 0});
+    const ModelClipEvaluator evaluator = [&](auto bytes, auto count, float) {
+        ModelClipPose result(count);
+        switch (std::to_integer<int>(bytes.front())) {
+        case 0:
+            result[1].position = Vec3{10, 0, 0};
+            break;
+        case 1:
+            result[1].position = Vec3{100, 0, 0}; // Rest-filled, not a writer.
+            result[1].rotation = turn;
+            result[2].scale = Vec3{2, 2, 2};
+            break;
+        case 2:
+            result[1].position = Vec3{6, 0, 0};
+            break;
+        case 3:
+            result[1].position = Vec3{20, 0, 0};
+            break;
+        }
+        return result;
+    };
+    ModelPlayback playback;
+    REQUIRE(playback.play(catalog, {.clip = 2, .layer = 5}));
+    REQUIRE(playback.set_layer(catalog, 5, {ModelLayerMode::Additive, .5}));
+    REQUIRE(playback.play(catalog, {.clip = 0}));
+    REQUIRE(playback.play(catalog, {.clip = 1, .layer = 3}));
+    REQUIRE(playback.set_layer(catalog, 3, {ModelLayerMode::Override, .5, {1}}));
+    const auto pose = playback.sample_clips(model, evaluator);
+    REQUIRE(pose);
+    CHECK((*pose)[1].position == Vec3{12, 0, 0});
+    REQUIRE((*pose)[1].rotation);
+    CHECK((*pose)[1].rotation->y == Approx(slerp({}, turn, .5f).y));
+    CHECK_FALSE((*pose)[2].scale);
+    CHECK_FALSE(playback.play(catalog, {.clip = 3, .layer = 3}));
+    CHECK_FALSE(playback.play(catalog, {.clip = 3, .layer = 8}, true));
+    CHECK_FALSE(playback.set_layer(catalog, 3, {ModelLayerMode::Override, 1.1}));
+    CHECK_FALSE(playback.set_layer(catalog, 3, {ModelLayerMode::Override, 1, {3}}));
+    const auto snapshot = playback.save_snapshot();
+    const auto restored = ModelPlayback::restore(snapshot);
+    REQUIRE(restored);
+    CHECK(restored.value() == playback);
+    CHECK(restored.value().sample_clips(model, evaluator) == pose);
+    REQUIRE(playback.play(catalog, {.clip = 3, .layer = 3}, true));
+    const auto replaced = playback.sample_clips(model, evaluator);
+    REQUIRE(replaced);
+    CHECK((*replaced)[1].position == Vec3{17, 0, 0});
+    CHECK_FALSE((*replaced)[1].rotation);
+    auto corrupt = snapshot;
+    corrupt.entries[1].request.layer = 5;
+    CHECK_FALSE(ModelPlayback::restore(corrupt));
+}
+
+TEST_CASE("Model morph layers compose sparse weights without an Ozz evaluator", "[model-ozz]")
+{
+    const ModelMorphChannel a{0, 0}, b{1, 0};
+    ModelPlaybackCatalog catalog{{{1, {}, {a, b}}, {1, {}, {a}}}, {}, {true, true}};
+    catalog.morph_channels = {a, b};
+    catalog.morph_keys = {{"smile", {a, b}}};
+    PreparedModel model;
+    model.nodes.resize(2);
+    model.nodes[0].mesh = 0;
+    model.nodes[1].mesh = 1;
+    const std::vector<std::vector<ModelMorphTrack>> tracks{
+        {{0, 0, ModelMorphInterpolation::Linear, {{0, 0}, {1, 1}}},
+         {1, 0, ModelMorphInterpolation::Step, {{0, .75f}}}},
+        {{0, 0, ModelMorphInterpolation::Step, {{0, 1.5f}}}}};
+    const ModelMorphPose defaults{{a, .5f}, {b, 0}};
+    ModelPlayback playback;
+    REQUIRE(playback.play(catalog, {.clip = 0}));
+    REQUIRE(playback.play(
+        catalog, {.clip = 1,
+                  .layer = 2,
+                  .layer_settings = ModelLayerSettings{ModelLayerMode::Additive, .5, {0}}}));
+    REQUIRE(playback.advance(.5, 0));
+    const auto pose = playback.sample_morphs(model, tracks, defaults);
+    REQUIRE(pose);
+    CHECK(pose->at(a) == 1.0f);
+    CHECK(pose->at(b) == .75f);
+    REQUIRE(playback.sample_clips(model, {}));
+    CHECK_FALSE(playback.play(catalog, {.clip = 1}));
+    REQUIRE(playback.set_morph_weight(catalog, "smile", .25));
+    const auto overridden = playback.compose_morph_overrides(catalog, *pose);
+    REQUIRE(overridden);
+    CHECK(overridden->at(a) == .25f);
+    CHECK(overridden->at(b) == .25f);
+    REQUIRE(playback.set_node_visibility(catalog, 0, false));
+    CHECK_FALSE(playback.set_morph_weight(catalog, "missing", .5));
+    CHECK_FALSE(playback.set_morph_weight(catalog, "smile", 5));
+    const auto restored = ModelPlayback::restore(playback.save_snapshot());
+    REQUIRE(restored);
+    CHECK(restored.value() == playback);
+    CHECK(restored.value().validate(catalog));
+    CHECK(restored.value().sample_morphs(model, tracks, defaults) == pose);
+}
 
 TEST_CASE("Model playback replaces entire writers atomically and holds terminal poses",
           "[model-ozz]")

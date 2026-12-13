@@ -26,9 +26,53 @@ struct ModelChannel {
     auto operator<=>(const ModelChannel&) const = default;
 };
 
+enum class ModelMorphInterpolation : std::uint8_t {
+    Step,
+    Linear,
+    CubicSpline
+};
+struct ModelMorphKeyframe {
+    float time;
+    float value;
+    float in_tangent = 0.0f;
+    float out_tangent = 0.0f;
+    bool operator==(const ModelMorphKeyframe&) const = default;
+};
+struct ModelMorphTrack {
+    std::uint32_t mesh;
+    std::uint32_t target;
+    ModelMorphInterpolation interpolation;
+    std::vector<ModelMorphKeyframe> keys;
+    bool operator==(const ModelMorphTrack&) const = default;
+};
+struct ModelMorphChannel {
+    std::uint32_t mesh;
+    std::uint32_t target;
+    auto operator<=>(const ModelMorphChannel&) const = default;
+};
+using ModelMorphPose = std::map<ModelMorphChannel, float>;
+
+[[nodiscard]] bool valid_model_morph_track(const ModelMorphTrack& track);
+// The track must have passed valid_model_morph_track at its admission boundary.
+[[nodiscard]] std::optional<float> sample_model_morph_track(const ModelMorphTrack& track,
+                                                            float time);
+
+enum class ModelLayerMode : std::uint8_t {
+    Override,
+    Additive
+};
+struct ModelLayerSettings {
+    ModelLayerMode mode = ModelLayerMode::Override;
+    double weight = 1.0;
+    std::set<std::uint32_t> mask = {};
+    bool operator==(const ModelLayerSettings&) const = default;
+};
+inline constexpr std::uint8_t model_layer_count = 8;
+
 struct ModelClipDefinition {
     double duration;
     std::set<ModelChannel> channels;
+    std::set<ModelMorphChannel> morph_channels = {};
     bool operator==(const ModelClipDefinition&) const = default;
 };
 
@@ -40,6 +84,8 @@ struct ModelPlaybackCatalog {
     std::optional<std::vector<std::optional<std::uint32_t>>> parents = std::nullopt;
     // Derived from explicit tracked regions, not authored or saved independently.
     std::set<std::uint32_t> gameplay_tracked_ancestors = {};
+    std::set<ModelMorphChannel> morph_channels = {};
+    std::map<std::string, std::set<ModelMorphChannel>> morph_keys = {};
     bool operator==(const ModelPlaybackCatalog&) const = default;
 };
 
@@ -56,6 +102,9 @@ struct ModelClipRequest {
     ModelClock clock = ModelClock::Gameplay;
     double rate = 1;
     bool paused = false;
+    std::uint8_t layer = 0;
+    // Submission-only settings; the active layer owns the durable policy.
+    std::optional<ModelLayerSettings> layer_settings = std::nullopt;
     bool operator==(const ModelClipRequest&) const = default;
 };
 
@@ -82,6 +131,9 @@ struct SavedModelPlayback {
     std::uint64_t last_id = 0;
     std::vector<SavedModelClipEntry> entries;
     std::map<std::uint32_t, ModelNodeOverride> overrides;
+    std::map<std::uint8_t, ModelLayerSettings> layers = {};
+    std::map<std::string, double> morph_weights = {};
+    std::map<std::uint32_t, bool> node_visibility = {};
     bool operator==(const SavedModelPlayback&) const = default;
 };
 
@@ -89,6 +141,12 @@ class ModelPlayback {
 public:
     [[nodiscard]] DiagnosticResult<ModelEntryId>
     play(const ModelPlaybackCatalog& catalog, ModelClipRequest request, bool replace = false);
+    [[nodiscard]] bool set_layer(const ModelPlaybackCatalog& catalog, std::uint8_t layer,
+                                 ModelLayerSettings settings);
+    [[nodiscard]] bool set_morph_weight(const ModelPlaybackCatalog& catalog, std::string target,
+                                        std::optional<double> weight);
+    [[nodiscard]] bool set_node_visibility(const ModelPlaybackCatalog& catalog, std::uint32_t node,
+                                           std::optional<bool> visible);
     [[nodiscard]] bool pause(ModelEntryId id, bool paused);
     [[nodiscard]] bool seek(ModelEntryId id, double seconds);
     [[nodiscard]] bool stop(ModelEntryId id);
@@ -103,12 +161,34 @@ public:
                                           const TransformOverride& sample, bool additive);
     [[nodiscard]] std::optional<ModelClipPose>
     sample_clips(const PreparedModel& model, const ModelClipEvaluator& evaluate) const;
+    // A semantic Character compositor can interleave overrides between layer evaluations.
+    [[nodiscard]] std::optional<ModelClipPose>
+    compose_clip_layer(const PreparedModel& model, const ModelClipEvaluator& evaluate,
+                       std::uint8_t layer, ModelClipPose lower) const;
+    // The Prepared Model decoder supplies admitted tracks and rest/default weights.
+    [[nodiscard]] std::optional<ModelMorphPose> compose_morph_layer(
+        const PreparedModel& model, std::span<const std::vector<ModelMorphTrack>> tracks,
+        const ModelMorphPose& defaults, std::uint8_t layer, ModelMorphPose lower) const;
+    [[nodiscard]] std::optional<ModelMorphPose>
+    sample_morphs(const PreparedModel& model, std::span<const std::vector<ModelMorphTrack>> tracks,
+                  const ModelMorphPose& defaults) const;
+    // Apply durable logical weights after clip layers, resolving every mesh target.
+    [[nodiscard]] std::optional<ModelMorphPose>
+    compose_morph_overrides(const ModelPlaybackCatalog& catalog, ModelMorphPose lower) const;
     [[nodiscard]] std::optional<double> time(ModelEntryId id) const;
-    [[nodiscard]] std::optional<ModelEntryId> find_clip(std::uint32_t clip) const noexcept;
+    [[nodiscard]] std::optional<ModelEntryId> find_clip(std::uint32_t clip,
+                                                        std::uint8_t layer = 0) const noexcept;
     [[nodiscard]] const auto& entries() const { return m_entries; }
     [[nodiscard]] const auto& overrides() const { return m_overrides; }
+    [[nodiscard]] const auto& layers() const { return m_layers; }
+    [[nodiscard]] const auto& morph_weights() const { return m_morph_weights; }
+    [[nodiscard]] const auto& node_visibility() const { return m_node_visibility; }
     [[nodiscard]] std::uint64_t last_id() const noexcept { return m_last_id; }
-    [[nodiscard]] bool empty() const noexcept { return m_entries.empty() && m_overrides.empty(); }
+    [[nodiscard]] bool empty() const noexcept
+    {
+        return m_entries.empty() && m_overrides.empty() && m_layers.empty() &&
+               m_morph_weights.empty() && m_node_visibility.empty();
+    }
     [[nodiscard]] SavedModelPlayback save_snapshot() const;
     [[nodiscard]] static DiagnosticResult<ModelPlayback> restore(const SavedModelPlayback& saved);
     // Fails closed when the mounted Model's clips, exclusions or locks changed since capture.
@@ -119,6 +199,9 @@ private:
     std::map<std::uint32_t, ModelNodeOverride> m_overrides;
     std::uint64_t m_last_id = 0;
     std::map<ModelEntryId, ModelClipEntry> m_entries;
+    std::map<std::uint8_t, ModelLayerSettings> m_layers;
+    std::map<std::string, double> m_morph_weights;
+    std::map<std::uint32_t, bool> m_node_visibility;
 };
 using ModelPlaybackState = std::map<StageNodeKey, ModelPlayback>;
 } // namespace noveltea::core

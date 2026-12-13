@@ -149,6 +149,8 @@ struct Model {
     // Preserve whether the author explicitly requested casting, for diagnostics
     // after the selected Prepared Model geometry has been admitted.
     bool explicit_cast_shadows = false;
+    std::map<std::uint32_t, bool> node_visibility = {};
+    std::map<std::string, double> morph_weights = {};
 
     [[nodiscard]] ModelPlaybackCatalog effective_playback_catalog() const
     {
@@ -903,6 +905,7 @@ struct StageControllerSample {
     std::map<std::uint32_t, TransformOverride> model_nodes = {};
     std::map<std::uint32_t, TransformOverride> model_clip_nodes = {};
     bool model_activity_local = false;
+    std::map<std::uint32_t, bool> model_node_visibility = {};
     bool operator==(const StageControllerSample&) const = default;
 };
 
@@ -944,6 +947,7 @@ struct ModelPoseInputs {
     ModelClipPose clips;
     std::map<std::uint32_t, ModelNodeOverride> desired;
     ModelClipEvaluator evaluator = {};
+    std::map<std::uint32_t, bool> node_visibility = {};
 };
 using ModelPoseInputMap = std::map<StageOccurrenceId, std::shared_ptr<const ModelPoseInputs>>;
 
