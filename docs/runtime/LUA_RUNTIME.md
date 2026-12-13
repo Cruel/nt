@@ -159,6 +159,22 @@ controller precedence on overlapping fields. Input polling uses `ctx.input:is_do
 `ctx.input:axis(negative, positive)` and `ctx.input:pointer()` (reference-pixel `{x, y}` or nil).
 These are presentation-side APIs; no SDL keycodes or raw node addresses are exposed.
 
+On a Stage Node with a Model attachment, `node:model_node(selector)` resolves a unique
+Model Node name, binding key, or zero-based prepared node index in the selected subtree.
+The returned handle's `local_matrix()` and `world_matrix()` return 16 column-major numbers.
+They include earlier admitted Controller samples and the caller's own pending writes.
+`set_position`, `set_scale`, and quaternion `set_rotation` write disposable local channels;
+non-decomposable nodes and stage-owned roots reject writes. The handle's
+`commit_transform()` instead queues the evaluated local TRS in the durable Controller batch.
+
+`node:model_clip({action="play", clip="open", loop_mode="loop", clock="gameplay"})`
+starts disposable Model Clip playback. The same method accepts `pause`, `resume`, `seek`
+(with `seconds`), and `stop`. `commit_model_clip(options)` queues the corresponding
+durable command, rather than changing disposable playback. Clip selectors are binding keys,
+unique names, or zero-based indices; excluded clips fail closed. Disposable Model poses
+cannot change authored tracked-region hit geometry. Durable commands are unavailable to
+preview Controllers and modal Stage Activities.
+
 For remappable controls, declare a Project Input Action in `project.yaml`, for example
 `inputActions: {move_right: {keyboard: [right, d], gamepad: [gamepad_dpad_right]}}`.
 Each device permits zero to two unique keys. Engine action IDs and F10 are reserved; wheel tokens

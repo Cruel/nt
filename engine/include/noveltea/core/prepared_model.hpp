@@ -171,6 +171,9 @@ struct PreparedModelNodePose {
     Mat4 world;
     std::optional<PreparedModelBounds> world_bounds;
     bool mirrored = false;
+    Mat4 local = identity_matrix;
+    // Present when sampled channels have produced an exact signed TRS.
+    std::optional<Transform> local_trs = std::nullopt;
 };
 
 struct PreparedModelStaticPose {

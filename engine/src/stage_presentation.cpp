@@ -509,7 +509,8 @@ StagePresentationBackend::prepare(std::shared_ptr<const core::StageSnapshot> sna
                             std::shared_ptr<
                                 const std::vector<std::optional<core::PreparedModelBounds>>>(
                                 pin, &asset.mesh_bounds),
-                            std::move(samples), std::move(desired)}));
+                            std::move(samples), std::move(desired),
+                            core::default_model_clip_evaluator()}));
                     candidate->models.emplace(node.occurrence, std::move(resource).value());
 #else
                     return failure<std::shared_ptr<RealizedStageFrame>>(

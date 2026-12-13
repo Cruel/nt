@@ -2490,7 +2490,8 @@ RuntimeSession::rebind_controller_replay(const core::ControllerCommandBatchInput
         const bool valid = std::visit(
             [&](auto& item) {
                 using T = std::decay_t<decltype(item)>;
-                if constexpr (std::is_same_v<T, core::ControllerTransformCommand>)
+                if constexpr (std::is_same_v<T, core::ControllerTransformCommand> ||
+                              std::is_same_v<T, core::ControllerModelCommand>)
                     return node(item.key, item.occurrence);
                 else if constexpr (std::is_same_v<T, core::MountedCompositionSignal>)
                     return node(item.instance, item.occurrence);
@@ -4185,8 +4186,14 @@ RuntimeSession::WorkResult RuntimeSession::apply_input(const core::RuntimeInputM
                                             {diagnostic("runtime.stale_stage_node",
                                                         "Controller batch replaced or removed the "
                                                         "target Stage")});
-                                    return candidate.set_stage_node_transform(m_project, item.key,
-                                                                              item.transform);
+                                    if constexpr (std::is_same_v<Command,
+                                                                 core::ControllerModelCommand>)
+                                        return RuntimeCommandGateway::
+                                            apply_controller_model_command(m_project, candidate,
+                                                                           *node, item);
+                                    else
+                                        return candidate.set_stage_node_transform(
+                                            m_project, item.key, item.transform);
                                 }
                             },
                             command);
@@ -4321,6 +4328,8 @@ RuntimeSession::WorkResult RuntimeSession::apply_input(const core::RuntimeInputM
                                candidate.desired_mounted_stages() !=
                                    m_kernel->state().desired_mounted_stages() ||
                                candidate.mounted_layouts() != m_kernel->state().mounted_layouts() ||
+                               candidate.model_playback_state() !=
+                                   m_kernel->state().model_playback_state() ||
                                candidate.desired_audio() != m_kernel->state().desired_audio()) {
                         stage_spatial_cut(m_kernel->state());
                     }

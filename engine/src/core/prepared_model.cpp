@@ -207,6 +207,7 @@ evaluate_model_pose(const PreparedModel& model,
         const auto clips = clip_poses.empty() ? TransformOverride{} : clip_poses[current.node];
         const bool locked = occurrence.stage_owned_root && current.depth == 1;
         Mat4 local = locked ? identity_matrix : node.local;
+        std::optional<Transform> local_trs = locked ? std::optional{Transform{}} : node.rest_trs;
         if (clips != TransformOverride{} || authored != overrides.end() ||
             wanted != desired.end() || replace != motion_replace.end() ||
             additive != motion_additive.end() || visual != disposable.end()) {
@@ -255,11 +256,13 @@ evaluate_model_pose(const PreparedModel& model,
                     return fail("model.pose_invalid", "Invalid disposable Model Node matrix.");
             }
             local = evaluated->world;
+            local_trs = evaluated->local;
         }
         const auto world = multiply(current.parent, local);
         if (!inverse_affine(world))
             return fail("model.pose_invalid", "Model Node world transform is invalid.");
-        PreparedModelNodePose sample{current.node, world, {}, model_transform_mirrored(world)};
+        PreparedModelNodePose sample{current.node, world,    {}, model_transform_mirrored(world),
+                                     local,        local_trs};
         if (node.mesh) {
             if (*node.mesh >= mesh_bounds.size() || !mesh_bounds[*node.mesh])
                 return fail("model.pose_invalid", "Model Node has no prepared geometry bounds.");

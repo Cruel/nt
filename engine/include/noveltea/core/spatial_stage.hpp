@@ -835,6 +835,8 @@ struct StageControllerSample {
     std::optional<float> camera_fov = std::nullopt;
     std::map<std::string, compiled::MaterialParameterValue> material_parameters = {};
     std::map<std::uint32_t, TransformOverride> model_nodes = {};
+    std::map<std::uint32_t, TransformOverride> model_clip_nodes = {};
+    bool model_activity_local = false;
     bool operator==(const StageControllerSample&) const = default;
 };
 
@@ -854,6 +856,7 @@ struct ModelPoseInputs {
     std::shared_ptr<const std::vector<std::optional<PreparedModelBounds>>> mesh_bounds;
     ModelClipPose clips;
     std::map<std::uint32_t, ModelNodeOverride> desired;
+    ModelClipEvaluator evaluator = {};
 };
 using ModelPoseInputMap = std::map<StageOccurrenceId, std::shared_ptr<const ModelPoseInputs>>;
 
@@ -883,6 +886,13 @@ struct StageEvaluationSamples {
     std::map<StageOccurrenceId, float> text_effect_padding = {};
     std::map<StageOccurrenceId, StageControllerSample> controllers = {};
 };
+
+// Shared pose composition for rendering and controller queries. Callers must
+// explicitly supply disposable channels; authoritative picking leaves them empty.
+[[nodiscard]] DiagnosticResult<PreparedModelStaticPose>
+evaluate_sampled_model_pose(const Model& model, StageOccurrenceId occurrence,
+                            const StageEvaluationSamples& samples, const Mat4& world,
+                            const std::map<std::uint32_t, TransformOverride>& disposable = {});
 
 [[nodiscard]] Result<std::vector<EvaluatedStageNode>, Diagnostics>
 evaluate_stage(const MountedStage& stage, const StageDesiredState& desired,

@@ -7621,6 +7621,121 @@ TEST_CASE("Runtime tracked Model clickability reconstructs after Load and semant
     check(replay.session->dispatch(core::EndPlaybackInput{}));
 }
 
+TEST_CASE("Stage Controller Model queries and commits preserve callback and durable boundaries",
+          "[model-controller]")
+{
+    Fixture fixture("comprehensive.json", {}, [](nlohmann::json& document) {
+        add_model_playback_stage(document);
+        document["sessionStages"] = model_playback_mounts();
+        auto& prop = document["stages"].back()["nodes"].front();
+        prop["controller"] = {{"script", {{"kind", "script"}, {"id", "controller"}}}};
+        document["resources"]["scripts"].push_back(
+            {{"id", "controller"}, {"source", {{"kind", "inline-lua"}, {"source", "return {}"}}}});
+    });
+    const auto started = dispatch_settled(*fixture.session, core::StartRuntimeInput{});
+    REQUIRE(started.diagnostics.empty());
+    REQUIRE(started.publication);
+    REQUIRE(started.publication->stages);
+    const auto snapshot = started.publication->stages;
+    const core::MountedStageNode* left = nullptr;
+    const core::MountedStageNode* right = nullptr;
+    for (const auto& stage : snapshot->stages)
+        for (const auto& node : stage.nodes)
+            if (node.authored.path.back().text() == "prop") {
+                if (stage.key.slot.text() == "left")
+                    left = &node;
+                if (stage.key.slot.text() == "right")
+                    right = &node;
+            }
+    REQUIRE(left);
+    REQUIRE(right);
+    auto prepared = std::make_shared<core::PreparedModel>();
+    prepared->scenes = {{"world", {0}}};
+    prepared->nodes.resize(1);
+    prepared->nodes[0].local[12] = 2;
+    prepared->clips.resize(2);
+    auto bounds = std::make_shared<std::vector<std::optional<core::PreparedModelBounds>>>();
+    core::StageEvaluationSamples samples;
+    for (auto* target : {left, right})
+        samples.model_pose_inputs[target->occurrence] = std::make_shared<core::ModelPoseInputs>(
+            core::ModelPoseInputs{prepared,
+                                  bounds,
+                                  {},
+                                  {},
+                                  [](std::span<const std::byte>, std::uint32_t count, float time) {
+                                      core::ModelClipPose pose(count);
+                                      pose[0].position = Vec3{6 + time, 0, 0};
+                                      return std::optional{pose};
+                                  }});
+    auto& gateway = fixture.session->gateway();
+    runtime::RuntimeCapabilityIssuer issuer(gateway, gateway.generation());
+    ScriptRuntime controllers;
+    REQUIRE(controllers.initialize({&fixture.sources}));
+    REQUIRE(controllers.prepare_project_modules(fixture.project));
+    const auto environment = controllers.create_controller_environment();
+    REQUIRE(environment);
+    auto context = std::make_shared<StageControllerContext>(left->occurrence, &fixture.project);
+    const auto invoked = controllers.invoke_controller_callback(
+        environment.value(),
+        {.source = R"(
+            local root = assert(__nt_controller_ctx:root())
+            door = assert(root:model_node("door"))
+            assert(not root:model_node("absent"))
+            assert(door:local_matrix()[13] == 2)
+            assert(root:model_clip({action="play", clip="open"}))
+            assert(door:local_matrix()[13] == 6)
+            assert(root:model_clip({action="seek", clip="open", seconds=1}))
+            assert(door:local_matrix()[13] == 7)
+            assert(not root:model_clip({action="play", clip="excluded", replace=true}))
+            assert(door:local_matrix()[13] == 7)
+            assert(root:model_clip({action="stop", clip="open"}))
+            assert(door:local_matrix()[13] == 2)
+            assert(root:set_position(10, 0, 0))
+            assert(door:set_position(4, 0, 0))
+            assert(door:local_matrix()[13] == 4)
+            assert(door:world_matrix()[13] == 14)
+            assert(not door:set_scale(0, 1, 1))
+            assert(door:world_matrix()[13] == 14)
+            assert(door:commit_transform())
+            assert(root:commit_model_clip({action="seek", clip="open", seconds=1}))
+            assert(root:commit_model_clip({action="pause", clip="open"}))
+            assert(not root:commit_model_clip({action="play", clip="excluded"}))
+        )",
+         .chunk_name = "controller-model"},
+        issuer, core::ControllerCommandBatchInput{left->occurrence, left->key, {}}, context,
+        snapshot.get(), &samples);
+    if (!invoked)
+        UNSCOPED_INFO(invoked.error().message);
+    REQUIRE(invoked);
+    REQUIRE(invoked.value().batch);
+    CHECK(invoked.value().batch->commands.size() == 3);
+    CHECK_FALSE(context->model_pose(left->occurrence, 0)); // Outside callback.
+    const auto before = fixture.session->presentation_state().model_playback_state();
+    CHECK(before.at(left->key).overrides().empty());
+    auto second = std::make_shared<StageControllerContext>(left->occurrence, &fixture.project);
+    second->begin(*snapshot, samples, {});
+    REQUIRE(second->model_pose(left->occurrence, 0));
+    CHECK(second->model_pose(left->occurrence, 0)->world[12] == 2);
+    CHECK_FALSE(second->model_pose(right->occurrence, 0));
+    second->end();
+    merge_controller_samples(samples.controllers, context->samples());
+    second->begin(*snapshot, samples, {});
+    REQUIRE(second->model_pose(left->occurrence, 0));
+    CHECK(second->model_pose(left->occurrence, 0)->world[12] == 14);
+    CHECK_FALSE(second->commit_model_node(left->occurrence, 0));
+    second->end();
+    auto accepted = dispatch_settled(*fixture.session, *invoked.value().batch);
+    REQUIRE(accepted.diagnostics.empty());
+    const auto& committed = fixture.session->presentation_state().model_playback_state();
+    REQUIRE(committed.at(left->key).overrides().contains(0));
+    CHECK(committed.at(left->key).overrides().at(0).transform.position == Vec3{4, 0, 0});
+    const auto entry = committed.at(left->key).find_clip(0);
+    REQUIRE(entry);
+    CHECK(committed.at(left->key).time(*entry) == 1);
+    CHECK(committed.at(left->key).entries().at(*entry).request.paused);
+    CHECK(committed.at(right->key) == before.at(right->key));
+}
+
 TEST_CASE("runtime Lua Model playback commands share ordered durable arbitration", "[model-ozz]")
 {
     Fixture fixture("comprehensive.json", {}, [](nlohmann::json& document) {

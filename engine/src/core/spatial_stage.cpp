@@ -2783,26 +2783,8 @@ evaluate_world_output(const MountedStage& stage, const StageOutputSnapshot& outp
                         return fail<WorldStageOutputFrame>("model.pose_invalid",
                                                            "Missing Model pose inputs.");
                     const auto& source = *input->second;
-                    const auto layer = [&](const StageEvaluationSamples::ModelMotionSamples& values)
-                        -> std::map<std::uint32_t, TransformOverride> {
-                        const auto found = values.find(node.occurrence);
-                        return found == values.end() ? std::map<std::uint32_t, TransformOverride>{}
-                                                     : found->second;
-                    };
-                    auto replace = layer(samples.model_motion_replace);
-                    for (const auto& [index, finite] : layer(samples.model_motion_finite)) {
-                        auto& value = replace[index];
-                        if (finite.position)
-                            value.position = finite.position;
-                        if (finite.rotation)
-                            value.rotation = finite.rotation;
-                        if (finite.scale)
-                            value.scale = finite.scale;
-                    }
-                    const auto pose =
-                        evaluate_model_pose(*source.model, *source.mesh_bounds, model->occurrence,
-                                            identity_matrix, source.clips, source.desired, replace,
-                                            layer(samples.model_motion_additive));
+                    const auto pose = evaluate_sampled_model_pose(*model, node.occurrence, samples,
+                                                                  identity_matrix);
                     if (!pose)
                         return Result::failure({pose.error()});
                     if (model->playback_catalog && model->playback_catalog->parents) {
@@ -2826,8 +2808,13 @@ evaluate_world_output(const MountedStage& stage, const StageOutputSnapshot& outp
                     PreparedModelStaticPose world_pose;
                     for (const auto& local : pose.value().nodes) {
                         local_poses.emplace(local.node, local.world);
-                        auto& sample = world_pose.nodes.emplace_back(PreparedModelNodePose{
-                            local.node, multiply(*world, local.world), {}, false});
+                        auto& sample = world_pose.nodes.emplace_back(
+                            PreparedModelNodePose{local.node,
+                                                  multiply(*world, local.world),
+                                                  {},
+                                                  false,
+                                                  local.local,
+                                                  local.local_trs});
                         if (!inverse_affine(sample.world))
                             return fail<WorldStageOutputFrame>("model.pose_invalid",
                                                                "Invalid Model world matrix.");
@@ -2854,16 +2841,25 @@ evaluate_world_output(const MountedStage& stage, const StageOutputSnapshot& outp
                     frame.model_poses.emplace(node.occurrence, std::move(world_pose));
                     if (const auto controller = samples.controllers.find(node.occurrence);
                         controller != samples.controllers.end() &&
-                        !controller->second.model_nodes.empty()) {
-                        const auto visual_pose = evaluate_model_pose(
-                            *source.model, *source.mesh_bounds, model->occurrence, identity_matrix,
-                            source.clips, source.desired, replace,
-                            layer(samples.model_motion_additive), controller->second.model_nodes);
+                        (!controller->second.model_nodes.empty() ||
+                         !controller->second.model_clip_nodes.empty())) {
+                        auto disposable = controller->second.model_clip_nodes;
+                        for (const auto& [index, channels] : controller->second.model_nodes) {
+                            auto& value = disposable[index];
+                            if (channels.position)
+                                value.position = channels.position;
+                            if (channels.rotation)
+                                value.rotation = channels.rotation;
+                            if (channels.scale)
+                                value.scale = channels.scale;
+                        }
+                        const auto visual_pose = evaluate_sampled_model_pose(
+                            *model, node.occurrence, samples, identity_matrix, disposable);
                         if (!visual_pose)
                             return Result::failure({visual_pose.error()});
                         for (const auto& local : visual_pose.value().nodes) {
                             local_poses.insert_or_assign(local.node, local.world);
-                            if (node.transient)
+                            if (node.transient || controller->second.model_activity_local)
                                 transient_model_world.emplace(local.node,
                                                               multiply(*world, local.world));
                         }
@@ -2957,6 +2953,38 @@ evaluate_world_output(const MountedStage& stage, const StageOutputSnapshot& outp
     return Result::success(std::move(frame));
 }
 
+DiagnosticResult<PreparedModelStaticPose>
+evaluate_sampled_model_pose(const Model& model, StageOccurrenceId occurrence,
+                            const StageEvaluationSamples& samples, const Mat4& world,
+                            const std::map<std::uint32_t, TransformOverride>& disposable)
+{
+    const auto input = samples.model_pose_inputs.find(occurrence);
+    if (input == samples.model_pose_inputs.end() || !input->second || !input->second->model ||
+        !input->second->mesh_bounds)
+        return DiagnosticResult<PreparedModelStaticPose>::failure(
+            {"model.pose_invalid", "Missing Model pose inputs."});
+    const auto& source = *input->second;
+    const auto layer = [&](const StageEvaluationSamples::ModelMotionSamples& values)
+        -> const std::map<std::uint32_t, TransformOverride>& {
+        static const std::map<std::uint32_t, TransformOverride> empty;
+        const auto found = values.find(occurrence);
+        return found == values.end() ? empty : found->second;
+    };
+    auto replace = layer(samples.model_motion_replace);
+    for (const auto& [index, finite] : layer(samples.model_motion_finite)) {
+        auto& value = replace[index];
+        if (finite.position)
+            value.position = finite.position;
+        if (finite.rotation)
+            value.rotation = finite.rotation;
+        if (finite.scale)
+            value.scale = finite.scale;
+    }
+    return evaluate_model_pose(*source.model, *source.mesh_bounds, model.occurrence, world,
+                               source.clips, source.desired, replace,
+                               layer(samples.model_motion_additive), disposable);
+}
+
 DiagnosticResult<std::shared_ptr<const ModelPoseInputs>> sample_model_pose_inputs(
     const StageSnapshot& snapshot, const MountedStageNode& node,
     std::shared_ptr<const PreparedModel> model,
@@ -2966,7 +2994,7 @@ DiagnosticResult<std::shared_ptr<const ModelPoseInputs>> sample_model_pose_input
     using R = DiagnosticResult<std::shared_ptr<const ModelPoseInputs>>;
     if (!model || !bounds)
         return R::failure({"model.tracked_pose_missing", "Missing prepared Model pose source."});
-    ModelPoseInputs inputs{std::move(model), std::move(bounds), {}, {}};
+    ModelPoseInputs inputs{std::move(model), std::move(bounds), {}, {}, evaluator};
     if (const auto playback = snapshot.model_playback.find(node.key);
         playback != snapshot.model_playback.end()) {
         auto clips = playback->second.sample_clips(*inputs.model, evaluator);

@@ -536,6 +536,15 @@ RuntimeCommandGateway::controller_candidate(std::span<const core::ControllerComm
                                                           m_world.drop_move_source());
                 } else if constexpr (std::is_same_v<T, core::ControllerTransformCommand>) {
                     return candidate.set_stage_node_transform(m_project, item.key, item.transform);
+                } else if constexpr (std::is_same_v<T, core::ControllerModelCommand>) {
+                    const auto* node = m_services
+                                           ? core::mounted_stage_node(
+                                                 m_services->controller_stage_snapshot(), item.key)
+                                           : nullptr;
+                    if (!node)
+                        return core::Result<void, core::Diagnostics>::failure(
+                            gateway_error("model.invalid_target", "Model target is unavailable."));
+                    return apply_controller_model_command(m_project, candidate, *node, item);
                 } else if constexpr (std::is_same_v<T, core::ControllerTransition>) {
                     return core::Result<void, core::Diagnostics>::failure(
                         gateway_error("runtime.controller_transition_not_last",
@@ -549,6 +558,33 @@ RuntimeCommandGateway::controller_candidate(std::span<const core::ControllerComm
             return Result::failure(std::move(applied).error());
     }
     return Result::success(std::move(candidate));
+}
+
+core::Result<void, core::Diagnostics> RuntimeCommandGateway::apply_controller_model_command(
+    const core::CompiledProject& project, core::SessionState& state,
+    const core::MountedStageNode& node, const core::ControllerModelCommand& command)
+{
+    using Result = core::Result<void, core::Diagnostics>;
+    if (node.transient || node.occurrence != command.occurrence || node.key != command.key ||
+        command.command.target.slot != node.key.mount.slot ||
+        command.command.target.address != node.key.address)
+        return Result::failure(gateway_error("model.invalid_target", "Stale Model target."));
+    const core::Model* model = nullptr;
+    for (const auto& attachment : node.attachments)
+        if (const auto* value = std::get_if<core::Model>(&attachment)) {
+            if (model)
+                return Result::failure(gateway_error("model.ambiguous_target", "Ambiguous Model."));
+            model = value;
+        }
+    if (!model)
+        return Result::failure(gateway_error("model.invalid_target", "Stage Node has no Model."));
+    const auto& previous = state.model_playback_state();
+    const auto found = previous.find(node.key);
+    auto next = core::apply_model_playback_command(
+        *model, found == previous.end() ? nullptr : &found->second, command.command);
+    if (!next)
+        return Result::failure(std::move(next).error());
+    return state.set_model_playback(project, node.key, std::move(next).value());
 }
 
 core::Result<core::ControllerWorldCommand, core::Diagnostics>
