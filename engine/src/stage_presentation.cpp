@@ -594,6 +594,7 @@ StagePresentationBackend::prepare(std::shared_ptr<const core::StageSnapshot> sna
                             core::default_model_clip_evaluator()}));
                     candidate->models.emplace(node.occurrence, std::move(resource).value());
 #else
+                    (void)model;
                     return failure<std::shared_ptr<RealizedStageFrame>>(
                         "model.realization_unavailable", "Player was built without model-3d.");
 #endif
