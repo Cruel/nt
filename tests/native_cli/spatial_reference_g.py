@@ -5,21 +5,153 @@ formatting, playback and render operations run in a disposable project copy.
 """
 
 import argparse
+import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
+import sys
 import tempfile
 
 from focused_render import authored_files, decode_png, GREEN, RED
+
+
+def player_witness(player, directory, invoke):
+    """Run the exported authored Project through the real native player.
+
+    A fixed 60 Hz Debug player schedule drives normal input routing, not
+    synthetic RmlUi model values. Seed a disposable settings file only after
+    the first launch has created the actual Profile registry and defaults.
+    """
+    package = directory / "fixture.ntpkg"
+    invoke("package", "export", "--output", package)
+    config = directory / "player.json"
+    config.write_text(json.dumps({
+        "format": "noveltea.player-config", "formatVersion": 1,
+        "displayName": "Spatial Reference G",
+        "applicationId": "org.noveltea.spatial-reference-g",
+        "saveNamespace": "org.noveltea.spatial-reference-g",
+        "versionName": "0.1.0", "capabilities": [],
+        "package": {"path": package.name,
+                    "sha256": hashlib.sha256(package.read_bytes()).hexdigest()},
+        "display": {"referenceResolution": {"width": 1920, "height": 1080},
+                    "worldRasterPolicy": "capped", "barColor": "#000000"},
+        "accessibility": {
+            "uiScale": {"enabled": True, "minimum": 1, "maximum": 2},
+            "textScale": {"enabled": True, "minimum": 1, "maximum": 2}},
+    }), encoding="utf-8")
+    data = directory / "player-data"
+    enter = [(10, "navigate:landing"), (20, "navigate:story")]
+    observe = re.compile(
+        r"NOVELTEA_SMOKE_TEXT frame=(\d+) dialogue=story segment=(\S+) "
+        r"reveal=([\d.]+) history=(\d+) paused=(\d+) page=(\d+)")
+
+    def capture(name, frames, actions, data_root=data):
+        output = directory / f"{name}.png"
+        schedule = directory / f"{name}.txt"
+        schedule.write_text("".join(f"{frame} {action}\n" for frame, action in actions),
+                            encoding="utf-8")
+        env = {key: value for key, value in os.environ.items()
+               if not key.startswith("NOVELTEA_PLAYER_SMOKE_")}
+        env.update({"XDG_DATA_HOME": str(data_root), "SDL_AUDIODRIVER": "dummy",
+                    "LIBGL_ALWAYS_SOFTWARE": "1",
+                    "NOVELTEA_PLAYER_SMOKE_FRAMES": str(frames),
+                    "NOVELTEA_PLAYER_SMOKE_SCREENSHOT": str(output),
+                    "NOVELTEA_PLAYER_SMOKE_ACTIONS": str(schedule),
+                    "NOVELTEA_PLAYER_SMOKE_VIEWPORT": "1280x720"})
+        process = subprocess.run([str(player), "--player-config", str(config),
+                                  "--smoke-run-runtime"], env=env, capture_output=True,
+                                 text=True, timeout=90)
+        log = process.stdout + process.stderr
+        assert process.returncode == 0, (name, log[-16000:])
+        assert f"NOVELTEA_SMOKE_ACTIONS_EXECUTED={len(actions)}\n" in log, (name, log)
+        states = {int(frame): (segment, float(reveal), int(history), int(paused))
+                  for frame, segment, reveal, history, paused, _ in observe.findall(log)}
+        width, height, pixels = decode_png(output)
+        assert (width, height) == (1280, 720)
+        return states, pixels
+
+    def color_pixels(pixels, color, region):
+        x0, y0, x1, y1 = region
+        return sum(all(abs(a - b) <= 3 for a, b in zip(
+                       pixels[(y * 1280 + x) * 4:(y * 1280 + x) * 4 + 3], color))
+                   for y in range(y0, y1) for x in range(x0, x1))
+
+    # ADV and NVL occupy different stock layout regions. The World icon
+    # remains around the middle of the screen, outside the two text regions.
+    adv = (180, 530, 1100, 640)
+    nvl = (140, 20, 400, 180)
+    history = (380, 200, 520, 320)
+    skip_actions = enter + [(25, "key:S"), (45, "observe"), (80, "observe"),
+                            (150, "observe")]
+    unseen, pixels = capture("unseen", 160, skip_actions)
+    assert unseen[45] == unseen[80] == ("first", 0.5, 1, 0), unseen
+    assert unseen[160] == ("first", 1.0, 1, 0), unseen
+    assert color_pixels(pixels, RED, adv) >= 100, "ActiveText icon not painted"
+    profile_root = data / "NovelTea/org.noveltea.spatial-reference-g"
+    profile = profile_root / "profiles/default"
+    profile_path = profile / "profile.json"
+    settings_path = profile / "settings.json"
+    registry_path = profile_root / "profiles.json"
+    initial = json.loads(profile_path.read_text())
+    assert initial["seen"] == [], initial
+    defaults = json.loads(settings_path.read_text())
+    settings = {**defaults, "voiceLocale": "en", "autoAdvanceDelayMs": 250,
+                "inputBindings": {"continue": {"keyboard": ["g"], "gamepad": None}},
+                "volumes": {"ambience": 0.4, "master": 0.8, "music": 0.5,
+                            "sfx": 0.6, "voice": 0.7}}
+    settings_path.write_text(json.dumps(settings), encoding="utf-8")
+    remap, pixels = capture("remap", 260, enter + [
+        (150, "key:Return"), (151, "observe"), (155, "key:G"),
+        (156, "observe"), (235, "observe")])
+    assert remap[151] == ("first", 1.0, 1, 0), remap
+    assert remap[156][0] == "second" and remap[235] == ("second", 1.0, 2, 0), remap
+    assert color_pixels(pixels, RED, nvl) >= 64, "Retained Window icon not painted"
+    assert color_pixels(pixels, GREEN, nvl) >= 100, "Current NVL icon not painted"
+    state = json.loads(profile_path.read_text())
+    first_seen = {"kind": "dialogue-line", "recordId": "story", "segmentId": "first"}
+    assert state["seen"] == [first_seen], state
+    assert json.loads(settings_path.read_text()) == settings
+    seen, _ = capture("seen", 160, skip_actions)
+    assert seen[45][0] == "second" and seen[160] == ("second", 1.0, 2, 0), seen
+    log, pixels = capture("text-log", 260, enter + [
+        (150, "key:G"), (240, "key:L"), (250, "observe")])
+    assert log[260] == ("second", 1.0, 2, 0), log
+    assert min(color_pixels(pixels, RED, history), color_pixels(pixels, GREEN, history)) >= 32, (
+        "TextLog did not paint both sanitized history icons")
+
+    # Activate an independently seeded Profile on the next actual launch.
+    # No mutation of the original progression/settings is permitted.
+    first_bytes = profile_path.read_bytes(), settings_path.read_bytes()
+    registry = json.loads(registry_path.read_text())
+    registry["profiles"]["other"] = "Other"
+    registry["activeProfileId"] = "other"
+    registry_path.write_text(json.dumps(registry), encoding="utf-8")
+    other = profile_root / "profiles/other"
+    other.mkdir()
+    (other / "profile.json").write_text(json.dumps(initial), encoding="utf-8")
+    (other / "settings.json").write_text(json.dumps(defaults), encoding="utf-8")
+    isolated, _ = capture("other-profile", 160, skip_actions)
+    assert isolated[45] == isolated[80] == ("first", 0.5, 1, 0), isolated
+    assert json.loads((other / "profile.json").read_text())["seen"] == []
+    assert (profile_path.read_bytes(), settings_path.read_bytes()) == first_bytes
+    assert json.loads((other / "settings.json").read_text()) == defaults
+    print("Fixture G player: actual ADV/NVL/TextLog icon pixels, physical remap, "
+          "seen-only locked-pause Skip and persisted Profile isolation passed.", flush=True)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("cli", type=Path)
     parser.add_argument("source", type=Path)
+    parser.add_argument("--player", type=Path, help="Run the packaged Debug player witness instead")
+    parser.add_argument("--compiler-identity", help="Configured CTest compiler identity")
     args = parser.parse_args()
+    if args.compiler_identity == "":
+        print("SKIP: native compiler identity is not sealed for this build.")
+        sys.exit(77)
     cli, source = args.cli.resolve(), args.source.resolve()
     fixture = source / "tests/projects/spatial-reference-g"
     with tempfile.TemporaryDirectory(prefix="nt-reference-g-") as temp:
@@ -43,6 +175,11 @@ def main():
         assert invoke("fmt", "--check", "--strip-defaults")["changed"] == 0
         assert invoke("fmt", "--strip-defaults")["changed"] == 0
         assert authored_files(root) == before, "Canonical fixture changed under fmt"
+
+        if args.player:
+            player_witness(args.player.resolve(), Path(temp), invoke)
+            assert authored_files(root) == before, "Player witness mutated authored source"
+            return
 
         first = invoke("test", "run", "player-loop")["native"]["report"]
         assert first["passed"], first

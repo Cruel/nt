@@ -42,3 +42,43 @@ data:
             selector: ".dialogue-retained-entry img"
             field: present
             value: true
+    - id: append-third
+      label: Preserve both previously appended icon lines
+      input: continue
+      expectations:
+        - id: retained-red
+          type: ui-element
+          operator: present
+          uiElement:
+            documentId: runtime_dialogue
+            selector: '.dialogue-retained-entry img[src="project:/assets/images/red.png"]'
+            field: present
+            value: true
+        - id: retained-green
+          type: ui-element
+          operator: present
+          uiElement:
+            documentId: runtime_dialogue
+            selector: '.dialogue-retained-entry img[src="project:/assets/images/green.png"]'
+            field: present
+            value: true
+    - id: clear
+      label: Clear the prior Dialogue Window without discarding active text
+      input: continue
+      expectations:
+        - id: retained-cleared
+          type: ui-element
+          operator: absent
+          uiElement:
+            documentId: runtime_dialogue
+            selector: ".dialogue-retained-entry img"
+            field: present
+            value: false
+        - id: active
+          type: ui-element
+          operator: eq
+          uiElement:
+            documentId: runtime_dialogue
+            selector: "#rt_body"
+            field: visible
+            value: true

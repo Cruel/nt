@@ -236,6 +236,82 @@ data:
               kind: dialogue,
               flowId: story
             }
+        - id: unseen-first
+          type: expect-seen
+          operator: eq
+          seenContent:
+            target: {
+                kind: dialogue-line,
+                recordId: story,
+                itemId: first
+              }
+            seen: false
+    - id: first-complete
+      label: Advance the first line and earn seen credit
+      input: continue
+      expectations:
+        - id: first-seen
+          type: expect-seen
+          operator: eq
+          seenContent:
+            target: {
+                kind: dialogue-line,
+                recordId: story,
+                itemId: first
+              }
+            seen: true
+        - id: second-unseen
+          type: expect-seen
+          operator: eq
+          seenContent:
+            target: {
+                kind: dialogue-line,
+                recordId: story,
+                itemId: second
+              }
+            seen: false
+    - id: second-complete
+      label: Append the third line
+      input: continue
+      expectations:
+        - id: second-seen
+          type: expect-seen
+          operator: eq
+          seenContent:
+            target: {
+                kind: dialogue-line,
+                recordId: story,
+                itemId: second
+              }
+            seen: true
+        - id: history
+          type: expect-rollback-available
+          operator: eq
+          rollbackAvailable: {
+              canRollback: true,
+              canRollforward: false
+            }
+    - id: cross-barrier
+      label: Enter the clear-window rollback barrier
+      input: continue
+      expectations:
+        - id: third-seen
+          type: expect-seen
+          operator: eq
+          seenContent:
+            target: {
+                kind: dialogue-line,
+                recordId: story,
+                itemId: barrier
+              }
+            seen: true
+        - id: barrier
+          type: expect-rollback-available
+          operator: eq
+          rollbackAvailable: {
+              canRollback: false,
+              canRollforward: false
+            }
     - id: load
       label: Restore hall and retain profile
       input: quick-load
@@ -253,6 +329,16 @@ data:
               id: count,
               value: 2
             }
+        - id: seen-persists
+          type: expect-seen
+          operator: eq
+          seenContent:
+            target: {
+                kind: dialogue-line,
+                recordId: story,
+                itemId: first
+              }
+            seen: true
         - id: filter
           type: expect-audio-filter
           operator: eq

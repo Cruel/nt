@@ -518,8 +518,9 @@ if(BUILD_TESTING)
         set_tests_properties(native_cli_focused_stage_text PROPERTIES TIMEOUT 120)
         add_test(NAME native_cli_spatial_reference_g
             COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tests/native_cli/spatial_reference_g.py"
-                "$<TARGET_FILE:noveltea-native-cli>" "${CMAKE_SOURCE_DIR}")
-        set_tests_properties(native_cli_spatial_reference_g PROPERTIES TIMEOUT 180)
+                "$<TARGET_FILE:noveltea-native-cli>" "${CMAKE_SOURCE_DIR}"
+                "--compiler-identity=${NOVELTEA_NATIVE_CLI_COMPILER_IDENTITY}")
+        set_tests_properties(native_cli_spatial_reference_g PROPERTIES TIMEOUT 180 SKIP_RETURN_CODE 77)
         add_test(NAME native_cli_focused_stage_preparation
             COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tests/native_cli/stage_preparation.py"
                 "$<TARGET_FILE:noveltea-native-cli>" "${CMAKE_SOURCE_DIR}" --render)
@@ -751,6 +752,20 @@ if(BUILD_TESTING)
             "${_native_cli_cold_player}")
     set_tests_properties(native_cli_feature_lab_cold PROPERTIES
         SKIP_RETURN_CODE 77 TIMEOUT 900)
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND NOVELTEA_BUILD_PLAYER AND
+       CMAKE_BUILD_TYPE STREQUAL "Debug")
+        find_program(NOVELTEA_FIXTURE_G_XVFB_RUN xvfb-run)
+        if(NOVELTEA_FIXTURE_G_XVFB_RUN)
+            add_test(NAME native_cli_spatial_reference_g_player
+                COMMAND "${NOVELTEA_FIXTURE_G_XVFB_RUN}" -a
+                    "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tests/native_cli/spatial_reference_g.py"
+                    "$<TARGET_FILE:noveltea-native-cli>" "${CMAKE_SOURCE_DIR}"
+                    --player "$<TARGET_FILE:noveltea-player>"
+                    "--compiler-identity=${NOVELTEA_NATIVE_CLI_COMPILER_IDENTITY}")
+            set_tests_properties(native_cli_spatial_reference_g_player PROPERTIES
+                TIMEOUT 240 SKIP_RETURN_CODE 77 LABELS "gpu;presentation;fixture-g")
+        endif()
+    endif()
     if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
         add_test(NAME native_cli_focused_stage_video
             COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tests/native_cli/focused_render.py"
