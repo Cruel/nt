@@ -80,11 +80,36 @@ Message identity map on Stage rename. The opt-in canonical flow replacement
 formats that map without touching unrelated source bytes; semantic validation,
 comment checks and exact-revision transaction ownership remain in force.
 
+## Authored speech and physical shell checkpoint
+
+Implementation checkpoints: `680f2fcb3` and `635d999de`. Fixture G now enters
+Dialogue through a settled Room feature interaction, and a speech laboratory
+uses an authored seek, owner-scoped filters, a Voice cue, a speech-reactive
+Canvas node and an automatic speaking Character. The radio's loop ends at
+450 ms, inside the decoded duration, rather than assuming that a resampled
+500 ms source contains exactly 24,000 output frames.
+
+| Check | Outcome |
+| --- | --- |
+| Previous full native selection (`native-gates.log`) | 14/15 passed, including Feature Lab cold certification (791.52 s) and both presentation readback verifiers. Focused render still timed out at its unchanged 240 s limit. |
+| Settled authored player loop and Dialogue Window UI | Passed 13 and seven steps respectively; zero diagnostics, canonical fmt unchanged. |
+| Native host, UI, CLI and player build | Passed; the CLI was rebuilt with the exact clean checkpoint identity. |
+| Quickload gateway regression (`quickload-gateway.log`) | Passed 16 assertions; gameplay Quickload no longer depends on a stale menu-slot projection. |
+| Physical shell witness (`shell-interior.log`) | Hold Skip (seen and unseen), Hide UI and Quicksave/Quickload with seen credit passed before the Text Log jump assertion failed. |
+| Physical Text Log jump reproduction (`jump-probe/jump.log`) | A real click on the painted jump button is rejected by `host.input.runtime_ui_input_blocked_by_layout`. The host currently classifies the captured jump as ordinary gameplay input while the Text Log owns mounted Layout input. This is a runtime routing defect, not a missing history target. |
+| Authored PCM witness (`audio-final.log`) | Passed all 1,134 assertions, including independent reconstructed PCM, seek, ducking, both retained speech consumers and clean teardown. |
+
+The PCM witness consumes the exported package, real miniaudio backend and actual
+RuntimeSession and retained Stage snapshot. Texture handles and extents are
+synthetic in this headless geometry witness; GPU speech pixels are not yet
+certified. The new shell and PCM tests are registered independently; no timeout
+or failing assertion has been relaxed.
+
 ## Remaining acceptance work
 
 - Extend Fixture G beyond these witnesses: shell-driven Profile creation and
-  settings changes, shell TextLog jump, Hide UI, Auto-Advance and hold Skip;
-  integrated physical DSP/ducking, seek and speech-driven rendering.
+  settings changes, shell TextLog jump and Auto-Advance; certify GPU
+  speech-driven rendering.
   The headless test port intentionally does not provide physical audio seek.
 - Complete all six joint invariance axes; repeat the Editor/CLI round-trip
   as part of the exact final-revision gates.

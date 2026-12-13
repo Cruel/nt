@@ -2047,15 +2047,25 @@ TEST_CASE("Fixture G authored radio and speech share the physical mixer", "[.fix
     class LogicalImages final : public SpriteResourceResolver {
     public:
         core::Result<PreparedSpriteVisual, core::Diagnostics>
-        resolve(std::optional<core::AssetId>, std::optional<core::MaterialId>,
+        resolve(std::optional<core::AssetId> image, std::optional<core::MaterialId>,
                 std::string_view) override
         {
-            return core::Result<PreparedSpriteVisual, core::Diagnostics>::success(
-                {.logical_size = Size{8, 8}});
+            PreparedSpriteVisual result;
+            if (image) {
+                result.texture = assets::TextureAsset{
+                    .handle = static_cast<std::uint16_t>(image->text() == "red" ? 1 : 2),
+                    .path = image->text(), .width = 8, .height = 8};
+                result.logical_size = Size{8, 8};
+            }
+            return core::Result<PreparedSpriteVisual, core::Diagnostics>::success(std::move(result));
         }
     } images;
     StagePresentationBackend stage(images);
-    REQUIRE(stage.reconcile(publication->presentation, {1920, 1080}));
+    const auto prepared = stage.reconcile(publication->presentation, {1920, 1080});
+    if (!prepared)
+        for (const auto& diagnostic : prepared.error())
+            UNSCOPED_INFO(diagnostic.code + ": " + diagnostic.message);
+    REQUIRE(prepared);
     core::RuntimeClockUpdate clock;
     const auto first = capture(2);
     auto signal = adapter.take_speech_frame();
@@ -2076,14 +2086,22 @@ TEST_CASE("Fixture G authored radio and speech share the physical mixer", "[.fix
     const auto& neutral = stage.frame()->outputs.front().geometry.sprites.front();
     const auto& reactive = moved->outputs.front().geometry.sprites.front();
     CHECK(reactive.corners[0].x > neutral.corners[0].x);
-    REQUIRE(std::ranges::any_of(stage.frame()->sprites, [](const auto& pair) {
+    const auto speaking = std::ranges::find_if(stage.frame()->sprites, [](const auto& pair) {
         return pair.second.visual.speaking_track.has_value();
-    }));
+    });
+    REQUIRE(speaking != stage.frame()->sprites.end());
+    CHECK(speaking->second.speaking_state.speaking);
     CHECK(rms(later) < rms(first));
     CHECK(rms(later) < baseline);
     CHECK(mixer->stats().backend_errors == 0);
     CHECK(mixer->stats().stream_underruns == 0);
     CHECK(adapter.take_async_diagnostics().empty());
+    session.reset();
+    bridge.terminate(core::PresentationCancellationReason::RuntimeReset);
+    leases.clear_on_owner();
+    executor.begin_shutdown();
+    (void)executor.dispatch_owner_completions(std::numeric_limits<std::size_t>::max());
+    assets.bind_audio_loader(nullptr);
 }
 
 TEST_CASE("miniaudio threaded resource manager progresses in threaded host builds")
