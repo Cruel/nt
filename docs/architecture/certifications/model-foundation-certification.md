@@ -156,13 +156,48 @@ helper also completed their builds. The extended local certification sequence
 was stopped at the live-player witness. Do not interpret the CI handoff as
 passing evidence for unexecuted gates or acceptance of ADR 0013.
 
+## Targeted local parity checkpoint — 2026-12-13
+
+At maintainer direction, the general regression suites remain CI-owned;
+run only the outstanding local cross-target, disabled-template and matched
+performance witnesses. The clean, previously integrated 3DA revision
+`6c7e3184d5197ca122a41341ed09177a77115f11` is retained in its isolated
+certification worktree rather than mixing later 3DB/3DC implementations into
+this measurement. This evidence does not claim that later master revisions
+have been pixel-certified.
+
+The Ozz-enabled Editor Web preview was rebuilt successfully. The actual
+native and independent Electron WebGL2/WASM readback comparator passed at
+1280 × 720, locale `fr`, time 0: all eight named and two auxiliary regions
+(13 subregions) had 100% matching pixels within tolerance, with worst-case
+channel error 1/255 (limit 3/255, minimum fraction 99.5%). Native software
+OpenGL used Mesa llvmpipe 22.3.6, LLVM 15.0.6; Electron 43.1.1 / Chromium
+150.0.7871.114 used the requested SwiftShader WebGL2 backend. The complete
+report, PNG and raw Web pixels are retained in
+`build/reports/issue-786/local-final-web-parity/`.
+
+| Artifact | SHA-256 |
+| --- | --- |
+| Native pixel bytes | `bec5393afcb4a8f924a62ef5aec6c119bf874e55b057027e80c8c5b32226caf5` |
+| Web pixel bytes | `9595b9e232e20764744d1110f72bea2ffc452147e5d6ca151d55567f0ea5767f` |
+| Web WASM | `78751eaed01a36be9b0a17bd9ff13481623d0db585948aec91074aece43ce45c` |
+| Web JS | `2ecd957b124df58fa784ed7368c753f81ee385ed21706d866cfe8f311adaec2e` |
+
+The authoring CLI and preparation helper hashes match the integrated
+checkpoint above. The pinned #653 historical fixture's current-schema
+conversion, static/active package export and motion package admission all
+passed in `local-final-2d-preparation/`. This is preparation evidence, not
+performance parity. The actual disabled-player builds and full matched timing
+comparison remain outstanding. A stale shared vcpkg fingerprint correctly
+prevented reconfiguration of the old Debug build; a fresh binary directory
+is used for disabled variants.
+
 ## Remaining V2 acceptance
 
-- Repeat the passing Linux native and independent Editor WebGL2/WASM comparator
-  on the clean final candidate with all eight regions at <=3/255 per channel
-  and >=99.5% matching pixels.
-  Recheck the development-proven shared geometry and sampler identity and
-  behind-Model hit behavior, not just matching visible color.
+- Native/Editor WebGL2 readback parity passed at the clean integrated 3DA
+  candidate `6c7e3184d`; see the targeted local checkpoint below.
+  The native geometry/sampler identity and behind-Model hit witnesses remain
+  subject to the full native CI certification.
 - Repeat the passing Debug-only actual player observer/driver for live-ref,
   save-load, static-scrub oracle comparison, 30/60 Hz cadence, pause-clock,
   durable/disposable Controller samples and bounded spawn at 500/1200 ms.
