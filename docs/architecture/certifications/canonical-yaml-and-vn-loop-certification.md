@@ -169,6 +169,44 @@ native and Web artifacts against the current host dependencies before
 claiming exact-revision evidence. The historical static/active timing
 comparison itself has not been performed.
 
+## Master integration and Web icon pixel checkpoint
+
+Merged master `9f080cd4d6640cc71ac8f559b837c07dc78dc8fd` into the
+certification branch at `fbeb231c6` without conflicts, retaining the newer
+Model Controller changes. Web icon witness implementation: `d69186ae7`.
+The witness exports a disposable Fixture G startup projection using the same
+Canvas/World Stages and Dialogue record, so no tooling navigation is needed
+in the browser. Reproduce with:
+
+```sh
+python3 tests/native_cli/spatial_reference_g.py \
+  build/linux-debug/tools/editor_tool/native-cli/noveltea . \
+  --web-icon-package build/reports/issue-794/web-icons.ntpkg
+NOVELTEA_WEB_SMOKE_ANGLE_BACKEND=swiftshader \
+  node scripts/web-player-package-smoke.mjs --build-dir build/web-debug-794-stripped \
+    --package build/reports/issue-794/web-icons.ntpkg \
+    --fixture-g-icons build/reports/issue-794/web-icons-browser
+```
+
+| Check | Outcome |
+| --- | --- |
+| Integrated Editor check (`integrated-editor-check.log`) | Passed; native schema 60 roots, 3816 nodes, 44 operations; 9992 graph metadata fields verified. |
+| Integrated Editor suite (`integrated-editor-tests.log`) | 2805 passed, 292 conditional skips, one schema-generation timeout (30 s unchanged). |
+| Isolated schema-generation retry (`integrated-schema-retry.log`) | All nine tests passed, including the timed-out case (19.748 s). |
+| Existing native CLI ELF link table | Only libstdc++, libm, libgcc_s, libc and the dynamic loader; no graphics library dependency. This does not replace installed production-candidate provenance verification. |
+| Web startup package | Validated and exported with the earlier sealed native CLI. SHA-256 `ed98c37d83fd68dd6b6a831625bdb2f1f8cba69ac8b23ced94f1ca3f0b23e815`. |
+| Cached native and Web player icon surfaces | Native Canvas 6400 / World 15622 / Dialogue 256 pixels. Chromium WebGL2 Canvas 6400 / World 15621 / Dialogue 256 pixels. Independent screen regions, tolerance 3 RGB values and stable browser counts; `web-icons-browser/renderer.json` binds browser, package and artifact hashes. |
+
+The cached Debug Web player originally exceeded Chromium's 1 GiB WASM module
+limit (1,127,736,695 bytes). A separate copy stripped debug sections using the
+pinned Emscripten LLVM objcopy, leaving HTML, JS, data and the original WASM
+unchanged. The passing stripped WASM SHA-256 is
+`36c5aa6fc8791b7408a09eaa1aeec0d3a2f26fc2125b74aa2d85eb1f3d93c4f6`.
+These are compatibility witnesses using older binaries, not the integrated
+revision's Web certification. The host is concurrently copying its home
+filesystem to a new storage volume. Do not use timing data taken during that
+copy as matched performance evidence.
+
 ## Remaining acceptance work
 
 - Certify GPU speech-driven rendering. Repeat the six-axis witnesses and
