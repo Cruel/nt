@@ -294,7 +294,7 @@ Ordered finite or one-shot presentation or audio work with an explicit semantic 
 A spatially homogeneous presentation root owning one coordinate space (`2D Canvas` or `3D World`), a hierarchy of Stage Nodes, active camera-to-viewport outputs, presentation ownership, and a continuity policy (`room-local` reset by default, or `continuous` across Rooms that mount it). Stages may be authored inline inside a Room or as standalone reusable records, and multiple Stage outputs may compose together across coordinate spaces (such as a `3D World` Stage layered beneath a `2D Canvas` foreground Stage and Screen UI).
 
 **Stage Node**:
-A hierarchical spatial node within a Stage carrying three distinct identity layers — authored record/node identity, durable restorable occurrence key (owner projected via `SavedPresentationOwner`, Stage mount slot, ordered Composition instance path, and terminal node ID/path), and live handle generation (preserved across recomposition, invalidated on unmount/remount) — plus a 2D/3D transform and optional typed attachments such as visuals, meshes, text, cameras, input regions, world-projected layouts, drop surfaces, or a Stage Controller.
+A hierarchical spatial node within a Stage carrying three distinct identity layers — authored record/node identity, durable restorable occurrence key (owner projected via `SavedPresentationOwner`, Stage mount slot, ordered Composition instance path, and terminal node ID/path), and live handle generation (preserved across recomposition, invalidated on unmount/remount) — plus a 2D/3D transform and optional typed attachments such as visuals, meshes, models, text, cameras, lights, input regions, world-projected layouts, drop surfaces, or a Stage Controller.
 _Avoid_: VisualNode, TextNode
 
 **Model Asset**:
@@ -343,6 +343,9 @@ A pooled offscreen rendering target owned by the graphics host that may receive 
 
 **Camera View**:
 The engine-owned framing and projection configuration (`Canvas2D`, `Orthographic3D`, or `Perspective3D`) of a `Camera` attachment whose spatial pose is derived solely from its owning Stage Node transform. It is normally static unless explicitly moved by a Presentation Operation or controller.
+
+**Light**:
+A spatial illumination attachment on a Stage Node (such as ambient/hemisphere fill, directional, point, or spot light) whose position and direction derive solely from its owning Stage Node transform.
 
 **Camera Focus**:
 A temporary Presentation Operation that frames a captured presentation occurrence or Room Anchor, optionally holds, and returns to the unchanged desired Camera View. It does not continuously follow its target.
