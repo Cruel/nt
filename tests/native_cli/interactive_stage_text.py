@@ -68,7 +68,7 @@ styles:
   17111111-1111-4111-8111-111111111111:
     kind: named
     key: caption.sample
-    source: "[b]Localized Stage Text[/b]"
+    source: "[b][icon=red] Localized Stage Text[/b]"
 structuredMessageIds: {}
 ''')
         (root / "records/stages/text-stage.yaml").write_text('''id: text-stage
@@ -112,6 +112,8 @@ data:
         assert document["data"]["sampleTimeMs"] is None
         assert document["data"]["localization"]["defaultLocale"] == "en"
         assert "caption-style" in document["data"]["typography"]["styles"]
+        assert any(resource.get("assetId") == "red" and resource["kind"] == "image"
+                   for resource in document["resources"])
         for index, resource in enumerate(document["resources"]):
             destination = mount / resource["logicalPath"].removeprefix("project:/")
             destination.parent.mkdir(parents=True, exist_ok=True)

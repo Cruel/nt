@@ -54,7 +54,10 @@ using ScopedActorInstanceId = decltype(std::declval<ScopedActorKey>().instance);
 
 template<class Asset> class TestLeaseControl final : public assets::AssetLeaseControl<Asset> {
 public:
-    explicit TestLeaseControl(Asset asset) : m_asset(std::move(asset)), m_key{m_asset.path, {1}} {}
+    explicit TestLeaseControl(Asset asset, std::optional<assets::AssetCacheKey> key = std::nullopt)
+        : m_asset(std::move(asset)), m_key(key.value_or(assets::AssetCacheKey{m_asset.path, {1}}))
+    {
+    }
 
     void assert_owner_thread() const noexcept override {}
     void retain_pin_on_owner() noexcept override { ++m_pins; }
@@ -704,12 +707,13 @@ TEST_CASE("Stage Text retains resident inline icons across failed candidate admi
 {
     assets::AssetManager assets;
     const assets::TextureAssetRequest request{.path = "project:/icon.png"};
+    const auto key = assets::make_texture_cache_key(request, assets.source_generation_on_owner());
     auto control = std::make_shared<TextureLeaseControl>(
-        assets::TextureAsset{.handle = 7, .path = request.path, .width = 80, .height = 40});
+        assets::TextureAsset{.handle = 7, .path = request.path, .width = 80, .height = 40}, key);
     control->retain_pin_on_owner();
     std::vector<assets::StructuredAssetLeaseRecord> leases;
     leases.push_back(
-        {{request, assets::make_texture_cache_key(request, assets.source_generation_on_owner())},
+        {{request, key},
          assets::AssetLease<assets::TextureAsset>::adopt_existing_pin_on_owner(control)});
     assets.set_supplemental_leases_on_owner(assets::StructuredAssetLeaseSet(std::move(leases)));
     AssetWorldPresentationResourceResolver resources(assets);
@@ -770,8 +774,12 @@ TEST_CASE("Stage Text retains resident inline icons across failed candidate admi
     StagePresentationBackend backend(resources);
     const auto first = PresentationSnapshotRevision::from_number(1);
     const auto second = PresentationSnapshotRevision::from_number(2);
-    REQUIRE(backend.reconcile(std::make_shared<const StageSnapshot>(occurrences.snapshot()), first,
-                              {100, 100}));
+    const auto committed = backend.reconcile(
+        std::make_shared<const StageSnapshot>(occurrences.snapshot()), first, {100, 100});
+    if (!committed)
+        for (const auto& diagnostic : committed.error())
+            WARN(diagnostic.code << ": " << diagnostic.message);
+    REQUIRE(committed);
     const auto generation = backend.generation();
     const auto& commands = backend.frame()->outputs.front().batch.commands();
     REQUIRE(commands.size() == 2);
@@ -793,11 +801,11 @@ TEST_CASE("Stage Text retains resident inline icons across failed candidate admi
     const auto retained_pins = control->pins();
     REQUIRE(retained_pins > 0);
     auto replacement = std::make_shared<TextureLeaseControl>(
-        assets::TextureAsset{.handle = 17, .path = request.path, .width = 80, .height = 40});
+        assets::TextureAsset{.handle = 17, .path = request.path, .width = 80, .height = 40}, key);
     replacement->retain_pin_on_owner();
     std::vector<assets::StructuredAssetLeaseRecord> candidate_leases;
     candidate_leases.push_back(
-        {{request, assets::make_texture_cache_key(request, assets.source_generation_on_owner())},
+        {{request, key},
          assets::AssetLease<assets::TextureAsset>::adopt_existing_pin_on_owner(replacement)});
     assets.set_supplemental_leases_on_owner(
         assets::StructuredAssetLeaseSet(std::move(candidate_leases)));

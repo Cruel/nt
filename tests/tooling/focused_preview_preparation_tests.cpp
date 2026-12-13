@@ -404,6 +404,57 @@ int main(int argc, char** argv)
         Fixture fixture(argv[1]);
         const auto root = fixture.directory / "project";
         const auto staging = fixture.directory / "private";
+        {
+            Fixture text_fixture(argv[1]);
+            const auto text_root = text_fixture.directory / "project";
+            std::ofstream(text_root / "typography.yaml")
+                << "styles:\n  sample:\n    fontFamily: sys\n    size: 96\n";
+            std::ofstream(text_root / "i18n/project.yaml", std::ios::app)
+                << "  fr: {supported: true, parentLocale: en, fontStack: null}\n";
+            fs::create_directories(text_root / "i18n/assets");
+            std::ofstream(text_root / "i18n/assets/fr.yaml")
+                << "red:\n  asset: green\n  origin: ai\n  review: needs-review\n"
+                   "  sourceFingerprint: fnv1a:ecfefeb37b02a0df67014ef9f7e899c3\n";
+            std::string text_error;
+            const auto text_session = authoring::ProjectSession::open_editor(text_root, text_error);
+            require(text_session != nullptr, text_error);
+            const std::string sample = "Sample [icon=red]";
+            const auto admitted = text_session->prepare_focused_working(0, "text-style", "sample",
+                                                                        "fr", {}, true, sample);
+            require(admitted.accepted, admitted.error);
+            require(admitted.owners.contains("assets/red") &&
+                        admitted.owners.contains("assets/green") &&
+                        !admitted.owners.contains("assets/blue") &&
+                        admitted.localized_assets.at("red") == "green",
+                    "Text Style sample did not pin precisely its localized icon.");
+            cli::FocusedStageOptions live{.id = "sample", .request_id = "icon-sample"};
+            live.subject = "text-style";
+            live.locale = admitted.locale;
+            live.sample_text = sample;
+            live.context = cli::FocusedPreparationContext::InteractiveEditor;
+            const auto candidate = cli::prepare_focused_stage(
+                admitted, text_root, text_fixture.directory / "private", live);
+            require(candidate.prepared.has_value(), candidate.diagnostics.empty()
+                                                        ? "Icon sample preparation failed."
+                                                        : candidate.diagnostics.front().message);
+            const auto& prepared = *candidate.prepared;
+            const auto read = [](const fs::path& path) {
+                std::ifstream input(path, std::ios::binary);
+                require(input.is_open(), "Missing icon bytes: " + path.string());
+                return std::string(std::istreambuf_iterator<char>(input), {});
+            };
+            require(read(prepared.resource_root / "assets/images/red.png") ==
+                        read(text_root / "assets/images/green.png"),
+                    "Focused icon did not stage the selected physical image.");
+            const auto invalid_dir = text_fixture.directory / "invalid";
+            fs::create_directory(invalid_dir);
+            live.sample_text = "[icon=blue]";
+            require(!cli::prepare_focused_stage(admitted, text_root, invalid_dir, live).prepared,
+                    "Detached sample escaped its pinned icon authority.");
+            require(text_session->working_revision() == 0 &&
+                        cli::verify_focused_source_revisions(admitted, text_root),
+                    "Text Style icon preparation mutated the working or disk source.");
+        }
         // A real admitted standalone Stage, with a mask not referenced by its
         // persisted Visual. Focus may add that root without touching the source.
         {

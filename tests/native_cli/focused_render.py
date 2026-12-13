@@ -661,6 +661,40 @@ data:
                 strengths.append(max(rgba[i] - rgba[i + 1] for i in range(0, len(rgba), 4)))
             require(strengths[0] < strengths[1] < strengths[2],
                     f"Motion Track icon reveal did not produce fractional alpha: {strengths}")
+            # A World icon must take the same depth test as its neighboring
+            # glyphs, rather than being promoted to an overlay draw.
+            world = projects["b"] / "records/stages/text-stage.yaml"
+            world.write_text('''id: text-stage
+label: World icon depth witness
+data:
+  space: world-3d
+  nodes:
+    - id: camera
+      transform: {position: [0, 0, 6]}
+      camera: {projection: perspective-3d, fovDeg: 50, near: 0.1, far: 100}
+    - id: text
+      transform: {position: [-0.5, 0.5, -1.5], billboard: full}
+      text:
+        content: {text: "[size=100][icon=red][/size]", markup: active-text}
+        bounds: {x: 0, "y": 0, width: 120, height: 150}
+        pixelsPerMeter: 100
+''')
+            args = frame_args("text-stage", output, "b")
+            call(args)
+            _, _, rgba = decode_png(output)
+            require(sum(1 for i in range(0, len(rgba), 4)
+                        if tuple(rgba[i:i + 3]) == RED) > 100,
+                    "World depth witness started without visible icon pixels")
+            world.write_text(world.read_text() + '''    - id: occluder
+      transform: {position: [0, 0, 0]}
+      mesh: {primitive: box, size: [2.5, 2.5, 1], texture: green}
+''')
+            call(args)
+            _, _, rgba = decode_png(output)
+            require(not any(tuple(rgba[i:i + 3]) == RED for i in range(0, len(rgba), 4)),
+                    "World icon escaped depth occlusion")
+            require(any(tuple(rgba[i:i + 3]) == GREEN for i in range(0, len(rgba), 4)),
+                    "World icon depth witness did not draw the occluder")
             style = ["--project", str(projects["a"]), "render", "text-style", "sample",
                      "--output", str(output), "--backend", requested_backend, "--width", "640",
                      "--sample", "[b]Sample[/b] [icon=red]", "--time-ms", "250"]
@@ -686,6 +720,24 @@ data:
             invalid[invalid.index("sample")] = "missing-style"
             call(invalid, 4)
             require(output.read_bytes() == first, "Invalid style replaced the published frame")
+            # The active-text fragment material changes glyphs, never the
+            # straight-RGBA icon quad (including its explicit tint).
+            project = projects["a"]
+            for path in ("records/materials/lab-text.yaml", "shaders/lab-text.fs.sc"):
+                shutil.copy2(source_root / "tests/projects/feature-lab" / path, project / path)
+            sample_index = style.index("[b]Sample[/b] [icon=red]")
+            tinted = list(style)
+            tinted[sample_index] = "[icon=white tint=#ff000080]"
+            call(tinted)
+            _, _, rgba = decode_png(output)
+            require(sum(1 for i in range(0, len(rgba), 4)
+                        if 80 < rgba[i] < 180 and rgba[i] - rgba[i + 1] > 60) > 100,
+                    "Stage Text icon did not apply straight-RGBA tint and alpha")
+            first_tint = output.read_bytes()
+            tinted[sample_index] = "[fx=lab-text][icon=white tint=#ff000080][/fx]"
+            call(tinted)
+            require(output.read_bytes() == first_tint,
+                    "Stage Text Material modified the icon's pixels or placement")
             project = projects["a"]
             policy = project / "i18n/project.yaml"
             policy.write_text(policy.read_text() +

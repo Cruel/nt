@@ -437,9 +437,17 @@ TEST_CASE("Focused Stage Text admits localized private fonts and scrubs reveal",
     REQUIRE(text.material_resources->bindings.contains(binding_key));
     const auto retained_text = text;
     const auto retained_program = text.material_resources->bindings.at(binding_key).program->handle;
-    CHECK(text.layout->visible_text == "Localized Stage Text");
+    CHECK(text.layout->visible_text == "\xef\xbf\xbc Localized Stage Text");
+    const auto icon_id = core::AssetId::create("red").value();
+    REQUIRE(text.material_resources->icons.contains(icon_id));
+    const auto retained_icon = text.material_resources->icons.at(icon_id)->handle;
     CHECK(text.fonts.front()->resolved_alias.starts_with("__focused-text/"));
     for (const auto& glyph : text.layout->glyphs) {
+        if (glyph.icon) {
+            CHECK(glyph.icon->asset_id == icon_id);
+            CHECK(glyph.icon->texture.handle == retained_icon);
+            continue;
+        }
         CHECK(glyph.has_shaped_glyph);
         CHECK(glyph.shaped_glyph.font != text.fonts.front()->face);
         CHECK((glyph.shaped_glyph.synthetic_font_style & TextFontBold) == 0u);
@@ -450,6 +458,18 @@ TEST_CASE("Focused Stage Text admits localized private fonts and scrubs reveal",
             for (std::uint32_t col = 0; col < image.width; ++col) {
                 const auto p = row * image.pitch + col * 4;
                 if (image.pixels[p] > 180 && image.pixels[p + 1] > 180 && image.pixels[p + 2] > 180)
+                    ++count;
+            }
+        return count;
+    };
+    const auto count_red = [](const RendererScreenshotCapture& image) {
+        std::size_t count = 0;
+        const bool rgba = image.format == RendererScreenshotPixelFormat::Rgba8;
+        for (std::uint32_t row = 0; row < image.height; ++row)
+            for (std::uint32_t col = 0; col < image.width; ++col) {
+                const auto p = row * image.pitch + col * 4;
+                if (image.pixels[p + (rgba ? 0 : 2)] > 180 && image.pixels[p + 1] < 40 &&
+                    image.pixels[p + (rgba ? 2 : 0)] < 40)
                     ++count;
             }
         return count;
@@ -488,6 +508,9 @@ TEST_CASE("Focused Stage Text admits localized private fonts and scrubs reveal",
     CHECK(count_white(images[1]) > 100);
     CHECK(count_white(images[2]) > 0);
     CHECK(count_white(images[2]) < count_white(images[1]));
+    CHECK(count_red(images[0]) == 0);
+    CHECK(count_red(images[1]) > 100);
+    CHECK(count_red(images[2]) == count_red(images[1]));
     CHECK(images[1].pixels == images[3].pixels);
     // Transport the matched sample to the CLI comparison without persisting
     // generated images or changing the project fixture.
@@ -528,6 +551,7 @@ TEST_CASE("Focused Stage Text admits localized private fonts and scrubs reveal",
     CHECK(renderer.prepare_stage_text_draw(replay, true).has_value());
     CHECK(retained_text.material_resources->bindings.at(binding_key).program->handle ==
           retained_program);
+    CHECK(retained_text.material_resources->icons.at(icon_id)->handle == retained_icon);
 
     // The retained packet needs neither a current catalog nor fresh transient
     // allocation. A rejected larger budget leaves its previous reservation
@@ -537,7 +561,8 @@ TEST_CASE("Focused Stage Text admits localized private fonts and scrubs reveal",
     valid.draw(QuadCommand{.text = replay});
     auto invalid_paint = replay;
     auto invalid_layout = std::make_shared<ActiveTextLayout>(*replay.layout);
-    invalid_layout->glyphs.front().has_shaped_glyph = false;
+    REQUIRE(invalid_layout->glyphs.front().icon);
+    invalid_layout->glyphs.front().icon->texture = {};
     invalid_paint.layout = invalid_layout;
     QuadBatch invalid;
     invalid.draw(QuadCommand{.rect = {0, 0, 10, 10}});
