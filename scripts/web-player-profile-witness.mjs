@@ -51,19 +51,30 @@ export async function certifyProfilePersistence(page, { waitForStartup, timeoutM
     }
   };
   const awaitOutbound = async (expected, needsSave) => {
-    await page.waitForFunction(({ expected, needsSave }) => {
-      const records = globalThis.__novelteaProfileWitness.acknowledgements;
+    const result = await page.waitForFunction(({ expected, needsSave }) => {
+      const witness = globalThis.__novelteaProfileWitness;
+      const records = witness.acknowledgements;
       const failure = records.find(({ error }) => error);
       if (failure) throw new Error('Outbound IDBFS acknowledgement failed: ' + failure.error);
-      return records.some(({ submitted, error }) =>
+      const current = witness.snapshot();
+      // An earlier outbound callback may complete after a later save has
+      // replaced the slot. Wait for acknowledgement of the *current* bytes,
+      // and return that snapshot in the same browser turn. The reload below
+      // independently proves that these bytes were actually persisted.
+      const acknowledged = records.some(({ submitted, error }) =>
         !error && submitted.progression?.unlocked.includes('ending') &&
         Object.entries(expected).every(([key, value]) => submitted.progression.properties[key] === value) &&
-        (!needsSave || submitted.quicksave?.length > 0));
+        (!needsSave || (current.quicksave?.length > 0 &&
+          submitted.quicksave?.length === current.quicksave.length &&
+          submitted.quicksave.every((byte, index) => byte === current.quicksave[index]))));
+      if (!acknowledged) return false;
+      return { records, current };
     },
     { expected, needsSave }, { timeout: timeoutMs });
-    const records = await page.evaluate(() => globalThis.__novelteaProfileWitness.acknowledgements);
+    const { records, current } = await result.jsonValue();
+    await result.dispose();
     assert(records.every((record) => !record.error), 'An outbound IDBFS sync failed');
-    return records;
+    return { records, current };
   };
   const assertRegistry = (state) => {
     assert.equal(state.registry?.schemaVersion, 1);
@@ -130,8 +141,8 @@ export async function certifyProfilePersistence(page, { waitForStartup, timeoutM
   assert((await snapshot()).progression.unlocked.includes('ending'));
   await page.waitForTimeout(1000);
   await page.keyboard.press('F5');
-  const firstAcks = await awaitOutbound({ starts: 1, visits: 1, resumes: 0 }, true);
-  const saved = await snapshot();
+  const { records: firstAcks, current: saved } =
+    await awaitOutbound({ starts: 1, visits: 1, resumes: 0 }, true);
   assert(saved.quicksave?.length > 0);
   assert(firstAcks.some(({ submitted, error }) =>
     !error && submitted.quicksave?.length === saved.quicksave.length &&
@@ -159,8 +170,8 @@ export async function certifyProfilePersistence(page, { waitForStartup, timeoutM
   await page.waitForTimeout(1500);
   await page.keyboard.press('Space');
   await awaitProgression({ starts: 2, visits: 1, resumes: 1 });
-  const secondAcks = await awaitOutbound({ starts: 2, visits: 1, resumes: 1 }, true);
-  const final = await snapshot();
+  const { records: secondAcks, current: final } =
+    await awaitOutbound({ starts: 2, visits: 1, resumes: 1 }, true);
   assertRegistry(final);
   assert(final.progression.unlocked.includes('ending'));
   assert.deepEqual(final.quicksave, saved.quicksave);
