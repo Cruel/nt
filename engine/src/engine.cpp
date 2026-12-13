@@ -6092,7 +6092,26 @@ bool EngineTooling::observe_smoke_models(const Engine& engine, std::uint32_t tic
     }
     if (outputs.empty())
         return false;
-    const auto report = Json{{"frame", tick}, {"outputs", std::move(outputs)}}.dump();
+    Json controllers = Json::array();
+    for (const auto& [occurrence, sample] : engine.m_impl->m_game_host.stage_controller_samples()) {
+        Json writes = Json::array();
+        for (const auto& [index, channels] : sample.model_nodes) {
+            Json item = {{"index", index}};
+            if (channels.position)
+                item["position"] = {channels.position->x, channels.position->y,
+                                    channels.position->z};
+            writes.push_back(std::move(item));
+        }
+        controllers.push_back({{"occurrence", occurrence.number()}, {"modelNodes", writes}});
+    }
+    Json diagnostics = Json::array();
+    for (const auto& diagnostic : engine.m_impl->m_game_host.runtime_diagnostics())
+        diagnostics.push_back({{"code", diagnostic.code}, {"message", diagnostic.message}});
+    const auto report = Json{{"frame", tick},
+                             {"outputs", std::move(outputs)},
+                             {"controllers", std::move(controllers)},
+                             {"diagnostics", std::move(diagnostics)}}
+                            .dump();
     std::fprintf(stderr, "NOVELTEA_SMOKE_MODELS %s\n", report.c_str());
     return true;
 }

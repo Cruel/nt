@@ -2,7 +2,6 @@ id: static-multimaterial
 label: Static multimaterial
 data:
   displayName: Static multimaterial
-  description: {text: Static material and picking witnesses., markup: active-text}
   stages:
     - {slotId: static, stage: static-multimaterial}
   features:

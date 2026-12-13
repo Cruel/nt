@@ -343,7 +343,8 @@ def run(player, package, output, scrub_dir):
         # The disposable transform may change the visual matrix, but must not
         # shift the authored input region, including after save reconstruction.
         disposable = capture(f"disposable-{time_ms}", enter + [
-            (frame - 1, "key:d"), (frame, "observe-models"), (frame, "save"),
+            # The host admits Controller samples on the next presentation frame.
+            (frame - 2, "key:d"), (frame, "observe-models"), (frame, "save"),
             (frame + 12, "load"), (frame + 12, "observe-models")], frame + 14)
         transient_sample = output_at(disposable, frame)
         restored_sample = output_at(disposable, frame + 12)
@@ -352,12 +353,18 @@ def run(player, package, output, scrub_dir):
         same_gameplay(transient_sample, restored_sample)
         equal(door_draw(restored_sample), prop(restored_sample)["pose"]["Door"])
 
+        # A durable Controller batch requires one mandatory-publication tick
+        # before the gameplay clock advances again. Observe the target phase
+        # after that tick, not the same host-frame number as the live leg.
+        commit_frame = frame + 1
         durable = capture(f"durable-{time_ms}", enter + [
-            (frame - 2, "key:c"), (frame, "observe-models"), (frame, "save"),
-            (frame + 12, "load"), (frame + 12, "observe-models")], frame + 14)
-        committed = output_at(durable, frame)
-        reconstructed = output_at(durable, frame + 12)
+            (frame - 2, "key:c"), (commit_frame, "observe-models"), (commit_frame, "save"),
+            (commit_frame + 12, "load"), (commit_frame + 12, "observe-models")],
+            commit_frame + 14)
+        _, committed = sample(durable, time_ms)
+        reconstructed = output_at(durable, commit_frame + 12)
         same_camera_and_stage(live, committed)
+        equal(prop(committed)["motionUs"], prop(live)["motionUs"], 1000)
         equal(prop(committed)["pose"]["Door"][13], 1)
         equal(door_region(committed)["world"], prop(committed)["pose"]["Door"])
         same_gameplay(committed, reconstructed)
@@ -369,16 +376,17 @@ def run(player, package, output, scrub_dir):
         # predecessor and dispatch the recorded batch at 30 Hz. Do not send
         # a second physical key event: its Lua pose query must not rerun.
         # Compare at the same logical Motion Track phase, not frame index.
-        replay_start = frame + 12
+        replay_start = commit_frame + 12
         replay = capture(f"semantic-replay-{time_ms}", enter + [
             (frame - 6, "record-begin"), (frame - 4, "save"),
-            (frame - 2, "key:c"), (frame, "observe-models"),
-            (frame, "record-capture"),
+            (frame - 2, "key:c"), (commit_frame, "observe-models"),
+            (commit_frame, "record-capture"),
             (replay_start, "load"), (replay_start, "rate-30"),
             (replay_start, "replay-begin"),
             (replay_start + 1, "replay-batches"),
         ] + observe(range(replay_start + 2, replay_start + 6)), replay_start + 7)
-        recorded = output_at(replay, frame)
+        recorded = output_at(replay, commit_frame)
+        equal(prop(recorded)["motionUs"], time_ms * 1000, 1000)
         equal(prop(recorded)["pose"]["Door"][13], 1)
         _, reproduced = sample(
             {tick: value for tick, value in replay.items() if tick >= replay_start}, time_ms)
