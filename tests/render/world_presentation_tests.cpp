@@ -1314,6 +1314,52 @@ TEST_CASE("Models share the World transparent order but never block gameplay hit
     CHECK(backend.frame() == previous);
 }
 
+TEST_CASE("World light overflow warns once per admitted Stage revision",
+          "[spatial][stage-backend][lighting]")
+{
+    FakeWorldResources resources;
+    std::uint64_t generation = 0;
+    StagePresentationBackend backend(resources, {}, [&](Rect viewport) {
+        ++generation;
+        return Result<RenderSurfaceLease, Diagnostics>::success(
+            std::make_shared<RetainedRenderSurface>(
+                RetainedRenderSurface{{static_cast<std::uint16_t>(generation), generation},
+                                      {static_cast<std::uint16_t>(viewport.width),
+                                       static_cast<std::uint16_t>(viewport.height)}}));
+    });
+    StageNode camera{.id = id<StageNodeId>("camera")};
+    camera.attachments.emplace_back(Camera{Perspective3D{60, 1, 20}});
+    const auto stage_id = id<StageId>("world");
+    Stage stage{stage_id, StageSpace::World3D, {camera}, {{{{}, {camera.id}}, ViewportOutput{}}}};
+    for (unsigned i = 0; i < 9; ++i) {
+        StageNode lamp{.id = StageNodeId::create("lamp-" + std::to_string(i)).value()};
+        lamp.attachments.emplace_back(Light{.kind = LightKind::Point});
+        stage.nodes.push_back(std::move(lamp));
+    }
+    SpatialDefinitions definitions;
+    definitions.stages.emplace(stage_id, stage);
+    const PresentationOwner owner =
+        ShellPresentationOwner{ShellPresentationScopeId::from_number(1)};
+    StageOccurrences occurrences;
+    REQUIRE(
+        occurrences.recompose(definitions, {{{owner, id<StageMountSlotId>("left")}, stage_id},
+                                            {{owner, id<StageMountSlotId>("right")}, stage_id}}));
+    const auto snapshot = std::make_shared<const StageSnapshot>(occurrences.snapshot());
+    for (std::uint64_t revision : {1u, 2u}) {
+        REQUIRE(backend.reconcile(snapshot, PresentationSnapshotRevision::from_number(revision),
+                                  {100, 100}));
+        const auto diagnostics = backend.take_diagnostics();
+        REQUIRE(diagnostics.size() == 2);
+        for (const auto& item : diagnostics) {
+            CHECK(item.code == "spatial.light_cap_exceeded");
+            CHECK(item.severity == ErrorSeverity::Warning);
+        }
+        CHECK(backend.take_diagnostics().empty());
+        backend.realize({});
+        CHECK(backend.take_diagnostics().empty());
+    }
+}
+
 TEST_CASE("World Stage admission retains the projected output, picking and texture leases",
           "[spatial][stage-backend]")
 {
