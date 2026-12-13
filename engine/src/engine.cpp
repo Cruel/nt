@@ -6019,16 +6019,23 @@ bool EngineTooling::observe_smoke_models(const Engine& engine, std::uint32_t tic
                           {"draws", Json::array()},
                           {"textures", Json::array()},
                           {"clips", Json::array()}};
-            for (const auto& sample : pose->second.nodes)
-                model["pose"][asset.model.nodes.at(sample.node).name] = sample.world;
+            for (const auto& sample : pose->second.nodes) {
+                if (sample.node >= asset.model.nodes.size())
+                    return false;
+                model["pose"][asset.model.nodes[sample.node].name] = sample.world;
+            }
             for (const auto& draw : world.draws) {
                 if (draw.node != node.occurrence)
                     continue;
                 const auto* part = std::get_if<core::WorldModelPrimitive>(&draw.attachment);
                 if (!part)
                     continue;
-                const auto& buffers = asset.buffers.at(part->mesh).at(part->primitive);
-                model["draws"].push_back({{"node", asset.model.nodes.at(part->node).name},
+                if (part->mesh >= asset.buffers.size() ||
+                    part->primitive >= asset.buffers[part->mesh].size() ||
+                    part->node >= asset.model.nodes.size())
+                    return false;
+                const auto& buffers = asset.buffers[part->mesh][part->primitive];
+                model["draws"].push_back({{"node", asset.model.nodes[part->node].name},
                                           {"world", draw.world},
                                           {"vertices", buffers.vertices},
                                           {"indices", buffers.indices}});
