@@ -38,6 +38,7 @@ import {
   spatialLightSchema,
   spatialLightPatchSchema,
   spatialToneMappingSchema,
+  validateModelPlaybackCommand,
 } from './authoring-spatial';
 
 /**
@@ -2055,7 +2056,7 @@ const sceneInstructionSchema = z.discriminatedUnion('kind', [
       scale: z.tuple([finiteNumber, finiteNumber, finiteNumber]).optional(),
     }).optional(),
     additive: z.boolean().optional(),
-  }),
+  }).superRefine(validateModelPlaybackCommand),
   strict({
     ...sceneInstructionCommon,
     kind: z.literal('set-stage-light'),
@@ -2359,7 +2360,7 @@ const dialogueSemanticCueSchema = z.discriminatedUnion('kind', [
       scale: z.tuple([finiteNumber, finiteNumber, finiteNumber]).optional(),
     }).optional(),
     additive: z.boolean().optional(),
-  }),
+  }).superRefine(validateModelPlaybackCommand),
   strict({
     emphasis: z.discriminatedUnion('kind', [
       strict({

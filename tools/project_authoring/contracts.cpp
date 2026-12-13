@@ -106,6 +106,7 @@ const std::set<std::string> implemented_operations{"value.default",
                                                    "scene.material-value",
                                                    "spatial.camera-id",
                                                    "spatial.model-node-visibility-count",
+                                                   "spatial.model-playback-command",
                                                    "spatial.controller",
                                                    "spatial.activity-scope",
                                                    "spatial.light-bounds",
@@ -805,6 +806,50 @@ class Validator {
                     issue(errors, path + "/keyframes/" + std::to_string(i) + "/timeMs",
                           "semantic." + id,
                           "Hotspot motion keyframe times must be strictly increasing.");
+        } else if (id == "spatial.model-playback-command") {
+            if (!value || !value->is_object() || !value->contains("action"))
+                return;
+            const auto& command = *value;
+            const auto action = command.at("action").as<std::string>();
+            const auto report = [&](std::string_view field, std::string_view message) {
+                issue(errors, path + "/" + std::string(field), "semantic." + id,
+                      std::string(message));
+            };
+            const bool clip_action =
+                action == "play" || action == "pause" || action == "resume" || action == "seek";
+            if (clip_action && !command.contains("clip"))
+                report("clip", "Model action requires a clip.");
+            if (action == "seek" && !command.contains("seconds"))
+                report("seconds", "Model seek requires seconds.");
+            const bool node_action = action == "override-node" || action == "clear-node-override" ||
+                                     action == "set-node-visibility" ||
+                                     action == "clear-node-visibility";
+            if (node_action && !command.contains("node"))
+                report("node", "Model action requires a node.");
+            if (action == "override-node" && !command.contains("transform"))
+                report("transform", "Model node override requires a transform.");
+            if (action == "set-layer" && !command.contains("layer"))
+                report("layer", "Model set-layer requires a layer.");
+            if (command.contains("layer") && !clip_action && action != "stop" &&
+                action != "set-layer")
+                report("layer", "Unexpected Model layer field.");
+            if (action != "play" && action != "set-layer")
+                for (const auto* field : {"mode", "weight", "mask"})
+                    if (command.contains(field))
+                        report(field, "Layer policy requires play or set-layer.");
+            if (command.contains("fadeMs") && command.at("fadeMs").as<double>() != 0 &&
+                action != "play")
+                report("fadeMs", "Model fade requires play.");
+            const bool morph_action =
+                action == "set-morph-weight" || action == "clear-morph-weight";
+            if (morph_action && !command.contains("morphTarget"))
+                report("morphTarget", "Model morph action requires a morph selector.");
+            if (!morph_action && command.contains("morphTarget"))
+                report("morphTarget", "Unexpected Model morph selector.");
+            if (command.contains("morphWeight") != (action == "set-morph-weight"))
+                report("morphWeight", "Only set-morph-weight requires a morph weight.");
+            if (command.contains("visible") != (action == "set-node-visibility"))
+                report("visible", "Only set-node-visibility requires a visibility value.");
         } else if (id == "spatial.model-node-visibility-count") {
             if (value && value->is_object() && value->size() > 512)
                 issue(errors, path, "semantic." + id,

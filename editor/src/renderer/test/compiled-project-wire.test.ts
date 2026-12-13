@@ -355,6 +355,16 @@ it('normalizes default Model command timing without dropping layer policy resets
     expect(hash({ layer: 2 })).not.toBe(hash({}));
     expect(hash({ mode: 'override' })).not.toBe(hash({}));
     expect(hash({ action: 'stop', layer: 0 })).not.toBe(hash({ action: 'stop' }));
+    expect(() => wire({ action: 'stop', fadeMs: 1 })).toThrow();
+    expect(() => wire({ action: 'set-layer' })).toThrow();
+    expect(() => wire({ action: 'set-morph-weight', morphTarget: 'smile' })).toThrow();
+    expect(() =>
+      wire({ action: 'clear-morph-weight', morphTarget: 'smile', morphWeight: 0 }),
+    ).toThrow();
+    expect(() => wire({ action: 'set-node-visibility', node: 0, visible: false })).not.toThrow();
+    expect(() =>
+      wire({ action: 'set-morph-weight', morphTarget: 'smile', morphWeight: 0 }),
+    ).not.toThrow();
   }
 });
 

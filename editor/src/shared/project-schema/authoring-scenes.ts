@@ -52,7 +52,11 @@ import { materialApplicationSchema } from './authoring-material-applications';
 import { withSchemaDocumentation } from './schema-documentation';
 import { resolvedMaterialUsesCustomShader, resolveMaterialData } from './authoring-materials';
 import { isUniformValueCompatible, shaderUniformValueSchema } from './authoring-shaders';
-import { stageMountOptionsShape, spatialLightPatchSchema } from './authoring-spatial';
+import {
+  stageMountOptionsShape,
+  spatialLightPatchSchema,
+  validateModelPlaybackCommand,
+} from './authoring-spatial';
 import { luaExplicitDependenciesSchema } from './authoring-lua-analysis';
 
 const strict = <T extends z.ZodRawShape>(shape: T) => z.object(shape).strict();
@@ -586,44 +590,47 @@ const modelPlaybackTransformSchema = strict({
   rotationDeg: z.tuple([z.number().finite(), z.number().finite(), z.number().finite()]).optional(),
   scale: z.tuple([z.number().finite(), z.number().finite(), z.number().finite()]).optional(),
 });
-const modelPlaybackStepSchema = strict({
-  ...commonRuntimeStep,
-  type: z.literal('model-playback'),
-  owner: z.enum(scenePresentationOwnerValues),
-  target: stageMotionTargetSchema,
-  action: z.enum([
-    'play',
-    'pause',
-    'resume',
-    'seek',
-    'stop',
-    'override-node',
-    'clear-node-override',
-    'set-layer',
-    'set-morph-weight',
-    'clear-morph-weight',
-    'set-node-visibility',
-    'clear-node-visibility',
-  ]),
-  clip: z.union([z.string().min(1), z.number().int().min(0).max(127)]).optional(),
-  loopMode: z.enum(['once', 'loop', 'ping-pong']).optional(),
-  clock: z.enum(['gameplay', 'ambient']).optional(),
-  rate: z.number().finite().positive().max(64).optional(),
-  paused: z.boolean().optional(),
-  replace: z.boolean().optional(),
-  seconds: z.number().finite().optional(),
-  node: z.union([z.string().min(1), z.number().int().min(0).max(511)]).optional(),
-  layer: z.number().int().min(0).max(7).optional(),
-  mode: z.enum(['override', 'additive']).optional(),
-  weight: z.number().finite().min(0).max(1).optional(),
-  mask: z.array(z.string().min(1)).max(512).optional(),
-  morphTarget: z.string().min(1).optional(),
-  morphWeight: z.number().finite().min(-4).max(4).optional(),
-  fadeMs: z.number().int().min(0).max(10000).optional(),
-  visible: z.boolean().optional(),
-  transform: modelPlaybackTransformSchema.optional(),
-  additive: z.boolean().optional(),
-});
+const modelPlaybackStepSchema = nativeOperation(
+  'spatial.model-playback-command',
+  strict({
+    ...commonRuntimeStep,
+    type: z.literal('model-playback'),
+    owner: z.enum(scenePresentationOwnerValues),
+    target: stageMotionTargetSchema,
+    action: z.enum([
+      'play',
+      'pause',
+      'resume',
+      'seek',
+      'stop',
+      'override-node',
+      'clear-node-override',
+      'set-layer',
+      'set-morph-weight',
+      'clear-morph-weight',
+      'set-node-visibility',
+      'clear-node-visibility',
+    ]),
+    clip: z.union([z.string().min(1), z.number().int().min(0).max(127)]).optional(),
+    loopMode: z.enum(['once', 'loop', 'ping-pong']).optional(),
+    clock: z.enum(['gameplay', 'ambient']).optional(),
+    rate: z.number().finite().positive().max(64).optional(),
+    paused: z.boolean().optional(),
+    replace: z.boolean().optional(),
+    seconds: z.number().finite().optional(),
+    node: z.union([z.string().min(1), z.number().int().min(0).max(511)]).optional(),
+    layer: z.number().int().min(0).max(7).optional(),
+    mode: z.enum(['override', 'additive']).optional(),
+    weight: z.number().finite().min(0).max(1).optional(),
+    mask: z.array(z.string().min(1)).max(512).optional(),
+    morphTarget: z.string().min(1).optional(),
+    morphWeight: z.number().finite().min(-4).max(4).optional(),
+    fadeMs: z.number().int().min(0).max(10000).optional(),
+    visible: z.boolean().optional(),
+    transform: modelPlaybackTransformSchema.optional(),
+    additive: z.boolean().optional(),
+  }).superRefine(validateModelPlaybackCommand),
+);
 const setCompositionInputsStepSchema = strict({
   ...commonRuntimeStep,
   type: z.literal('set-composition-inputs'),

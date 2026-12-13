@@ -256,6 +256,62 @@ const mesh = z
 // Binding keys take precedence over direct glTF names; a direct name need not
 // have the syntax of a NovelTea record ID.
 const modelSelector = z.string().min(1);
+
+// The native compiled decoder enforces the same action-dependent contract.
+// Use presence rather than truthiness: zero weight and false visibility are
+// meaningful writes.
+export function validateModelPlaybackCommand(
+  command: {
+    action: string;
+    clip?: string | number;
+    seconds?: number;
+    node?: string | number;
+    transform?: unknown;
+    layer?: number;
+    mode?: string;
+    weight?: number;
+    mask?: string[];
+    fadeMs?: number;
+    morphTarget?: string;
+    morphWeight?: number;
+    visible?: boolean;
+  },
+  context: z.RefinementCtx,
+) {
+  const { action } = command;
+  const issue = (field: string, message: string) =>
+    context.addIssue({ code: 'custom', path: [field], message });
+  const clipAction = ['play', 'pause', 'resume', 'seek'].includes(action);
+  if (clipAction && command.clip === undefined) issue('clip', 'Model action requires a clip.');
+  if (action === 'seek' && command.seconds === undefined)
+    issue('seconds', 'Model seek requires seconds.');
+  const nodeAction = [
+    'override-node',
+    'clear-node-override',
+    'set-node-visibility',
+    'clear-node-visibility',
+  ].includes(action);
+  if (nodeAction && command.node === undefined) issue('node', 'Model action requires a node.');
+  if (action === 'override-node' && command.transform === undefined)
+    issue('transform', 'Model node override requires a transform.');
+  if (action === 'set-layer' && command.layer === undefined)
+    issue('layer', 'Model set-layer requires a layer.');
+  if (command.layer !== undefined && !clipAction && action !== 'stop' && action !== 'set-layer')
+    issue('layer', 'Unexpected Model layer field.');
+  if (action !== 'play' && action !== 'set-layer')
+    for (const field of ['mode', 'weight', 'mask'] as const)
+      if (command[field] !== undefined) issue(field, 'Layer policy requires play or set-layer.');
+  if (command.fadeMs && action !== 'play') issue('fadeMs', 'Model fade requires play.');
+  const morphAction = action === 'set-morph-weight' || action === 'clear-morph-weight';
+  if (morphAction && command.morphTarget === undefined)
+    issue('morphTarget', 'Model morph action requires a morph selector.');
+  if (!morphAction && command.morphTarget !== undefined)
+    issue('morphTarget', 'Unexpected Model morph selector.');
+  if ((command.morphWeight !== undefined) !== (action === 'set-morph-weight'))
+    issue('morphWeight', 'Only set-morph-weight requires a morph weight.');
+  if ((command.visible !== undefined) !== (action === 'set-node-visibility'))
+    issue('visible', 'Only set-node-visibility requires a visibility value.');
+}
 const modelNodeOverride = z
   .object({
     position: vec3.optional(),
