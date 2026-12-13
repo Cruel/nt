@@ -311,6 +311,25 @@ not evidence for an unmeasured benchmark.
   The driver refuses dirty builds, mismatched source inputs, package hashes,
   competing work and existing output directories. It binds the actual
   compiled revision rather than the later documentation-only ledger commit.
+- Resumed main-checkout measurements under `build/reports/canonical-yaml-vn-loop-2d-parity/`
+  now contain five complete profiles (three trials of 300 frames each).
+  Static clean p50/p95 medians are 54.673/88.356 ms versus historical
+  59.007/93.053 ms; all 57 host observations were uncontended. Static and
+  active diagnostic counters show four spatial passes, zero depth allocations,
+  zero unchanged structure/batch rebuilds, and zero controller callbacks or
+  transient nodes. Motion diagnostic shows four passes, zero depth allocations,
+  zero unchanged structure rebuilds, and at least 63 merged quads. The motion
+  workload intentionally rebuilds moving batches. Active diagnostic and motion
+  measurements include competing compilation and are completion/counter evidence
+  only, not timing comparisons. The active-clean attempt was rejected for
+  contention and preserved under `invalid-attempts/`. The existing resumed
+  driver (`main-matched-performance-counters.log`) is waiting for an idle host
+  before measuring the last active-clean profile. No final comparator pass
+  has been recorded yet. Resume only if that process exits without completing:
+
+  ```sh
+  xvfb-run -a python3 -u build/reports/issue-794/measure-preserved-packages.py --resume --counters-first
+  ```
 - Complete matched-host 2D timing/counter measurements using the standard
   DevTools-disabled `linux-benchmark-debug` preset. Retain the clean source
   identity, package hashes, historical baseline provenance and unchanged
