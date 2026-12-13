@@ -461,6 +461,43 @@ TEST_CASE("HostInputRouter gates stationary synthetic mouse motion like physical
     CHECK(std::holds_alternative<core::ContinueInput>(admitted.runtime_inputs.front()));
 }
 
+TEST_CASE("HostInputRouter admits only history restoration through the active history shell")
+{
+    HostInputRouter router;
+    const auto presentation = test_presentation();
+    HostInputRoutingContext context{};
+    context.presentation = &presentation;
+    context.effective_pause.paused = true;
+    context.layout_admission.gameplay = GameplayInputDisposition::BlockedByLayout;
+    context.actions.mode = HostActionMode::Shell;
+    const auto consumers = HostInputConsumers{.runtime_ui = [] {
+        RuntimeUiInputResult result;
+        result.consumed = true;
+        result.runtime_inputs.emplace_back(core::ContinueInput{});
+        result.runtime_inputs.emplace_back(core::RollbackInput{});
+        result.runtime_inputs.emplace_back(core::RollforwardInput{});
+        result.runtime_inputs.emplace_back(core::TextLogJumpInput{9007199254740993ULL});
+        return result;
+    }};
+    context.shell_screen = core::RuntimeShellScreen::TextLog;
+    auto result = router.route(gameplay_key(), context, consumers);
+    REQUIRE(result.runtime_inputs.size() == 3);
+    CHECK(std::holds_alternative<core::RollbackInput>(result.runtime_inputs[0]));
+    CHECK(std::holds_alternative<core::RollforwardInput>(result.runtime_inputs[1]));
+    CHECK(std::get<core::TextLogJumpInput>(result.runtime_inputs[2]).occurrence_id ==
+          9007199254740993ULL);
+    REQUIRE(result.diagnostics.size() == 1);
+    CHECK(result.diagnostics.front().code == "host.input.runtime_ui_input_paused");
+    context.shell_screen = core::RuntimeShellScreen::Pause;
+    result = router.route(gameplay_key(), context, consumers);
+    REQUIRE(result.runtime_inputs.size() == 2);
+    context.shell_screen = core::RuntimeShellScreen::Settings;
+    CHECK(router.route(gameplay_key(), context, consumers).runtime_inputs.empty());
+    context.shell_screen = core::RuntimeShellScreen::TextLog;
+    context.actions.mode = HostActionMode::ModalActivity;
+    CHECK(router.route(gameplay_key(), context, consumers).runtime_inputs.empty());
+}
+
 TEST_CASE("HostInputRouter distinguishes modal and BlockGameplay admission")
 {
     const auto presentation = test_presentation();

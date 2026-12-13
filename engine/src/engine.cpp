@@ -3557,6 +3557,7 @@ void Engine::Impl::handle_events()
                 .devtools_touch_gestures = m_debug_ui_enabled,
 #endif
                 .actions = input_action_context(),
+                .shell_screen = m_game_host.system_layouts().current_screen(),
             },
             {.debug =
                  [this, &event] {
@@ -4898,6 +4899,7 @@ void Engine::Impl::settle_layout_surface_pointer()
         .devtools_touch_gestures = m_debug_ui_enabled,
 #endif
         .actions = input_action_context(),
+        .shell_screen = m_game_host.system_layouts().current_screen(),
     };
     auto routed = m_input_router.route(
         host::normalize_host_event(motion, m_platform.surface()), context,

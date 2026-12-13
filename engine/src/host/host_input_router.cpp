@@ -719,12 +719,30 @@ HostInputRouteResult HostInputRouter::route(const NormalizedHostEvent& event,
     }
 
     if (!result.runtime_ui_result.runtime_inputs.empty()) {
-        if (context.layout_admission.gameplay == presentation::GameplayInputDisposition::Eligible &&
-            !context.effective_pause.paused) {
-            result.runtime_inputs.insert(result.runtime_inputs.end(),
-                                         result.runtime_ui_result.runtime_inputs.begin(),
-                                         result.runtime_ui_result.runtime_inputs.end());
-        } else {
+        const bool gameplay_eligible =
+            context.layout_admission.gameplay == presentation::GameplayInputDisposition::Eligible &&
+            !context.effective_pause.paused;
+        bool suppressed = false;
+        for (const auto& input : result.runtime_ui_result.runtime_inputs) {
+            // The modal Pause and Text Log documents deliberately block ordinary
+            // gameplay input. Their history controls request checkpoint replacement,
+            // not gameplay progression. Admit only these captured UI requests from
+            // the corresponding active system screen; the runtime still validates
+            // the exact history target and checkpoint readiness.
+            const bool history_screen = actions.mode == HostActionMode::Shell &&
+                                        (context.shell_screen == core::RuntimeShellScreen::Pause ||
+                                         context.shell_screen == core::RuntimeShellScreen::TextLog);
+            const bool shell_history =
+                history_screen && (std::holds_alternative<core::RollbackInput>(input) ||
+                                   std::holds_alternative<core::RollforwardInput>(input) ||
+                                   (context.shell_screen == core::RuntimeShellScreen::TextLog &&
+                                    std::holds_alternative<core::TextLogJumpInput>(input)));
+            if (gameplay_eligible || shell_history)
+                result.runtime_inputs.push_back(input);
+            else
+                suppressed = true;
+        }
+        if (suppressed) {
             result.diagnostics.push_back(
                 {.code = context.effective_pause.paused
                              ? "host.input.runtime_ui_input_paused"
