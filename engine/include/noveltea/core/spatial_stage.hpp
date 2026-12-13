@@ -341,6 +341,7 @@ struct StageActivityContract {
 
 struct StageControllerDependencies {
     std::set<AssetId> assets;
+    std::set<AssetId> models;
     std::set<MaterialId> materials;
     std::set<AnimationId> animations;
     std::set<TextStyleId> text_styles;
@@ -833,6 +834,7 @@ struct StageControllerSample {
     std::optional<float> camera_zoom = std::nullopt;
     std::optional<float> camera_fov = std::nullopt;
     std::map<std::string, compiled::MaterialParameterValue> material_parameters = {};
+    std::map<std::uint32_t, TransformOverride> model_nodes = {};
     bool operator==(const StageControllerSample&) const = default;
 };
 

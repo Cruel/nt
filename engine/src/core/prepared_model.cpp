@@ -123,7 +123,8 @@ evaluate_model_pose(const PreparedModel& model,
                     std::span<const TransformOverride> clip_poses,
                     const std::map<std::uint32_t, ModelNodeOverride>& desired,
                     const std::map<std::uint32_t, TransformOverride>& motion_replace,
-                    const std::map<std::uint32_t, TransformOverride>& motion_additive)
+                    const std::map<std::uint32_t, TransformOverride>& motion_additive,
+                    const std::map<std::uint32_t, TransformOverride>& disposable)
 {
     using Output = DiagnosticResult<PreparedModelStaticPose>;
     const auto fail = [](std::string code, std::string message) {
@@ -202,12 +203,13 @@ evaluate_model_pose(const PreparedModel& model,
         const auto wanted = desired.find(current.node);
         const auto replace = motion_replace.find(current.node);
         const auto additive = motion_additive.find(current.node);
+        const auto visual = disposable.find(current.node);
         const auto clips = clip_poses.empty() ? TransformOverride{} : clip_poses[current.node];
         const bool locked = occurrence.stage_owned_root && current.depth == 1;
         Mat4 local = locked ? identity_matrix : node.local;
         if (clips != TransformOverride{} || authored != overrides.end() ||
             wanted != desired.end() || replace != motion_replace.end() ||
-            additive != motion_additive.end()) {
+            additive != motion_additive.end() || visual != disposable.end()) {
             if (locked)
                 return fail("model.stage_owned_root_override",
                             "Cannot animate or override a stage-owned root.");
@@ -245,6 +247,13 @@ evaluate_model_pose(const PreparedModel& model,
             evaluated = evaluate_transform(evaluated->local, {}, replacement, {}, delta, {});
             if (!evaluated)
                 return fail("model.pose_invalid", "Invalid recomposed Model Node matrix.");
+            if (visual != disposable.end()) {
+                if (!valid_channels(visual->second))
+                    return fail("model.pose_invalid", "Invalid disposable Model Node override.");
+                evaluated = evaluate_transform(evaluated->local, visual->second, {}, {});
+                if (!evaluated)
+                    return fail("model.pose_invalid", "Invalid disposable Model Node matrix.");
+            }
             local = evaluated->world;
         }
         const auto world = multiply(current.parent, local);
@@ -276,6 +285,10 @@ evaluate_model_pose(const PreparedModel& model,
             if (!visited.contains(node))
                 return fail("model.motion_target_invalid",
                             "Model Node Motion Track targets outside the selected subtrees.");
+    for (const auto& [node, _] : disposable)
+        if (!visited.contains(node))
+            return fail("model.node_override_outside_roots",
+                        "Disposable Model Node override is outside the selected subtrees.");
     for (std::uint32_t node = 0; node < clip_poses.size(); ++node)
         if (clip_poses[node] != TransformOverride{} && !visited.contains(node))
             return fail("model.clip_target_invalid",

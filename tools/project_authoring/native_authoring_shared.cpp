@@ -2281,6 +2281,7 @@ Json lower_spatial_authoring_project(const Json& project, const NativeMessagePro
             controller["script"] = reference(controller.at("script"), "script");
             if (controller.contains("dependencies"))
                 for (const auto& [field, kind] : {std::pair{"assets", "asset"},
+                                                  {"models", "asset"},
                                                   {"materials", "material"},
                                                   {"animations", "animation"},
                                                   {"compositions", "composition"},

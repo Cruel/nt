@@ -86,6 +86,7 @@ void append_controller_dependencies(std::set<FeatureDependency>& edges,
     const auto append = [&](const auto& ids) { edges.insert(ids.begin(), ids.end()); };
     for (const auto* dependencies : {&controller.dependencies, &controller.inferred_dependencies}) {
         append(dependencies->assets);
+        append(dependencies->models);
         append(dependencies->materials);
         append(dependencies->animations);
         append(dependencies->text_styles);
@@ -500,6 +501,13 @@ Result<FeatureContractGraph, Diagnostics> FeatureContractGraph::compile(
     for (const auto& [key, edges] : resources) {
         auto& node = graph.m_nodes[dependency(key)];
         node.requires_spatial_3d = spatial_3d_resources.contains(key);
+        if (assets)
+            if (const auto* asset = std::get_if<AssetId>(&key))
+                if (const auto found = assets->find(*asset);
+                    found != assets->end() && found->second == compiled::AssetKind::Model) {
+                    node.requires_spatial_3d = true;
+                    node.requires_model_3d = true;
+                }
         for (const auto& edge : edges) {
             node.edges.insert(dependency(edge));
             if (const auto* animation = std::get_if<AnimationId>(&key))

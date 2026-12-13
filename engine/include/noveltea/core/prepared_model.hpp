@@ -188,7 +188,8 @@ transform_model_bounds(const PreparedModelBounds& bounds, const Mat4& world);
 // Evaluates selected subtrees in parent-before-child order. Selected roots are
 // relative to stage_world; import lowering owns any omitted ancestor transform.
 // Clip masks, authored/desired overrides and replace/additive motion compose
-// before hierarchy evaluation. No disposable visual writes enter this pose.
+// before hierarchy evaluation. An optional final disposable layer is for visual
+// evaluation only; authoritative picking must omit it.
 // The input model has already passed the strict Prepared Model decoder.
 [[nodiscard]] DiagnosticResult<PreparedModelStaticPose>
 evaluate_model_pose(const PreparedModel& model,
@@ -197,7 +198,8 @@ evaluate_model_pose(const PreparedModel& model,
                     std::span<const TransformOverride> clip_poses,
                     const std::map<std::uint32_t, ModelNodeOverride>& desired = {},
                     const std::map<std::uint32_t, TransformOverride>& motion_replace = {},
-                    const std::map<std::uint32_t, TransformOverride>& motion_additive = {});
+                    const std::map<std::uint32_t, TransformOverride>& motion_additive = {},
+                    const std::map<std::uint32_t, TransformOverride>& disposable = {});
 
 [[nodiscard]] DiagnosticResult<PreparedModelStaticPose> evaluate_static_model_pose(
     const PreparedModel& model, std::span<const std::optional<PreparedModelBounds>> mesh_bounds,

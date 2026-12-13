@@ -1185,6 +1185,8 @@ void merge_controller_samples(ControllerSamples& target, const ControllerSamples
     for (const auto& [id, value] : source) {
         auto& destination = target[id];
         merge_transform(destination.transform, value.transform);
+        for (const auto& [node, transform] : value.model_nodes)
+            merge_transform(destination.model_nodes[node], transform);
         if (value.visible)
             destination.visible = value.visible;
         if (value.opacity)

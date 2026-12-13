@@ -1078,8 +1078,8 @@ std::optional<StageControllerAttachment> stage_controller(Decoder& decoder, cons
             return;
         const auto p = pointer_child(path, field_name);
         if (decoder.object(*dependencies, p,
-                           {"assets", "materials", "animations", "textStyles", "compositions",
-                            "audio", "stages"})) {
+                           {"assets", "models", "materials", "animations", "textStyles",
+                            "compositions", "audio", "stages"})) {
             const auto refs = [&]<class Id>(std::string_view key, std::string_view kind,
                                             std::set<Id>& target) {
                 if (const auto* entries = field(*dependencies, key)) {
@@ -1097,6 +1097,7 @@ std::optional<StageControllerAttachment> stage_controller(Decoder& decoder, cons
                 }
             };
             refs("assets", "asset", target.assets);
+            refs("models", "asset", target.models);
             refs("materials", "material", target.materials);
             refs("animations", "animation", target.animations);
             refs("textStyles", "", target.text_styles);

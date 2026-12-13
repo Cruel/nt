@@ -372,6 +372,7 @@ export const stageControllerSchemaFor = <
       dependencies: z
         .object({
           assets: z.array(asset).optional(),
+          models: z.array(asset).optional(),
           materials: z.array(material).optional(),
           animations: z.array(animation).optional(),
           textStyles: z.array(entityIdSchema).optional(),

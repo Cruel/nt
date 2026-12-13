@@ -1357,6 +1357,14 @@ private:
                                           "Controller audio dependency must be an Audio Asset.",
                                           path + "/audio");
                             }
+                            for (const auto& id : deps->models) {
+                                require(m_assets, id, "asset", path + "/models");
+                                if (const auto* source = asset(id);
+                                    source && source->kind != AssetKind::Model)
+                                    error("compiled_project.invalid_asset_kind",
+                                          "Controller model dependency must be a Model Asset.",
+                                          path + "/models");
+                            }
                             for (const auto& id : deps->animations)
                                 require(m_animations, id, "animation", path + "/animations");
                             for (const auto& id : deps->materials)

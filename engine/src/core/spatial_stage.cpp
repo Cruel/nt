@@ -2765,6 +2765,7 @@ evaluate_world_output(const MountedStage& stage, const StageOutputSnapshot& outp
                 {node.occurrence, attachment_index, std::move(attachment), *world, shape, blended});
         };
         std::vector<WorldInputTarget> regions;
+        std::map<std::uint32_t, Mat4> transient_model_world;
         for (std::size_t i = 0; i < node.attachments.size(); ++i) {
             const auto& attachment = node.attachments[i];
             if (const auto* visual = std::get_if<Visual>(&attachment)) {
@@ -2851,6 +2852,22 @@ evaluate_world_output(const MountedStage& stage, const StageOutputSnapshot& outp
                         }
                     }
                     frame.model_poses.emplace(node.occurrence, std::move(world_pose));
+                    if (const auto controller = samples.controllers.find(node.occurrence);
+                        controller != samples.controllers.end() &&
+                        !controller->second.model_nodes.empty()) {
+                        const auto visual_pose = evaluate_model_pose(
+                            *source.model, *source.mesh_bounds, model->occurrence, identity_matrix,
+                            source.clips, source.desired, replace,
+                            layer(samples.model_motion_additive), controller->second.model_nodes);
+                        if (!visual_pose)
+                            return Result::failure({visual_pose.error()});
+                        for (const auto& local : visual_pose.value().nodes) {
+                            local_poses.insert_or_assign(local.node, local.world);
+                            if (node.transient)
+                                transient_model_world.emplace(local.node,
+                                                              multiply(*world, local.world));
+                        }
+                    }
                 }
                 if (parts == samples.models.end())
                     continue;
@@ -2907,6 +2924,11 @@ evaluate_world_output(const MountedStage& stage, const StageOutputSnapshot& outp
         for (auto& region : regions) {
             if (!region.region.model_node)
                 continue;
+            if (const auto visual = transient_model_world.find(*region.region.model_node);
+                visual != transient_model_world.end()) {
+                region.world = visual->second;
+                continue;
+            }
             const auto pose = frame.model_poses.find(node.occurrence);
             if (pose == frame.model_poses.end())
                 return fail<WorldStageOutputFrame>("model.tracked_pose_missing",

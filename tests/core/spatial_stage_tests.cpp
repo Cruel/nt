@@ -478,8 +478,19 @@ TEST_CASE("Model Node channels compose before hierarchy and bounds", "[model-mot
     CHECK(transform_point(pose.value().nodes[1].world, {}) == Vec3{120, 9, 10});
     CHECK(pose.value().world_bounds == PreparedModelBounds{{120, 5, 10}, {126, 9, 15}});
     CHECK(pose.value().nodes[1].mirrored);
+    const std::map<std::uint32_t, TransformOverride> disposable{{1, {.position = Vec3{30, 9, 10}}}};
+    const auto visual = evaluate_model_pose(model, bounds, occurrence, stage, clip, desired,
+                                            replace, additive, disposable);
+    REQUIRE(visual);
+    CHECK(transform_point(visual.value().nodes[1].world, {}) == Vec3{140, 9, 10});
+    CHECK(visual.value().world_bounds == PreparedModelBounds{{140, 5, 10}, {146, 9, 15}});
+    CHECK(transform_point(pose.value().nodes[1].world, {}) == Vec3{120, 9, 10});
 
     occurrence.stage_owned_root = true;
+    CHECK(evaluate_model_pose(model, bounds, occurrence, stage, {}, {}, {}, {},
+                              {{0, {.position = Vec3{1, 0, 0}}}})
+              .error()
+              .code == "model.stage_owned_root_override");
     CHECK(evaluate_model_pose(model, bounds, occurrence, stage, {}, {},
                               {{0, {.position = Vec3{1, 0, 0}}}})
               .error()
@@ -491,6 +502,9 @@ TEST_CASE("Model Node channels compose before hierarchy and bounds", "[model-mot
     model.nodes[1].local[4] = .5f;
     CHECK(evaluate_model_pose(model, bounds, occurrence, stage, {}, {}, replace).error().code ==
           "model.locked_node");
+    CHECK(evaluate_model_pose(model, bounds, occurrence, stage, {}, {}, {}, {}, disposable)
+              .error()
+              .code == "model.locked_node");
 }
 
 TEST_CASE("Mounted Model Motion Track scrubs mesh and bounds without moving the Stage Node",
@@ -536,13 +550,15 @@ TEST_CASE("Mounted Model Motion Track scrubs mesh and bounds without moving the 
     auto mesh_bounds = std::make_shared<std::vector<std::optional<PreparedModelBounds>>>(1, bounds);
     auto parts = std::make_shared<std::vector<WorldModelPrimitive>>(
         std::vector<WorldModelPrimitive>{{1, 0, 0, identity_matrix, bounds, false}});
-    const auto sample_at = [&](double time) {
+    const auto sample_at = [&](double time, bool articulated = false) {
         auto samples = sample_static_stage_motion(snapshot, snapshot.stages.front(), time);
         REQUIRE(samples);
         auto& eval = samples.value().eval;
         eval.models[key] = parts;
         eval.model_pose_inputs[key] =
             std::make_shared<ModelPoseInputs>(ModelPoseInputs{prepared, mesh_bounds, {}, {}});
+        if (articulated)
+            eval.controllers[key].model_nodes[1].position = Vec3{0, 0, 0};
         auto frame = evaluate_world_output(snapshot.stages.front(), snapshot.outputs.front(),
                                            {0, 0, 100, 100}, {}, eval);
         REQUIRE(frame);
@@ -566,6 +582,11 @@ TEST_CASE("Mounted Model Motion Track scrubs mesh and bounds without moving the 
     CHECK(sample_at(500).regions.front().world == frame.regions.front().world);
     CHECK(sample_at(1000).draws[0].world[12] == Approx(4));
     CHECK(sample_at(500).draws[0].world == frame.draws[0].world);
+    const auto articulated = sample_at(500, true);
+    CHECK(articulated.draws.front().world[12] == Approx(0));
+    CHECK(articulated.regions.front().world == frame.regions.front().world);
+    CHECK_FALSE(pick_world_output(articulated, {50, 50}));
+    CHECK(pick_world_output(articulated, {79, 50}));
     const auto& stage = snapshot.stages.front();
     const auto missing_pose =
         evaluate_world_output(stage, snapshot.outputs.front(), {0, 0, 100, 100}, {});
@@ -1246,6 +1267,47 @@ TEST_CASE("Controller declarations and exact mount allowlists are validated", "[
     CHECK(FeatureContractGraph::compile(source, resources));
     declaration.dependencies.compositions.insert(id<CompositionId>("outer"));
     CHECK_FALSE(FeatureContractGraph::compile(source, resources));
+}
+
+TEST_CASE("Controller Model dependencies remain scoped to their declaring occurrence",
+          "[stage][controller][model-controller]")
+{
+    auto source = definitions();
+    auto& stage = source.stages.at(id<StageId>("canvas"));
+    const auto model = id<AssetId>("model");
+    const auto other = id<AssetId>("other-model");
+    const auto image = id<AssetId>("image");
+    const auto embedded = id<AssetId>("embedded");
+    StageControllerAttachment first{id<ScriptId>("first")};
+    first.inferred_dependencies.models.insert(model);
+    first.dependencies.assets.insert(image);
+    StageControllerAttachment second{id<ScriptId>("second")};
+    second.dependencies.models.insert(other);
+    stage.nodes[0].attachments.emplace_back(first);
+    stage.nodes[1].attachments.emplace_back(second);
+    const FeatureResources resources{{model, {embedded}}, {other, {}}, {image, {}}, {embedded, {}}};
+    const std::map<AssetId, compiled::AssetKind> kinds{{model, compiled::AssetKind::Model},
+                                                       {other, compiled::AssetKind::Model},
+                                                       {image, compiled::AssetKind::Image},
+                                                       {embedded, compiled::AssetKind::Image}};
+    const auto graph = FeatureContractGraph::compile(source, resources, {}, {}, &kinds);
+    REQUIRE(graph);
+    CHECK(graph.value().required_features().contains("model-3d"));
+    CHECK(graph.value().package_inclusion().resources.contains(embedded));
+    StageOccurrences occurrences;
+    const auto mounted = mount(shell(), "main", "canvas");
+    REQUIRE(occurrences.recompose(source, {mounted}));
+    const auto a = occurrences.resolve({mounted.key, address({"direct-a"})})->occurrence;
+    const auto b = occurrences.resolve({mounted.key, address({"direct-b"})})->occurrence;
+    const auto admitted_a = graph.value().controller_allowlist(occurrences.snapshot(), a);
+    const auto admitted_b = graph.value().controller_allowlist(occurrences.snapshot(), b);
+    REQUIRE(admitted_a);
+    REQUIRE(admitted_b);
+    CHECK(admitted_a.value().admitted == std::set<FeatureDependency>{model, image});
+    CHECK(admitted_a.value().readiness.resources.contains(embedded));
+    CHECK(admitted_a.value().readiness.required_features.contains("model-3d"));
+    CHECK(admitted_b.value().admitted == std::set<FeatureDependency>{other});
+    CHECK_FALSE(admitted_b.value().readiness.resources.contains(embedded));
 }
 
 TEST_CASE("Stage Controller transient expansion is bounded and preserves the mounted tree",

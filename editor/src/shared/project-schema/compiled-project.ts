@@ -3177,6 +3177,7 @@ const stageNodeWireFields = strict({
     ).extend({
       inferredDependencies: strict({
         assets: z.array(assetReferenceSchema).optional(),
+        models: z.array(assetReferenceSchema).optional(),
         materials: z.array(materialReferenceSchema).optional(),
         animations: z.array(animationReferenceSchema).optional(),
         textStyles: z.array(id).optional(),

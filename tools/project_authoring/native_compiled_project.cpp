@@ -486,10 +486,11 @@ void infer_stage_controller_resources(Json& spatial, const Json& scripts,
                     entries.push_back(id);
                     continue;
                 }
-                const auto kind = family == "images" || family == "audio" ? "asset"
-                                  : family == "animations"                ? "animation"
-                                  : family == "materials"                 ? "material"
-                                                                          : "composition";
+                const auto kind = family == "images" || family == "audio" || family == "models"
+                                      ? "asset"
+                                  : family == "animations" ? "animation"
+                                  : family == "materials"  ? "material"
+                                                           : "composition";
                 entries.push_back({{"kind", kind}, {"id", id}});
             }
         }

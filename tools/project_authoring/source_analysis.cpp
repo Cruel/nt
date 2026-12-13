@@ -352,12 +352,11 @@ call_arguments(const std::vector<Token>& tokens, std::size_t opening)
     return std::nullopt;
 }
 
-// Return only direct named fields whose complete expression is a string
-// literal. Delimiters inside strings, nested tables and calls are not fields.
-std::map<std::string, std::size_t> controller_literal_fields(const std::vector<Token>& tokens,
-                                                             Argument arg)
+// Delimiters inside strings, nested tables and calls are not fields.
+std::map<std::string, Argument> controller_named_fields(const std::vector<Token>& tokens,
+                                                        Argument arg)
 {
-    std::map<std::string, std::size_t> result;
+    std::map<std::string, Argument> result;
     const auto symbol = [&](std::size_t i, std::string_view s) {
         return i < tokens.size() && tokens[i].kind == Token::Kind::Punctuation &&
                tokens[i].text == s;
@@ -367,9 +366,13 @@ std::map<std::string, std::size_t> controller_literal_fields(const std::vector<T
     std::vector<std::string> closers;
     std::size_t start = arg.first + 1;
     const auto field = [&](std::size_t end) {
-        if (end == start + 3 && tokens[start].kind == Token::Kind::Identifier &&
-            symbol(start + 1, "=") && tokens[start + 2].kind == Token::Kind::String)
-            result.insert_or_assign(tokens[start].text, start + 2);
+        if (end > start + 2 && tokens[start].kind == Token::Kind::Identifier &&
+            symbol(start + 1, "="))
+            result.insert_or_assign(tokens[start].text, Argument{start + 2, end});
+        else if (end > start + 4 && symbol(start, "[") &&
+                 tokens[start + 1].kind == Token::Kind::String && symbol(start + 2, "]") &&
+                 symbol(start + 3, "="))
+            result.insert_or_assign(tokens[start + 1].text, Argument{start + 4, end});
     };
     for (std::size_t i = start; i < arg.last - 1; ++i) {
         const auto& token = tokens[i];
@@ -557,7 +560,9 @@ void analyze_controller_calls(SourceAnalysis& output, const std::vector<Token>& 
         const auto inner = source.substr(token.begin + 1, token.end - token.begin - 2);
         const bool safe = quoted && inner == token.text;
         output.recognized_references.push_back({
-            .collection = family == "images" || family == "audio" ? "assets" : std::string(family),
+            .collection = family == "images" || family == "audio" || family == "models"
+                              ? "assets"
+                              : std::string(family),
             .id = token.text,
             .recognized_by = "noveltea.stage-controller-resource",
             .start_utf16 =
@@ -599,7 +604,7 @@ void analyze_controller_calls(SourceAnalysis& output, const std::vector<Token>& 
             continue;
         const auto& method = tokens[i + 2].text;
         if ((method != "spawn_sprite" && method != "spawn_mesh" && method != "spawn_text" &&
-             method != "spawn_composition" && method != "play_sfx") ||
+             method != "spawn_composition" && method != "spawn_model" && method != "play_sfx") ||
             !matches(i, {"ctx", ":", method, "("}))
             continue;
         const auto call = call_arguments(tokens, i + 3);
@@ -611,20 +616,21 @@ void analyze_controller_calls(SourceAnalysis& output, const std::vector<Token>& 
                 add("audio", *index);
                 continue;
             }
-        const auto fields = controller_literal_fields(tokens, argument);
+        const auto fields = controller_named_fields(tokens, argument);
         const auto extract = [&](std::string_view key, std::string_view family) {
             if (const auto found = fields.find(std::string(key)); found != fields.end())
-                add(family, found->second);
+                if (const auto index = literal(found->second))
+                    add(family, *index);
         };
         if (method == "spawn_sprite") {
             extract("asset", "images");
             extract("animation", "animations");
             extract("material", "materials");
         } else if (method == "spawn_mesh") {
-            if (const auto found = fields.find("primitive");
-                found != fields.end() &&
-                (tokens[found->second].text == "box" || tokens[found->second].text == "plane"))
-                output.controller_requires_spatial_3d = true;
+            if (const auto found = fields.find("primitive"); found != fields.end())
+                if (const auto index = literal(found->second);
+                    index && (tokens[*index].text == "box" || tokens[*index].text == "plane"))
+                    output.controller_requires_spatial_3d = true;
             extract("texture", "images");
             extract("material", "materials");
         } else if (method == "spawn_text") {
@@ -632,6 +638,13 @@ void analyze_controller_calls(SourceAnalysis& output, const std::vector<Token>& 
             extract("material", "materials");
         } else if (method == "spawn_composition") {
             extract("composition", "compositions");
+        } else if (method == "spawn_model") {
+            extract("asset", "models");
+            output.controller_requires_spatial_3d = true;
+            if (const auto found = fields.find("textureOverrides"); found != fields.end())
+                for (const auto& [_, value] : controller_named_fields(tokens, found->second))
+                    if (const auto index = literal(value))
+                        add("images", *index);
         } else {
             extract("asset", "audio");
         }
