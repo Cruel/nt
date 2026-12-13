@@ -271,6 +271,10 @@ const modelInitialClipSchema = z
     rate: positive.max(64).optional(),
     paused: z.boolean().optional(),
     clock: z.enum(['gameplay', 'ambient']).optional(),
+    layer: z.number().int().min(0).max(7).optional(),
+    mode: z.enum(['override', 'additive']).optional(),
+    weight: z.number().finite().min(0).max(1).optional(),
+    mask: z.array(modelSelector).max(512).optional(),
   })
   .strict();
 export const modelAttachmentSchema = z
@@ -284,6 +288,13 @@ export const modelAttachmentSchema = z
     excludedClips: z.array(modelSelector).max(128).optional(),
     textureOverrides: z.record(modelSelector, assetRefSchema).optional(),
     nodeOverrides: z.record(modelSelector, modelNodeOverride).optional(),
+    morphWeights: z.record(modelSelector, z.number().finite().min(-4).max(4)).optional(),
+    nodeVisibility: nativeOperation(
+      'spatial.model-node-visibility-count',
+      z.record(modelSelector, z.boolean()).refine((value) => Object.keys(value).length <= 512, {
+        message: 'Model node visibility supports at most 512 nodes.',
+      }),
+    ).optional(),
     clips: z.array(modelInitialClipSchema).max(128).optional(),
   })
   .strict();

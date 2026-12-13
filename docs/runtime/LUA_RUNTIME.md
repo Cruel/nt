@@ -510,11 +510,25 @@ assert(noveltea.models.command('world', target, {
 ```
 
 Actions are `play`, `pause`, `resume`, `seek`, `stop` (omit `clip` to stop all),
-`override-node`, and `clear-node-override`. Play accepts `loop_mode`, `clock`, `rate`,
+`override-node`, `clear-node-override`, `set-layer`, `set-morph-weight`,
+`clear-morph-weight`, `set-node-visibility`, and `clear-node-visibility`. Play accepts `loop_mode`, `clock`, `rate`,
 `paused`, and `replace`; node overrides use `node`, `transform` (`position`, `rotation_deg`,
 and/or `scale` numeric triples), and optional `additive`. Writes respect excluded clips and
 locked Model Nodes. This is the durable gameplay API; controller-local disposable playback
 uses the separate Stage Controller contract.
+
+Clip commands may select `layer` (0–7). Layer 0 retains disjoint-channel writers; other
+layers have one active clip. Play and set-layer accept `mode` (override/additive),
+`weight` (0–1), and `mask` (an array of Model Node bindings/names, including their
+subtrees). Omitted policy fields retain the current policy, and an empty mask clears it.
+Stop with an explicit layer and no clip stops just that layer. Morph override commands
+use `morph_target` and, for set, `morph_weight` (-4–4). Visibility override commands
+use `node` and, for set, `visible`; false hides the node's mesh subtree without removing
+its transform. Morph selectors require an admitted morph binding catalogue.
+The equivalent named functions on `noveltea.models` accept the same slot/address
+pair, followed by the layer or selector, the value for set operations, and optional
+owner options: `set_layer`, `set_morph_weight`, `clear_morph_weight`,
+`set_node_visibility`, and `clear_node_visibility`.
 
 Background, scoped actor, prop, environment, custom Layout, and desired-audio calls all use the same
 typed owner model and `RuntimeCommandGateway`. `set_environment` additionally accepts an optional

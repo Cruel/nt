@@ -40,6 +40,7 @@ struct ModelSpawnCatalog;
 struct RoomSpatialConfiguration;
 class FeatureContractGraph;
 enum class PresentationPlane : std::uint8_t;
+enum class ModelLayerMode : std::uint8_t;
 enum class LayoutClockDomain : std::uint8_t;
 enum class SpeechSyncMode {
     Auto,
@@ -2048,6 +2049,11 @@ enum class ModelPlaybackAction : std::uint8_t {
     Stop,
     OverrideNode,
     ClearNodeOverride,
+    SetLayer,
+    SetMorphWeight,
+    ClearMorphWeight,
+    SetNodeVisibility,
+    ClearNodeVisibility,
 };
 using ModelSelectorValue = std::variant<std::uint32_t, std::string>;
 struct ModelPlaybackCommand {
@@ -2064,6 +2070,13 @@ struct ModelPlaybackCommand {
     std::optional<ModelSelectorValue> node = std::nullopt;
     std::optional<TransformOverride> transform = std::nullopt;
     bool additive = false;
+    std::optional<std::uint8_t> layer = std::nullopt;
+    std::optional<ModelLayerMode> mode = std::nullopt;
+    std::optional<double> weight = std::nullopt;
+    std::optional<std::vector<ModelSelectorValue>> mask = std::nullopt;
+    std::optional<std::string> morph_target = std::nullopt;
+    std::optional<double> morph_weight = std::nullopt;
+    std::optional<bool> visible = std::nullopt;
     bool operator==(const ModelPlaybackCommand&) const = default;
 };
 struct ModelPlaybackInstruction {

@@ -208,6 +208,74 @@ it('invalidates the Save Contract when a Model structural fingerprint changes', 
   );
 });
 
+it('keeps default Model layer fields sparse in the Save Contract and validates writers', () => {
+  const model = {
+    asset: { kind: 'asset', id: 'prop' },
+    scene: 0,
+    structureHash: 'a'.repeat(64),
+    ozzClipCount: 1,
+    playbackCatalog: {
+      nodeCount: 1,
+      writableNodes: [0],
+      clips: [{ duration: 1, channels: [{ node: 0, property: 'translation' }] }],
+    },
+    clips: [{ clip: 0 }],
+  };
+  const wire = (override: Record<string, unknown>) =>
+    parseCompiledProjectWire({
+      ...minimalGolden,
+      resources: {
+        ...minimalGolden.resources,
+        assets: [
+          {
+            id: 'prop',
+            kind: 'model',
+            aliases: [],
+            path: 'assets/.prepared-models/prop/model.ntpm',
+          },
+        ],
+      },
+      stages: [
+        {
+          id: 'world',
+          space: 'world-3d',
+          nodes: [
+            { id: 'door', model: { ...model, ...override } },
+            { id: 'camera', camera: { projection: 'perspective-3d' } },
+          ],
+        },
+      ],
+      roomStageMounts: { start: [] },
+    });
+  const baseline = computeCompiledProjectSaveContract(wire({}));
+  expect(
+    computeCompiledProjectSaveContract(
+      wire({
+        clips: [{ clip: 0, layer: 0, mode: 'override', weight: 1, mask: [] }],
+        nodeVisibility: [],
+        morphWeights: {},
+      }),
+    ),
+  ).toBe(baseline);
+  expect(computeCompiledProjectSaveContract(wire({ clips: [{ clip: 0, layer: 2 }] }))).not.toBe(
+    baseline,
+  );
+  expect(
+    computeCompiledProjectSaveContract(wire({ nodeVisibility: [{ node: 0, visible: false }] })),
+  ).not.toBe(baseline);
+  expect(() =>
+    wire({
+      clips: [
+        { clip: 0, layer: 2 },
+        { clip: 0, layer: 2 },
+      ],
+    }),
+  ).toThrow();
+  expect(() => wire({ clips: [{ clip: 0, mask: [1] }] })).toThrow();
+  expect(() => wire({ morphWeights: { smile: 1 } })).toThrow();
+  expect(() => wire({ clips: [{ clip: 0 }, { clip: 0, layer: 2 }] })).not.toThrow();
+});
+
 it('preserves absent Audio Asset loop metadata and hashes explicit markers', () => {
   const baseline = parseCompiledProjectWire(minimalGolden);
   const audio = { id: 'theme', kind: 'audio', path: 'assets/audio/theme.ogg', aliases: [] };

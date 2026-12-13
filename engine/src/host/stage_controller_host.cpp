@@ -244,7 +244,9 @@ std::optional<bool> StageControllerHost::invoke(
     std::optional<core::StageEvaluationSamples> event_samples;
     if (callback != "on_mount" && callback != "on_fixed_update" && callback != "on_update" &&
         std::ranges::any_of(occurrence.context->samples(), [](const auto& entry) {
-            return !entry.second.model_clip_nodes.empty();
+            return !entry.second.model_clip_nodes.empty() ||
+                   !entry.second.model_node_visibility.empty() ||
+                   !entry.second.model_morph_weights.empty();
         })) {
         event_samples = samples;
         script::ControllerSamples others;
@@ -261,6 +263,11 @@ std::optional<bool> StageControllerHost::invoke(
                                      ? std::map<std::uint32_t, core::TransformOverride>{}
                                      : found->second.model_nodes;
             sample.model_clip_nodes.clear();
+            sample.model_node_visibility = found == others.end()
+                                               ? std::map<std::uint32_t, bool>{}
+                                               : found->second.model_node_visibility;
+            sample.model_morph_weights = found == others.end() ? std::map<std::string, double>{}
+                                                               : found->second.model_morph_weights;
             sample.model_activity_local =
                 found != others.end() && found->second.model_activity_local;
         }

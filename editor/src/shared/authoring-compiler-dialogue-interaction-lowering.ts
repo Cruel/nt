@@ -219,6 +219,13 @@ function compileDialogueSemanticCue(
       ...(cue.node !== undefined ? { node: cue.node } : {}),
       ...(cue.transform !== undefined ? { transform: cue.transform } : {}),
       ...(cue.additive !== undefined ? { additive: cue.additive } : {}),
+      ...(cue.layer !== undefined ? { layer: cue.layer } : {}),
+      ...(cue.mode !== undefined ? { mode: cue.mode } : {}),
+      ...(cue.weight !== undefined ? { weight: cue.weight } : {}),
+      ...(cue.mask !== undefined ? { mask: cue.mask } : {}),
+      ...(cue.morphTarget !== undefined ? { morphTarget: cue.morphTarget } : {}),
+      ...(cue.morphWeight !== undefined ? { morphWeight: cue.morphWeight } : {}),
+      ...(cue.visible !== undefined ? { visible: cue.visible } : {}),
     };
   }
   return { ...common, kind: cue.kind, emphasis: cue.emphasis };

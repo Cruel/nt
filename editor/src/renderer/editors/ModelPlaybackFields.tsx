@@ -18,6 +18,13 @@ export type ModelPlaybackFieldsValue = Pick<
   | 'node'
   | 'transform'
   | 'additive'
+  | 'layer'
+  | 'mode'
+  | 'weight'
+  | 'mask'
+  | 'morphTarget'
+  | 'morphWeight'
+  | 'visible'
 >;
 
 const control = 'block w-full rounded border bg-background px-2 py-1 text-xs';
@@ -29,6 +36,11 @@ const actions = [
   'stop',
   'override-node',
   'clear-node-override',
+  'set-layer',
+  'set-morph-weight',
+  'clear-morph-weight',
+  'set-node-visibility',
+  'clear-node-visibility',
 ] as const;
 function clean(value: ModelPlaybackFieldsValue): ModelPlaybackFieldsValue {
   const {
@@ -45,11 +57,55 @@ function clean(value: ModelPlaybackFieldsValue): ModelPlaybackFieldsValue {
     rate,
     paused,
     replace,
+    layer,
+    mode,
+    weight,
+    mask,
+    morphTarget,
+    morphWeight,
+    visible,
   } = value;
   const result: ModelPlaybackFieldsValue = { owner, target, action };
-  if (action === 'override-node' || action === 'clear-node-override') {
+  if (
+    action === 'set-layer' ||
+    action === 'play' ||
+    action === 'pause' ||
+    action === 'resume' ||
+    action === 'seek' ||
+    action === 'stop'
+  ) {
+    if (layer !== undefined && (!Number.isInteger(layer) || layer < 0 || layer > 7))
+      throw new Error('Layer must be an integer from 0 to 7.');
+    if (layer !== undefined || action === 'set-layer') result.layer = layer ?? 0;
+  }
+  if (action === 'set-layer' || action === 'play') {
+    if (weight !== undefined && (!Number.isFinite(weight) || weight < 0 || weight > 1))
+      throw new Error('Layer weight must be in [0, 1].');
+    if (mask && (mask.length > 512 || mask.some((name) => !name.trim())))
+      throw new Error('Enter at most 512 Model Node selectors.');
+    Object.assign(result, { mode, weight, mask });
+  }
+  if (action === 'set-layer') return result;
+  if (action === 'set-morph-weight' || action === 'clear-morph-weight') {
+    if (!morphTarget?.trim()) throw new Error('Select a morph binding or name.');
+    result.morphTarget = morphTarget;
+    if (action === 'set-morph-weight') {
+      const weight = morphWeight ?? 0;
+      if (!Number.isFinite(weight) || weight < -4 || weight > 4)
+        throw new Error('Morph weight must be in [-4, 4].');
+      result.morphWeight = weight;
+    }
+    return result;
+  }
+  if (
+    action === 'override-node' ||
+    action === 'clear-node-override' ||
+    action === 'set-node-visibility' ||
+    action === 'clear-node-visibility'
+  ) {
     if (node === undefined || node === '') throw new Error('Select a Model Node binding or name.');
     result.node = node;
+    if (action === 'set-node-visibility') result.visible = visible ?? true;
     if (action === 'override-node') {
       if (!transform || !Object.keys(transform).length)
         throw new Error('Set a local transform channel.');
@@ -98,6 +154,13 @@ export function replaceModelPlayback<T extends ModelPlaybackFieldsValue>(
     node: _node,
     transform: _transform,
     additive: _additive,
+    layer: _layer,
+    mode: _mode,
+    weight: _weight,
+    mask: _mask,
+    morphTarget: _morphTarget,
+    morphWeight: _morphWeight,
+    visible: _visible,
     ...rest
   } = current;
   return { ...rest, ...clean(next) } as T;
@@ -130,7 +193,13 @@ function PlaybackDraft({
   const [error, setError] = useState<string | null>(null);
   const update = (change: Partial<ModelPlaybackFieldsValue>) =>
     setDraft((old) => ({ ...old, ...change }));
-  const local = draft.action === 'override-node' || draft.action === 'clear-node-override';
+  const local =
+    draft.action === 'override-node' ||
+    draft.action === 'clear-node-override' ||
+    draft.action === 'set-node-visibility' ||
+    draft.action === 'clear-node-visibility';
+  const morph = draft.action === 'set-morph-weight' || draft.action === 'clear-morph-weight';
+  const layerCommand = draft.action === 'set-layer';
   const apply = () => {
     try {
       const paths = address.split(':').map((path) =>
@@ -214,7 +283,16 @@ function PlaybackDraft({
             onChange={(e) => update({ node: e.currentTarget.value })}
           />
         </label>
-      ) : (
+      ) : morph ? (
+        <label>
+          Morph binding or name
+          <input
+            className={control}
+            value={draft.morphTarget ?? ''}
+            onChange={(e) => update({ morphTarget: e.currentTarget.value })}
+          />
+        </label>
+      ) : !layerCommand ? (
         <label>
           Model Clip binding or name
           <input
@@ -223,6 +301,104 @@ function PlaybackDraft({
             placeholder={draft.action === 'stop' ? 'All clips' : undefined}
             onChange={(e) => update({ clip: e.currentTarget.value })}
           />
+        </label>
+      ) : null}
+      {!local && !morph && (
+        <label>
+          Animation layer
+          <select
+            className={control}
+            value={draft.layer ?? (draft.action === 'stop' && !draft.clip ? '' : '0')}
+            onChange={(e) =>
+              update({
+                layer: e.currentTarget.value === '' ? undefined : Number(e.currentTarget.value),
+              })
+            }
+          >
+            {draft.action === 'stop' && !draft.clip && <option value="">All layers</option>}
+            {Array.from({ length: 8 }, (_, layer) => (
+              <option key={layer} value={layer}>
+                {layer}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
+      {(layerCommand || draft.action === 'play') && (
+        <>
+          <label>
+            Blend mode
+            <select
+              className={control}
+              value={draft.mode ?? ''}
+              onChange={(e) =>
+                update({
+                  mode: e.currentTarget.value ? (e.currentTarget.value as Step['mode']) : undefined,
+                })
+              }
+            >
+              <option value="">Keep current</option>
+              <option value="override">Override</option>
+              <option value="additive">Additive</option>
+            </select>
+          </label>
+          <label>
+            Layer weight
+            <input
+              className={control}
+              type="number"
+              min={0}
+              max={1}
+              step="any"
+              placeholder="Keep current"
+              value={draft.weight ?? ''}
+              onChange={(e) =>
+                update({
+                  weight: e.currentTarget.value === '' ? undefined : e.currentTarget.valueAsNumber,
+                })
+              }
+            />
+          </label>
+          <label>
+            Subtree mask (comma-separated)
+            <input
+              className={control}
+              placeholder="Keep current"
+              value={draft.mask?.join(', ') ?? ''}
+              onChange={(e) =>
+                update({
+                  mask: e.currentTarget.value
+                    .split(',')
+                    .map((s) => s.trim())
+                    .filter(Boolean),
+                })
+              }
+            />
+          </label>
+        </>
+      )}
+      {draft.action === 'set-morph-weight' && (
+        <label>
+          Morph weight
+          <input
+            className={control}
+            type="number"
+            min={-4}
+            max={4}
+            step="any"
+            value={draft.morphWeight ?? 0}
+            onChange={(e) => update({ morphWeight: e.currentTarget.valueAsNumber })}
+          />
+        </label>
+      )}
+      {draft.action === 'set-node-visibility' && (
+        <label>
+          <input
+            type="checkbox"
+            checked={draft.visible ?? true}
+            onChange={(e) => update({ visible: e.currentTarget.checked })}
+          />{' '}
+          Visible
         </label>
       )}
       {draft.action === 'play' && (

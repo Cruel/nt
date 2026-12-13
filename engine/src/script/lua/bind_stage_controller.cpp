@@ -330,16 +330,88 @@ template<bool Durable> int model_clip_command(lua_State* state)
                 action = Action::Seek;
             else if (value == "stop")
                 action = Action::Stop;
+            else if (value == "set-layer")
+                action = Action::SetLayer;
+            else if (value == "set-node-visibility")
+                action = Action::SetNodeVisibility;
+            else if (value == "clear-node-visibility")
+                action = Action::ClearNodeVisibility;
+            else if (value == "set-morph-weight")
+                action = Action::SetMorphWeight;
+            else if (value == "clear-morph-weight")
+                action = Action::ClearMorphWeight;
             else
                 valid = false;
-        } else if (key == "clip") {
+        } else if (key == "clip" || key == "node") {
+            auto& selector = key == "clip" ? command.clip : command.node;
+            const auto limit =
+                key == "clip" ? core::model_limits::clips : core::model_limits::scene_nodes;
             if (value && !value->empty())
-                command.clip = std::string(*value);
+                selector = std::string(*value);
             else if (lua_isinteger(state, -1) && lua_tointeger(state, -1) >= 0 &&
-                     lua_tointeger(state, -1) < core::model_limits::clips)
-                command.clip = static_cast<std::uint32_t>(lua_tointeger(state, -1));
+                     lua_tointeger(state, -1) < limit)
+                selector = static_cast<std::uint32_t>(lua_tointeger(state, -1));
             else
                 valid = false;
+        } else if (key == "layer") {
+            const auto layer = lua_tointeger(state, -1);
+            if (!lua_isinteger(state, -1) || layer < 0 || layer >= core::model_layer_count)
+                valid = false;
+            else
+                command.layer = static_cast<std::uint8_t>(layer);
+        } else if (key == "mode") {
+            if (value == "override")
+                command.mode = core::ModelLayerMode::Override;
+            else if (value == "additive")
+                command.mode = core::ModelLayerMode::Additive;
+            else
+                valid = false;
+        } else if (key == "weight" || key == "morph_weight") {
+            const auto n = lua_tonumber(state, -1);
+            if (lua_type(state, -1) != LUA_TNUMBER || !std::isfinite(n) ||
+                (key == "weight" ? (n < 0 || n > 1) : (n < -4 || n > 4)))
+                valid = false;
+            else
+                (key == "weight" ? command.weight : command.morph_weight) = n;
+        } else if (key == "morph_target") {
+            if (!value || value->empty())
+                valid = false;
+            else
+                command.morph_target = std::string(*value);
+        } else if (key == "visible") {
+            if (!lua_isboolean(state, -1))
+                valid = false;
+            else
+                command.visible = lua_toboolean(state, -1) != 0;
+        } else if (key == "mask") {
+            if (!lua_istable(state, -1)) {
+                valid = false;
+            } else {
+                const auto length = lua_rawlen(state, -1);
+                valid = length <= core::model_limits::scene_nodes;
+                std::size_t count = 0;
+                const auto table = lua_absindex(state, -1);
+                lua_pushnil(state);
+                while (lua_next(state, table) != 0) {
+                    const auto index = lua_tointeger(state, -2);
+                    const auto name = string(-1);
+                    if (!lua_isinteger(state, -2) || index < 1 ||
+                        static_cast<std::size_t>(index) > length || !name || name->empty())
+                        valid = false;
+                    ++count;
+                    lua_pop(state, 1);
+                }
+                if (count != length)
+                    valid = false;
+                if (valid) {
+                    command.mask.emplace();
+                    for (std::size_t i = 1; i <= length; ++i) {
+                        lua_rawgeti(state, table, static_cast<lua_Integer>(i));
+                        command.mask->emplace_back(std::string(*string(-1)));
+                        lua_pop(state, 1);
+                    }
+                }
+            }
         } else if (key == "loop_mode") {
             if (value == "once")
                 command.loop = core::MotionTrackLoop::Once;
@@ -1586,6 +1658,10 @@ void merge_controller_samples(ControllerSamples& target, const ControllerSamples
             merge_transform(destination.model_nodes[node], transform);
         for (const auto& [node, transform] : value.model_nodes)
             merge_transform(destination.model_nodes[node], transform);
+        for (const auto& [node, visible] : value.model_node_visibility)
+            destination.model_node_visibility.insert_or_assign(node, visible);
+        for (const auto& [morph, weight] : value.model_morph_weights)
+            destination.model_morph_weights.insert_or_assign(morph, weight);
         destination.model_activity_local |= value.model_activity_local;
         if (value.visible)
             destination.visible = value.visible;
@@ -2381,6 +2457,8 @@ bool StageControllerContext::disposable_model_command(core::StageOccurrenceId id
         return false;
     m_model_clips.insert_or_assign(id, std::move(candidate).value());
     m_writes[id].model_clip_nodes = std::move(*sample);
+    m_writes[id].model_node_visibility = m_model_clips.find(id)->second.node_visibility();
+    m_writes[id].model_morph_weights = m_model_clips.find(id)->second.morph_weights();
     m_writes[id].model_activity_local = activity;
     return true;
 }
@@ -2397,8 +2475,11 @@ void StageControllerContext::advance_model_clips(const core::StageSnapshot& snap
         if (!node && m_transients)
             node = m_transients->resolve(m_owner, id);
         if (!node) {
-            if (auto sample = m_writes.find(id); sample != m_writes.end())
+            if (auto sample = m_writes.find(id); sample != m_writes.end()) {
                 sample->second.model_clip_nodes.clear();
+                sample->second.model_node_visibility.clear();
+                sample->second.model_morph_weights.clear();
+            }
             it = m_model_clips.erase(it);
             continue;
         }

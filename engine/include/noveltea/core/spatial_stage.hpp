@@ -906,6 +906,7 @@ struct StageControllerSample {
     std::map<std::uint32_t, TransformOverride> model_clip_nodes = {};
     bool model_activity_local = false;
     std::map<std::uint32_t, bool> model_node_visibility = {};
+    std::map<std::string, double> model_morph_weights = {};
     bool operator==(const StageControllerSample&) const = default;
 };
 
@@ -948,6 +949,7 @@ struct ModelPoseInputs {
     std::map<std::uint32_t, ModelNodeOverride> desired;
     ModelClipEvaluator evaluator = {};
     std::map<std::uint32_t, bool> node_visibility = {};
+    std::map<std::string, double> morph_weights = {};
 };
 using ModelPoseInputMap = std::map<StageOccurrenceId, std::shared_ptr<const ModelPoseInputs>>;
 

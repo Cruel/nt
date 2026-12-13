@@ -2027,6 +2027,11 @@ const sceneInstructionSchema = z.discriminatedUnion('kind', [
       'stop',
       'override-node',
       'clear-node-override',
+      'set-layer',
+      'set-morph-weight',
+      'clear-morph-weight',
+      'set-node-visibility',
+      'clear-node-visibility',
     ]),
     clip: z.union([z.string().min(1), z.number().int().min(0).max(127)]).optional(),
     loopMode: z.enum(['once', 'loop', 'ping-pong']).optional(),
@@ -2036,6 +2041,13 @@ const sceneInstructionSchema = z.discriminatedUnion('kind', [
     replace: z.boolean().optional(),
     seconds: finiteNumber.optional(),
     node: z.union([z.string().min(1), z.number().int().min(0).max(511)]).optional(),
+    layer: z.number().int().min(0).max(7).optional(),
+    mode: z.enum(['override', 'additive']).optional(),
+    weight: z.number().finite().min(0).max(1).optional(),
+    mask: z.array(z.string().min(1)).max(512).optional(),
+    morphTarget: z.string().min(1).optional(),
+    morphWeight: z.number().finite().min(-4).max(4).optional(),
+    visible: z.boolean().optional(),
     transform: strict({
       position: z.tuple([finiteNumber, finiteNumber, finiteNumber]).optional(),
       rotationDeg: z.tuple([finiteNumber, finiteNumber, finiteNumber]).optional(),
@@ -2318,6 +2330,11 @@ const dialogueSemanticCueSchema = z.discriminatedUnion('kind', [
       'stop',
       'override-node',
       'clear-node-override',
+      'set-layer',
+      'set-morph-weight',
+      'clear-morph-weight',
+      'set-node-visibility',
+      'clear-node-visibility',
     ]),
     clip: z.union([z.string().min(1), z.number().int().min(0).max(127)]).optional(),
     loopMode: z.enum(['once', 'loop', 'ping-pong']).optional(),
@@ -2327,6 +2344,13 @@ const dialogueSemanticCueSchema = z.discriminatedUnion('kind', [
     replace: z.boolean().optional(),
     seconds: finiteNumber.optional(),
     node: z.union([z.string().min(1), z.number().int().min(0).max(511)]).optional(),
+    layer: z.number().int().min(0).max(7).optional(),
+    mode: z.enum(['override', 'additive']).optional(),
+    weight: z.number().finite().min(0).max(1).optional(),
+    mask: z.array(z.string().min(1)).max(512).optional(),
+    morphTarget: z.string().min(1).optional(),
+    morphWeight: z.number().finite().min(-4).max(4).optional(),
+    visible: z.boolean().optional(),
     transform: strict({
       position: z.tuple([finiteNumber, finiteNumber, finiteNumber]).optional(),
       rotationDeg: z.tuple([finiteNumber, finiteNumber, finiteNumber]).optional(),
@@ -3018,10 +3042,18 @@ const spatialInputRegionSchema = strict({
     .optional(),
 });
 const modelIndex = z.number().int().min(0).max(4294967295);
+const modelMorphChannelSchema = strict({
+  mesh: modelIndex.max(511),
+  target: modelIndex.max(63),
+});
 const modelPlaybackCatalogSchema = strict({
   nodeCount: modelIndex.min(1).max(512),
   writableNodes: z.array(modelIndex.max(511)).max(512),
   nodeParents: z.array(modelIndex.max(511).nullable()).max(512).optional(),
+  morphChannels: z.array(modelMorphChannelSchema).max(32768).optional(),
+  morphKeys: z
+    .record(z.string().min(1), z.array(modelMorphChannelSchema).min(1).max(32768))
+    .optional(),
   clips: z
     .array(
       strict({
@@ -3033,8 +3065,8 @@ const modelPlaybackCatalogSchema = strict({
               property: z.enum(['translation', 'rotation', 'scale']),
             }),
           )
-          .min(1)
           .max(1536),
+        morphChannels: z.array(modelMorphChannelSchema).max(32768).optional(),
       }),
     )
     .max(128),
@@ -3045,6 +3077,10 @@ const modelInitialClipWireSchema = strict({
   rate: finiteNumber.positive().max(64).optional(),
   paused: z.boolean().optional(),
   clock: z.enum(['gameplay', 'ambient']).optional(),
+  layer: modelIndex.max(7).optional(),
+  mode: z.enum(['override', 'additive']).optional(),
+  weight: finiteNumber.min(0).max(1).optional(),
+  mask: z.array(modelIndex.max(511)).max(512).optional(),
 });
 const modelWireSchema = strict({
   castShadows: z.boolean().optional(),
@@ -3077,8 +3113,22 @@ const modelWireSchema = strict({
   clips: z.array(modelInitialClipWireSchema).max(128).optional(),
   clipKeys: z.record(z.string().min(1), modelIndex.max(127)).optional(),
   nodeKeys: z.record(z.string().min(1), modelIndex.max(511)).optional(),
+  nodeVisibility: z
+    .array(strict({ node: modelIndex.max(511), visible: z.boolean() }))
+    .max(512)
+    .optional(),
+  morphWeights: z.record(z.string().min(1), finiteNumber.min(-4).max(4)).optional(),
 }).refine(
-  ({ excludedClips = [], ozzClipCount, playbackCatalog, clips = [], clipKeys, nodeKeys }) => {
+  ({
+    excludedClips = [],
+    ozzClipCount,
+    playbackCatalog,
+    clips = [],
+    clipKeys,
+    nodeKeys,
+    nodeVisibility = [],
+    morphWeights = {},
+  }) => {
     const excluded = new Set(excludedClips);
     if (
       excluded.size !== excludedClips.length ||
@@ -3101,12 +3151,38 @@ const modelWireSchema = strict({
         }
       }
       const writable = new Set(playbackCatalog.writableNodes);
+      const channelKey = (channel: z.infer<typeof modelMorphChannelSchema>) =>
+        `${channel.mesh}:${channel.target}`;
+      const morphChannels = new Set((playbackCatalog.morphChannels ?? []).map(channelKey));
+      if (morphChannels.size !== (playbackCatalog.morphChannels ?? []).length) return false;
+      const validMorphs = (channels: z.infer<typeof modelMorphChannelSchema>[]) => {
+        const keys = channels.map(channelKey);
+        return new Set(keys).size === keys.length && keys.every((key) => morphChannels.has(key));
+      };
+      if (Object.values(playbackCatalog.morphKeys ?? {}).some((channels) => !validMorphs(channels)))
+        return false;
+      if (
+        Object.keys(morphWeights).some(
+          (key) => !Object.hasOwn(playbackCatalog.morphKeys ?? {}, key),
+        )
+      )
+        return false;
+      if (
+        new Set(nodeVisibility.map((entry) => entry.node)).size !== nodeVisibility.length ||
+        nodeVisibility.some((entry) => !writable.has(entry.node))
+      )
+        return false;
       if (
         writable.size !== playbackCatalog.writableNodes.length ||
         playbackCatalog.writableNodes.some((node) => node >= playbackCatalog.nodeCount)
       )
         return false;
       for (const clip of playbackCatalog.clips) {
+        if (
+          (!clip.channels.length && !clip.morphChannels?.length) ||
+          !validMorphs(clip.morphChannels ?? [])
+        )
+          return false;
         const seenChannels = new Set<string>();
         for (const ch of clip.channels) {
           const key = `${ch.node}:${ch.property}`;
@@ -3114,6 +3190,35 @@ const modelWireSchema = strict({
           seenChannels.add(key);
         }
       }
+      const occupiedLayers = new Set<number>();
+      const ownedChannels = new Set<string>();
+      for (const entry of clips) {
+        const layer = entry.layer ?? 0;
+        const definition = playbackCatalog.clips[entry.clip];
+        if (
+          !definition ||
+          (entry.mask &&
+            (new Set(entry.mask).size !== entry.mask.length ||
+              entry.mask.some((node) => !writable.has(node))))
+        )
+          return false;
+        if (definition.channels.some((channel) => !writable.has(channel.node))) return false;
+        if (layer !== 0) {
+          if (occupiedLayers.has(layer)) return false;
+          occupiedLayers.add(layer);
+        } else {
+          const channels = [
+            ...definition.channels.map((ch) => `trs:${ch.node}:${ch.property}`),
+            ...(definition.morphChannels ?? []).map((ch) => `morph:${channelKey(ch)}`),
+          ];
+          for (const key of channels) {
+            if (ownedChannels.has(key)) return false;
+            ownedChannels.add(key);
+          }
+        }
+      }
+    } else if (nodeVisibility.length || Object.keys(morphWeights).length) {
+      return false;
     }
     if (clips.some((entry) => entry.clip >= ozzClipCount || excluded.has(entry.clip))) return false;
     if (clipKeys && Object.values(clipKeys).some((index) => index >= ozzClipCount)) return false;
@@ -3894,11 +3999,61 @@ export function computeCompiledProjectSaveContract(
   };
   const normalizeNode = (node: StageNodeWire): CanonicalJson => {
     const { light, mesh, model, children, ...rest } = node;
+    const normalizeModel = (attachment: NonNullable<StageNodeWire['model']>) => {
+      const { clips, morphWeights, nodeVisibility, playbackCatalog, ...base } =
+        normalizeShadowFlags(attachment);
+      const layerPolicies = new Set<number>();
+      const normalizedClips = clips?.map(({ layer, mode, weight, mask, ...clip }) => {
+        const index = layer ?? 0;
+        const hasPolicy = mode !== undefined || weight !== undefined || mask !== undefined;
+        const nonDefault =
+          mode === 'additive' || (weight !== undefined && weight !== 1) || !!mask?.length;
+        const reset = hasPolicy && !nonDefault && layerPolicies.has(index);
+        if (hasPolicy) {
+          if (nonDefault) layerPolicies.add(index);
+          else layerPolicies.delete(index);
+        }
+        return {
+          ...clip,
+          ...(index !== 0 ? { layer: index } : {}),
+          ...(mode === 'additive' || reset ? { mode: mode ?? 'override' } : {}),
+          ...(weight !== undefined && weight !== 1 ? { weight } : {}),
+          ...(mask?.length ? { mask: [...mask].sort((a, b) => a - b) } : {}),
+        };
+      });
+      const normalizedCatalog =
+        playbackCatalog &&
+        (() => {
+          const { morphChannels, morphKeys, clips, ...catalog } = playbackCatalog;
+          return {
+            ...catalog,
+            ...(morphChannels?.length ? { morphChannels } : {}),
+            ...(morphKeys && Object.keys(morphKeys).length ? { morphKeys } : {}),
+            clips: clips.map(({ morphChannels, ...clip }) => ({
+              ...clip,
+              ...(morphChannels?.length ? { morphChannels } : {}),
+            })),
+          };
+        })();
+      return {
+        ...base,
+        ...(normalizedClips?.length
+          ? { clips: normalizedClips }
+          : clips !== undefined
+            ? { clips: [] }
+            : {}),
+        ...(morphWeights && Object.keys(morphWeights).length ? { morphWeights } : {}),
+        ...(nodeVisibility?.length
+          ? { nodeVisibility: [...nodeVisibility].sort((a, b) => a.node - b.node) }
+          : {}),
+        ...(normalizedCatalog ? { playbackCatalog: normalizedCatalog } : {}),
+      };
+    };
     return {
       ...rest,
       ...(light && Object.keys(light).length ? { light } : {}),
       ...(mesh ? { mesh: normalizeShadowFlags(mesh) } : {}),
-      ...(model ? { model: normalizeShadowFlags(model) } : {}),
+      ...(model ? { model: normalizeModel(model) } : {}),
       ...(children ? { children: children.map(normalizeNode) } : {}),
     } as CanonicalJson;
   };

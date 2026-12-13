@@ -187,10 +187,12 @@ evaluate_frame_ambient_samples(RealizedStageFrame& frame,
             sampled->clips = std::move(*clips);
             sampled->desired = playback.overrides();
             sampled->node_visibility = playback.node_visibility();
+            sampled->morph_weights = playback.morph_weights();
         } else {
             sampled->clips.clear();
             sampled->desired.clear();
             sampled->node_visibility.clear();
+            sampled->morph_weights.clear();
         }
         input->second = std::move(sampled);
     }
@@ -493,6 +495,7 @@ StagePresentationBackend::prepare(std::shared_ptr<const core::StageSnapshot> sna
                     core::ModelClipPose samples;
                     std::map<std::uint32_t, core::ModelNodeOverride> desired;
                     std::map<std::uint32_t, bool> node_visibility;
+                    std::map<std::string, double> morph_weights;
                     if (const auto playback = candidate->snapshot->model_playback.find(node.key);
                         playback != candidate->snapshot->model_playback.end()) {
                         auto sampled = playback->second.sample_clips(
@@ -504,6 +507,7 @@ StagePresentationBackend::prepare(std::shared_ptr<const core::StageSnapshot> sna
                         samples = std::move(*sampled);
                         desired = playback->second.overrides();
                         node_visibility = playback->second.node_visibility();
+                        morph_weights = playback->second.morph_weights();
                     } else if (m_focused_replacement && !node.transient &&
                                !model->initial_clips.empty()) {
                         core::ModelPlayback initial;
@@ -595,7 +599,8 @@ StagePresentationBackend::prepare(std::shared_ptr<const core::StageSnapshot> sna
                                 const std::vector<std::optional<core::PreparedModelBounds>>>(
                                 pin, &asset.mesh_bounds),
                             std::move(samples), std::move(desired),
-                            core::default_model_clip_evaluator(), std::move(node_visibility)}));
+                            core::default_model_clip_evaluator(), std::move(node_visibility),
+                            std::move(morph_weights)}));
                     candidate->models.emplace(node.occurrence, std::move(resource).value());
 #else
                     (void)model;

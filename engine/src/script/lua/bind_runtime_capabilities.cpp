@@ -2518,166 +2518,283 @@ void bind_runtime_capabilities(lua_State* state, LuaRuntimeBindingState* binding
     noveltea["stages"] = stages;
 
     sol::table models = lua.create_table();
-    models.set_function(
-        "command",
-        [binding](std::string slot_name, sol::table address, sol::table options,
-                  sol::this_state state) -> MutationResult {
-            sol::state_view view(state);
-            using Result = core::Result<void, core::Diagnostics>;
-            const auto invalid_options = [&] {
-                return mutation(
-                    view, Result::failure(invalid("model.invalid_command",
-                                                  "Invalid Model playback target or options.")));
-            };
-            auto slot = parse_id<core::StageMountSlotId>(std::move(slot_name));
-            if (!slot)
-                return mutation(view, Result::failure(slot.error()));
-            auto target = parse_stage_node_address(address);
-            if (!target)
-                return invalid_options();
-            auto owner = parse_presentation_owner_options(
-                sol::optional<sol::table>{options},
-                runtime::RuntimePresentationOwnerScope::CurrentRoom, true);
-            if (!owner)
-                return mutation(view, Result::failure(owner.error()));
-            using Action = core::compiled::ModelPlaybackAction;
-            core::compiled::ModelPlaybackCommand command{
-                .target = {*slot.value_if(), std::move(*target)}};
-            const auto action = table_option<std::string>(options, "action");
-            if (!action)
-                return invalid_options();
-            if (*action == "play")
-                command.action = Action::Play;
-            else if (*action == "pause")
-                command.action = Action::Pause;
-            else if (*action == "resume")
-                command.action = Action::Resume;
-            else if (*action == "seek")
-                command.action = Action::Seek;
-            else if (*action == "stop")
-                command.action = Action::Stop;
-            else if (*action == "override-node")
-                command.action = Action::OverrideNode;
-            else if (*action == "clear-node-override")
-                command.action = Action::ClearNodeOverride;
-            else
-                return invalid_options();
-            const auto selector =
-                [](const sol::object& value,
-                   std::uint32_t limit) -> std::optional<core::compiled::ModelSelectorValue> {
-                if (value.get_type() == sol::type::string) {
-                    auto text = value.as<std::string>();
-                    if (!text.empty())
-                        return core::compiled::ModelSelectorValue{std::move(text)};
-                } else if (value.get_type() == sol::type::number) {
-                    const auto n = value.as<double>();
-                    if (std::isfinite(n) && std::trunc(n) == n && n >= 0 && n < limit)
-                        return core::compiled::ModelSelectorValue{static_cast<std::uint32_t>(n)};
-                }
-                return std::nullopt;
-            };
-            for (const auto& [key, value] : options) {
-                if (key.get_type() != sol::type::string)
-                    return invalid_options();
-                const auto name = key.as<std::string>();
-                if (name == "owner" || name == "room" || name == "action") {
-                    if (value.get_type() != sol::type::string)
-                        return invalid_options();
-                } else if (name == "clip" || name == "node") {
-                    auto parsed = selector(value, name == "clip" ? core::model_limits::clips
-                                                                 : core::model_limits::scene_nodes);
-                    if (!parsed)
-                        return invalid_options();
-                    (name == "clip" ? command.clip : command.node) = std::move(parsed);
-                } else if (name == "loop_mode" || name == "clock") {
-                    if (value.get_type() != sol::type::string)
-                        return invalid_options();
-                    const auto text = value.as<std::string>();
-                    if (name == "loop_mode") {
-                        if (text == "once")
-                            command.loop = core::MotionTrackLoop::Once;
-                        else if (text == "loop")
-                            command.loop = core::MotionTrackLoop::Loop;
-                        else if (text == "ping-pong")
-                            command.loop = core::MotionTrackLoop::PingPong;
-                        else
-                            return invalid_options();
-                    } else {
-                        if (text == "gameplay")
-                            command.clock = core::ModelClock::Gameplay;
-                        else if (text == "ambient")
-                            command.clock = core::ModelClock::Ambient;
-                        else
-                            return invalid_options();
-                    }
-                } else if (name == "rate" || name == "seconds") {
-                    if (value.get_type() != sol::type::number || !std::isfinite(value.as<double>()))
-                        return invalid_options();
-                    const auto n = value.as<double>();
-                    if (name == "rate") {
-                        if (n <= 0 || n > 64)
-                            return invalid_options();
-                        command.rate = n;
-                    } else
-                        command.seconds = n;
-                } else if (name == "paused" || name == "replace" || name == "additive") {
-                    if (value.get_type() != sol::type::boolean)
-                        return invalid_options();
-                    (name == "paused"    ? command.paused
-                     : name == "replace" ? command.replace
-                                         : command.additive) = value.as<bool>();
-                } else if (name == "transform") {
-                    if (!value.is<sol::table>())
-                        return invalid_options();
-                    core::TransformOverride transform;
-                    for (const auto& [field, vector] : value.as<sol::table>()) {
-                        if (field.get_type() != sol::type::string || !vector.is<sol::table>())
-                            return invalid_options();
-                        const auto coords = vector.as<sol::table>();
-                        if (coords.size() != 3)
-                            return invalid_options();
-                        std::size_t count = 0;
-                        for (const auto& [index, coord] : coords) {
-                            if (index.get_type() != sol::type::number ||
-                                coord.get_type() != sol::type::number)
-                                return invalid_options();
-                            const auto n = index.as<double>();
-                            const auto component = coord.as<double>();
-                            if (!std::isfinite(n) || std::trunc(n) != n || n < 1 || n > 3 ||
-                                !std::isfinite(component) ||
-                                std::abs(component) > std::numeric_limits<float>::max())
-                                return invalid_options();
-                            ++count;
-                        }
-                        if (count != 3)
-                            return invalid_options();
-                        const Vec3 parsed{coords.raw_get<float>(1), coords.raw_get<float>(2),
-                                          coords.raw_get<float>(3)};
-                        const auto channel = field.as<std::string>();
-                        if (channel == "position")
-                            transform.position = parsed;
-                        else if (channel == "rotation_deg")
-                            transform.rotation = core::euler_yxz_degrees(parsed);
-                        else if (channel == "scale")
-                            transform.scale = parsed;
-                        else
-                            return invalid_options();
-                    }
-                    if (transform == core::TransformOverride{} ||
-                        !core::valid_stage_transform_override(transform))
-                        return invalid_options();
-                    command.transform = transform;
-                } else
-                    return invalid_options();
+    const auto model_command = [binding](std::string slot_name, sol::table address,
+                                         sol::table options,
+                                         sol::this_state state) -> MutationResult {
+        sol::state_view view(state);
+        using Result = core::Result<void, core::Diagnostics>;
+        const auto invalid_options = [&] {
+            return mutation(view,
+                            Result::failure(invalid("model.invalid_command",
+                                                    "Invalid Model playback target or options.")));
+        };
+        auto slot = parse_id<core::StageMountSlotId>(std::move(slot_name));
+        if (!slot)
+            return mutation(view, Result::failure(slot.error()));
+        auto target = parse_stage_node_address(address);
+        if (!target)
+            return invalid_options();
+        auto owner = parse_presentation_owner_options(
+            sol::optional<sol::table>{options}, runtime::RuntimePresentationOwnerScope::CurrentRoom,
+            true);
+        if (!owner)
+            return mutation(view, Result::failure(owner.error()));
+        using Action = core::compiled::ModelPlaybackAction;
+        core::compiled::ModelPlaybackCommand command{
+            .target = {*slot.value_if(), std::move(*target)}};
+        const auto action = table_option<std::string>(options, "action");
+        if (!action)
+            return invalid_options();
+        if (*action == "play")
+            command.action = Action::Play;
+        else if (*action == "pause")
+            command.action = Action::Pause;
+        else if (*action == "resume")
+            command.action = Action::Resume;
+        else if (*action == "seek")
+            command.action = Action::Seek;
+        else if (*action == "stop")
+            command.action = Action::Stop;
+        else if (*action == "override-node")
+            command.action = Action::OverrideNode;
+        else if (*action == "clear-node-override")
+            command.action = Action::ClearNodeOverride;
+        else if (*action == "set-layer")
+            command.action = Action::SetLayer;
+        else if (*action == "set-morph-weight")
+            command.action = Action::SetMorphWeight;
+        else if (*action == "clear-morph-weight")
+            command.action = Action::ClearMorphWeight;
+        else if (*action == "set-node-visibility")
+            command.action = Action::SetNodeVisibility;
+        else if (*action == "clear-node-visibility")
+            command.action = Action::ClearNodeVisibility;
+        else
+            return invalid_options();
+        const auto selector =
+            [](const sol::object& value,
+               std::uint32_t limit) -> std::optional<core::compiled::ModelSelectorValue> {
+            if (value.get_type() == sol::type::string) {
+                auto text = value.as<std::string>();
+                if (!text.empty())
+                    return core::compiled::ModelSelectorValue{std::move(text)};
+            } else if (value.get_type() == sol::type::number) {
+                const auto n = value.as<double>();
+                if (std::isfinite(n) && std::trunc(n) == n && n >= 0 && n < limit)
+                    return core::compiled::ModelSelectorValue{static_cast<std::uint32_t>(n)};
             }
-            return mutation(view, with_presentation_command(
-                                      binding, runtime::RuntimeCapabilityGroup::Presentation,
-                                      owner.value_if()->scope, std::move(owner.value_if()->room),
-                                      [&](const runtime::RuntimeCapabilitySet& caps,
-                                          core::PresentationOwner resolved) {
-                                          return caps.apply_model_playback(std::move(resolved),
-                                                                           std::move(command));
-                                      }));
+            return std::nullopt;
+        };
+        for (const auto& [key, value] : options) {
+            if (key.get_type() != sol::type::string)
+                return invalid_options();
+            const auto name = key.as<std::string>();
+            if (name == "owner" || name == "room" || name == "action") {
+                if (value.get_type() != sol::type::string)
+                    return invalid_options();
+            } else if (name == "clip" || name == "node") {
+                auto parsed = selector(value, name == "clip" ? core::model_limits::clips
+                                                             : core::model_limits::scene_nodes);
+                if (!parsed)
+                    return invalid_options();
+                (name == "clip" ? command.clip : command.node) = std::move(parsed);
+            } else if (name == "layer") {
+                if (value.get_type() != sol::type::number)
+                    return invalid_options();
+                const auto n = value.as<double>();
+                if (!std::isfinite(n) || std::trunc(n) != n || n < 0 ||
+                    n >= core::model_layer_count)
+                    return invalid_options();
+                command.layer = static_cast<std::uint8_t>(n);
+            } else if (name == "mode") {
+                if (value.get_type() != sol::type::string)
+                    return invalid_options();
+                const auto mode = value.as<std::string>();
+                if (mode == "override")
+                    command.mode = core::ModelLayerMode::Override;
+                else if (mode == "additive")
+                    command.mode = core::ModelLayerMode::Additive;
+                else
+                    return invalid_options();
+            } else if (name == "weight" || name == "morph_weight") {
+                if (value.get_type() != sol::type::number)
+                    return invalid_options();
+                const auto n = value.as<double>();
+                if (!std::isfinite(n) || (name == "weight" ? (n < 0 || n > 1) : (n < -4 || n > 4)))
+                    return invalid_options();
+                (name == "weight" ? command.weight : command.morph_weight) = n;
+            } else if (name == "morph_target") {
+                if (value.get_type() != sol::type::string || value.as<std::string>().empty())
+                    return invalid_options();
+                command.morph_target = value.as<std::string>();
+            } else if (name == "visible") {
+                if (value.get_type() != sol::type::boolean)
+                    return invalid_options();
+                command.visible = value.as<bool>();
+            } else if (name == "mask") {
+                if (!value.is<sol::table>())
+                    return invalid_options();
+                const auto mask = value.as<sol::table>();
+                if (mask.size() > core::model_limits::scene_nodes)
+                    return invalid_options();
+                std::size_t count = 0;
+                for (const auto& [index, item] : mask) {
+                    if (index.get_type() != sol::type::number ||
+                        item.get_type() != sol::type::string || item.as<std::string>().empty())
+                        return invalid_options();
+                    const auto n = index.as<double>();
+                    if (!std::isfinite(n) || std::trunc(n) != n || n < 1 || n > mask.size())
+                        return invalid_options();
+                    ++count;
+                }
+                if (count != mask.size())
+                    return invalid_options();
+                command.mask.emplace();
+                for (std::size_t i = 1; i <= count; ++i)
+                    command.mask->emplace_back(mask.raw_get<std::string>(i));
+            } else if (name == "loop_mode" || name == "clock") {
+                if (value.get_type() != sol::type::string)
+                    return invalid_options();
+                const auto text = value.as<std::string>();
+                if (name == "loop_mode") {
+                    if (text == "once")
+                        command.loop = core::MotionTrackLoop::Once;
+                    else if (text == "loop")
+                        command.loop = core::MotionTrackLoop::Loop;
+                    else if (text == "ping-pong")
+                        command.loop = core::MotionTrackLoop::PingPong;
+                    else
+                        return invalid_options();
+                } else {
+                    if (text == "gameplay")
+                        command.clock = core::ModelClock::Gameplay;
+                    else if (text == "ambient")
+                        command.clock = core::ModelClock::Ambient;
+                    else
+                        return invalid_options();
+                }
+            } else if (name == "rate" || name == "seconds") {
+                if (value.get_type() != sol::type::number || !std::isfinite(value.as<double>()))
+                    return invalid_options();
+                const auto n = value.as<double>();
+                if (name == "rate") {
+                    if (n <= 0 || n > 64)
+                        return invalid_options();
+                    command.rate = n;
+                } else
+                    command.seconds = n;
+            } else if (name == "paused" || name == "replace" || name == "additive") {
+                if (value.get_type() != sol::type::boolean)
+                    return invalid_options();
+                (name == "paused"    ? command.paused
+                 : name == "replace" ? command.replace
+                                     : command.additive) = value.as<bool>();
+            } else if (name == "transform") {
+                if (!value.is<sol::table>())
+                    return invalid_options();
+                core::TransformOverride transform;
+                for (const auto& [field, vector] : value.as<sol::table>()) {
+                    if (field.get_type() != sol::type::string || !vector.is<sol::table>())
+                        return invalid_options();
+                    const auto coords = vector.as<sol::table>();
+                    if (coords.size() != 3)
+                        return invalid_options();
+                    std::size_t count = 0;
+                    for (const auto& [index, coord] : coords) {
+                        if (index.get_type() != sol::type::number ||
+                            coord.get_type() != sol::type::number)
+                            return invalid_options();
+                        const auto n = index.as<double>();
+                        const auto component = coord.as<double>();
+                        if (!std::isfinite(n) || std::trunc(n) != n || n < 1 || n > 3 ||
+                            !std::isfinite(component) ||
+                            std::abs(component) > std::numeric_limits<float>::max())
+                            return invalid_options();
+                        ++count;
+                    }
+                    if (count != 3)
+                        return invalid_options();
+                    const Vec3 parsed{coords.raw_get<float>(1), coords.raw_get<float>(2),
+                                      coords.raw_get<float>(3)};
+                    const auto channel = field.as<std::string>();
+                    if (channel == "position")
+                        transform.position = parsed;
+                    else if (channel == "rotation_deg")
+                        transform.rotation = core::euler_yxz_degrees(parsed);
+                    else if (channel == "scale")
+                        transform.scale = parsed;
+                    else
+                        return invalid_options();
+                }
+                if (transform == core::TransformOverride{} ||
+                    !core::valid_stage_transform_override(transform))
+                    return invalid_options();
+                command.transform = transform;
+            } else
+                return invalid_options();
+        }
+        return mutation(
+            view,
+            with_presentation_command(
+                binding, runtime::RuntimeCapabilityGroup::Presentation, owner.value_if()->scope,
+                std::move(owner.value_if()->room),
+                [&](const runtime::RuntimeCapabilitySet& caps, core::PresentationOwner resolved) {
+                    return caps.apply_model_playback(std::move(resolved), std::move(command));
+                }));
+    };
+    models.set_function("command", model_command);
+    const auto model_options = [](sol::this_state state, sol::optional<sol::table> options,
+                                  const char* action) {
+        sol::state_view view(state);
+        auto result = view.create_table();
+        if (options)
+            for (const auto& [key, value] : *options)
+                result.raw_set(key, value);
+        result["action"] = action;
+        return result;
+    };
+    models.set_function("set_layer", [model_command, model_options](
+                                         std::string slot, sol::table address, sol::object layer,
+                                         sol::optional<sol::table> options, sol::this_state state) {
+        auto fields = model_options(state, options, "set-layer");
+        fields["layer"] = layer;
+        return model_command(std::move(slot), std::move(address), std::move(fields), state);
+    });
+    models.set_function(
+        "set_morph_weight",
+        [model_command, model_options](std::string slot, sol::table address, sol::object morph,
+                                       sol::object weight, sol::optional<sol::table> options,
+                                       sol::this_state state) {
+            auto fields = model_options(state, options, "set-morph-weight");
+            fields["morph_target"] = std::move(morph);
+            fields["morph_weight"] = weight;
+            return model_command(std::move(slot), std::move(address), std::move(fields), state);
+        });
+    models.set_function(
+        "clear_morph_weight",
+        [model_command, model_options](std::string slot, sol::table address, sol::object morph,
+                                       sol::optional<sol::table> options, sol::this_state state) {
+            auto fields = model_options(state, options, "clear-morph-weight");
+            fields["morph_target"] = std::move(morph);
+            return model_command(std::move(slot), std::move(address), std::move(fields), state);
+        });
+    models.set_function(
+        "set_node_visibility",
+        [model_command, model_options](std::string slot, sol::table address, sol::object node,
+                                       sol::object visible, sol::optional<sol::table> options,
+                                       sol::this_state state) {
+            auto fields = model_options(state, options, "set-node-visibility");
+            fields["node"] = std::move(node);
+            fields["visible"] = visible;
+            return model_command(std::move(slot), std::move(address), std::move(fields), state);
+        });
+    models.set_function(
+        "clear_node_visibility",
+        [model_command, model_options](std::string slot, sol::table address, sol::object node,
+                                       sol::optional<sol::table> options, sol::this_state state) {
+            auto fields = model_options(state, options, "clear-node-visibility");
+            fields["node"] = std::move(node);
+            return model_command(std::move(slot), std::move(address), std::move(fields), state);
         });
     noveltea["models"] = models;
 

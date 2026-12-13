@@ -690,7 +690,8 @@ std::optional<ModelMorphPose> ModelPlayback::compose_morph_layer(
                 return std::nullopt;
             if (settings.weight == 0)
                 continue;
-            const double base = pose.contains(channel) ? pose.at(channel) : rest->second;
+            const auto previous = pose.find(channel);
+            const double base = previous != pose.end() ? previous->second : rest->second;
             if (!std::isfinite(base))
                 return std::nullopt;
             const double blended =

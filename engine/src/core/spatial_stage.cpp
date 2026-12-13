@@ -1648,7 +1648,8 @@ Result<void, Diagnostics> validate_stage_node(const StageNode& node,
                                       "Invalid Model playback catalog dimensions.");
                 for (const auto& clip : catalog.clips) {
                     if (!std::isfinite(clip.duration) || clip.duration <= 0.0 ||
-                        clip.duration > std::numeric_limits<float>::max() || clip.channels.empty())
+                        clip.duration > std::numeric_limits<float>::max() ||
+                        (clip.channels.empty() && clip.morph_channels.empty()))
                         return fail<void>("model.selection_invalid",
                                           "Invalid Model playback catalog clip definition.");
                     for (const auto channel : clip.channels)
@@ -1656,7 +1657,18 @@ Result<void, Diagnostics> validate_stage_node(const StageNode& node,
                             channel.property > ModelProperty::Scale)
                             return fail<void>("model.selection_invalid",
                                               "Invalid Model playback catalog channel.");
+                    if (!std::ranges::includes(catalog.morph_channels, clip.morph_channels))
+                        return fail<void>("model.selection_invalid",
+                                          "Invalid Model playback morph channel.");
                 }
+                for (const auto channel : catalog.morph_channels)
+                    if (channel.mesh >= model_limits::scene_nodes || channel.target >= 64)
+                        return fail<void>("model.selection_invalid", "Invalid Model morph target.");
+                for (const auto& [key, targets] : catalog.morph_keys)
+                    if (key.empty() || targets.empty() ||
+                        !std::ranges::includes(catalog.morph_channels, targets))
+                        return fail<void>("model.selection_invalid",
+                                          "Invalid Model morph binding.");
             }
             for (const auto& [name, clip] : model->clip_keys)
                 if (name.empty() || clip >= model->ozz_clip_count)
@@ -1666,14 +1678,29 @@ Result<void, Diagnostics> validate_stage_node(const StageNode& node,
                     (model->playback_catalog &&
                      node_index >= model->playback_catalog->writable.size()))
                     return fail<void>("model.selection_invalid", "Invalid Model node key.");
+            if (!model->node_visibility.empty() || !model->morph_weights.empty()) {
+                if (!model->playback_catalog)
+                    return fail<void>("model.selection_invalid",
+                                      "Model overrides require a playback catalog.");
+                const auto catalog = model->effective_playback_catalog();
+                ModelPlayback probe;
+                for (const auto& [index, visible] : model->node_visibility)
+                    if (!probe.set_node_visibility(catalog, index, visible))
+                        return fail<void>("model.locked_node",
+                                          "Invalid Model visibility override.");
+                for (const auto& [key, weight] : model->morph_weights)
+                    if (!probe.set_morph_weight(catalog, key, weight))
+                        return fail<void>("model.morph_unavailable",
+                                          "Invalid Model morph override.");
+            }
             if (!model->initial_clips.empty()) {
                 for (const auto& request : model->initial_clips) {
                     if (request.clip >= model->ozz_clip_count ||
                         std::ranges::find(model->excluded_clips, request.clip) !=
                             model->excluded_clips.end() ||
                         request.loop > MotionTrackLoop::PingPong ||
-                        request.clock > ModelClock::Ambient || !std::isfinite(request.rate) ||
-                        request.rate <= 0.0 || request.rate > 64.0)
+                        request.layer >= model_layer_count || request.clock > ModelClock::Ambient ||
+                        !std::isfinite(request.rate) || request.rate <= 0.0 || request.rate > 64.0)
                         return fail<void>("model.initial_clip_invalid",
                                           "Invalid initial Model Clip entry.");
                 }
@@ -2841,15 +2868,45 @@ apply_model_playback_command(const Model& model, const ModelPlayback* previous,
     if (command.clip &&
         (!clip || *clip >= catalog.clips.size() || catalog.excluded.contains(*clip)))
         return fail<ModelPlayback>("model.clip_unavailable", "Unknown or excluded Model Clip.");
-    const auto entry = clip ? next.find_clip(*clip) : std::nullopt;
+    const auto layer = command.layer.value_or(0);
+    if (layer >= model_layer_count)
+        return fail<ModelPlayback>("model.invalid_layer", "Model layer must be in [0, 7].");
+    const auto entry = clip ? next.find_clip(*clip, layer) : std::nullopt;
     using Action = compiled::ModelPlaybackAction;
+    const bool has_policy = command.mode || command.weight || command.mask;
+    if (has_policy && command.action != Action::Play && command.action != Action::SetLayer)
+        return fail<ModelPlayback>("model.invalid_command",
+                                   "Layer policy requires play or set-layer.");
+    if ((command.morph_target || command.morph_weight) &&
+        command.action != Action::SetMorphWeight && command.action != Action::ClearMorphWeight)
+        return fail<ModelPlayback>("model.invalid_command", "Unexpected morph override fields.");
+    if (command.visible && command.action != Action::SetNodeVisibility)
+        return fail<ModelPlayback>("model.invalid_command", "Unexpected Model visibility field.");
+    ModelLayerSettings settings;
+    if (const auto existing = next.layers().find(layer); existing != next.layers().end())
+        settings = existing->second;
+    if (command.mode)
+        settings.mode = *command.mode;
+    if (command.weight)
+        settings.weight = *command.weight;
+    if (command.mask) {
+        settings.mask.clear();
+        for (const auto& selector : *command.mask) {
+            const auto index = resolve(selector, false);
+            if (!index || !settings.mask.insert(*index).second)
+                return fail<ModelPlayback>("model.invalid_layer",
+                                           "Unknown or duplicate Model mask node.");
+        }
+    }
     bool accepted = false;
     switch (command.action) {
     case Action::Play:
         if (clip) {
-            auto started = next.play(
-                catalog, {*clip, command.loop, command.clock, command.rate, command.paused},
-                command.replace);
+            auto started =
+                next.play(catalog,
+                          {*clip, command.loop, command.clock, command.rate, command.paused, layer,
+                           has_policy ? std::optional{settings} : std::nullopt},
+                          command.replace);
             if (!started)
                 return Result<ModelPlayback, Diagnostics>::failure({started.error()});
             accepted = true;
@@ -2865,7 +2922,15 @@ apply_model_playback_command(const Model& model, const ModelPlayback* previous,
     case Action::Stop:
         if (command.clip)
             accepted = entry && next.stop(*entry);
-        else {
+        else if (command.layer) {
+            std::vector<ModelEntryId> ids;
+            for (const auto& [id, active] : next.entries())
+                if (active.request.layer == layer)
+                    ids.push_back(id);
+            for (const auto id : ids)
+                (void)next.stop(id);
+            accepted = true;
+        } else {
             next.clear_clips();
             accepted = true;
         }
@@ -2876,6 +2941,24 @@ apply_model_playback_command(const Model& model, const ModelPlayback* previous,
         break;
     case Action::ClearNodeOverride:
         accepted = node && next.override_node(catalog, *node, {});
+        break;
+    case Action::SetLayer:
+        accepted = command.layer && next.set_layer(catalog, layer, std::move(settings));
+        break;
+    case Action::SetMorphWeight:
+        accepted = command.morph_target && command.morph_weight &&
+                   next.set_morph_weight(catalog, *command.morph_target, command.morph_weight);
+        break;
+    case Action::ClearMorphWeight:
+        accepted = command.morph_target && !command.morph_weight &&
+                   next.set_morph_weight(catalog, *command.morph_target, std::nullopt);
+        break;
+    case Action::SetNodeVisibility:
+        accepted =
+            node && command.visible && next.set_node_visibility(catalog, *node, command.visible);
+        break;
+    case Action::ClearNodeVisibility:
+        accepted = node && next.set_node_visibility(catalog, *node, std::nullopt);
         break;
     }
     if (!accepted)
@@ -3645,6 +3728,7 @@ DiagnosticResult<std::shared_ptr<const ModelPoseInputs>> sample_model_pose_input
         inputs.clips = std::move(*clips);
         inputs.desired = playback->second.overrides();
         inputs.node_visibility = playback->second.node_visibility();
+        inputs.morph_weights = playback->second.morph_weights();
     }
     return R::success(std::make_shared<const ModelPoseInputs>(std::move(inputs)));
 }

@@ -8471,6 +8471,11 @@ TEST_CASE("runtime Lua Model playback commands share ordered durable arbitration
 {
     Fixture fixture("comprehensive.json", {}, [](nlohmann::json& document) {
         add_model_playback_stage(document);
+        auto& catalog = document["stages"].back()["nodes"][0]["model"]["playbackCatalog"];
+        const auto targets =
+            nlohmann::json::array({{{"mesh", 0}, {"target", 0}}, {{"mesh", 1}, {"target", 0}}});
+        catalog["morphChannels"] = targets;
+        catalog["morphKeys"] = {{"smile", targets}};
         document["sessionStages"] = model_playback_mounts();
     });
     auto started = dispatch_settled(*fixture.session, core::StartRuntimeInput{});
@@ -8488,6 +8493,15 @@ TEST_CASE("runtime Lua Model playback commands share ordered durable arbitration
         local ok, err = command('play', {clip='excluded', replace=true})
         assert(not ok and err ~= nil)
         assert(command('override-node', {node='door', transform={position={1,2,3}}}))
+        assert(command('play', {clip='open', layer=2, mode='additive', weight=0.5, mask={'door'}}))
+        assert(noveltea.models.set_layer('left', target, 2, {owner='session', weight=0.25}))
+        assert(noveltea.models.set_node_visibility('left', target, 'door', false, {owner='session'}))
+        assert(noveltea.models.set_morph_weight('left', target, 'smile', 0.5, {owner='session'}))
+        assert(not command('set-layer', {layer=8}))
+        assert(not command('set-layer', {layer=2, mask={'missing'}}))
+        assert(not command('set-morph-weight', {morph_target='missing', morph_weight=1}))
+        assert(not command('set-node-visibility', {node='missing', visible=false}))
+        assert(not noveltea.models.set_node_visibility('left', target, 'door', 'false', {owner='session'}))
     )",
                                 "model-playback-command"));
     auto flushed =
@@ -8502,10 +8516,18 @@ TEST_CASE("runtime Lua Model playback commands share ordered durable arbitration
             CHECK(playback.time(*entry) == 1);
             CHECK(playback.entries().at(*entry).request.paused);
             REQUIRE(playback.overrides().contains(0));
+            REQUIRE(playback.find_clip(0, 2));
+            CHECK(playback.layers().at(2) ==
+                  core::ModelLayerSettings{core::ModelLayerMode::Additive, 0.25, {0}});
+            CHECK_FALSE(playback.node_visibility().at(0));
+            CHECK(playback.morph_weights().at("smile") == 0.5);
         } else {
             CHECK(playback.time(*entry) == 0);
             CHECK_FALSE(playback.entries().at(*entry).request.paused);
             CHECK(playback.overrides().empty());
+            CHECK(playback.layers().empty());
+            CHECK(playback.node_visibility().empty());
+            CHECK(playback.morph_weights().empty());
         }
     }
     const auto slot = core::TypedSaveSlotId::manual(1);
@@ -8527,6 +8549,9 @@ TEST_CASE("runtime Lua Model playback commands share ordered durable arbitration
     REQUIRE(execute_session_lua(fixture, R"(
         local target = {terminal={'prop'}}
         assert(noveltea.models.command('left', target, {owner='session', action='resume', clip='open'}))
+        assert(noveltea.models.command('left', target, {owner='session', action='stop', layer=2}))
+        assert(noveltea.models.clear_node_visibility('left', target, 'door', {owner='session'}))
+        assert(noveltea.models.clear_morph_weight('left', target, 'smile', {owner='session'}))
         assert(noveltea.models.command('right', target, {owner='session', action='play', clip='open',
             replace=true, clock='ambient', loop_mode='loop'}))
     )",

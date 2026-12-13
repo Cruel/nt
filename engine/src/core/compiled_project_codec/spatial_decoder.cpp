@@ -163,7 +163,7 @@ std::optional<Model> decode_model(Decoder& decoder, const Json& value, const std
                         {"asset", "scene", "roots", "rootTransformMode", "nodeOverrides",
                          "textures", "excludedClips", "ozzClipCount", "structureHash",
                          "playbackCatalog", "clips", "clipKeys", "nodeKeys", "activeNodeCount",
-                         "castShadows", "receiveShadows"}))
+                         "castShadows", "receiveShadows", "nodeVisibility", "morphWeights"}))
         return std::nullopt;
     auto asset = reference_field<AssetId>(decoder, value, path, "asset", "asset", true);
     const auto* scene_value = decoder.member(value, "scene", path);
@@ -284,7 +284,8 @@ std::optional<Model> decode_model(Decoder& decoder, const Json& value, const std
     if (const auto* catalog_value = field(value, "playbackCatalog")) {
         const auto cp = pointer_child(path, "playbackCatalog");
         if (decoder.object(*catalog_value, cp,
-                           {"nodeCount", "writableNodes", "clips", "nodeParents"})) {
+                           {"nodeCount", "writableNodes", "clips", "nodeParents", "morphChannels",
+                            "morphKeys"})) {
             const auto* count_v = decoder.member(*catalog_value, "nodeCount", cp);
             const auto* writable_v = decoder.member(*catalog_value, "writableNodes", cp);
             const auto* clips_v = decoder.member(*catalog_value, "clips", cp);
@@ -297,6 +298,50 @@ std::optional<Model> decode_model(Decoder& decoder, const Json& value, const std
             else if (node_count && writable_v && clips_v) {
                 ModelPlaybackCatalog catalog;
                 catalog.writable.assign(*node_count, false);
+                const auto morph_channels = [&](const Json& items, const std::string& mp) {
+                    std::set<ModelMorphChannel> channels;
+                    if (!items.is_array() || items.size() > model_limits::scene_nodes * 64u) {
+                        decoder.error(k_code_type, "Invalid Model morph channel list.", mp);
+                        return channels;
+                    }
+                    for (std::size_t i = 0; i < items.size(); ++i) {
+                        const auto& item = items[i];
+                        const auto ep = pointer_index(mp, i);
+                        if (!decoder.object(item, ep, {"mesh", "target"}))
+                            continue;
+                        const auto* mesh = decoder.member(item, "mesh", ep);
+                        const auto* target = decoder.member(item, "target", ep);
+                        const auto m = mesh ? decoder.unsigned_integer<std::uint32_t>(
+                                                  *mesh, pointer_child(ep, "mesh"))
+                                            : std::nullopt;
+                        const auto t = target ? decoder.unsigned_integer<std::uint32_t>(
+                                                    *target, pointer_child(ep, "target"))
+                                              : std::nullopt;
+                        if (!m || !t || *m >= model_limits::scene_nodes || *t >= 64 ||
+                            !channels.insert({*m, *t}).second)
+                            decoder.error(k_code_number,
+                                          "Invalid or duplicate Model morph channel.", ep);
+                    }
+                    return channels;
+                };
+                if (const auto* channels = field(*catalog_value, "morphChannels"))
+                    catalog.morph_channels =
+                        morph_channels(*channels, pointer_child(cp, "morphChannels"));
+                if (const auto* keys = field(*catalog_value, "morphKeys")) {
+                    const auto kp = pointer_child(cp, "morphKeys");
+                    if (!keys->is_object())
+                        decoder.error(k_code_type, "Invalid Model morph binding map.", kp);
+                    else
+                        for (const auto& [name, items] : keys->items()) {
+                            auto targets = morph_channels(items, pointer_child(kp, name));
+                            if (name.empty() || targets.empty() ||
+                                !std::ranges::includes(catalog.morph_channels, targets))
+                                decoder.error(k_code_number, "Invalid Model morph binding.",
+                                              pointer_child(kp, name));
+                            else
+                                catalog.morph_keys.emplace(name, std::move(targets));
+                        }
+                }
                 if (const auto* parents = field(*catalog_value, "nodeParents")) {
                     const auto pp = pointer_child(cp, "nodeParents");
                     if (!parents->is_array() || parents->size() != *node_count)
@@ -340,7 +385,7 @@ std::optional<Model> decode_model(Decoder& decoder, const Json& value, const std
                     for (std::size_t i = 0; i < clips_v->size(); ++i) {
                         const auto& item = (*clips_v)[i];
                         const auto ep = pointer_index(clp, i);
-                        if (!decoder.object(item, ep, {"duration", "channels"}))
+                        if (!decoder.object(item, ep, {"duration", "channels", "morphChannels"}))
                             continue;
                         const auto* dur_v = decoder.member(item, "duration", ep);
                         const auto* ch_v = decoder.member(item, "channels", ep);
@@ -352,8 +397,15 @@ std::optional<Model> decode_model(Decoder& decoder, const Json& value, const std
                             decoder.error(k_code_number, "Invalid Model Clip duration.",
                                           pointer_child(ep, "duration"));
                         ModelClipDefinition def{dur.value_or(0.0), {}};
+                        if (const auto* channels = field(item, "morphChannels"))
+                            def.morph_channels =
+                                morph_channels(*channels, pointer_child(ep, "morphChannels"));
+                        if (!std::ranges::includes(catalog.morph_channels, def.morph_channels))
+                            decoder.error(k_code_number,
+                                          "Model Clip references an unavailable morph target.", ep);
                         const auto chp = pointer_child(ep, "channels");
-                        if (!ch_v || !ch_v->is_array() || ch_v->empty() ||
+                        if (!ch_v || !ch_v->is_array() ||
+                            (ch_v->empty() && def.morph_channels.empty()) ||
                             ch_v->size() > static_cast<std::size_t>(*node_count) * 3u)
                             decoder.error(k_code_type, "Invalid Model Clip channels list.", chp);
                         else {
@@ -398,7 +450,9 @@ std::optional<Model> decode_model(Decoder& decoder, const Json& value, const std
             for (std::size_t i = 0; i < initial->size(); ++i) {
                 const auto& item = (*initial)[i];
                 const auto ep = pointer_index(p, i);
-                if (!decoder.object(item, ep, {"clip", "loopMode", "rate", "paused", "clock"}))
+                if (!decoder.object(item, ep,
+                                    {"clip", "loopMode", "rate", "paused", "clock", "layer", "mode",
+                                     "weight", "mask"}))
                     continue;
                 const auto* clip_v = decoder.member(item, "clip", ep);
                 const auto clip = clip_v ? decoder.unsigned_integer<std::uint32_t>(
@@ -429,6 +483,42 @@ std::optional<Model> decode_model(Decoder& decoder, const Json& value, const std
                     if (auto b = decoder.boolean(*paused_v, pointer_child(ep, "paused")))
                         req.paused = *b;
                 }
+                if (const auto* layer_v = field(item, "layer")) {
+                    const auto layer = decoder.unsigned_integer<std::uint8_t>(
+                        *layer_v, pointer_child(ep, "layer"));
+                    if (!layer || *layer >= model_layer_count)
+                        decoder.error(k_code_number, "Invalid Model clip layer.",
+                                      pointer_child(ep, "layer"));
+                    else
+                        req.layer = *layer;
+                }
+                if (item.contains("mode") || item.contains("weight") || item.contains("mask")) {
+                    ModelLayerSettings settings;
+                    if (const auto* mode = field(item, "mode"))
+                        settings.mode = decoder
+                                            .enumeration<ModelLayerMode>(
+                                                *mode, pointer_child(ep, "mode"),
+                                                {{"override", ModelLayerMode::Override},
+                                                 {"additive", ModelLayerMode::Additive}})
+                                            .value_or(ModelLayerMode::Override);
+                    if (const auto* weight = field(item, "weight")) {
+                        auto parsed = decoder.finite_number(*weight, pointer_child(ep, "weight"));
+                        if (!parsed || *parsed < 0 || *parsed > 1)
+                            decoder.error(k_code_number, "Invalid Model layer weight.",
+                                          pointer_child(ep, "weight"));
+                        else
+                            settings.weight = *parsed;
+                    }
+                    if (const auto* mask = field(item, "mask"))
+                        for (auto index :
+                             indices(*mask, pointer_child(ep, "mask"), model_limits::scene_nodes))
+                            if (index >= model_limits::scene_nodes ||
+                                !settings.mask.insert(index).second)
+                                decoder.error(k_code_number,
+                                              "Invalid or duplicate Model mask node.",
+                                              pointer_child(ep, "mask"));
+                    req.layer_settings = std::move(settings);
+                }
                 result.initial_clips.push_back(req);
             }
     }
@@ -456,6 +546,41 @@ std::optional<Model> decode_model(Decoder& decoder, const Json& value, const std
                    result.playback_catalog
                        ? static_cast<std::uint32_t>(result.playback_catalog->writable.size())
                        : model_limits::scene_nodes);
+    if (const auto* visibility = field(value, "nodeVisibility")) {
+        const auto p = pointer_child(path, "nodeVisibility");
+        if (!visibility->is_array() || visibility->size() > model_limits::scene_nodes)
+            decoder.error(k_code_type, "Invalid Model node visibility list.", p);
+        else
+            for (std::size_t i = 0; i < visibility->size(); ++i) {
+                const auto& item = (*visibility)[i];
+                const auto ep = pointer_index(p, i);
+                if (!decoder.object(item, ep, {"node", "visible"}))
+                    continue;
+                const auto* n = decoder.member(item, "node", ep);
+                const auto* v = decoder.member(item, "visible", ep);
+                const auto index =
+                    n ? decoder.unsigned_integer<std::uint32_t>(*n, pointer_child(ep, "node"))
+                      : std::nullopt;
+                const auto visible =
+                    v ? decoder.boolean(*v, pointer_child(ep, "visible")) : std::nullopt;
+                if (index && visible && !result.node_visibility.emplace(*index, *visible).second)
+                    decoder.error(k_code_duplicate, "Duplicate Model node visibility.", ep);
+            }
+    }
+    if (const auto* weights = field(value, "morphWeights")) {
+        const auto p = pointer_child(path, "morphWeights");
+        if (!weights->is_object())
+            decoder.error(k_code_type, "Invalid Model morph weights map.", p);
+        else
+            for (const auto& [key, item] : weights->items()) {
+                auto weight = decoder.finite_number(item, pointer_child(p, key));
+                if (key.empty() || !weight || *weight < -4 || *weight > 4)
+                    decoder.error(k_code_number, "Invalid Model morph weight.",
+                                  pointer_child(p, key));
+                else
+                    result.morph_weights.emplace(key, *weight);
+            }
+    }
     return result;
 }
 

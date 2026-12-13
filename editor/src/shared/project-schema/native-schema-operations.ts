@@ -41,6 +41,7 @@ export const nativeOperationCatalog = {
   'property.local-value': 'refinement',
   'scene.material-value': 'refinement',
   'spatial.camera-id': 'refinement',
+  'spatial.model-node-visibility-count': 'refinement',
   'spatial.controller': 'refinement',
   'spatial.activity-scope': 'refinement',
   'spatial.light-bounds': 'refinement',

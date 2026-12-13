@@ -105,6 +105,7 @@ const std::set<std::string> implemented_operations{"value.default",
                                                    "material.texture-override",
                                                    "scene.material-value",
                                                    "spatial.camera-id",
+                                                   "spatial.model-node-visibility-count",
                                                    "spatial.controller",
                                                    "spatial.activity-scope",
                                                    "spatial.light-bounds",
@@ -804,6 +805,10 @@ class Validator {
                     issue(errors, path + "/keyframes/" + std::to_string(i) + "/timeMs",
                           "semantic." + id,
                           "Hotspot motion keyframe times must be strictly increasing.");
+        } else if (id == "spatial.model-node-visibility-count") {
+            if (value && value->is_object() && value->size() > 512)
+                issue(errors, path, "semantic." + id,
+                      "Model node visibility supports at most 512 nodes.");
         } else if (id == "spatial.camera-id") {
             if (value && value->is_object() && value->contains("camera") && value->contains("id") &&
                 value->at("id") == "inherit")

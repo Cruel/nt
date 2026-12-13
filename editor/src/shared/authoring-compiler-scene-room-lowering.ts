@@ -875,6 +875,13 @@ function compileSceneStep(
         ...(step.node !== undefined ? { node: step.node } : {}),
         ...(step.transform !== undefined ? { transform: step.transform } : {}),
         ...(step.additive !== undefined ? { additive: step.additive } : {}),
+        ...(step.layer !== undefined ? { layer: step.layer } : {}),
+        ...(step.mode !== undefined ? { mode: step.mode } : {}),
+        ...(step.weight !== undefined ? { weight: step.weight } : {}),
+        ...(step.mask !== undefined ? { mask: step.mask } : {}),
+        ...(step.morphTarget !== undefined ? { morphTarget: step.morphTarget } : {}),
+        ...(step.morphWeight !== undefined ? { morphWeight: step.morphWeight } : {}),
+        ...(step.visible !== undefined ? { visible: step.visible } : {}),
       };
     }
     case 'set-stage-light':

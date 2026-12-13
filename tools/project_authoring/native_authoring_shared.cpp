@@ -2205,7 +2205,33 @@ pinned_model_attachment_lowerer(const Json& project, const std::filesystem::path
                 if (!clip_keys.empty())
                     result["clipKeys"] = std::move(clip_keys);
                 if (!node_keys.empty())
-                    result["nodeKeys"] = std::move(node_keys);
+                    result["nodeKeys"] = node_keys;
+                const auto resolve_writable_node = [&](const std::string& name) -> std::uint32_t {
+                    const auto found = node_keys.find(name);
+                    if (found == node_keys.end())
+                        fail("model.node_unavailable",
+                             "Unknown or ambiguous Model Node '" + name + "'.");
+                    const auto index = found->get<std::uint32_t>();
+                    if (index >= catalog.writable.size() || !catalog.writable[index])
+                        fail("model.locked_node", "Model Node '" + name + "' is not writable.");
+                    return index;
+                };
+                std::map<std::uint32_t, bool> visibility;
+                for (const auto& [name, visible] : object(authored, "nodeVisibility").items())
+                    if (!visibility.emplace(resolve_writable_node(name), visible.get<bool>())
+                             .second)
+                        fail("model.node_visibility_conflict",
+                             "Duplicate resolved Model visibility node.");
+                for (const auto& [index, visible] : visibility) {
+                    if (!result.contains("nodeVisibility"))
+                        result["nodeVisibility"] = Json::array();
+                    result["nodeVisibility"].push_back({{"node", index}, {"visible", visible}});
+                }
+                // The prepared morph binding catalogue is supplied by #809.
+                // Until then fail closed rather than silently dropping authored weights.
+                if (!object(authored, "morphWeights").empty())
+                    fail("model.morph_unavailable",
+                         "Model has no prepared morph binding catalogue.");
                 if (authored.contains("clips")) {
                     ModelPlayback probe;
                     Json lowered_clips = Json::array();
@@ -2228,6 +2254,27 @@ pinned_model_attachment_lowerer(const Json& project, const std::filesystem::path
                             clock_str == "ambient" ? ModelClock::Ambient : ModelClock::Gameplay;
                         req.rate = raw_clip.value("rate", 1.0);
                         req.paused = raw_clip.value("paused", false);
+                        const auto layer = raw_clip.value("layer", 0u);
+                        if (layer >= model_layer_count)
+                            fail("model.invalid_layer", "Model layer must be in [0, 7].");
+                        req.layer = static_cast<std::uint8_t>(layer);
+                        if (raw_clip.contains("mode") || raw_clip.contains("weight") ||
+                            raw_clip.contains("mask")) {
+                            ModelLayerSettings settings;
+                            const auto mode = raw_clip.value("mode", std::string("override"));
+                            if (mode != "override" && mode != "additive")
+                                fail("model.invalid_layer", "Invalid Model layer mode.");
+                            settings.mode = mode == "additive" ? ModelLayerMode::Additive
+                                                               : ModelLayerMode::Override;
+                            settings.weight = raw_clip.value("weight", 1.0);
+                            for (const auto& name : array(raw_clip, "mask"))
+                                if (!settings.mask
+                                         .insert(resolve_writable_node(name.get<std::string>()))
+                                         .second)
+                                    fail("model.invalid_layer",
+                                         "Duplicate resolved Model mask node.");
+                            req.layer_settings = std::move(settings);
+                        }
                         auto played = probe.play(catalog, req, false);
                         if (!played)
                             fail(played.error().code, played.error().message);
@@ -2240,6 +2287,20 @@ pinned_model_attachment_lowerer(const Json& project, const std::filesystem::path
                             item["rate"] = req.rate;
                         if (req.paused)
                             item["paused"] = true;
+                        if (req.layer)
+                            item["layer"] = req.layer;
+                        if (req.layer_settings) {
+                            // Preserve explicit policy changes, including a reset to defaults.
+                            const auto& settings = *req.layer_settings;
+                            if (raw_clip.contains("mode"))
+                                item["mode"] = settings.mode == ModelLayerMode::Additive
+                                                   ? "additive"
+                                                   : "override";
+                            if (raw_clip.contains("weight"))
+                                item["weight"] = settings.weight;
+                            if (raw_clip.contains("mask"))
+                                item["mask"] = settings.mask;
+                        }
                         lowered_clips.push_back(std::move(item));
                     }
                     if (!lowered_clips.empty())

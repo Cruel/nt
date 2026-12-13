@@ -446,9 +446,11 @@ std::optional<DialogueSemanticCue> decode_dialogue_semantic_cue(Decoder& decoder
     }
     if (*kind == "model-playback") {
         if (!decoder.object(value, pointer,
-                            {"id", "kind", "position", "owner", "target", "action", "clip",
-                             "loopMode", "clock", "rate", "paused", "replace", "seconds", "node",
-                             "transform", "additive"}))
+                            {"id",          "kind",        "position", "owner",  "target",
+                             "action",      "clip",        "loopMode", "clock",  "rate",
+                             "paused",      "replace",     "seconds",  "node",   "transform",
+                             "additive",    "layer",       "mode",     "weight", "mask",
+                             "morphTarget", "morphWeight", "visible"}))
             return std::nullopt;
         auto cmd = decode_model_playback_command(decoder, value, pointer);
         if (cmd)

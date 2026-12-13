@@ -212,6 +212,59 @@ std::string compiled_project_save_contract(const nlohmann::json& compiled_projec
                     for (const auto* key : {"castShadows", "receiveShadows"})
                         if (node.at(kind).value(key, false))
                             node.at(kind).erase(key);
+            if (node.contains("model")) {
+                auto& model = node.at("model");
+                for (const auto* key : {"morphWeights", "nodeVisibility"})
+                    if (model.contains(key) && model.at(key).empty())
+                        model.erase(key);
+                if (model.contains("nodeVisibility"))
+                    std::sort(
+                        model.at("nodeVisibility").begin(), model.at("nodeVisibility").end(),
+                        [](const auto& a, const auto& b) { return a.at("node") < b.at("node"); });
+                if (model.contains("playbackCatalog")) {
+                    auto& catalog = model.at("playbackCatalog");
+                    for (const auto* key : {"morphChannels", "morphKeys"})
+                        if (catalog.contains(key) && catalog.at(key).empty())
+                            catalog.erase(key);
+                    for (auto& clip : catalog.at("clips"))
+                        if (clip.contains("morphChannels") && clip.at("morphChannels").empty())
+                            clip.erase("morphChannels");
+                }
+                if (model.contains("clips")) {
+                    std::set<unsigned> layer_policies;
+                    for (auto& clip : model.at("clips")) {
+                        const auto layer = clip.value("layer", 0u);
+                        const bool has_policy = clip.contains("mode") || clip.contains("weight") ||
+                                                clip.contains("mask");
+                        const bool non_default =
+                            clip.value("mode", "override") == "additive" ||
+                            clip.value("weight", 1.0) != 1.0 ||
+                            (clip.contains("mask") && !clip.at("mask").empty());
+                        const bool reset =
+                            has_policy && !non_default && layer_policies.contains(layer);
+                        if (has_policy) {
+                            if (non_default)
+                                layer_policies.insert(layer);
+                            else
+                                layer_policies.erase(layer);
+                        }
+                        if (layer == 0)
+                            clip.erase("layer");
+                        if (reset)
+                            clip["mode"] = "override";
+                        else if (clip.value("mode", "override") == "override")
+                            clip.erase("mode");
+                        if (clip.value("weight", 1.0) == 1.0)
+                            clip.erase("weight");
+                        if (clip.contains("mask")) {
+                            if (clip.at("mask").empty())
+                                clip.erase("mask");
+                            else
+                                std::sort(clip.at("mask").begin(), clip.at("mask").end());
+                        }
+                    }
+                }
+            }
             if (node.contains("children"))
                 self(self, node.at("children"));
         }

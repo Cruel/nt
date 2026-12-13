@@ -1,5 +1,6 @@
 #include "internal.hpp"
 #include "../audio_loop_codec.hpp"
+#include "noveltea/core/model_playback.hpp"
 #include "noveltea/core/prepared_model.hpp"
 #include "noveltea/core/stage_node_key.hpp"
 
@@ -447,7 +448,12 @@ std::optional<ModelPlaybackCommand> decode_model_playback_command(Decoder& decod
                              {"seek", ModelPlaybackAction::Seek},
                              {"stop", ModelPlaybackAction::Stop},
                              {"override-node", ModelPlaybackAction::OverrideNode},
-                             {"clear-node-override", ModelPlaybackAction::ClearNodeOverride}})
+                             {"clear-node-override", ModelPlaybackAction::ClearNodeOverride},
+                             {"set-layer", ModelPlaybackAction::SetLayer},
+                             {"set-morph-weight", ModelPlaybackAction::SetMorphWeight},
+                             {"clear-morph-weight", ModelPlaybackAction::ClearMorphWeight},
+                             {"set-node-visibility", ModelPlaybackAction::SetNodeVisibility},
+                             {"clear-node-visibility", ModelPlaybackAction::ClearNodeVisibility}})
                       : std::nullopt;
     const auto target_path = pointer_child(pointer, "target");
     std::optional<StageMotionInstructionTarget> target;
@@ -518,6 +524,69 @@ std::optional<ModelPlaybackCommand> decode_model_playback_command(Decoder& decod
     ModelPlaybackCommand cmd{.owner = *owner, .target = std::move(*target), .action = *action};
     cmd.clip = decode_selector("clip", model_limits::clips);
     cmd.node = decode_selector("node", model_limits::scene_nodes);
+    if (const auto it = value.find("layer"); it != value.end()) {
+        const auto layer =
+            decoder.unsigned_integer<std::uint8_t>(*it, pointer_child(pointer, "layer"));
+        if (!layer || *layer >= model_layer_count) {
+            decoder.error(k_code_number, "Model layer must be in [0, 7].",
+                          pointer_child(pointer, "layer"));
+            return std::nullopt;
+        }
+        cmd.layer = *layer;
+    }
+    if (const auto it = value.find("mode"); it != value.end()) {
+        cmd.mode = decoder.enumeration<ModelLayerMode>(
+            *it, pointer_child(pointer, "mode"),
+            {{"override", ModelLayerMode::Override}, {"additive", ModelLayerMode::Additive}});
+        if (!cmd.mode)
+            return std::nullopt;
+    }
+    if (const auto it = value.find("weight"); it != value.end()) {
+        cmd.weight = decoder.finite_number(*it, pointer_child(pointer, "weight"));
+        if (!cmd.weight || *cmd.weight < 0 || *cmd.weight > 1) {
+            decoder.error(k_code_number, "Model layer weight must be in [0, 1].",
+                          pointer_child(pointer, "weight"));
+            return std::nullopt;
+        }
+    }
+    if (const auto it = value.find("mask"); it != value.end()) {
+        const auto path = pointer_child(pointer, "mask");
+        if (!it->is_array() || it->size() > model_limits::scene_nodes) {
+            decoder.error(k_code_type, "Invalid Model layer mask.", path);
+            return std::nullopt;
+        }
+        cmd.mask.emplace();
+        for (std::size_t i = 0; i < it->size(); ++i) {
+            auto name = decoder.string((*it)[i], pointer_index(path, i));
+            if (!name || name->empty()) {
+                decoder.error(k_code_type, "Expected nonempty Model mask selector.",
+                              pointer_index(path, i));
+                return std::nullopt;
+            }
+            cmd.mask->emplace_back(std::move(*name));
+        }
+    }
+    if (const auto it = value.find("morphTarget"); it != value.end()) {
+        cmd.morph_target = decoder.string(*it, pointer_child(pointer, "morphTarget"));
+        if (!cmd.morph_target || cmd.morph_target->empty()) {
+            decoder.error(k_code_type, "Expected nonempty Model morph selector.",
+                          pointer_child(pointer, "morphTarget"));
+            return std::nullopt;
+        }
+    }
+    if (const auto it = value.find("morphWeight"); it != value.end()) {
+        cmd.morph_weight = decoder.finite_number(*it, pointer_child(pointer, "morphWeight"));
+        if (!cmd.morph_weight || *cmd.morph_weight < -4 || *cmd.morph_weight > 4) {
+            decoder.error(k_code_number, "Model morph weight must be in [-4, 4].",
+                          pointer_child(pointer, "morphWeight"));
+            return std::nullopt;
+        }
+    }
+    if (const auto it = value.find("visible"); it != value.end()) {
+        cmd.visible = decoder.boolean(*it, pointer_child(pointer, "visible"));
+        if (!cmd.visible)
+            return std::nullopt;
+    }
 
     if (const auto it = value.find("loopMode"); it != value.end() && !it->is_null()) {
         auto loop =
@@ -638,6 +707,31 @@ std::optional<ModelPlaybackCommand> decode_model_playback_command(Decoder& decod
         if (!cmd.node) {
             decoder.error(k_code_missing, "Model clear-node-override action requires 'node'.",
                           std::string(pointer));
+            return std::nullopt;
+        }
+        break;
+    case ModelPlaybackAction::SetLayer:
+        if (!cmd.layer) {
+            decoder.error(k_code_missing, "Model set-layer requires 'layer'.",
+                          std::string(pointer));
+            return std::nullopt;
+        }
+        break;
+    case ModelPlaybackAction::SetMorphWeight:
+    case ModelPlaybackAction::ClearMorphWeight:
+        if (!cmd.morph_target ||
+            (cmd.action == ModelPlaybackAction::SetMorphWeight && !cmd.morph_weight) ||
+            (cmd.action == ModelPlaybackAction::ClearMorphWeight && cmd.morph_weight)) {
+            decoder.error(k_code_type, "Invalid Model morph override command.",
+                          std::string(pointer));
+            return std::nullopt;
+        }
+        break;
+    case ModelPlaybackAction::SetNodeVisibility:
+    case ModelPlaybackAction::ClearNodeVisibility:
+        if (!cmd.node || (cmd.action == ModelPlaybackAction::SetNodeVisibility && !cmd.visible) ||
+            (cmd.action == ModelPlaybackAction::ClearNodeVisibility && cmd.visible)) {
+            decoder.error(k_code_type, "Invalid Model visibility command.", std::string(pointer));
             return std::nullopt;
         }
         break;
@@ -2148,7 +2242,8 @@ decode_scene_instruction(Decoder& decoder, const nlohmann::json& value, std::str
     }
     if (*kind == "model-playback") {
         SCENE_FIELDS("owner", "target", "action", "clip", "loopMode", "clock", "rate", "paused",
-                     "replace", "seconds", "node", "transform", "additive");
+                     "replace", "seconds", "node", "transform", "additive", "layer", "mode",
+                     "weight", "mask", "morphTarget", "morphWeight", "visible");
         auto cmd = decode_model_playback_command(decoder, value, pointer);
         if (!cmd)
             return std::nullopt;
