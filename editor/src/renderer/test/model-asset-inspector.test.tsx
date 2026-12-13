@@ -277,7 +277,7 @@ describe('Model Asset Inspector', () => {
     expect(screen.getByText('Wood · opaque')).toBeInTheDocument();
     expect(screen.getByText('assets/models/source.bin')).toBeInTheDocument();
     await user.click(screen.getByRole('combobox'));
-    await user.click(screen.getByRole('option', { name: 'Other [2]' }));
+    await user.click(await screen.findByRole('option', { name: 'Other [2]' }));
     expect(screen.getByTestId('model-preview-scene')).toHaveTextContent('1');
     expect(screen.getByText('Other / Window')).toBeInTheDocument();
     expect(hierarchy.queryByText('Main / Door [1]')).not.toBeInTheDocument();
@@ -287,7 +287,7 @@ describe('Model Asset Inspector', () => {
     expect(apply).toBeDisabled();
     expect(screen.getByDisplayValue('door')).toBeDisabled();
     await user.click(screen.getAllByRole('combobox')[1]!);
-    await user.click(screen.getByRole('option', { name: 'node · Main / Door [1]' }));
+    await user.click(await screen.findByRole('option', { name: 'node · Main / Door [1]' }));
     await user.click(apply);
     await waitFor(() => expect(fixture.patch).toHaveBeenCalledTimes(1));
     await waitFor(() =>
