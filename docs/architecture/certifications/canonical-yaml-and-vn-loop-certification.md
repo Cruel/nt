@@ -136,13 +136,47 @@ needs an audited schema-only conversion of the pinned workload, not a switch
 to the evolving Feature Lab or relaxed reader. Its comparator requires Debug
 reports; a Release candidate cannot be compared to the existing Debug baseline.
 
+## Canonical source and Editor regression checkpoint
+
+Implementation checkpoints: `d1fe13a36`, `97bf63ec4`, `20c067cd4` and
+`8d693509f`. The effective Scene/Dialogue schemas and creation defaults
+now agree with sparse source decoding. This preserves strict transaction
+preconditions for newly created events, lines, and choice edges; the
+authored YAML still omits matching defaults. The native schema generator
+produces 60 roots, 3814 nodes and 44 operations.
+
+| Check | Outcome |
+| --- | --- |
+| Focused YAML round-trip (`editor-default-regression.log`) | 33 passed, 39 conditional native skips. |
+| CLI development wrapper (`editor-wrapper-regression.log`) | Passed with the existing Debug native CLI temporarily linked at the expected installed path. The earlier failure was an absent local installation; this is not production closure certification. |
+| Editor command-boundary tests (`default-editor-command-recheck.log`) | 53 passed after aligning creation defaults with parsed values. The preceding full run had exposed four structural/field edit regressions. |
+| Editor static checks (`editor-final-default-check.log`) | Passed using pinned Node 24.18.0. |
+| Full Editor recheck (`editor-final-default-tests.log`) | 2,803 passed, 292 skipped, three failed: the explicit Dialogue default expectation needed updating to the normalized shape; Project Explorer and schema-reference tests timed out at their original 5 s limits during host filesystem activity. |
+| Targeted retry (`editor-final-retry.log`) | All 50 tests in the three affected files passed, including the strengthened exact Dialogue default expectation and both formerly timed-out tests. No timeout changed. A clean complete rerun on final native artifacts remains required. |
+| Pinned benchmark conversion (`baseline-canonical-audit.json`) | 139 files, 1,154 schema-identified source pointers, every modified parsed value reversibly audited. Historical archive and generated benchmark dialogue/cue remain unchanged. |
+| Benchmark preparation/comparator tests (`baseline-preparation-tests.log`) | 12 passed, including wrong-target rejection and idempotency. |
+| Static benchmark package (`baseline-canonical-export.log`) | Exported successfully after strict validation, two existing informational hotspot diagnostics only. SHA-256 `c6ef73146cc1c945301152cead80b5a9691def2fba2df6c7c439fd72effee514`. Existing sealed Debug CLI used; not a current-revision timing run. |
+| Active benchmark package (`baseline-active-export.log`) | Exported successfully from the identical converted archive with only the pinned generated camera cue added. SHA-256 `0b6225e61198d4f8d300488c04eec50f2955f2ed8b6209a6b455a1c214cbdafb`. This direct probe is not an end-to-end matched baseline runner result. |
+
+The host system-package inventory changed after the earlier native build
+(`/var/lib/dpkg/status` modification time 2026-12-12 23:59:23 -05:00).
+The existing shared dependency fingerprint guard correctly rejects
+reconfiguration (`default-rebuild-config-retry.log`). A separate fresh
+configure began rebuilding the newly fingerprinted bgfx closure (817
+objects); interrupted before completion to preserve existing build
+artifacts. No cache guard was disabled or falsified. Rebuild the final
+native and Web artifacts against the current host dependencies before
+claiming exact-revision evidence. The historical static/active timing
+comparison itself has not been performed.
+
 ## Remaining acceptance work
 
 - Certify GPU speech-driven rendering. Repeat the six-axis witnesses and
   Editor/CLI round-trip as part of the exact final-revision gates.
-- Resolve the three full Editor test failures and certify the pinned historical
-  benchmark archive under the canonical YAML reader without changing its
-  workload or relaxing the matched-host comparator.
+- Complete the full Editor recheck with final native artifacts; the historical
+  benchmark static and active archives now export with the audited canonical
+  source conversion. Run the complete preparation (including motion) and
+  matched timing/counter gate without relaxing the comparator.
 - Run the complete required native and CLI certification selection including
   Feature Lab cold/warm tests, agent kit synchronization and generated-schema
   hash parity, and all repository policy checks.

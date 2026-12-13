@@ -92,6 +92,23 @@ Passing those tests establishes preparation and gate logic, not performance pari
 See [Room–Stage certification](room-stage-certification.md) for the status
 of the matched-host runs.
 
+## Canonical YAML candidate preparation
+
+For candidates at or after the canonical YAML cutover (#788–#790), the
+same pinned archive and generated benchmark entrypoints are retained.
+`editor/scripts/prepare-spatial-baseline-yaml.mjs` converts only legacy
+single-target reference and TextContent wrappers identified by the strict
+source schema (including the historical plain Room-description default).
+It verifies the replacement target, text round-trip and exact reversal
+of every converted file's parsed value before writing. The manifest
+records the adapter SHA-256, original and converted source SHA-256 values,
+and affected source pointers separately for static and active workloads.
+Unconverted historical revisions are unchanged; intermediate schema
+cutover revisions are rejected. No current Feature Lab record or asset
+is substituted, and the matched timing/counter comparator is unchanged.
+Run the preparation tests with the Editor schema dependencies installed
+to exercise the adapter as well as the historical archive and comparator.
+
 ## Original measurements
 
 Debug, GNU 12.2.0, Linux, OpenGL 4.3, SDL X11 under Xvfb. bgfx reports zero
