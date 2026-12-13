@@ -241,6 +241,57 @@ TEST_CASE("Mounted Light patches are sparse, atomic and independently cleared",
     CHECK(evaluate().direct[0].linear_rgb.x == Approx(2));
 }
 
+TEST_CASE("World lighting never leaks across Stage mounts or hidden ancestors", "[lighting]")
+{
+    SpatialDefinitions source;
+    const auto lit_id = id<StageId>("lit");
+    const auto dark_id = id<StageId>("dark");
+    auto camera = node("camera");
+    camera.attachments.emplace_back(Camera{Perspective3D{}});
+    auto parent = node("group");
+    auto light = node("lamp");
+    light.attachments.emplace_back(Light{.kind = LightKind::Hemisphere, .intensity = 2.f});
+    parent.children.push_back(light);
+    Stage lit{
+        lit_id, StageSpace::World3D, {camera, parent}, {{address({"camera"}), ViewportOutput{}}}};
+    lit.tone_mapping = ToneMapping::Reinhard;
+    Stage dark{dark_id, StageSpace::World3D, {camera}, {{address({"camera"}), ViewportOutput{}}}};
+    dark.tone_mapping = ToneMapping::None;
+    source.stages.emplace(lit_id, lit);
+    source.stages.emplace(dark_id, dark);
+    const auto lit_mount = mount(shell(), "lit", "lit");
+    const auto dark_mount = mount(shell(), "dark", "dark");
+    StageOccurrences occurrences;
+    REQUIRE(occurrences.recompose(source, {lit_mount, dark_mount}));
+    const auto& snapshot = occurrences.snapshot();
+    const auto frame = [&](const StageMountKey& key, const StageEvaluationSamples& samples) {
+        const auto stage = std::ranges::find(snapshot.stages, key, &MountedStage::key);
+        REQUIRE(stage != snapshot.stages.end());
+        const auto output = std::ranges::find(snapshot.outputs, key, &StageOutputSnapshot::stage);
+        REQUIRE(output != snapshot.outputs.end());
+        auto result = evaluate_world_output(*stage, *output, {0, 0, 100, 100}, {}, samples);
+        REQUIRE(result);
+        return std::move(result).value();
+    };
+    const auto illuminated = frame(lit_mount.key, {});
+    CHECK(illuminated.lighting.sky == Vec3{2, 2, 2});
+    CHECK(illuminated.lighting.ground == Vec3{2, 2, 2});
+    CHECK(illuminated.tone_mapping == ToneMapping::Reinhard);
+    const auto no_lights = frame(dark_mount.key, {});
+    CHECK(no_lights.lighting.sky == Vec3{});
+    CHECK(no_lights.lighting.ground == Vec3{});
+    CHECK(no_lights.lighting.direct.empty());
+    CHECK(no_lights.tone_mapping == ToneMapping::None);
+    StageEvaluationSamples samples;
+    const auto* ancestor = occurrences.resolve({lit_mount.key, address({"group"})});
+    REQUIRE(ancestor);
+    samples.visibility[ancestor->occurrence] = false;
+    const auto hidden = frame(lit_mount.key, samples);
+    CHECK(hidden.lighting.sky == Vec3{});
+    CHECK(hidden.lighting.ground == Vec3{});
+    CHECK(hidden.lighting.direct.empty());
+}
+
 TEST_CASE("Inline Stage lowering reserves Room-qualified identities", "[spatial]")
 {
     auto spatial = definitions();
@@ -480,7 +531,8 @@ TEST_CASE("Canvas output uses the same affine projection for sprites and alpha p
         pick_canvas_output(frame.value(), {25, 35}, [](auto, const auto&, auto) { return 1.f; }));
 }
 
-TEST_CASE("Model primitives follow the Stage transform without occluding input", "[model][spatial]")
+TEST_CASE("Model primitives follow the Stage transform without occluding input",
+          "[model][spatial][lighting]")
 {
     SpatialDefinitions source;
     const auto stage_id = id<StageId>("world");

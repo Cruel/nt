@@ -1063,7 +1063,7 @@ TEST_CASE("Continuous Stage save restores durable overrides without running Room
 }
 
 TEST_CASE("Stage resolve drafts precede Room composition and isolate staged Scenes",
-          "[spatial][room]")
+          "[spatial][room][lighting]")
 {
     RuntimeFixture fixture;
     install_room_scripts(fixture);

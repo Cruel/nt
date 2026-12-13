@@ -246,8 +246,6 @@ TEST_CASE("Sparse desired Light overrides survive Save V1 and session restoratio
         ])");
     });
     auto state = make_state(project);
-    FlowExecutor flow(project, state);
-    finish_initial_room_transition(flow);
     const StageNodeKey key{{state.session_presentation_owner(), id<StageMountSlotId>("lighting")},
                            {{}, {id<StageNodeId>("lamp")}}};
     REQUIRE(state.set_stage_node_light(project, key, {.enabled = false, .intensity = 2.5f}));
@@ -263,6 +261,9 @@ TEST_CASE("Sparse desired Light overrides survive Save V1 and session restoratio
     CHECK(snapshot.value().stage_desired.empty());
     REQUIRE(snapshot.value().stage_lights.size() == 1);
     auto encoded = encode_save_state(project, snapshot.value());
+    if (!encoded)
+        for (const auto& diagnostic : encoded.error())
+            UNSCOPED_INFO(diagnostic.code + ": " + diagnostic.message);
     REQUIRE(encoded);
     const auto& records = encoded.value()["presentation"]["stageNodes"];
     const auto record =
