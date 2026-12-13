@@ -19,7 +19,7 @@ import zipfile
 from focused_render import authored_files, decode_png, GREEN, RED
 
 
-def player_witness(player, directory, invoke, shell_only=False):
+def player_witness(player, directory, invoke, shell_only=False, profile_shell=False):
     """Run the exported authored Project through the real native player.
 
     A fixed 60 Hz Debug player schedule drives normal input routing, not
@@ -75,6 +75,7 @@ def player_witness(player, directory, invoke, shell_only=False):
                                   "--smoke-run-runtime"], env=env, capture_output=True,
                                  text=True, timeout=90)
         log = process.stdout + process.stderr
+        (directory / f"{name}.log").write_text(log, encoding="utf-8")
         assert process.returncode == 0, (name, log[-16000:])
         assert f"NOVELTEA_SMOKE_ACTIONS_EXECUTED={len(actions)}\n" in log, (name, log)
         states = {int(frame): (segment, float(reveal), int(history), int(paused))
@@ -94,6 +95,68 @@ def player_witness(player, directory, invoke, shell_only=False):
     adv = (180, 530, 1100, 640)
     nvl = (140, 20, 400, 180)
     history = (380, 200, 520, 320)
+    if profile_shell:
+        # The fixture's authored system layouts use documented shell callbacks.
+        # All preference edits and profile operations go through real SDL pointer
+        # and keyboard events. Never seed the registry or settings directly.
+        def click(frame, y, x=630):
+            return [(frame, "move", x, y), (frame + 1, "down", x, y),
+                    (frame + 2, "up", x, y)]
+
+        actions = enter + [(150, "key:Space"), (235, "key:Escape"),
+                           (310, "key:G"), (360, "observe"),
+                           (365, "key:G"), (435, "observe")]
+        pointers = []
+        for frame, y in [(245, 211), (260, 141), (270, 201), (280, 261),
+                         (290, 321), (300, 381), (320, 441), (330, 277),
+                         (340, 344), (350, 477)]:
+            pointers.extend(click(frame, y))
+        states, _ = capture("shell-profile-create", 445, actions, pointers=pointers)
+        assert states[360] == ("second", 1.0, 2, 0), states
+        assert states[435][0] == "barrier", states
+        profile_root = data / "NovelTea/org.noveltea.spatial-reference-g"
+        default = profile_root / "profiles/default"
+        other = profile_root / "profiles/other"
+        registry_path = profile_root / "profiles.json"
+        registry = json.loads(registry_path.read_text())
+        assert registry["activeProfileId"] == "default", registry
+        assert registry["profiles"]["other"] == "Alternate", registry
+        settings = json.loads((default / "settings.json").read_text())
+        assert settings["voiceLocale"] == "en", settings
+        assert settings["volumes"]["music"] == .5 and settings["volumes"]["voice"] == .7, settings
+        assert settings["autoAdvanceDelayMs"] == 250, settings
+        assert settings["inputBindings"]["continue"]["keyboard"][0] == "g", settings
+        assert json.loads((other / "profile.json").read_text())["seen"] == []
+        assert json.loads((other / "settings.json").read_text()) != settings
+
+        # Confirm a real in-game switch using the stock confirmation Layout.
+        switch_actions = enter + [(150, "key:Escape"), (170, "observe")]
+        _, pixels = capture("shell-profile-confirm", 180, switch_actions,
+                            pointers=click(160, 411) + [(165, "move", 20, 20)])
+        spans = []
+        for y in range(160, 560):
+            if color_pixels(pixels, (38, 50, 61), (450, y, 830, y + 1)) > 100:
+                if not spans or y > spans[-1][-1] + 1:
+                    spans.append([y])
+                else:
+                    spans[-1].append(y)
+        assert len(spans) >= 2, ("No stock Profile switch confirmation controls", spans)
+        confirm_y = (spans[0][0] + spans[0][-1]) // 2
+        original = ((default / "profile.json").read_bytes(),
+                    (default / "settings.json").read_bytes())
+        capture("shell-profile-switch", 230, switch_actions + [(220, "observe")],
+                pointers=click(160, 411) + click(195, confirm_y))
+        assert json.loads(registry_path.read_text())["activeProfileId"] == "other"
+        assert ((default / "profile.json").read_bytes(),
+                (default / "settings.json").read_bytes()) == original
+        isolated, _ = capture("shell-profile-isolated", 160, enter + [
+            (25, "key:S"), (45, "observe"), (80, "observe"), (150, "observe")])
+        assert isolated[45] == isolated[80] == ("first", 0.5, 1, 0), isolated
+        assert json.loads((other / "profile.json").read_text())["seen"] == []
+        print("Fixture G Profile shell: create, rename, confirmed switch, settings and "
+              "physical input capture with independent progression passed.", flush=True)
+        return
+
     if shell_only:
         # Keep the independent shell witness separate from the existing
         # five-launch profile witness and its registered time budget.
@@ -224,6 +287,8 @@ def main():
     parser.add_argument("source", type=Path)
     parser.add_argument("--player", type=Path, help="Run the packaged Debug player witness instead")
     parser.add_argument("--player-shell", action="store_true", help="Run extended shell inputs")
+    parser.add_argument("--player-profile-shell", action="store_true",
+                        help="Run authored profile and preferences shell inputs")
     parser.add_argument("--audio-host", type=Path, help="Run the authored package PCM witness")
     parser.add_argument("--compiler-identity", help="Configured CTest compiler identity")
     args = parser.parse_args()
@@ -255,7 +320,8 @@ def main():
         assert authored_files(root) == before, "Canonical fixture changed under fmt"
 
         if args.player:
-            player_witness(args.player.resolve(), Path(temp), invoke, args.player_shell)
+            player_witness(args.player.resolve(), Path(temp), invoke, args.player_shell,
+                           args.player_profile_shell)
             assert authored_files(root) == before, "Player witness mutated authored source"
             return
         if args.audio_host:
