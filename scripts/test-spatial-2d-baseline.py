@@ -215,6 +215,34 @@ class MatchedParity(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "Unmatched baseline provenance: host"):
             baseline.check_matched_baseline(new, manifest, old)
 
+    def test_exact_canonical_dialogue_spelling_preserves_provenance(self):
+        old, historical = self.reports("old", True)
+        new, candidate = self.reports("new", False)
+        candidate["canonical_yaml_preparation"] = {}
+        for name, suffix in (("static", ""), ("active", baseline.CUE)):
+            key = f"{name}_dialogue_sha256"
+            historical[key] = baseline.digest((baseline.DIALOGUE + suffix).encode())
+            candidate[key] = baseline.digest((baseline.CANONICAL_DIALOGUE + suffix).encode())
+            candidate["canonical_yaml_preparation"][name] = {
+                "mode": "canonical-reference-text-v1"}
+        (old / "manifest.json").write_text(json.dumps(historical))
+        with contextlib.redirect_stdout(io.StringIO()):
+            baseline.check_matched_baseline(new, candidate, old, phase4=True)
+        result = json.loads((new / "phase4-gates.json").read_text())
+        self.assertTrue(result["passed"])
+        self.assertEqual(set(result["dialogue_source_projection"]), {"static", "active"})
+        # A changed active cue or a different line is not a spelling change.
+        candidate["active_dialogue_sha256"] = baseline.digest(
+            (baseline.CANONICAL_DIALOGUE + baseline.CUE.replace("frequencyHz: 12",
+                                                                  "frequencyHz: 13")).encode())
+        with self.assertRaisesRegex(RuntimeError, "Unmatched baseline provenance: active_dialogue_sha256"):
+            baseline.check_matched_baseline(new, candidate, old, phase4=True)
+        candidate["active_dialogue_sha256"] = baseline.digest(
+            (baseline.CANONICAL_DIALOGUE + baseline.CUE).encode())
+        del candidate["canonical_yaml_preparation"]["static"]
+        with self.assertRaisesRegex(RuntimeError, "Unmatched baseline provenance: static_dialogue_sha256"):
+            baseline.check_matched_baseline(new, candidate, old, phase4=True)
+
     def test_phase4_matched_gate(self):
         old, _ = self.reports("old", True)
         new, manifest = self.reports("new", False, p50=10.5)

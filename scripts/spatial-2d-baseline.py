@@ -65,8 +65,23 @@ data:
         - id: hold
           type: line
           speaker: pilot-guide
-          text: Spatial benchmark.
+          text:
+            source:
+              kind: inline
+              text: Spatial benchmark.
+            markup: plain
 """
+# Preserve the pinned historical generator. The canonical projection adapter
+# converts it only for candidates after the atomic YAML cutover. Early
+# canonical reports generated this exact shorthand directly instead.
+CANONICAL_DIALOGUE = DIALOGUE.replace(
+    "          text:\n"
+    "            source:\n"
+    "              kind: inline\n"
+    "              text: Spatial benchmark.\n"
+    "            markup: plain\n",
+    "          text: Spatial benchmark.\n",
+)
 CUE = """          cues:
             - id: shake
               kind: camera
@@ -347,6 +362,27 @@ def main():
                                phase4=args.check_phase4_gates)
 
 
+def matched_dialogue_provenance(candidate, historical):
+    """Admit only the exact known plain-inline spelling change, not new content."""
+    evidence = {}
+    for name, suffix in (("static", ""), ("active", CUE)):
+        key = f"{name}_dialogue_sha256"
+        old, new = historical[key], candidate[key]
+        if new == old:
+            continue
+        projection = candidate.get("canonical_yaml_preparation", {}).get(name, {})
+        if (old != digest((DIALOGUE + suffix).encode()) or
+                new != digest((CANONICAL_DIALOGUE + suffix).encode()) or
+                projection.get("mode") != "canonical-reference-text-v1"):
+            raise RuntimeError(f"Unmatched baseline provenance: {key}")
+        evidence[name] = {
+            "mode": "exact-plain-inline-shorthand",
+            "historical_sha256": old,
+            "candidate_sha256": new,
+        }
+    return evidence
+
+
 def check_matched_baseline(output, candidate, baseline_dir, *, phase4=False):
     """Compare fresh clean timings; require candidate counters and the merge workload."""
     historical = json.loads((baseline_dir / "manifest.json").read_text())
@@ -356,9 +392,10 @@ def check_matched_baseline(output, candidate, baseline_dir, *, phase4=False):
         raise RuntimeError("Matched candidate must contain the Room–Stage conversion")
     for key in ("host", "fixture_revision", "fixture_tree", "viewport", "clock", "vsync",
                 "warmup_seconds", "preparation_frames", "sample_frames", "repeats",
-                "static_dialogue_sha256", "active_dialogue_sha256", "scene_sha256"):
+                "scene_sha256"):
         if candidate[key] != historical[key]:
             raise RuntimeError(f"Unmatched baseline provenance: {key}")
+    dialogue_provenance = matched_dialogue_provenance(candidate, historical)
     failures = []
     metrics = {}
 
@@ -432,6 +469,8 @@ def check_matched_baseline(output, candidate, baseline_dir, *, phase4=False):
     evidence = {"baseline_revision": historical["revision"], "candidate_revision": candidate["revision"],
                 "baseline_packages": historical["packages"], "candidate_packages": candidate["packages"],
                 "workloads": metrics, "failures": failures, "passed": not failures}
+    if dialogue_provenance:
+        evidence["dialogue_source_projection"] = dialogue_provenance
     filename = "phase4-gates.json" if phase4 else "room-stage-gates.json"
     (output / filename).write_text(json.dumps(evidence, indent=2) + "\n")
     print(json.dumps(evidence, indent=2))
