@@ -19,7 +19,7 @@ import zipfile
 from focused_render import authored_files, decode_png, GREEN, RED
 
 
-def player_witness(player, directory, invoke):
+def player_witness(player, directory, invoke, shell_only=False):
     """Run the exported authored Project through the real native player.
 
     A fixed 60 Hz Debug player schedule drives normal input routing, not
@@ -52,10 +52,10 @@ def player_witness(player, directory, invoke):
         r"NOVELTEA_SMOKE_TEXT frame=(\d+) dialogue=story segment=(\S+) "
         r"reveal=([\d.]+) history=(\d+) paused=(\d+) page=(\d+)")
 
-    def capture(name, frames, actions, data_root=data):
+    def capture(name, frames, actions, data_root=data, pointers=()):
         output = directory / f"{name}.png"
         schedule = directory / f"{name}.txt"
-        schedule.write_text("".join(f"{frame} {action}\n" for frame, action in actions),
+        schedule.write_text("".join(f"{frame} {json.dumps(action)}\n" for frame, action in actions),
                             encoding="utf-8")
         env = {key: value for key, value in os.environ.items()
                if not key.startswith("NOVELTEA_PLAYER_SMOKE_")}
@@ -65,6 +65,12 @@ def player_witness(player, directory, invoke):
                     "NOVELTEA_PLAYER_SMOKE_SCREENSHOT": str(output),
                     "NOVELTEA_PLAYER_SMOKE_ACTIONS": str(schedule),
                     "NOVELTEA_PLAYER_SMOKE_VIEWPORT": "1280x720"})
+        if pointers:
+            pointer_schedule = directory / f"{name}-pointer.txt"
+            pointer_schedule.write_text(
+                "".join(f"{frame} {event} {x} {y}\n" for frame, event, x, y in pointers),
+                encoding="utf-8")
+            env["NOVELTEA_PLAYER_SMOKE_POINTERS"] = str(pointer_schedule)
         process = subprocess.run([str(player), "--player-config", str(config),
                                   "--smoke-run-runtime"], env=env, capture_output=True,
                                  text=True, timeout=90)
@@ -88,6 +94,72 @@ def player_witness(player, directory, invoke):
     adv = (180, 530, 1100, 640)
     nvl = (140, 20, 400, 180)
     history = (380, 200, 520, 320)
+    if shell_only:
+        # Keep the independent shell witness separate from the existing
+        # five-launch profile witness and its registered time budget.
+        hold = enter + [(25, "key-down:Left Ctrl"), (45, "observe"), (80, "observe"),
+                        (100, "key-up:Left Ctrl"), (145, "key:H"), (150, "observe")]
+        hidden, pixels = capture("hold-unseen-hidden", 160, hold)
+        assert hidden[45][0] == hidden[80][0] == "first", hidden
+        assert hidden[45][1] == hidden[80][1] < 1, hidden
+        assert hidden[160] == ("first", 1.0, 1, 0), hidden
+        assert color_pixels(pixels, RED, adv) == 0, "Hide UI left active icon pixels"
+        assert color_pixels(pixels, GREEN, (400, 150, 800, 450)) >= 100, (
+            "Hide UI incorrectly suppressed the World Stage")
+
+        quick, _ = capture("quick-restore", 270, enter + [
+            (150, "key:F5"), (155, "key:Space"), (230, "observe"),
+            (235, "key:F9"), (245, "observe")])
+        assert quick[230] == ("second", 1.0, 2, 0), quick
+        assert quick[245][0] == "first" and quick[245][2] == 1, quick
+        profile = data / "NovelTea/org.noveltea.spatial-reference-g/profiles/default"
+        assert (profile / "saves/quicksave.ntsav").is_file()
+        first_seen = {"kind": "dialogue-line", "recordId": "story", "segmentId": "first"}
+        assert first_seen in json.loads((profile / "profile.json").read_text())["seen"]
+        seen, _ = capture("hold-seen", 160, enter + [
+            (25, "key-down:Left Ctrl"), (45, "observe"), (80, "key-up:Left Ctrl"),
+            (150, "observe")])
+        assert seen[45][0] == "second" and seen[160] == ("second", 1.0, 2, 0), seen
+
+        # The first two lines have actual per-line rollback checkpoints in
+        # this settled-Room Dialogue. Use the real shell Jump button, finding
+        # its painted interior instead of dispatching a synthetic log input.
+        actions = enter + [(150, "key:Space"), (235, "key:Space"), (310, "key:L"),
+                           (320, "observe")]
+        before_jump, pixels = capture("third-log", 330, actions)
+        assert before_jump[330] == ("barrier", 1.0, 3, 0), before_jump
+        button = (38, 50, 61)
+        spans = []
+        for y in range(200, 450):
+            if color_pixels(pixels, button, (350, y, 930, y + 1)) > 100:
+                if not spans or y > spans[-1][-1] + 1:
+                    spans.append([y])
+                else:
+                    spans[-1].append(y)
+        assert spans, "No painted Text Log jump target in history panel"
+        y = (spans[0][0] + spans[0][-1]) // 2
+        jumped, _ = capture("jump", 365, actions + [(350, "observe")],
+                            pointers=[(335, "move", 640, y), (336, "down", 640, y),
+                                      (337, "up", 640, y)])
+        assert jumped[350][0] == "first" and jumped[350][2] == 1, jumped
+
+        # Auto-Advance uses the actual stock keyboard action. Its configured
+        # delay is short here, so both the locked pause and next line are
+        # observable in the same deterministic frame schedule.
+        settings_path = profile / "settings.json"
+        settings = json.loads(settings_path.read_text())
+        settings["autoAdvanceDelayMs"] = 250
+        settings_path.write_text(json.dumps(settings), encoding="utf-8")
+        auto, _ = capture("auto", 240, enter + [(25, "key:A"), (45, "observe"),
+                                                (80, "observe"), (150, "observe"),
+                                                (230, "observe")])
+        assert auto[45][0] == auto[80][0] == "first", auto
+        assert auto[45][1] == auto[80][1] < 1, auto
+        assert auto[150][0] == "second" and auto[230][0] == "barrier", auto
+        print("Fixture G shell: physical Hold Skip, Hide UI, Quicksave/Load, "
+              "TextLog jump and Auto-Advance passed.", flush=True)
+        return
+
     skip_actions = enter + [(25, "key:S"), (45, "observe"), (80, "observe"),
                             (150, "observe")]
     unseen, pixels = capture("unseen", 160, skip_actions)
@@ -151,6 +223,7 @@ def main():
     parser.add_argument("cli", type=Path)
     parser.add_argument("source", type=Path)
     parser.add_argument("--player", type=Path, help="Run the packaged Debug player witness instead")
+    parser.add_argument("--player-shell", action="store_true", help="Run extended shell inputs")
     parser.add_argument("--audio-host", type=Path, help="Run the authored package PCM witness")
     parser.add_argument("--compiler-identity", help="Configured CTest compiler identity")
     args = parser.parse_args()
@@ -182,7 +255,7 @@ def main():
         assert authored_files(root) == before, "Canonical fixture changed under fmt"
 
         if args.player:
-            player_witness(args.player.resolve(), Path(temp), invoke)
+            player_witness(args.player.resolve(), Path(temp), invoke, args.player_shell)
             assert authored_files(root) == before, "Player witness mutated authored source"
             return
         if args.audio_host:

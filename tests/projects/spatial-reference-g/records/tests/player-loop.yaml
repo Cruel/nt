@@ -65,7 +65,7 @@ data:
             purpose: music
             loopRange: {
                 startMs: 125,
-                endMs: 500
+                endMs: 450
               }
     - id: voice
       label: Independent Voice locale
@@ -377,5 +377,5 @@ data:
             purpose: music
             loopRange: {
                 startMs: 125,
-                endMs: 500
+                endMs: 450
               }

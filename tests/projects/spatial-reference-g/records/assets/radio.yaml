@@ -11,5 +11,5 @@ data:
   imageMetadata: null
   audioLoop: {
       startMs: 125,
-      endMs: 500
+      endMs: 450
     }

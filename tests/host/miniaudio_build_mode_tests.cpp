@@ -1832,7 +1832,7 @@ TEST_CASE("Fixture G authored radio and speech share the physical mixer", "[.fix
     REQUIRE(transaction.commit_on_owner(false));
     ProjectAudioAssetResolver resolver;
     resolver.install(project, "en");
-    REQUIRE((resolver.physical_loop_range(radio, Purpose::Music) == Range{125, 500}));
+    REQUIRE((resolver.physical_loop_range(radio, Purpose::Music) == Range{125, 450}));
     RuntimeAudioAdapter adapter(audio, resolver, assets);
     RuntimePresentationBridge bridge(adapter);
     auto mix = project.settings().audio;
@@ -1926,7 +1926,7 @@ TEST_CASE("Fixture G authored radio and speech share the physical mixer", "[.fix
         const auto voice = clean->play(clip.value().asset.clip, {.bus = AudioBus::Music,
                                                                  .loop = true,
                                                                  .start_paused = true,
-                                                                 .loop_range = Range{125, 500}});
+                                                                 .loop_range = Range{125, 450}});
         REQUIRE(voice);
         REQUIRE(clean->set_bus_filter(
             AudioBus::Music,
