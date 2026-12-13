@@ -211,17 +211,28 @@ Json native_project_model_inspection(const fs::path& root, const Json& record)
     for (const auto& material : model.model.materials) {
         Json item{{"name", material.name},
                   {"baseColorFactor", material.base_color},
+                  {"unlit", material.unlit},
+                  {"metallicFactor", material.metallic_factor},
+                  {"roughnessFactor", material.roughness_factor},
+                  {"normalScale", material.normal_scale},
+                  {"occlusionStrength", material.occlusion_strength},
+                  {"emissiveFactor", material.emissive_factor},
                   {"alphaMode", alpha_name(material.alpha_mode)},
                   {"alphaCutoff", material.alpha_cutoff},
                   {"doubleSided", material.double_sided}};
-        if (const auto& slot = material.base_color_texture) {
-            item["baseColorTexture"] = {{"image", slot->image},
+        for (const auto channel : model_texture_channels) {
+            const auto& slot = material.texture(channel);
+            if (!slot)
+                continue;
+            const bool srgb = channel == ModelTextureChannel::BaseColor ||
+                              channel == ModelTextureChannel::Emissive;
+            item[std::string(model_texture_channel_name(channel)) + "Texture"] = {{"image", slot->image},
                                         {"wrapU", wrap_name(slot->wrap_u)},
                                         {"wrapV", wrap_name(slot->wrap_v)},
                                         {"minFilter", filter_name(slot->min_filter)},
                                         {"magFilter", filter_name(slot->mag_filter)},
                                         {"mipFilter", mip_name(slot->mip_filter)},
-                                        {"colorSpace", "srgb"},
+                                        {"colorSpace", srgb ? "srgb" : "linear"},
                                         {"hasAlpha", model.images.at(slot->image).has_alpha},
                                         {"offset", slot->offset},
                                         {"scale", slot->scale},

@@ -51,7 +51,17 @@ export const modelAssetInspectionSchema = z.object({
         named.extend({
           alphaMode: z.string(),
           doubleSided: z.boolean(),
+          unlit: z.boolean().optional(),
+          metallicFactor: z.number().finite().optional(),
+          roughnessFactor: z.number().finite().optional(),
+          normalScale: z.number().finite().optional(),
+          occlusionStrength: z.number().finite().optional(),
+          emissiveFactor: z.tuple([z.number(), z.number(), z.number()]).optional(),
           baseColorTexture: z.object({ image: index }).passthrough().optional(),
+          metallicRoughnessTexture: z.object({ image: index }).passthrough().optional(),
+          normalTexture: z.object({ image: index }).passthrough().optional(),
+          occlusionTexture: z.object({ image: index }).passthrough().optional(),
+          emissiveTexture: z.object({ image: index }).passthrough().optional(),
         }),
       ),
       images: z.array(
@@ -95,6 +105,7 @@ export const modelStageImportRequestSchema = z
     selectedNodes: z.array(index).max(100000),
     excludedClips: z.array(index).max(100000),
     importCameras: z.boolean(),
+    seedDefaultLights: z.boolean().optional(),
   })
   .strict();
 export type ModelStageImportRequest = z.infer<typeof modelStageImportRequestSchema>;

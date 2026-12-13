@@ -154,6 +154,20 @@ def witness(root):
     top = call(*base, "top", "--scene", "First")
     assert top["stage"] == plan["stage"]
     assert top["modelBindings"] == plan["modelBindings"]
+    def check_lights(result):
+        lights = [n for n in result["stage"]["data"]["nodes"] if "light" in n]
+        assert [n["id"] for n in lights] == ["default-ambient-light", "default-key-light"]
+        ambient, key = lights
+        assert ambient["light"]["kind"] == "hemisphere"
+        assert ambient["light"]["skyColor"] == "#b8d0ff"
+        assert ambient["light"]["groundColor"] == "#38322e"
+        assert abs(ambient["light"]["intensity"] - .65) < 1e-6
+        assert key["light"]["kind"] == "directional"
+        assert key["light"]["color"] == "#fff6e8"
+        assert abs(key["light"]["intensity"] - 1.8) < 1e-6
+        assert key["light"]["castShadows"] is False
+        assert key["transform"]["rotationDeg"] == [-35, -45, 0]
+    check_lights(top)
     model_nodes = [n for n in top["stage"]["data"]["nodes"] if "model" in n]
     by_roots = {tuple(n["model"]["roots"]): n for n in model_nodes}
     assert by_roots[("A", "B")]["model"]["rootTransformMode"] == "model-owned"
@@ -179,7 +193,9 @@ def witness(root):
     rejected("model.import_stage_exists", *base, "top", "--scene", "First")
     assert (project / "records/stages/top.yaml").read_bytes() == before
     nested = call(*base, "nested", "--scene", "First", "--mode", "selected", "--node", 9,
-                  "--exclude-clip", 3, "--no-cameras", "--source-revision", revision)
+                  "--exclude-clip", 3, "--no-cameras", "--no-default-lights",
+                  "--source-revision", revision)
+    assert not any("light" in n for n in nested["stage"]["data"]["nodes"])
     node = nested["stage"]["data"]["nodes"][0]
     assert node["transform"]["position"] == [4, 7, 10]
     assert node["transform"]["scale"] == [2, 2, 2]
@@ -191,8 +207,14 @@ def witness(root):
     assert all(n["model"]["excludedClips"] == ["Coupled"]
                for n in selected["stage"]["data"]["nodes"] if "model" in n)
     assert selected["stage"]["data"]["outputs"][0]["camera"]["terminal"] == ["camera-2"]
+    check_lights(selected)
     whole = call(*base, "whole", "--scene", "Second", "--mode", "whole-scene")
-    assert len(whole["stage"]["data"]["nodes"]) == 2
+    assert len(whole["stage"]["data"]["nodes"]) == 4
+    check_lights(whole)
+    for mode, args in (("top-level", ()), ("whole-scene", ()), ("selected", ("--node", 0))):
+        unlit = call(*base, "unlit-" + mode, "--scene", "First", "--mode", mode,
+                     *args, "--exclude-clip", 0, "--no-default-lights", "--dry-run")
+        assert not any("light" in n for n in unlit["stage"]["data"]["nodes"])
     assert whole["stage"]["data"]["nodes"][0]["model"]["rootTransformMode"] == "model-owned"
     ordinal = call(*base, "unnamed-scene", "--scene-index", 2, "--source-revision", revision,
                    "--mode", "whole-scene")

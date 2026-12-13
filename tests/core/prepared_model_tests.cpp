@@ -75,6 +75,44 @@ TEST_CASE("Prepared model validation rejects invalid geometry and scene topology
     REQUIRE_FALSE(encode_prepared_model(model));
 }
 
+TEST_CASE("Prepared Model V1 preserves PBR texture channels and tangent handedness", "[model]")
+{
+    auto model = triangle_model();
+    model.meshes[0].primitives[0].vertices[0].tangent = {0, 1, 0, -1};
+    model.meshes[0].primitives[0].material = 0;
+    model.images.push_back({"image/png", 1, 1});
+    PreparedModelMaterial material;
+    material.name = "PBR";
+    material.metallic_factor = 0.25f;
+    material.roughness_factor = 0.75f;
+    material.normal_scale = 2;
+    material.occlusion_strength = 0.5f;
+    material.emissive_factor = {2, 1, 0};
+    material.alpha_mode = ModelAlphaMode::Mask;
+    material.double_sided = true;
+    for (auto channel : model_texture_channels)
+        material.texture(channel) = PreparedModelTextureSlot{.image = 0, .rotation = 0.25f};
+    model.materials.push_back(material);
+    const auto encoded = encode_prepared_model(model);
+    REQUIRE(encoded);
+    REQUIRE(decode_prepared_model(encoded.value()).value() == model);
+    auto old = encoded.value();
+    old[8] = std::byte{0x4e};
+    old[9] = std::byte{0x54};
+    old[10] = std::byte{0x52};
+    old[11] = std::byte{0x53};
+    CHECK_FALSE(decode_prepared_model(old));
+    model.materials[0].normal_texture->image = 1;
+    CHECK_FALSE(encode_prepared_model(model));
+    model.materials[0] = material;
+    model.materials[0].unlit = true;
+    const auto unlit = encode_prepared_model(model);
+    REQUIRE(unlit);
+    CHECK(decode_prepared_model(unlit.value()).value() == model);
+    model.meshes[0].primitives[0].vertices[0].tangent[3] = 0;
+    CHECK_FALSE(encode_prepared_model(model));
+}
+
 TEST_CASE("Prepared Model preserves signed rest TRS and rejects inconsistent metadata", "[model]")
 {
     auto model = triangle_model();

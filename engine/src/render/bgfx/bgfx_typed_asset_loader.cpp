@@ -1567,10 +1567,11 @@ BgfxTypedAssetLoader::finalize_model_on_owner(PreparedModelUpload prepared) noex
     layout.begin()
         .add(bgfx::Attrib::Position, 3, bgfx::AttribType::Float)
         .add(bgfx::Attrib::Normal, 3, bgfx::AttribType::Float)
+        .add(bgfx::Attrib::Tangent, 4, bgfx::AttribType::Float)
         .add(bgfx::Attrib::TexCoord0, 2, bgfx::AttribType::Float)
         .add(bgfx::Attrib::Color0, 4, bgfx::AttribType::Float)
         .end();
-    static_assert(sizeof(core::PreparedModelVertex) == 12 * sizeof(float));
+    static_assert(sizeof(core::PreparedModelVertex) == 16 * sizeof(float));
     if (layout.getStride() != sizeof(core::PreparedModelVertex))
         return preparation_failure<assets::ModelAsset>("assets.model_preparation.vertex_layout",
                                                        "Unsupported Model vertex layout.");

@@ -266,6 +266,10 @@ plan_model_stage_import(const ModelPreparation& model, const ModelStageImportReq
         }
         plan.cameras.push_back({{}, camera, Perspective3D{60, 0.1f, far_clip}});
     }
+    if (request.seed_default_lights) {
+        plan.lights = {{"default-ambient-light", "#b8d0ff", "#38322e", 0.65f},
+                       {"default-key-light", "#fff6e8", std::nullopt, 1.8f, {-35, -45, 0}}};
+    }
     return Result::success(std::move(plan));
 }
 

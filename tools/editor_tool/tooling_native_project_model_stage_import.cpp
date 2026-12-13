@@ -107,7 +107,7 @@ bool valid_request(const Json& request)
         (!valid_index(request.at("sceneIndex")) || request.contains("scene") ||
          !request.contains("sourceRevision")))
         return false;
-    for (const auto* key : {"dryRun", "importCameras"})
+    for (const auto* key : {"dryRun", "importCameras", "seedDefaultLights"})
         if (request.contains(key) && !request.at(key).is_boolean())
             return false;
     for (const auto* key : {"selectedNodes", "excludedClips"})
@@ -324,6 +324,7 @@ Json native_project_plan_gltf_stage_import(const Json& request, const Json& reco
     selection.selected_nodes = request.value("selectedNodes", std::vector<Index>{});
     selection.excluded_clips = request.value("excludedClips", std::vector<Index>{});
     selection.import_cameras = request.value("importCameras", true);
+    selection.seed_default_lights = request.value("seedDefaultLights", true);
     if (request.contains("primaryCameraNode"))
         selection.primary_camera_node = request.at("primaryCameraNode").get<Index>();
     if (!dry &&
@@ -397,6 +398,28 @@ Json native_project_plan_gltf_stage_import(const Json& request, const Json& reco
                          {"transform", transform_json(camera.transform)},
                          {"camera", camera_json(camera.projection)}});
         camera_ids.push_back(std::move(camera_id));
+    }
+    std::set<std::string> node_ids;
+    for (const auto& node : nodes)
+        node_ids.insert(node.at("id").get<std::string>());
+    for (const auto& light : value.lights) {
+        auto light_id = light.id;
+        for (unsigned suffix = 2; !node_ids.insert(light_id).second; ++suffix)
+            light_id = light.id + "-" + std::to_string(suffix);
+        Json attachment{{"intensity", light.intensity}};
+        Json node{{"id", light_id}};
+        if (light.ground_color) {
+            attachment["kind"] = "hemisphere";
+            attachment["skyColor"] = light.color;
+            attachment["groundColor"] = *light.ground_color;
+        } else {
+            attachment["kind"] = "directional";
+            attachment["color"] = light.color;
+            attachment["castShadows"] = false;
+            node["transform"] = {{"rotationDeg", light.rotation_deg}};
+        }
+        node["light"] = std::move(attachment);
+        nodes.push_back(std::move(node));
     }
     Json stage{
         {"id", id},

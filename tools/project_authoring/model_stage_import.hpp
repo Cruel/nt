@@ -17,6 +17,7 @@ struct ModelStageImportRequest {
     std::vector<std::uint32_t> selected_nodes;
     std::vector<std::uint32_t> excluded_clips;
     bool import_cameras = true;
+    bool seed_default_lights = true;
     std::optional<std::uint32_t> primary_camera_node;
     float aspect = 16.0f / 9.0f;
     std::optional<core::ModelSceneOrdinal> scene_ordinal;
@@ -35,10 +36,19 @@ struct ModelStageCamera {
     core::CameraProjection projection;
 };
 
+struct ModelStageLight {
+    std::string id;
+    std::string color;
+    std::optional<std::string> ground_color;
+    float intensity;
+    std::array<float, 3> rotation_deg{};
+};
+
 struct ModelStageImportPlan {
     std::uint32_t scene;
     std::vector<ModelStageObject> objects;
     std::vector<ModelStageCamera> cameras;
+    std::vector<ModelStageLight> lights;
     std::size_t primary_camera = 0;
     core::Diagnostics warnings;
 };

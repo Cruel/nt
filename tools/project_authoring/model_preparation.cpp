@@ -394,6 +394,141 @@ void warn(ModelPreparation& prepared, std::string code, std::string message)
     prepared.diagnostics.push_back({std::move(code), std::move(message), ErrorSeverity::Warning});
 }
 
+using Direction = std::array<double, 3>;
+
+Direction difference(const std::array<float, 3>& a, const std::array<float, 3>& b)
+{
+    return {double(a[0]) - b[0], double(a[1]) - b[1], double(a[2]) - b[2]};
+}
+
+Direction cross_direction(const Direction& a, const Direction& b)
+{
+    return {a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]};
+}
+
+double dot_direction(const Direction& a, const Direction& b)
+{
+    return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+}
+
+Direction unit_direction(Direction value, Direction fallback)
+{
+    const auto length = std::hypot(value[0], value[1], value[2]);
+    if (!(length > 0) || !std::isfinite(length))
+        return fallback;
+    for (auto& component : value)
+        component /= length;
+    return value;
+}
+
+Direction vertex_normal(const PreparedModelVertex& vertex)
+{
+    return unit_direction({vertex.normal[0], vertex.normal[1], vertex.normal[2]}, {0, 0, 1});
+}
+
+Direction tangent_direction(const Direction& normal, Direction tangent)
+{
+    Direction axis{};
+    const auto least = std::min_element(
+        normal.begin(), normal.end(), [](double a, double b) { return std::abs(a) < std::abs(b); });
+    axis[static_cast<std::size_t>(least - normal.begin())] = 1;
+    const auto project = [&](Direction value) {
+        const auto along = dot_direction(normal, value);
+        for (std::size_t i = 0; i < 3; ++i)
+            value[i] -= along * normal[i];
+        return value;
+    };
+    return unit_direction(project(tangent), unit_direction(project(axis), {1, 0, 0}));
+}
+
+// Preserve source vertex indices for their first corner, duplicating only incompatible frames.
+template<class Key, class Assign>
+void split_model_corners(PreparedModelPrimitive& primitive, std::span<const Key> corner_keys,
+                         std::size_t remaining_vertices, Assign assign)
+{
+    std::vector<bool> visited(primitive.vertices.size());
+    std::map<std::pair<std::uint32_t, Key>, std::uint32_t> remap;
+    for (std::size_t corner = 0; corner < primitive.indices.size(); ++corner) {
+        const auto source = primitive.indices[corner];
+        const auto& key = corner_keys[corner];
+        auto [found, inserted] = remap.try_emplace({source, key}, source);
+        if (inserted) {
+            if (visited[source]) {
+                budget(primitive.vertices.size() < model_limits::primitive_vertices &&
+                           primitive.vertices.size() < remaining_vertices,
+                       "Model vertex budget exceeded after normal/tangent seam splitting.");
+                found->second = static_cast<std::uint32_t>(primitive.vertices.size());
+                const auto copy = primitive.vertices[source];
+                primitive.vertices.push_back(copy);
+            }
+            visited[source] = true;
+            assign(primitive.vertices[found->second], key);
+        }
+        primitive.indices[corner] = found->second;
+    }
+}
+
+void synthesize_normals(PreparedModelPrimitive& primitive, std::size_t remaining_vertices)
+{
+    using Normal = std::array<float, 3>;
+    std::vector<Normal> corner_normals(primitive.indices.size());
+    for (std::size_t i = 0; i < primitive.indices.size(); i += 3) {
+        const auto& a = primitive.vertices[primitive.indices[i]].position;
+        const auto& b = primitive.vertices[primitive.indices[i + 1]].position;
+        const auto& c = primitive.vertices[primitive.indices[i + 2]].position;
+        const auto n =
+            unit_direction(cross_direction(difference(b, a), difference(c, a)), {0, 0, 1});
+        const Normal normal{float(n[0]), float(n[1]), float(n[2])};
+        std::fill_n(corner_normals.begin() + i, 3, normal);
+    }
+    for (auto& vertex : primitive.vertices)
+        vertex.normal = {0, 0, 1};
+    split_model_corners(primitive, std::span<const Normal>(corner_normals), remaining_vertices,
+                        [](auto& vertex, const auto& normal) { vertex.normal = normal; });
+}
+
+void synthesize_tangents(PreparedModelPrimitive& primitive, bool has_uv,
+                         std::size_t remaining_vertices)
+{
+    std::vector<int> signs(primitive.indices.size(), 1);
+    std::vector<Direction> directions(primitive.indices.size());
+    for (std::size_t i = 0; i < primitive.indices.size(); i += 3) {
+        const auto& a = primitive.vertices[primitive.indices[i]];
+        const auto& b = primitive.vertices[primitive.indices[i + 1]];
+        const auto& c = primitive.vertices[primitive.indices[i + 2]];
+        const auto ab = difference(b.position, a.position);
+        const auto ac = difference(c.position, a.position);
+        const double s1 = double(b.uv[0]) - a.uv[0], t1 = double(b.uv[1]) - a.uv[1];
+        const double s2 = double(c.uv[0]) - a.uv[0], t2 = double(c.uv[1]) - a.uv[1];
+        const auto determinant = s1 * t2 - s2 * t1;
+        Direction tangent{}, bitangent{};
+        if (has_uv && determinant != 0) {
+            for (std::size_t axis = 0; axis < 3; ++axis) {
+                tangent[axis] = (t2 * ab[axis] - t1 * ac[axis]) / determinant;
+                bitangent[axis] = (s1 * ac[axis] - s2 * ab[axis]) / determinant;
+            }
+        }
+        for (std::size_t corner = i; corner < i + 3; ++corner) {
+            const auto normal = vertex_normal(primitive.vertices[primitive.indices[corner]]);
+            const auto direction = tangent_direction(normal, tangent);
+            directions[corner] = direction;
+            signs[corner] =
+                dot_direction(cross_direction(normal, direction), bitangent) < 0 ? -1 : 1;
+        }
+    }
+    split_model_corners(primitive, std::span<const int>(signs), remaining_vertices,
+                        [](auto& vertex, int sign) { vertex.tangent[3] = float(sign); });
+    std::vector<Direction> sums(primitive.vertices.size());
+    for (std::size_t corner = 0; corner < primitive.indices.size(); ++corner)
+        for (std::size_t axis = 0; axis < 3; ++axis)
+            sums[primitive.indices[corner]][axis] += directions[corner][axis];
+    for (std::size_t i = 0; i < primitive.vertices.size(); ++i) {
+        auto& vertex = primitive.vertices[i];
+        const auto direction = tangent_direction(vertex_normal(vertex), sums[i]);
+        std::copy(direction.begin(), direction.end(), vertex.tangent.begin());
+    }
+}
+
 void prepare_geometry(const cgltf_data& data, ModelPreparation& output)
 {
     std::size_t total_vertices = 0, total_indices = 0;
@@ -411,6 +546,7 @@ void prepare_geometry(const cgltf_data& data, ModelPreparation& output)
                     "Only triangle mesh primitives are supported.");
             const cgltf_accessor* positions = nullptr;
             const cgltf_accessor* normals = nullptr;
+            const cgltf_accessor* tangents = nullptr;
             const cgltf_accessor* uvs = nullptr;
             const cgltf_accessor* colors = nullptr;
             for (std::size_t a = 0; a < primitive.attributes_count; ++a) {
@@ -423,6 +559,9 @@ void prepare_geometry(const cgltf_data& data, ModelPreparation& output)
                     break;
                 case cgltf_attribute_type_normal:
                     destination = &normals;
+                    break;
+                case cgltf_attribute_type_tangent:
+                    destination = &tangents;
                     break;
                 case cgltf_attribute_type_texcoord:
                     if (attribute.index == 0)
@@ -452,7 +591,6 @@ void prepare_geometry(const cgltf_data& data, ModelPreparation& output)
             budget(count <= model_limits::primitive_vertices &&
                        count <= model_limits::vertices - total_vertices,
                    "Model vertex budget exceeded.");
-            total_vertices += count;
             const auto input_count = primitive.indices ? primitive.indices->count : count;
             require(input_count >= 3, "Triangle primitive has fewer than three indices.");
             const bool triangles = primitive.type == cgltf_primitive_type_triangles;
@@ -481,6 +619,7 @@ void prepare_geometry(const cgltf_data& data, ModelPreparation& output)
             };
             apply(positions, 3, &PreparedModelVertex::position);
             apply(normals, 3, &PreparedModelVertex::normal);
+            apply(tangents, 4, &PreparedModelVertex::tangent);
             apply(uvs, 2, &PreparedModelVertex::uv);
             if (colors) {
                 const auto components = cgltf_num_components(colors->type);
@@ -503,6 +642,12 @@ void prepare_geometry(const cgltf_data& data, ModelPreparation& output)
                                                 {indices[i - 1], indices[i - 2], indices[i]});
                 }
             }
+            const auto remaining_vertices = model_limits::vertices - total_vertices;
+            if (!normals)
+                synthesize_normals(prepared, remaining_vertices);
+            if (!tangents)
+                synthesize_tangents(prepared, uvs != nullptr, remaining_vertices);
+            total_vertices += prepared.vertices.size();
             total_indices += prepared.indices.size();
             prepared_mesh.primitives.push_back(std::move(prepared));
         }
@@ -660,16 +805,36 @@ void prepare_materials(const cgltf_data& data, ModelPreparation& output)
         prepared.alpha_mode = static_cast<ModelAlphaMode>(material.alpha_mode);
         prepared.alpha_cutoff = material.alpha_cutoff;
         prepared.double_sided = material.double_sided != 0;
+        prepared.unlit = material.unlit != 0;
+        prepared.metallic_factor = material.pbr_metallic_roughness.metallic_factor;
+        prepared.roughness_factor = material.pbr_metallic_roughness.roughness_factor;
+        prepared.normal_scale = material.normal_texture.texture ? material.normal_texture.scale : 1;
+        prepared.occlusion_strength =
+            material.occlusion_texture.texture ? material.occlusion_texture.scale : 1;
+        const auto emissive_strength =
+            material.has_emissive_strength ? material.emissive_strength.emissive_strength : 1.0f;
+        require(std::isfinite(emissive_strength) && emissive_strength >= 0,
+                "Invalid glTF emissive strength.");
+        for (std::size_t axis = 0; axis < prepared.emissive_factor.size(); ++axis)
+            prepared.emissive_factor[axis] = material.emissive_factor[axis] * emissive_strength;
         if (!material.unlit)
             warn(output, "model.unlit_fallback", "PBR material is rendered using unlit fallback.");
-        const auto& texture = material.pbr_metallic_roughness.base_color_texture;
-        if (texture.texture) {
+        const std::array<const cgltf_texture_view*, 5> textures{
+            &material.pbr_metallic_roughness.base_color_texture,
+            &material.pbr_metallic_roughness.metallic_roughness_texture, &material.normal_texture,
+            &material.occlusion_texture, &material.emissive_texture};
+        for (const auto channel : model_texture_channels) {
+            const auto& texture = *textures[static_cast<std::size_t>(channel)];
+            if (!texture.texture)
+                continue;
             budget(++slots <= model_limits::texture_slots, "Model texture slot budget exceeded.");
             require(texture.texture->image, "Model texture has no supported source image.");
-            require((texture.has_transform && texture.transform.has_texcoord
-                         ? texture.transform.texcoord
-                         : texture.texcoord) == 0,
-                    "Model base-color textures require TEXCOORD_0.");
+            const auto channel_name = std::string(model_texture_channel_name(channel));
+            if ((texture.has_transform && texture.transform.has_texcoord
+                     ? texture.transform.texcoord
+                     : texture.texcoord) != 0)
+                reject("model.texture_texcoord",
+                       "Model " + channel_name + " texture requires TEXCOORD_0.");
             PreparedModelTextureSlot slot{};
             slot.image = index_of(data.images, texture.texture->image);
             if (texture.texture->sampler)
@@ -679,12 +844,45 @@ void prepare_materials(const cgltf_data& data, ModelPreparation& output)
                 std::copy_n(texture.transform.scale, 2, slot.scale.begin());
                 slot.rotation = texture.transform.rotation;
             }
-            prepared.base_color_texture = slot;
+            if (channel != ModelTextureChannel::BaseColor) {
+                const auto primary =
+                    prepared.base_color_texture.value_or(PreparedModelTextureSlot{});
+                if (slot.offset != primary.offset || slot.scale != primary.scale ||
+                    slot.rotation != primary.rotation)
+                    warn(
+                        output, "model.secondary_texture_transform",
+                        "Model " + channel_name +
+                            " UV transform differs from baseColor; the primary transform is used.");
+            }
+            prepared.texture(channel) = slot;
         }
         output.binding_source.materials.push_back(prepared.name);
         output.binding_source.material_has_texture.push_back(
             prepared.base_color_texture.has_value());
         output.model.materials.push_back(std::move(prepared));
+    }
+    // The implicit glTF material is a real, stable slot just like an explicitly authored one.
+    std::optional<std::uint32_t> default_material;
+    for (auto& mesh : output.model.meshes) {
+        for (auto& primitive : mesh.primitives) {
+            if (primitive.material)
+                continue;
+            if (!default_material) {
+                std::string key = "default-material";
+                for (unsigned suffix = 2; std::find(output.binding_source.materials.begin(),
+                                                    output.binding_source.materials.end(),
+                                                    key) != output.binding_source.materials.end();
+                     ++suffix)
+                    key = "default-material-" + std::to_string(suffix);
+                default_material = static_cast<std::uint32_t>(output.model.materials.size());
+                PreparedModelMaterial material;
+                material.name = key;
+                output.model.materials.push_back(std::move(material));
+                output.binding_source.materials.push_back(std::move(key));
+                output.binding_source.material_has_texture.push_back(false);
+            }
+            primitive.material = default_material;
+        }
     }
 }
 
@@ -958,10 +1156,16 @@ ModelPreparation prepare(const fs::path& source, const fs::path& boundary)
             "Only glTF 2.0 sources are supported.");
     require(data->skins_count == 0, "Model skins are unsupported.");
     const auto supported = [](std::string_view extension_name) {
-        return extension_name == "KHR_materials_unlit" || extension_name == "KHR_texture_transform";
+        return extension_name == "KHR_materials_unlit" ||
+               extension_name == "KHR_texture_transform" ||
+               extension_name == "KHR_materials_emissive_strength";
     };
-    for (std::size_t i = 0; i < data->extensions_required_count; ++i)
-        require(supported(data->extensions_required[i]), "Unsupported required glTF extension.");
+    for (std::size_t i = 0; i < data->extensions_required_count; ++i) {
+        const std::string_view extension(data->extensions_required[i]);
+        if (!supported(extension))
+            reject("model.unsupported_extension",
+                   "Unsupported required glTF extension: " + std::string(extension));
+    }
     for (std::size_t i = 0; i < data->extensions_used_count; ++i) {
         const std::string_view used(data->extensions_used[i]);
         require(used != "KHR_draco_mesh_compression" && used != "EXT_meshopt_compression",
