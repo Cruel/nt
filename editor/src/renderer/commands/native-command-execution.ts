@@ -91,7 +91,9 @@ function authoritativeSource(
   if (!acknowledged.affectedRecords.includes(owner))
     throw new Error(`Native mutation did not acknowledge the affected owner: ${owner}`);
   const snapshot = affectedSnapshot(acknowledged, owner);
-  const candidate = recordOwner ? (snapshot?.normalized ?? snapshot?.source) : snapshot?.source;
+  const candidate = recordOwner
+    ? (snapshot?.normalized ?? snapshot?.editableDraft ?? snapshot?.source)
+    : snapshot?.source;
   if (!candidate || typeof candidate !== 'object')
     throw new Error(`Native mutation omitted the affected owner source: ${owner}`);
   return { owner, pointer: relative, source: candidate as JsonValue };

@@ -524,7 +524,10 @@ export function lowerSpatialAuthoringProject(
       ...(highlight ? { highlight: compileHighlight(highlight) } : {}),
     };
   };
-  const lowerNode = (node: StageNodeData): StageNodeWire => {
+  // Resolve structured messages by authored owner path, not object identity:
+  // Room normalization and archetype resolution can recreate node objects.
+  const escapePointer = (value: string) => value.replaceAll('~', '~0').replaceAll('/', '~1');
+  const lowerNode = (node: StageNodeData, path: string): StageNodeWire => {
     const {
       visual,
       materialApplication,
@@ -595,7 +598,7 @@ export function lowerSpatialAuthoringProject(
             text: {
               ...text,
               content: (() => {
-                const content = compileMessageText(project, text.content);
+                const content = compileMessageText(project, text.content, `${path}/text/content`);
                 if (content.source.kind === 'lua-expression')
                   throw new Error('Stage Text cannot execute Lua.');
                 return { markup: content.markup, source: content.source };
@@ -670,15 +673,21 @@ export function lowerSpatialAuthoringProject(
             })(),
           }
         : {}),
-      ...(children ? { children: children.map(lowerNode) } : {}),
+      ...(children
+        ? {
+            children: children.map((child) =>
+              lowerNode(child, `${path}/children/@${escapePointer(child.id)}`),
+            ),
+          }
+        : {}),
     };
   };
-  const lowerStage = (id: string, data: StageData) => {
+  const lowerStage = (id: string, data: StageData, base: string) => {
     const { kind: _kind, nodes, motionTracks, cast, ...rest } = data;
     return {
       id,
       ...rest,
-      nodes: nodes.map(lowerNode),
+      nodes: nodes.map((node) => lowerNode(node, `${base}/nodes/@${escapePointer(node.id)}`)),
       ...(cast
         ? {
             cast: cast.map((entry) => ({
@@ -691,10 +700,14 @@ export function lowerSpatialAuthoringProject(
       ...(motionTracks?.length ? { motionTracks: motionTracks.map(lowerTrack) } : {}),
     };
   };
-  const stages = sortedEntries(project.stages ?? {}).map(([id, { data }]) => lowerStage(id, data));
+  const stages = sortedEntries(project.stages ?? {}).map(([id, { data }]) =>
+    lowerStage(id, data, `/stages/${escapePointer(id)}/data`),
+  );
   const compositions = sortedEntries(project.compositions ?? {}).map(([id, { data }]) => ({
     id,
-    nodes: data.nodes.map(lowerNode),
+    nodes: data.nodes.map((node) =>
+      lowerNode(node, `/compositions/${escapePointer(id)}/data/nodes/@${escapePointer(node.id)}`),
+    ),
     ...(data.motionTracks?.length ? { motionTracks: data.motionTracks.map(lowerTrack) } : {}),
     ...(data.inputs && Object.keys(data.inputs).length
       ? {
@@ -724,7 +737,9 @@ export function lowerSpatialAuthoringProject(
   ) => {
     const mounts = archetype ? roomArchetypeStageMounts : roomStageMounts;
     const drops = archetype ? roomArchetypeDropSurfaces : roomDropSurfaces;
-    const base = archetype ? `/archetypes/${id}/configuration` : `/rooms/${id}/data`;
+    const base = archetype
+      ? `/archetypes/${escapePointer(id)}/configuration`
+      : `/rooms/${escapePointer(id)}/data`;
     if (data?.dropSurfaces !== undefined) drops[id] = data.dropSurfaces;
     if (data?.stages !== undefined)
       mounts[id] = data.stages.map((mount) => {
@@ -732,7 +747,14 @@ export function lowerSpatialAuthoringProject(
           archetype && 'inline' in mount
             ? `archetype:${id}:${mount.inline.id}`
             : roomStageIdentity(id, mount);
-        if ('inline' in mount) stages.push(lowerStage(stageId, normalizeInlineStage(mount.inline)));
+        if ('inline' in mount)
+          stages.push(
+            lowerStage(
+              stageId,
+              normalizeInlineStage(mount.inline),
+              `${base}/stages/@${escapePointer(mount.inline.id)}/inline`,
+            ),
+          );
         return {
           slotId: roomStageSlotId(mount),
           stage: { kind: 'stage' as const, id: stageId },
@@ -746,7 +768,7 @@ export function lowerSpatialAuthoringProject(
                         label: compileMessageText(
                           project,
                           label,
-                          `${base}/stages/@${roomStageSlotId(mount)}/slotClaims/@${claim.placementId}/label`,
+                          `${base}/stages/@${escapePointer(roomStageSlotId(mount))}/slotClaims/@${escapePointer(claim.placementId)}/label`,
                         ),
                       }
                     : {}),

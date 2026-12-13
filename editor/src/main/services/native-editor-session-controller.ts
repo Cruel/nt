@@ -604,7 +604,7 @@ export class NativeEditorSessionController {
         !record.valid &&
         record.normalized === null &&
         record.normalizedBaseline != null
-          ? [[owner, structuredClone(record.source)]]
+          ? [[owner, structuredClone(record.editableDraft ?? record.source)]]
           : [],
       ),
     );

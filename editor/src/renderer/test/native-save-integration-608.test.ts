@@ -877,7 +877,7 @@ describe.skipIf(!addonPath)('#608 real native Save and recovery integration', ()
       await writeFile(
         source,
         original.replace(
-          'description: Use Continue and the conversation choices. Reopen Feature Lab for check instructions.',
+          'description: Use Continue and the conversation choices. Compare the Stage Text icons with the dialogue icons, including tint, alignment and the non-warping icon inside a text effect.',
           'description: Independent disk edit',
         ),
       );

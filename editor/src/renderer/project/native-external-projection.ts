@@ -21,6 +21,7 @@ type Source = {
   baseline?: unknown;
   normalized?: unknown;
   normalizedBaseline?: unknown;
+  editableDraft?: unknown;
   dirty?: boolean;
   diskSourceRevision: string;
   conflictingPaths?: string[];
@@ -192,7 +193,9 @@ export function projectNativeExternalResult(input: {
     // focused previews require its normalized native effective value instead;
     // replacing a Room with source would erase its inferred data.kind.
     const recordOwner = isAuthoringCollectionKey(owner.split('/')[0] ?? '');
-    const effective = recordOwner && state?.normalized != null ? state.normalized : state?.source;
+    const effective = recordOwner
+      ? (state?.normalized ?? state?.editableDraft ?? state?.source)
+      : state?.source;
     // Native owns both effective values. A dirty source's baseline can be
     // sparse YAML, which is not a valid effective renderer record.
     const baseline = recordOwner

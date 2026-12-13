@@ -1,4 +1,5 @@
 #include "room_session.hpp"
+#include "yaml_text_projection.hpp"
 #include "working_validation_error.hpp"
 #include "validation_work_instrumentation.hpp"
 
@@ -170,7 +171,7 @@ Json json_array(const std::vector<std::string>& values)
     return array;
 }
 
-Json snapshot_json(const RoomSessionSnapshot& state)
+Json snapshot_json(const RoomSessionSnapshot& state, std::string_view owner = {})
 {
     noveltea::authoring::count_validation_work<
         noveltea::authoring::WorkCounter::AddonSnapshotJsonConversions>();
@@ -189,6 +190,30 @@ Json snapshot_json(const RoomSessionSnapshot& state)
     result["normalizedBaseline"] = state.normalized_baseline_json.empty()
                                        ? Json::null()
                                        : Json::parse(state.normalized_baseline_json);
+    // A structurally invalid draft cannot be admitted as normalized content,
+    // but the Editor still needs the native-expanded coordinate space to
+    // display and repair it. Keep the sparse source and validation result
+    // unchanged; this projection is editing evidence only.
+    if (state.dirty && !state.valid && state.normalized_json.empty() &&
+        !state.normalized_baseline_json.empty()) {
+        const auto family = std::string(owner.substr(0, owner.find('/')));
+        const auto& contracts = noveltea::authoring::record_contracts();
+        if (const auto contract = contracts.find(family); contract != contracts.end()) {
+            try {
+                auto draft = Json::parse(noveltea::authoring::normalize_effective_source_defaults(
+                    contract->second, family, state.source_json));
+                const auto& baseline = result.at("normalizedBaseline");
+                if (draft.is_object() && draft.contains("data") && draft.at("data").is_object() &&
+                    !draft.at("data").contains("kind") && baseline.is_object() &&
+                    baseline.contains("data") && baseline.at("data").is_object() &&
+                    baseline.at("data").contains("kind"))
+                    draft["data"]["kind"] = baseline.at("data").at("kind");
+                result["editableDraft"] = std::move(draft);
+            } catch (const std::exception&) {
+                // Unprojectable source remains available in the native journal.
+            }
+        }
+    }
     result["dirtyPatches"] = Json::array();
     for (const auto& patch : state.dirty_patches) {
         Json entry = Json::object();
@@ -224,7 +249,7 @@ Json project_snapshot_json(const ProjectSession& project)
     auto value = snapshot_json(project.snapshot());
     value["recordSnapshots"] = Json::object();
     for (const auto& [owner, snapshot] : project.record_snapshots())
-        value["recordSnapshots"][owner] = snapshot_json(snapshot);
+        value["recordSnapshots"][owner] = snapshot_json(snapshot, owner);
     return value;
 }
 
@@ -254,7 +279,7 @@ Json result_json(ProjectSession& project, const RoomSessionResult& result,
                                     : project.record_snapshot(owner);
             Json status = Json::object();
             if (record) {
-                value["affectedSnapshots"][owner] = snapshot_json(*record);
+                value["affectedSnapshots"][owner] = snapshot_json(*record, owner);
                 status["dirty"] =
                     owner == "project" ? !record->dirty_patches.empty() : record->dirty;
                 status["diskSourceRevision"] = record->disk_source_revision;
@@ -281,7 +306,7 @@ Json result_json(ProjectSession& project, const RoomSessionResult& result,
         current["recordSnapshots"] = Json::object();
         for (const auto& owner : result.affected_records) {
             if (const auto record = project.record_snapshot(owner))
-                current["recordSnapshots"][owner] = snapshot_json(*record);
+                current["recordSnapshots"][owner] = snapshot_json(*record, owner);
         }
         value["snapshot"] = std::move(current);
     }

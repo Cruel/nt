@@ -38,6 +38,7 @@ const workingSnapshotFields = {
   baseline: z.unknown().optional(),
   normalized: z.unknown().nullable(),
   normalizedBaseline: z.unknown().nullable().optional(),
+  editableDraft: z.unknown().optional(),
   dirtyPatches: z.array(
     z
       .object({

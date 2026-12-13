@@ -23,6 +23,9 @@ import {
 import { defaultMaterialData } from '../../shared/project-schema/authoring-materials';
 import { createAuthoringProject } from '../../shared/project-schema/authoring-project';
 import { compileAuthoringProjectValue } from '../../shared/authoring-compiler-lowering';
+import { lowerSpatialAuthoringProject } from '../../shared/authoring-compiler-shared-lowering';
+import { packageMessageIds } from '../../shared/authoring-message-lowering';
+import { structuredMessageId } from '../../shared/authoring-structured-messages';
 import {
   decodeSparseRecordYaml,
   encodeSparseRecordYaml,
@@ -720,6 +723,50 @@ data:
         ],
       },
     });
+  });
+
+  it('lowers duplicate inline Stage Text by semantic owner and nested node identity', () => {
+    const project = createAuthoringProject();
+    const text = {
+      bounds: { x: 0, y: 0, width: 100, height: 40 },
+      content: { markup: 'plain' as const, source: { kind: 'inline' as const, text: 'Same text' } },
+    };
+    for (const id of ['one', 'two']) {
+      project.rooms[id] = roomRecordSchema.parse({
+        id,
+        label: id,
+        data: {
+          ...defaultRoomData(id),
+          stages: [
+            {
+              inline: {
+                id: 'local',
+                nodes: [{ id: 'parent', text, children: [{ id: 'child', text }] }],
+              },
+            },
+          ],
+        },
+      });
+    }
+    const ids = packageMessageIds(project);
+    const lowered = lowerSpatialAuthoringProject(project);
+    const actualIds: number[] = [];
+    for (const id of ['one', 'two']) {
+      const parent = lowered
+        .stages!.find((stage) => stage.id === `room:${id}:local`)!
+        .nodes.find((node) => node.id === 'parent')!;
+      const base = `/rooms/${id}/data/stages/@local/inline/nodes/@parent`;
+      for (const [node, ownerPath] of [
+        [parent, base],
+        [parent.children![0]!, `${base}/children/@child`],
+      ] as const) {
+        const expected = ids.get(structuredMessageId(`${ownerPath}/text/content`));
+        expect(expected).toBeDefined();
+        expect(node.text?.content.source).toEqual({ kind: 'message', id: expected });
+        actualIds.push(expected!);
+      }
+    }
+    expect(new Set(actualIds).size).toBe(4);
   });
 
   it('rejects unknown fields rather than silently stripping them', () => {

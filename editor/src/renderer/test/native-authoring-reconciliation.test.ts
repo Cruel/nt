@@ -624,9 +624,10 @@ describe.skipIf(!addon)('native dirty Project reconciliation and transactional S
     ) as { data: Record<string, unknown> };
     expect(diskRecord.data).not.toHaveProperty('kind');
     expect(diskRecord.data.displayName).toBe('Edited room name');
-    expect((diskRecord.data.description as { source: { kind: string } }).source.kind).toBe(
-      'inline',
-    );
+    expect(diskRecord.data.description).toEqual({
+      text: 'Return to the lifecycle start, or enter the child-flow room.',
+      markup: 'active-text',
+    });
 
     const invalid = await working.applyRevisionedPatches(working.snapshot()!.workingRevision, [
       {
@@ -1787,7 +1788,7 @@ describe.skipIf(!addon)('native dirty Project reconciliation and transactional S
     expect(reconciled).toMatchObject({ accepted: true, affectedRecords: [owner] });
     expect(working.snapshot()?.recordSnapshots?.[owner]?.source).toMatchObject({
       label: 'Changed externally',
-      data: { description: { source: { text: description } } },
+      data: { description: { text: description, markup: 'active-text' } },
     });
     expect(working.snapshot()?.recordSnapshots?.[owner]?.conflictingPaths).toEqual([]);
     expect(working.snapshot()?.recordSnapshots?.[owner]?.dirty).toBe(true);
@@ -1796,7 +1797,7 @@ describe.skipIf(!addon)('native dirty Project reconciliation and transactional S
     const recovered = await working.reopenAndReplay('native-reconcile-test');
     expect(recovered.recordSnapshots?.[owner]?.source).toMatchObject({
       label: 'Changed externally',
-      data: { description: { source: { text: description } } },
+      data: { description: { text: description, markup: 'active-text' } },
     });
     const saved = await working.saveOwners([owner], { comments: 'keep' });
     expect(saved).toMatchObject({
@@ -1834,7 +1835,7 @@ describe.skipIf(!addon)('native dirty Project reconciliation and transactional S
     const recovered = await working.reopenAndReplay('native-reconcile-test');
     expect(recovered.recordSnapshots?.[owner]?.source).toMatchObject({
       label: 'Offline disk label',
-      data: { description: { source: { text: 'Recovered local description' } } },
+      data: { description: { text: 'Recovered local description', markup: 'active-text' } },
     });
     expect(recovered.recordSnapshots?.[owner]?.conflictingPaths).toEqual([]);
     const saved = await working.saveUnit(`record:rooms:${roomId}`);
@@ -2125,7 +2126,10 @@ describe.skipIf(!addon)('native dirty Project reconciliation and transactional S
       ).accepted,
     ).toBe(true);
     await bridge.closeAndWait();
-    await writeFile(file, original.replace('assignments: {}', 'assignments:\n    featured: []'));
+    await writeFile(
+      file,
+      original.replace('chapters: {}', 'chapters:\n  assignments:\n    featured: []'),
+    );
     const recovered = await working.reopenAndReplay('native-reconcile-test');
     expect(recovered.recordSnapshots?.editor?.conflictingPaths).toEqual([]);
     expect(recovered.recordSnapshots?.editor?.source).toMatchObject({
@@ -2419,7 +2423,7 @@ describe.skipIf(!addon)('native dirty Project reconciliation and transactional S
     const baseline = await readFile(editorPath, 'utf8');
     await writeFile(
       editorPath,
-      baseline.replace('assignments: {}', 'assignments:\n    featured: []'),
+      baseline.replace('chapters: {}', 'chapters:\n  assignments:\n    featured: []'),
     );
     const result = await working.reconcile('editor');
     expect(result).toMatchObject({
@@ -2520,8 +2524,11 @@ describe.skipIf(!addon)('native dirty Project reconciliation and transactional S
       await rm(root, { recursive: true, force: true });
     });
     const markup = `/rooms/${roomId}/data/description/markup`;
-    expect(working.snapshot()?.recordSnapshots?.[owner]?.source).toMatchObject({
-      data: { description: { source: { kind: 'inline' } } },
+    const text = 'Return to the lifecycle start, or enter the child-flow room.';
+    const initial = working.snapshot()?.recordSnapshots?.[owner]?.source;
+    expect(initial).toMatchObject({ data: { description: { text, markup: 'active-text' } } });
+    expect(working.snapshot()?.recordSnapshots?.[owner]?.normalized).toMatchObject({
+      data: { description: { source: { kind: 'inline', text }, markup: 'active-text' } },
     });
     const changed = await working.applyAction(
       [{ op: 'replace', path: markup, value: 'plain' }],
@@ -2529,18 +2536,13 @@ describe.skipIf(!addon)('native dirty Project reconciliation and transactional S
     );
     if (!changed.accepted) throw new Error(changed.error);
     expect(working.snapshot()?.recordSnapshots?.[owner]?.source).toMatchObject({
-      data: { description: { markup: 'plain' } },
+      data: { description: text },
     });
     const undone = await working.undo();
     if (!undone.accepted) throw new Error(undone.error);
     const undoneSource = working.snapshot()?.recordSnapshots?.[owner]?.source;
     if (!undoneSource) throw new Error('Missing Room after inverse projection.');
-    const description = (
-      undoneSource as {
-        data: { description: Record<string, unknown> };
-      }
-    ).data.description;
-    expect(description).not.toHaveProperty('markup');
+    expect(undoneSource).toEqual(initial);
     expect(working.snapshot()?.dirty).toBe(false);
   }, 45_000);
 

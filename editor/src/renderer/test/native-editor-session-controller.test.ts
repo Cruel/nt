@@ -1920,11 +1920,6 @@ describe.skipIf(!nativeAddon)('real native worker admission of the editor Projec
           value: '',
         },
         {
-          op: 'add',
-          path: '/rooms/properties-and-traits/data/description/markup',
-          value: 'active-text',
-        },
-        {
           op: 'replace',
           path: '/rooms/director-completion-demo/data/description/source/kind',
           value: 'localized',
@@ -1943,6 +1938,14 @@ describe.skipIf(!nativeAddon)('real native worker admission of the editor Projec
       expect(patched.affectedSnapshots['rooms/director-completion-demo']).toMatchObject({
         dirty: true,
         valid: false,
+        normalized: null,
+        source: { data: { description: { localized: '' } } },
+        editableDraft: {
+          data: {
+            kind: 'room',
+            description: { source: { kind: 'localized', key: '' }, markup: 'plain' },
+          },
+        },
       });
       const graphWhileInvalid = await controller.semanticGraph(id, patched.workingRevision);
       expect(graphWhileInvalid.incompleteOwners).toEqual([
@@ -2001,12 +2004,16 @@ describe.skipIf(!nativeAddon)('real native worker admission of the editor Projec
         ),
       ).toBe(true);
       const snapshot = controller.copyRecovery(opened.projectSessionId!).checkpoint;
+      expect(snapshot.ownerEvidence?.['rooms/director-completion-demo']?.working).toMatchObject({
+        data: { description: { localized: '' } },
+      });
+      expect(snapshot.ownerEvidence?.['rooms/properties-and-traits']?.working).toMatchObject({
+        data: { description: { localized: '', markup: 'active-text' } },
+      });
       expect(
         snapshot.batches.some((batch) =>
-          batch.patches.some(
-            (patch) =>
-              patch.path === '/rooms/director-completion-demo/data/description/source/key' &&
-              patch.value === '',
+          batch.patches.some((patch) =>
+            patch.path.startsWith('/rooms/director-completion-demo/data/description'),
           ),
         ),
       ).toBe(true);
@@ -2107,11 +2114,6 @@ describe.skipIf(!nativeAddon)('real native worker admission of the editor Projec
         },
         { op: 'remove', path: '/rooms/properties-and-traits/data/description/source/text' },
         { op: 'add', path: '/rooms/properties-and-traits/data/description/source/key', value: '' },
-        {
-          op: 'add',
-          path: '/rooms/properties-and-traits/data/description/markup',
-          value: 'active-text',
-        },
       ]);
       expect(dirty.accepted, dirty.error).toBe(true);
       const graph = await controller.semanticGraph(id, dirty.workingRevision);
