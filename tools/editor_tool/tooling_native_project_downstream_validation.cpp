@@ -1699,14 +1699,22 @@ bool validate_native_downstream(NativeDownstreamValidationCache& state,
             if (path.starts_with("records/assets/"))
                 model_sources.emplace(path, revision);
         if (!state.model_inputs || state.model_input_sources != model_sources) {
-            if (!state.complete_project ||
-                state.complete_project_compiler_sources != mask_sources) {
-                state.complete_project = source.prepare_complete_project(result);
-                state.complete_project_sources = complete_project_source_revisions(&revisions);
-                state.complete_project_compiler_sources = mask_sources;
+            // The persisted Material stage includes the entire admitted Asset map.
+            // Reuse it only with its exact verified source membership, including
+            // after daemon restart, rather than assembling an unrelated Project.
+            if (state.material_assets &&
+                state.material_sources == material_source_revisions(&revisions)) {
+                state.model_inputs = Json{{"assets", *state.material_assets}};
+            } else {
+                if (!state.complete_project ||
+                    state.complete_project_compiler_sources != mask_sources) {
+                    state.complete_project = source.prepare_complete_project(result);
+                    state.complete_project_sources = complete_project_source_revisions(&revisions);
+                    state.complete_project_compiler_sources = mask_sources;
+                }
+                state.model_inputs =
+                    Json{{"assets", state.complete_project->value("assets", Json::object())}};
             }
-            state.model_inputs =
-                Json{{"assets", state.complete_project->value("assets", Json::object())}};
             state.model_input_sources = std::move(model_sources);
         }
         std::size_t inspections = 0;
