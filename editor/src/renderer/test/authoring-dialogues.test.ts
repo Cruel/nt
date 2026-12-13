@@ -309,6 +309,10 @@ describe('authoring dialogues schema', () => {
     expect(defaultDialogueData('Intro')).toEqual({
       kind: 'dialogue',
       displayName: 'Intro',
+      presentationMode: 'adv',
+      windowPolicy: 'replace',
+      includeChoicesInWindow: false,
+      maxWindowEntries: 100,
       defaultSpeaker: null,
       stageSlots: [],
       mediaSlots: [],
@@ -324,6 +328,9 @@ describe('authoring dialogues schema', () => {
             {
               id: 'line-1',
               type: 'line',
+              blockRollback: false,
+              clearWindow: false,
+              seenTracking: 'normal',
               speaker: null,
               text: inlineTextContent(),
               cues: [],
@@ -338,6 +345,9 @@ describe('authoring dialogues schema', () => {
       edges: [],
       completion: { kind: 'end' },
     });
+    expect(dialogueDataSchema.parse(defaultDialogueData('Intro'))).toEqual(
+      defaultDialogueData('Intro'),
+    );
   });
 
   it('rejects legacy shapes and mismatched nested payloads', () => {
