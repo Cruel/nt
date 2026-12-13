@@ -123,6 +123,7 @@ struct Mesh {
     Vec3 size{1, 1, 1};
     bool cast_shadows = true;
     bool receive_shadows = true;
+    std::map<std::string, MaterialClockPolicy> material_clocks = {};
     bool operator==(const Mesh&) const = default;
 };
 
@@ -1288,6 +1289,9 @@ public:
     [[nodiscard]] Result<std::vector<StageNodeKey>, Diagnostics>
     bind_desired(const StageDesiredState& desired);
     [[nodiscard]] Result<void, Diagnostics> bind_desired_lights(const StageLightState& desired);
+    void bind_mesh_material_parameter(const StageNodeKey& key, const MaterialId& material,
+                                      compiled::MaterialApplicationParameterOverride parameter,
+                                      MaterialClockPolicy clock);
     [[nodiscard]] Result<std::vector<StageNodeKey>, Diagnostics>
     bind_desired_motion(const StageMotionState& desired_motion);
     [[nodiscard]] Result<void, Diagnostics>

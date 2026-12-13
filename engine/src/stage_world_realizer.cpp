@@ -1,4 +1,5 @@
 #include "stage_realizers.hpp"
+#include "noveltea/render/material.hpp"
 
 namespace noveltea::stage_detail {
 
@@ -22,12 +23,11 @@ collect_world_sprites(const core::WorldStageOutputFrame& world,
             visuals.emplace_back(key, *visual);
         } else {
             const auto& mesh = std::get<core::Mesh>(draw.attachment);
+            if (draw.layout_surface && mesh.material)
+                return failure<void>(
+                    "stage.layout_surface_material_conflict",
+                    "A LayoutSurface panel cannot also use an Engine3D Mesh Material");
             if (draw.layout_surface && draw.layout_surface->material) {
-                if (mesh.material)
-                    return failure<void>(
-                        "stage.layout_surface_material_conflict",
-                        "A LayoutSurface Material and Mesh Material cannot both own the "
-                        "panel binding");
                 panel_material_keys.insert(key);
             }
             visuals.emplace_back(
@@ -42,7 +42,8 @@ collect_world_sprites(const core::WorldStageOutputFrame& world,
                                     ? draw.layout_surface->material
                                     : mesh.material,
                     .transparent = mesh.transparent,
-                    .color = std::nullopt});
+                    .color = std::nullopt,
+                    .material_clocks = mesh.material_clocks});
         }
     }
     return Result::success();
@@ -67,8 +68,9 @@ core::Result<void, core::Diagnostics> prepare_world(RealizedStageOutput& realize
         realized.surface_id = *id;
         realized.surface = surface.value();
     }
-    StageSurfacePass pass{std::move(surface).value(), geometry.viewport,
-                          WorldMeshBatch{geometry.matrices, {}}};
+    StageSurfacePass pass{
+        std::move(surface).value(), geometry.viewport,
+        WorldMeshBatch{geometry.matrices, {}, geometry.lighting, geometry.tone_mapping}};
     realized.world.emplace(output, std::move(geometry), std::move(pass));
     return Result::success();
 }
@@ -78,7 +80,10 @@ void rebuild_world(RealizedStageOutput& output, const Sprites& sprites, const St
                    const StageMotionNodeSamples* motion, core::StageMaterialReadback* readback)
 {
     auto& world = *output.world;
-    auto& commands = std::get<WorldMeshBatch>(world.pass.content).commands;
+    auto& batch = std::get<WorldMeshBatch>(world.pass.content);
+    batch.lighting = world.geometry.lighting;
+    batch.tone_mapping = world.geometry.tone_mapping;
+    auto& commands = batch.commands;
     commands.clear();
     for (const auto& draw : world.geometry.draws) {
         if (const auto* part = std::get_if<core::WorldModelPrimitive>(&draw.attachment)) {
@@ -97,6 +102,7 @@ void rebuild_world(RealizedStageOutput& output, const Sprites& sprites, const St
                                      .color = {factor[0], factor[1], factor[2], factor[3]},
                                      .transparent = draw.transparent,
                                      .surface_source = std::nullopt};
+            command.shadows = draw.shadows;
             const auto slot =
                 material.base_color_texture.value_or(core::PreparedModelTextureSlot{});
             command.model =
@@ -173,6 +179,39 @@ void rebuild_world(RealizedStageOutput& output, const Sprites& sprites, const St
             command.texture_sampler = texture->sampler;
         }
         bind_layout_surface(command, draw, sprite, panels, materials, clock, motion, readback);
+        if (const auto* mesh = std::get_if<core::Mesh>(&draw.attachment)) {
+            command.primitive_mesh = !draw.layout_surface;
+            command.shadows = draw.shadows;
+            if (mesh->material && !draw.layout_surface) {
+                auto& binding = command.material_binding.emplace();
+                binding.material = *sprite.resource.material;
+                binding.material_texture_overrides = sprite.texture_bindings;
+                if (const auto* rect = std::get_if<Rect>(&draw.shape))
+                    binding.rect = *rect;
+                else
+                    binding.rect = {0, 0, mesh->size.x, mesh->size.y};
+                bind_sprite_material(binding, sprite.visual, sprite, world.geometry.viewport, 1.0f,
+                                     clock, true);
+                if (motion) {
+                    const auto params = motion->material_parameters.find(draw.node);
+                    if (params != motion->material_parameters.end())
+                        apply_material_motion_samples(binding, params->second);
+                }
+                record_material_readback(readback, draw.node, binding);
+                if (motion)
+                    if (const auto controller = motion->eval.controllers.find(draw.node);
+                        controller != motion->eval.controllers.end())
+                        apply_controller_material_parameters(
+                            binding, controller->second.material_parameters);
+                if (sprite.resource.material_lease) {
+                    const auto* definition = sprite.resource.material_lease->asset().definition;
+                    if (definition) {
+                        command.transparent = definition->alpha_mode == MaterialAlphaMode::Blend;
+                        command.shadows.cast &= !command.transparent;
+                    }
+                }
+            }
+        }
         commands.push_back(std::move(command));
     }
     if (!output.surface) {

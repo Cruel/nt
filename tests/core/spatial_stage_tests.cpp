@@ -2523,7 +2523,7 @@ TEST_CASE("Visual-alpha overlay closure includes every selectable sprite image",
     CHECK(ready.value().region_highlight_masks == declared);
 }
 
-TEST_CASE("Phase 1 Material applications respect effective Stage space", "[spatial]")
+TEST_CASE("Material applications respect effective Stage space", "[spatial]")
 {
     auto source = definitions();
     const auto material = id<MaterialId>("material");
@@ -2551,13 +2551,16 @@ TEST_CASE("Phase 1 Material applications respect effective Stage space", "[spati
         source.stages.at(world).nodes = {instance};
         CHECK_FALSE(FeatureContractGraph::compile(source, resources));
     }
-    SECTION("Mesh Material is invalid even in an unused Composition")
+    SECTION("Mesh Material is valid in World and reusable Compositions")
     {
         source.stages.emplace(world, Stage{world, StageSpace::World3D, {mesh}, {}});
-        CHECK_FALSE(FeatureContractGraph::compile(source, resources));
+        CHECK(FeatureContractGraph::compile(source, resources));
         source.stages.erase(world);
         const auto unused = id<CompositionId>("unused");
         source.compositions.emplace(unused, Composition{unused, {mesh}});
+        CHECK(FeatureContractGraph::compile(source, resources));
+        std::get<Mesh>(source.compositions.at(unused).nodes.front().attachments.front())
+            .transparent = true;
         CHECK_FALSE(FeatureContractGraph::compile(source, resources));
     }
     SECTION("LayoutSurface Material remains valid on a primitive plane")

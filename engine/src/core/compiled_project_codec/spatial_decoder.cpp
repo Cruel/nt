@@ -1379,6 +1379,9 @@ std::optional<StageNode> node(Decoder& decoder, const Json& value, const std::st
                 mesh->texture = reference_field<AssetId>(decoder, *item, p, "texture", "asset");
                 mesh->material = material(decoder, *item, p);
                 mesh->transparent = boolean_field(decoder, *item, p, "transparent", false);
+                if (mesh->material && field(*item, "transparent"))
+                    decoder.error(k_code_variant,
+                                  "Mesh Material owns transparency through its alpha mode.", p);
                 mesh->cast_shadows =
                     boolean_field(decoder, *item, p, "castShadows", !mesh->transparent);
                 mesh->receive_shadows = boolean_field(decoder, *item, p, "receiveShadows", true);

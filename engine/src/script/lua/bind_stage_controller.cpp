@@ -56,12 +56,15 @@ const core::compiled::MaterialApplication* material_application(const core::Moun
     if (const auto* surface = attachment<core::LayoutSurface>(node); surface && surface->material)
         return &*surface->material;
     const auto* visual = attachment<core::Visual>(node);
+    const auto* mesh = attachment<core::Mesh>(node);
     if (node->flatten_material && visual && visual->material)
         return nullptr; // Ambiguous application on a single Node.
     if (node->flatten_material)
         return &*node->flatten_material;
     if (visual && visual->material)
         return &*visual->material;
+    if (mesh && mesh->material)
+        return &*mesh->material;
     return nullptr;
 }
 
@@ -2533,7 +2536,7 @@ std::optional<MaterialType> StageControllerContext::material_type(core::StageOcc
     if (!interface)
         return std::nullopt;
     for (const auto& declaration : interface->parameters)
-        if (declaration.name == parameter)
+        if (declaration.name == parameter && !declaration.renderer_binding)
             return declaration.type;
     return std::nullopt;
 }

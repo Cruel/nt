@@ -693,6 +693,22 @@ AssetWorldPresentationResourceResolver::resolve(std::optional<core::AssetId> ass
                                                 std::optional<core::MaterialId> material,
                                                 std::string_view context)
 {
+    return resolve_with_role(std::move(asset), std::move(material), context, ShaderRole::Engine2D);
+}
+
+core::Result<WorldPreparedVisual, core::Diagnostics>
+AssetWorldPresentationResourceResolver::resolve_world_mesh(std::optional<core::AssetId> asset,
+                                                           std::optional<core::MaterialId> material,
+                                                           std::string_view context)
+{
+    return resolve_with_role(std::move(asset), std::move(material), context, ShaderRole::Engine3D);
+}
+
+core::Result<WorldPreparedVisual, core::Diagnostics>
+AssetWorldPresentationResourceResolver::resolve_with_role(std::optional<core::AssetId> asset,
+                                                          std::optional<core::MaterialId> material,
+                                                          std::string_view context, ShaderRole role)
+{
     WorldPreparedVisual result;
     if (asset) {
         const auto found = m_images.find(asset->text());
@@ -732,10 +748,13 @@ AssetWorldPresentationResourceResolver::resolve(std::optional<core::AssetId> ass
         }
         lease->mark_used_on_owner();
         const MaterialDefinition* definition = lease->asset().definition;
-        if (definition == nullptr || definition->role != ShaderRole::Engine2D) {
+        if (definition == nullptr || definition->role != role) {
             return core::Result<WorldPreparedVisual, core::Diagnostics>::failure({diagnostic(
                 "presentation.world_material_role_invalid",
-                "World presentation material must declare the engine-2d role: " + material->text(),
+                std::string(role == ShaderRole::Engine3D
+                                ? "World Mesh material must declare the engine-3d role: "
+                                : "World presentation material must declare the engine-2d role: ") +
+                    material->text(),
                 context)});
         }
         result.material = MaterialId(material->text());

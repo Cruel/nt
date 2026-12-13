@@ -650,7 +650,7 @@ export function validateActivityScope<T extends z.ZodType>(schema: T) {
       type Node = {
         controller?: { activityContract?: unknown };
         light?: unknown;
-        mesh?: { transparent?: boolean; castShadows?: boolean };
+        mesh?: { transparent?: boolean; castShadows?: boolean; materialApplication?: unknown };
         children?: Node[];
       };
       const value = raw as { space?: string; toneMapping?: unknown; nodes: Node[] };
@@ -675,6 +675,12 @@ export function validateActivityScope<T extends z.ZodType>(schema: T) {
               code: 'custom',
               path: [...nodePath, 'mesh', 'castShadows'],
               message: 'Blend-only Mesh cannot cast shadows.',
+            });
+          if (node.mesh?.materialApplication !== undefined && node.mesh.transparent !== undefined)
+            ctx.addIssue({
+              code: 'custom',
+              path: [...nodePath, 'mesh', 'transparent'],
+              message: 'Mesh transparency is controlled by its Material alpha mode.',
             });
           if (node.controller?.activityContract !== undefined) {
             if (!value.space || seen)

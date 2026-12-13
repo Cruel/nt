@@ -2554,6 +2554,60 @@ Result<PresentationLoweringDraft, Diagnostics> PresentationProjector::prepare(
             state.stage_composition_inputs(), active_mounts);
         if (!candidate)
             return Result<PresentationLoweringDraft, Diagnostics>::failure(candidate.error());
+        // Resolve authored Mesh applications after Composition expansion, so
+        // each mounted occurrence receives only its own effective overrides.
+        for (const auto& stage : candidate.value_if()->snapshot().stages) {
+            if (stage.space != StageSpace::World3D)
+                continue;
+            for (const auto& node : stage.nodes) {
+                const MaterialOccurrence occurrence{
+                    StageNodeMaterialOccurrence{stage.key.slot, node.key.address}};
+                for (const auto& attachment : node.attachments) {
+                    const auto* mesh = std::get_if<Mesh>(&attachment);
+                    if (!mesh || !mesh->material)
+                        continue;
+                    const auto material = mesh->material->material;
+                    const auto* interface = project.find_material_interface(material);
+                    if (!interface)
+                        continue;
+                    for (const auto& declaration : interface->parameters) {
+                        if (declaration.renderer_binding)
+                            continue;
+                        const auto* desired =
+                            state.material_parameter(material_parameter_target(occurrence),
+                                                     stage.key.owner, material, declaration.name);
+                        if (!desired) {
+                            if (std::ranges::any_of(mesh->material->parameters, [&](const auto& p) {
+                                    return p.name == declaration.name;
+                                }))
+                                continue;
+                            desired = active_material_parameter(state, material_scope, material,
+                                                                declaration.name);
+                        }
+                        if (!desired)
+                            continue;
+                        const auto projected =
+                            project_runtime_parameter(*desired, stage.key.owner, occurrence);
+                        if (!projected)
+                            continue;
+                        if (projected->standard_facet)
+                            candidate.value_if()->bind_mesh_material_parameter(
+                                node.key, material,
+                                {declaration.name, declaration.type,
+                                 compiled::MaterialApplicationStandardFacetSource{
+                                     static_cast<compiled::MaterialApplicationStandardFacet>(
+                                         *projected->standard_facet)}},
+                                projected->clock);
+                        else if (projected->value)
+                            candidate.value_if()->bind_mesh_material_parameter(
+                                node.key, material,
+                                {declaration.name, declaration.type,
+                                 compiled::MaterialApplicationLiteralSource{*projected->value}},
+                                projected->clock);
+                    }
+                }
+            }
+        }
         if (activity)
             candidate.value_if()->bind_activity(std::move(*activity));
         auto desired = candidate.value_if()->bind_desired(state.stage_desired_state());

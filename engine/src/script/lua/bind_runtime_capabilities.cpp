@@ -657,6 +657,74 @@ parse_material_selection_target(const sol::table& target)
                                    "Unknown Material occurrence kind '" + *kind + "'"));
 }
 
+std::optional<core::StageNodePath> parse_stage_node_path(const sol::object& object)
+{
+    if (!object.is<sol::table>())
+        return std::nullopt;
+    const auto table = object.as<sol::table>();
+    const auto size = table.size();
+    if (size == 0 || size > core::max_stage_node_depth)
+        return std::nullopt;
+    std::size_t count = 0;
+    for (const auto& [key, value] : table) {
+        if (key.get_type() != sol::type::number || value.get_type() != sol::type::string)
+            return std::nullopt;
+        const auto index = key.as<double>();
+        if (!std::isfinite(index) || std::trunc(index) != index || index < 1 || index > size)
+            return std::nullopt;
+        ++count;
+    }
+    if (count != size)
+        return std::nullopt;
+    core::StageNodePath path;
+    for (std::size_t i = 1; i <= size; ++i) {
+        auto id = core::StageNodeId::create(table.raw_get<std::string>(i));
+        if (!id)
+            return std::nullopt;
+        path.push_back(std::move(id).value());
+    }
+    return path;
+}
+
+std::optional<core::StageNodeAddress> parse_stage_node_address(const sol::table& address)
+{
+    auto terminal = parse_stage_node_path(address.raw_get<sol::object>("terminal"));
+    if (!terminal)
+        return std::nullopt;
+    core::StageNodeAddress target{{}, std::move(*terminal)};
+    for (const auto& [key, value] : address) {
+        if (key.get_type() != sol::type::string)
+            return std::nullopt;
+        const auto name = key.as<std::string>();
+        if (name == "terminal")
+            continue;
+        if (name != "composition_instances" || !value.is<sol::table>())
+            return std::nullopt;
+        const auto list = value.as<sol::table>();
+        const auto size = list.size();
+        if (size > core::max_composition_depth)
+            return std::nullopt;
+        std::size_t count = 0;
+        for (const auto& [index, item] : list) {
+            if (index.get_type() != sol::type::number || !item.is<sol::table>())
+                return std::nullopt;
+            const auto n = index.as<double>();
+            if (!std::isfinite(n) || std::trunc(n) != n || n < 1 || n > size)
+                return std::nullopt;
+            ++count;
+        }
+        if (count != size)
+            return std::nullopt;
+        for (std::size_t i = 1; i <= size; ++i) {
+            auto path = parse_stage_node_path(list.raw_get<sol::object>(i));
+            if (!path)
+                return std::nullopt;
+            target.composition_instances.push_back(std::move(*path));
+        }
+    }
+    return target;
+}
+
 core::Result<core::MaterialParameterTarget, core::Diagnostics>
 parse_material_occurrence(const sol::table& target, const core::PresentationOwner& owner,
                           const core::MaterialId& material)
@@ -668,6 +736,19 @@ parse_material_occurrence(const sol::table& target, const core::PresentationOwne
             invalid("runtime.invalid_material_occurrence", "Material occurrence requires kind"));
     if (*kind == "material")
         return Result::success(core::MaterialWideMaterialOccurrence{});
+    if (*kind == "stage-node") {
+        const auto slot_name = table_option<std::string>(target, "slot");
+        const auto address = target.raw_get<sol::object>("address");
+        if (!slot_name || !address.is<sol::table>())
+            return Result::failure(invalid("runtime.invalid_material_occurrence",
+                                           "Stage Node Material requires slot and address"));
+        const auto slot = core::StageMountSlotId::create(*slot_name);
+        auto parsed = parse_stage_node_address(address.as<sol::table>());
+        if (!slot || !parsed)
+            return Result::failure(invalid("runtime.invalid_material_occurrence",
+                                           "Invalid Stage Node Material slot or address"));
+        return Result::success(core::StageNodeMaterialOccurrence{slot.value(), std::move(*parsed)});
+    }
     if (*kind == "interactable-definition") {
         const auto id_name = table_option<std::string>(target, "id");
         if (!id_name)
@@ -2451,70 +2532,9 @@ void bind_runtime_capabilities(lua_State* state, LuaRuntimeBindingState* binding
             auto slot = parse_id<core::StageMountSlotId>(std::move(slot_name));
             if (!slot)
                 return mutation(view, Result::failure(slot.error()));
-            const auto parse_path =
-                [](const sol::object& object) -> std::optional<core::StageNodePath> {
-                if (!object.is<sol::table>())
-                    return std::nullopt;
-                const auto table = object.as<sol::table>();
-                const auto size = table.size();
-                if (size == 0 || size > core::max_stage_node_depth)
-                    return std::nullopt;
-                std::size_t count = 0;
-                for (const auto& [key, value] : table) {
-                    if (key.get_type() != sol::type::number ||
-                        value.get_type() != sol::type::string)
-                        return std::nullopt;
-                    const auto index = key.as<double>();
-                    if (!std::isfinite(index) || std::trunc(index) != index || index < 1 ||
-                        index > size)
-                        return std::nullopt;
-                    ++count;
-                }
-                if (count != size)
-                    return std::nullopt;
-                core::StageNodePath path;
-                for (std::size_t i = 1; i <= size; ++i) {
-                    auto id = core::StageNodeId::create(table.raw_get<std::string>(i));
-                    if (!id)
-                        return std::nullopt;
-                    path.push_back(std::move(id).value());
-                }
-                return path;
-            };
-            auto terminal = parse_path(address.raw_get<sol::object>("terminal"));
-            if (!terminal)
+            auto target = parse_stage_node_address(address);
+            if (!target)
                 return invalid_options();
-            core::StageNodeAddress target{{}, std::move(*terminal)};
-            for (const auto& [key, value] : address) {
-                if (key.get_type() != sol::type::string)
-                    return invalid_options();
-                const auto name = key.as<std::string>();
-                if (name == "terminal")
-                    continue;
-                if (name != "composition_instances" || !value.is<sol::table>())
-                    return invalid_options();
-                const auto list = value.as<sol::table>();
-                const auto size = list.size();
-                if (size > core::max_composition_depth)
-                    return invalid_options();
-                std::size_t count = 0;
-                for (const auto& [index, item] : list) {
-                    if (index.get_type() != sol::type::number || !item.is<sol::table>())
-                        return invalid_options();
-                    const auto n = index.as<double>();
-                    if (!std::isfinite(n) || std::trunc(n) != n || n < 1 || n > size)
-                        return invalid_options();
-                    ++count;
-                }
-                if (count != size)
-                    return invalid_options();
-                for (std::size_t i = 1; i <= size; ++i) {
-                    auto path = parse_path(list.raw_get<sol::object>(i));
-                    if (!path)
-                        return invalid_options();
-                    target.composition_instances.push_back(std::move(*path));
-                }
-            }
             auto owner = parse_presentation_owner_options(
                 sol::optional<sol::table>{options},
                 runtime::RuntimePresentationOwnerScope::CurrentRoom, true);
@@ -2522,7 +2542,7 @@ void bind_runtime_capabilities(lua_State* state, LuaRuntimeBindingState* binding
                 return mutation(view, Result::failure(owner.error()));
             using Action = core::compiled::ModelPlaybackAction;
             core::compiled::ModelPlaybackCommand command{
-                .target = {*slot.value_if(), std::move(target)}};
+                .target = {*slot.value_if(), std::move(*target)}};
             const auto action = table_option<std::string>(options, "action");
             if (!action)
                 return invalid_options();

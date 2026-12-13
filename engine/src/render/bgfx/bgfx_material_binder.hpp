@@ -7,6 +7,7 @@
 #include "noveltea/render/render_surface.hpp"
 #include "noveltea/render/shader_manifest.hpp"
 #include "noveltea/render/stage_text_resources.hpp"
+#include "noveltea/render/stage_surface_pass.hpp"
 #include "render/bgfx/bgfx_shader_program_cache.hpp"
 
 #include <bgfx/bgfx.h>
@@ -104,6 +105,9 @@ struct Engine3DMaterialInputs {
     bgfx::TextureHandle neutral_normal = BGFX_INVALID_HANDLE;
 };
 
+[[nodiscard]] Engine3DMaterialInputs
+pack_world_material_inputs(const WorldMeshBatch& batch, const WorldMeshCommand& command) noexcept;
+
 struct BgfxMaterialBindInputs {
     ShaderRole role = ShaderRole::Engine2D;
     const QuadCommand* quad_command = nullptr;
@@ -171,6 +175,10 @@ public:
 
     void bind_standard_uniforms(const ShaderProgramResolution& program,
                                 const ShaderStandardInputs& inputs);
+
+    // Built-in unmaterialed primitives preserve the original display-space
+    // texture/tint and coverage instead of applying authored linear shading.
+    bool bind_unmaterialed_world_mesh(const WorldMeshCommand&, bgfx::TextureHandle texture);
 
     [[nodiscard]] bgfx::UniformHandle sampler_handle_for(std::string_view name)
     {

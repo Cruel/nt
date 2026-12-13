@@ -94,6 +94,9 @@ public:
     resolve(std::optional<core::AssetId> asset, std::optional<core::MaterialId> material,
             std::string_view context) override;
     [[nodiscard]] core::Result<WorldPreparedVisual, core::Diagnostics>
+    resolve_world_mesh(std::optional<core::AssetId> asset, std::optional<core::MaterialId> material,
+                       std::string_view context) override;
+    [[nodiscard]] core::Result<WorldPreparedVisual, core::Diagnostics>
     resolve_region_mask(const core::AssetId& asset, std::string_view context) override;
     [[nodiscard]] core::Result<PreparedRegionHighlight, core::Diagnostics>
     resolve_region_highlight(const std::optional<core::InputRegionMaskDependency>& mask,
@@ -108,6 +111,9 @@ public:
                     std::string_view context) override;
 
 private:
+    [[nodiscard]] core::Result<WorldPreparedVisual, core::Diagnostics>
+    resolve_with_role(std::optional<core::AssetId> asset, std::optional<core::MaterialId> material,
+                      std::string_view context, ShaderRole role);
     assets::AssetManager& m_assets;
     assets::AssetLeaseLookupScope m_lookup_scope = assets::AssetLeaseLookupScope::Runtime;
     std::unordered_map<std::string, WorldPresentationImageResource> m_images;

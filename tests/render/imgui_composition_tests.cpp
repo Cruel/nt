@@ -1737,6 +1737,7 @@ TEST_CASE("World Stage surfaces depth test indexed primitives and composite with
 
     CameraProjection projection = Orthographic3D{4, 0.1f, 100};
     bool model = false, mirrored = false, double_sided = false, mask = false, blend = false;
+    bool authored_material = false, dark = false, directional = false;
     SECTION("orthographic") {}
     SECTION("perspective") { projection = Perspective3D{60, 0.1f, 100}; }
     SECTION("opaque Model honors vertex color, factor, transformed UV and ignores alpha")
@@ -1747,6 +1748,19 @@ TEST_CASE("World Stage surfaces depth test indexed primitives and composite with
     SECTION("double-sided Model admits back faces") { model = double_sided = true; }
     SECTION("masked Model discards coverage below cutoff") { model = mask = true; }
     SECTION("blended Model uses premultiplied alpha") { model = blend = true; }
+    SECTION("Engine3D hemisphere illuminates a primitive in linear RGB")
+    {
+        authored_material = true;
+    }
+    SECTION("Engine3D Mesh without lights remains dark") { authored_material = dark = true; }
+    SECTION("Engine3D Box lights its outward front face")
+    {
+        authored_material = directional = true;
+    }
+    SECTION("Engine3D mirrored primitive preserves outward lighting")
+    {
+        authored_material = mirrored = true;
+    }
     const auto camera = camera_matrices(projection, identity_matrix, viewport);
     REQUIRE(camera);
     const auto at = [](float z) {
@@ -1763,6 +1777,79 @@ TEST_CASE("World Stage surfaces depth test indexed primitives and composite with
                           .world = at(-2),
                           .color = {0, 0, 1, 0.5f},
                           .transparent = true}}};
+    for (auto& command : mesh.commands)
+        command.primitive_mesh = true;
+    ShaderMaterialProject materials;
+    if (authored_material) {
+        const std::string variant = fixture.renderer.active_shader_variant();
+        const auto base = "system:/shaders/bgfx/" + variant + "/engine_3d_pbr";
+        fixture.replay_program = BgfxShaderLoader(fixture.assets).load_resolved_program(base);
+        REQUIRE(bgfx::isValid(fixture.replay_program));
+        ShaderDefinition shader;
+        shader.id = ShaderId("test-world-pbr");
+        shader.roles = {ShaderRole::Engine3D};
+        ShaderStageDefinition vertex;
+        vertex.stage = noveltea::ShaderStage::Vertex;
+        vertex.compiled = {ShaderCompiledBinaryRef::trusted_system(variant, base + ".vs.bin")};
+        ShaderStageDefinition fragment;
+        fragment.stage = noveltea::ShaderStage::Fragment;
+        fragment.compiled = {ShaderCompiledBinaryRef::trusted_system(variant, base + ".fs.bin")};
+        shader.stages = {std::move(vertex), std::move(fragment)};
+        shader.uniforms = {{.name = "u_baseColorFactor",
+                            .type = ShaderUniformType::Vec4,
+                            .default_value = std::array<float, 4>{1, 1, 1, 1}},
+                           {.name = "u_pbrParams",
+                            .type = ShaderUniformType::Vec4,
+                            .default_value = std::array<float, 4>{0, 1, 0, 1}},
+                           {.name = "u_emissiveFactor",
+                            .type = ShaderUniformType::Vec4,
+                            .default_value = std::array<float, 4>{0, 0, 0, 1}}};
+        shader.samplers = {
+            {.name = "s_baseColor", .stage = 0},   {.name = "s_metallicRoughness", .stage = 1},
+            {.name = "s_normal", .stage = 2},      {.name = "s_occlusion", .stage = 3},
+            {.name = "s_emissive", .stage = 4},    {.name = "s_shadowMap0", .stage = 12},
+            {.name = "s_shadowMap1", .stage = 13}, {.name = "s_shadowMap2", .stage = 14}};
+        MaterialDefinition material;
+        material.id = noveltea::MaterialId("test-world-pbr");
+        material.role = ShaderRole::Engine3D;
+        material.shader = shader.id;
+        materials.shaders.push_back(std::move(shader));
+        materials.materials.push_back(std::move(material));
+        fixture.renderer.set_shader_material_project(&materials);
+        const auto material_id = materials.materials.front().id;
+        const auto resolution = resolve_material_shader_program(materials, material_id, variant);
+        REQUIRE(resolution.program);
+        const auto generation = fixture.assets.source_generation_on_owner();
+        const assets::MaterialAssetRequest material_request{.id = "test-world-pbr"};
+        const assets::ShaderProgramAssetRequest program_request{.resolution = *resolution.program};
+        auto material_pin = std::make_shared<ReplayAssetPins<assets::MaterialAsset>>();
+        material_pin->value = {.definition = &materials.materials.front(), .id = "test-world-pbr"};
+        material_pin->key = assets::make_material_cache_key(material_request, generation);
+        auto program_pin = std::make_shared<ReplayAssetPins<assets::ShaderProgramAsset>>();
+        program_pin->value.handle = fixture.replay_program.idx;
+        program_pin->key = assets::make_shader_program_cache_key(program_request, generation);
+        fixture.assets.set_supplemental_leases_on_owner(assets::StructuredAssetLeaseSet(
+            {{{material_request, material_pin->key}, material_pin->lease(material_pin)},
+             {{program_request, program_pin->key}, program_pin->lease(program_pin)}}));
+        mesh.commands.resize(1);
+        auto& command = mesh.commands.front();
+        command.color = {1, 1, 1, 1};
+        if (!directional)
+            command.shape = Rect{-1, -1, 2, 2};
+        if (mirrored)
+            command.world[0] = -1;
+        command.material_binding.emplace();
+        command.material_binding->material = material_id;
+        mesh.tone_mapping = ToneMapping::None;
+        if (directional)
+            mesh.lighting.direct.push_back({StageOccurrenceId::from_number(1),
+                                            Light{.kind = LightKind::Directional},
+                                            {1, 1, 1},
+                                            {},
+                                            {0, 0, -1}});
+        else if (!dark)
+            mesh.lighting.sky = mesh.lighting.ground = {0.25f, 0.25f, 0.25f};
+    }
     struct StaticGeometry {
         bgfx::VertexBufferHandle vertices = BGFX_INVALID_HANDLE;
         bgfx::IndexBufferHandle indices = BGFX_INVALID_HANDLE;
@@ -1849,6 +1936,21 @@ TEST_CASE("World Stage surfaces depth test indexed primitives and composite with
     REQUIRE(ready);
     const auto pixel = [&](unsigned x, unsigned y) { return fixture.pixels[y * size + x]; };
     const auto center = pixel(size / 2, size / 2);
+    if (authored_material) {
+        // A quarter linear irradiance encodes to approximately 137/255.
+        if (directional) {
+            for (std::size_t channel = 0; channel < 3; ++channel)
+                CHECK(center[channel] > 100);
+        } else {
+            const int expected = dark ? 0 : 137;
+            for (std::size_t channel = 0; channel < 3; ++channel)
+                CHECK(std::abs(int(center[channel]) - expected) <= 2);
+        }
+        CHECK(center[3] == 255);
+        fixture.renderer.set_shader_material_project(nullptr);
+        fixture.assets.clear_supplemental_leases_on_owner();
+        return;
+    }
     const int expected_red = mask ? 128 : blend ? 64 : 0;
     const int expected_green = mask ? 0 : blend ? 64 : 128;
     CHECK(std::abs(int(center[0]) - expected_red) <= 2);

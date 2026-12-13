@@ -318,7 +318,8 @@ sample_world_camera(const RealizedStageFrame& frame, const core::MountedStage& s
         const auto& draw = output.geometry.draws[index];
         previous_order.emplace(key(draw), index);
     }
-    WorldMeshBatch sampled{geometry.value().matrices, {}};
+    WorldMeshBatch sampled{
+        geometry.value().matrices, {}, geometry.value().lighting, geometry.value().tone_mapping};
     for (const auto& draw : geometry.value().draws) {
         const auto previous = previous_order.find(key(draw));
         if (previous == previous_order.end() || previous->second >= batch.commands.size())
@@ -1687,6 +1688,45 @@ StageTransitionBackend::compose(core::PresentationSnapshotRevision revision) con
             return core::Result<bool, core::Diagnostics>::success(matched);
         };
         if (output.world) {
+            const auto sample_material_blends = [&] {
+                auto& batch = std::get<WorldMeshBatch>(output.world->pass.content);
+                const auto& draws = output.world->geometry.draws;
+                for (const auto& active : m_active) {
+                    const auto* material = std::get_if<MaterialBlend>(&active.effect);
+                    if (!material)
+                        continue;
+                    const auto value =
+                        interpolate_uniform(material->source, material->target, progress(active));
+                    for (std::size_t i = 0; i < batch.commands.size() && i < draws.size(); ++i) {
+                        auto& binding = batch.commands[i].material_binding;
+                        const StageSpriteKey key{draws[i].node, draws[i].attachment_index};
+                        if (!binding ||
+                            std::ranges::find(material->sprites, key) == material->sprites.end())
+                            continue;
+                        if (output.material_readback) {
+                            (*output.material_readback)[key.node].erase(material->parameter);
+                            QuadCommand sampled;
+                            sampled.material_uniform_overrides.push_back(
+                                {material->parameter, value});
+                            stage_detail::record_material_readback(&*output.material_readback,
+                                                                   key.node, sampled);
+                        }
+                        if (const auto controller =
+                                current->ambient_samples.eval.controllers.find(key.node);
+                            controller != current->ambient_samples.eval.controllers.end() &&
+                            controller->second.material_parameters.contains(material->parameter))
+                            continue;
+                        auto& uniforms = binding->material_uniform_overrides;
+                        const auto found = std::ranges::find_if(uniforms, [&](const auto& uniform) {
+                            return uniform.name == material->parameter;
+                        });
+                        if (found != uniforms.end())
+                            found->value = value;
+                        else
+                            uniforms.push_back({material->parameter, value});
+                    }
+                }
+            };
             const auto* camera = node(*current_stage, output.geometry.camera);
             if (!camera)
                 continue;
@@ -1730,12 +1770,14 @@ StageTransitionBackend::compose(core::PresentationSnapshotRevision revision) con
                         output.world->layout_material_samples.insert_or_assign(draw.node,
                                                                                material->second);
                 }
+                sample_material_blends();
                 continue;
             }
             if (room_view) {
                 auto sampled = apply_room_camera_sample(*current, output, *room_view);
                 if (!sampled)
                     return Result::failure(std::move(sampled).error());
+                sample_material_blends();
                 continue;
             }
             for (const auto& active : m_active) {
@@ -1748,6 +1790,7 @@ StageTransitionBackend::compose(core::PresentationSnapshotRevision revision) con
                 if (!sampled)
                     return Result::failure(std::move(sampled).error());
             }
+            sample_material_blends();
             continue;
         }
         if (room_view) {

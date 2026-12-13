@@ -1274,6 +1274,13 @@ private:
                         if (mesh->texture)
                             image(*mesh->texture, location + "/mesh/texture");
                         material(mesh->material, location + "/mesh/materialApplication");
+                        if (mesh->material) {
+                            const auto* interface = material_interface(mesh->material->material);
+                            if (interface && interface->role != MaterialRole::Engine3D)
+                                error("compiled_project.mesh_material_role_mismatch",
+                                      "World Mesh requires an Engine3D Material.",
+                                      location + "/mesh/materialApplication/material");
+                        }
                     } else if (const auto* model = std::get_if<Model>(&attachment)) {
                         auto metadata = std::pair{model->ozz_clip_count, model->structure_hash};
                         auto [entry, inserted] = model_metadata.emplace(model->asset, metadata);

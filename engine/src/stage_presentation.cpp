@@ -2271,6 +2271,8 @@ std::optional<RealizedStageFrame> StagePresentationBackend::sample_reactive(
                 if (const auto* part = std::get_if<core::WorldModelPrimitive>(&draw.attachment))
                     resolved_matrix = core::multiply(*matrix, part->local);
                 draw.world = batch.commands[i].world = resolved_matrix;
+                if (auto& binding = batch.commands[i].material_binding)
+                    material(draw.node, *binding);
                 if (auto& paint = batch.commands[i].text) {
                     const auto& text = std::get<core::StageText>(draw.attachment);
                     auto logical_to_world = core::identity_matrix;

@@ -533,9 +533,12 @@ Result<void, Diagnostics> apply_composition_bindings(StageNode& node,
             if (flatten && node.flatten_material)
                 application = &*node.flatten_material;
             if (!flatten)
-                for (auto& attachment : node.attachments)
+                for (auto& attachment : node.attachments) {
                     if (auto* visual = std::get_if<Visual>(&attachment); visual && visual->material)
                         application = &*visual->material;
+                    else if (auto* mesh = std::get_if<Mesh>(&attachment); mesh && mesh->material)
+                        application = &*mesh->material;
+                }
             const auto field = std::string_view(target).substr(flatten ? 27 : 20);
             if (!application || !bind_material(*application, field, type, value))
                 return reject("Invalid local Material Application binding");
@@ -1409,9 +1412,9 @@ Result<void, Diagnostics> validate_stage_node(const StageNode& node,
         } else if (const auto* mesh = std::get_if<Mesh>(&attachment)) {
             panel_mesh = mesh;
             ++mesh_count;
-            if (mesh->material)
-                return fail<void>("spatial.world_material_unavailable",
-                                  "Mesh requires the built-in Material");
+            if (mesh->material && mesh->transparent)
+                return fail<void>("spatial.mesh_material_transparency_conflict",
+                                  "Mesh Material owns transparency through its alpha mode");
             if (canvas)
                 return fail<void>("spatial.cross_space_mesh", "Mesh requires a 3D World Stage");
             if (!std::isfinite(mesh->size.x) || !std::isfinite(mesh->size.y) ||
@@ -1588,7 +1591,7 @@ Result<void, Diagnostics> validate_stage_node(const StageNode& node,
         tracked != region_model->playback_catalog->gameplay_tracked_ancestors)
         return fail<void>("model.tracked_region_target",
                           "Tracked Model ancestry does not match regions.");
-    if (layout_count && (canvas || layout_count != 1 || mesh_count != 1 ||
+    if (layout_count && (canvas || layout_count != 1 || mesh_count != 1 || panel_mesh->material ||
                          panel_mesh->primitive != MeshPrimitive::Plane || regions.size() > 1 ||
                          !rectangular_regions))
         return fail<void>("spatial.invalid_layout_panel",
@@ -2378,6 +2381,33 @@ StageOccurrences::bind_desired(const StageDesiredState& desired)
     }
     m_snapshot.desired = std::move(mounted);
     return Result<std::vector<StageNodeKey>, Diagnostics>::success(std::move(missing));
+}
+
+void StageOccurrences::bind_mesh_material_parameter(
+    const StageNodeKey& key, const MaterialId& material,
+    compiled::MaterialApplicationParameterOverride parameter, MaterialClockPolicy clock)
+{
+    const auto found = m_keys.find(key);
+    if (found == m_keys.end())
+        return;
+    const auto index = m_indices.find(found->second);
+    if (index == m_indices.end())
+        return;
+    const auto [stage_index, node_index] = index->second;
+    auto& node = m_snapshot.stages[stage_index].nodes[node_index];
+    for (auto& attachment : node.attachments) {
+        auto* mesh = std::get_if<Mesh>(&attachment);
+        if (!mesh || !mesh->material || mesh->material->material != material)
+            continue;
+        auto& parameters = mesh->material->parameters;
+        const auto prior = std::ranges::find_if(
+            parameters, [&](const auto& value) { return value.name == parameter.name; });
+        mesh->material_clocks.insert_or_assign(parameter.name, clock);
+        if (prior != parameters.end())
+            *prior = parameter;
+        else
+            parameters.push_back(parameter);
+    }
 }
 
 Result<void, Diagnostics> StageOccurrences::bind_desired_lights(const StageLightState& desired)
@@ -3432,12 +3462,13 @@ stage_material_operation_nodes(const StageSnapshot& stages,
             }))
             continue;
         for (const auto& node : stage.nodes) {
-            // Finite Material sampling currently addresses Sprite applications.
             // Matching names on unrelated Materials are not eligible.
             if (std::ranges::none_of(node.attachments, [&](const auto& attachment) {
                     const auto* visual = std::get_if<Visual>(&attachment);
-                    return visual && visual->material &&
-                           visual->material->material == target.material;
+                    const auto* mesh = std::get_if<Mesh>(&attachment);
+                    return (visual && visual->material &&
+                            visual->material->material == target.material) ||
+                           (mesh && mesh->material && mesh->material->material == target.material);
                 }))
                 continue;
             bool matches = wide;

@@ -453,8 +453,40 @@ core::Result<void, core::Diagnostics> StageSurfaceExecutor::draw_stage_surface_p
             bgfx::setViewClear(view, BGFX_CLEAR_COLOR | BGFX_CLEAR_DEPTH, 0x00000000, 1.0f);
             m_render_host->pass(view).set_camera(world->camera);
             touch_spatial_view(view);
+            // Authored Engine3D alpha mode is known only once its Material
+            // lease is resident. Retain occurrence order in the batch and
+            // arrange the actual submissions opaque-first, then back-to-front.
+            std::vector<const WorldMeshCommand*> ordered;
+            ordered.reserve(world->commands.size());
             for (const auto& command : world->commands)
-                if (!m_geometry.submit_world_mesh(view, command))
+                ordered.push_back(&command);
+            if (std::ranges::any_of(ordered, [](const auto* command) {
+                    return command->material_binding && command->transparent;
+                })) {
+                const auto depth = [&](const WorldMeshCommand& command) {
+                    const auto center = std::visit(
+                        [](const auto& shape) -> Vec3 {
+                            using T = std::decay_t<decltype(shape)>;
+                            if constexpr (std::is_same_v<T, Rect>)
+                                return {shape.x + shape.width / 2, shape.y + shape.height / 2, 0};
+                            else
+                                return {(shape.minimum.x + shape.maximum.x) / 2,
+                                        (shape.minimum.y + shape.maximum.y) / 2,
+                                        (shape.minimum.z + shape.maximum.z) / 2};
+                        },
+                        command.shape);
+                    return -core::transform_point(world->camera.view,
+                                                  core::transform_point(command.world, center))
+                                .z;
+                };
+                std::stable_sort(ordered.begin(), ordered.end(), [&](const auto* a, const auto* b) {
+                    if (a->transparent != b->transparent)
+                        return !a->transparent;
+                    return a->transparent && depth(*a) > depth(*b);
+                });
+            }
+            for (const auto* command : ordered)
+                if (!m_geometry.submit_world_mesh(view, *command, *world))
                     return recover({{.code = "stage.world_submission_failed",
                                      .message = "World mesh submission failed"}});
             continue;

@@ -36,6 +36,11 @@ struct WorldMeshCommand {
     std::optional<ModelDrawBuffers> model = std::nullopt;
     // Renderer-owned HotspotOverlay binding; depth-tested without writing depth.
     std::optional<QuadCommand> hotspot_overlay = std::nullopt;
+    // Shared occurrence parameter sample; the world shader consumes only the
+    // Material identity and its uniform/texture overrides, not quad geometry.
+    std::optional<QuadCommand> material_binding = std::nullopt;
+    bool primitive_mesh = false;
+    core::WorldShadowParticipation shadows{};
 #if NOVELTEA_ENABLE_EDITOR_VIEWPORT
     std::optional<core::StageOccurrenceId> editor_occurrence = std::nullopt;
     std::optional<std::uint32_t> editor_model_node = std::nullopt;
@@ -69,6 +74,8 @@ struct EditorWorldOverlayOutput {
 struct WorldMeshBatch {
     core::CameraMatrices camera;
     std::vector<WorldMeshCommand> commands;
+    core::StageLighting lighting{};
+    core::ToneMapping tone_mapping = core::ToneMapping::Aces;
 };
 
 // Typed producer identity. The document host realizes this occurrence in an

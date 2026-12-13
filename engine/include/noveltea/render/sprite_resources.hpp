@@ -160,6 +160,12 @@ public:
     resolve(std::optional<core::AssetId> asset, std::optional<core::MaterialId> material,
             std::string_view context) = 0;
     [[nodiscard]] virtual core::Result<PreparedSpriteVisual, core::Diagnostics>
+    resolve_world_mesh(std::optional<core::AssetId> asset, std::optional<core::MaterialId> material,
+                       std::string_view context)
+    {
+        return resolve(std::move(asset), std::move(material), context);
+    }
+    [[nodiscard]] virtual core::Result<PreparedSpriteVisual, core::Diagnostics>
     resolve_region_mask(const core::AssetId& asset, std::string_view context)
     {
         return resolve(asset, std::nullopt, context);

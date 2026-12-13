@@ -120,6 +120,53 @@ TEST_CASE("Engine3D material pipeline respects alpha mode and mirrored culling")
           BGFX_STATE_BLEND_FUNC(BGFX_STATE_BLEND_ONE, BGFX_STATE_BLEND_INV_SRC_ALPHA));
 }
 
+TEST_CASE("Engine3D lighting packets are isolated to their World output")
+{
+    using namespace noveltea;
+    using namespace noveltea::core;
+    using namespace noveltea::bgfx_backend;
+    WorldMeshBatch batch{{identity_matrix, identity_matrix}, {}};
+    WorldMeshCommand command{.shape = Rect{0, 0, 1, 1}};
+    batch.camera.view[14] = -5;
+    batch.tone_mapping = ToneMapping::Reinhard;
+    batch.lighting.sky = {0.25f, 0.5f, 1.0f};
+    batch.lighting.ground = {0.1f, 0.2f, 0.3f};
+    const auto occurrence = StageOccurrenceId::from_number(1);
+    Light directional;
+    directional.kind = LightKind::Directional;
+    Light point;
+    point.kind = LightKind::Point;
+    point.range = 6;
+    Light spot;
+    spot.kind = LightKind::Spot;
+    spot.inner_cone_angle_deg = 0;
+    spot.outer_cone_angle_deg = 60;
+    batch.lighting.direct = {
+        {occurrence, directional, {2, 3, 4}, {1, 2, 3}, {0, 0, -1}},
+        {occurrence, point, {1, 1, 1}, {3, 2, 1}, {0, 0, -1}},
+        {occurrence, spot, {1, 0, 0}, {0, 1, 2}, {0, -1, 0}},
+    };
+    const auto packed = pack_world_material_inputs(batch, command);
+    CHECK(packed.camera_world_pos == std::array<float, 4>{0, 0, 5, 1});
+    CHECK(packed.hemi_sky == std::array<float, 4>{0.25f, 0.5f, 1, 3});
+    CHECK(packed.hemi_ground == std::array<float, 4>{0.1f, 0.2f, 0.3f, 0});
+    CHECK(packed.light_pos_type[3] == 0);
+    CHECK(packed.light_pos_type[7] == 1);
+    CHECK(packed.light_pos_type[11] == 2);
+    CHECK(packed.light_dir_range[7] == 6);
+    CHECK(packed.light_color_intensity[0] == 2);
+    CHECK(packed.light_color_intensity[3] == 1);
+    CHECK(packed.light_spot_shadow[8] == 1);
+    CHECK(packed.light_spot_shadow[9] > 0.499f);
+    CHECK(packed.light_spot_shadow[9] < 0.501f);
+    CHECK(packed.light_spot_shadow[10] == -1);
+    const WorldMeshBatch dark{{identity_matrix, identity_matrix}, {}};
+    const auto empty = pack_world_material_inputs(dark, command);
+    CHECK(empty.hemi_sky == std::array<float, 4>{});
+    CHECK(empty.hemi_ground == std::array<float, 4>{});
+    CHECK(empty.light_color_intensity == std::array<float, 32>{});
+}
+
 TEST_CASE("Transition role uses replacement output and clamps progress")
 {
     using namespace noveltea;

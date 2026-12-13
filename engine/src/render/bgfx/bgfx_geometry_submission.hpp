@@ -63,7 +63,7 @@ public:
     bool submit_transition_quad(const QuadCommand&, std::uint16_t view, RenderSurface source,
                                 RenderSurface target, float progress);
     void submit_fullscreen_color(const QuadCommand&, std::uint16_t view);
-    bool submit_world_mesh(std::uint16_t view, const WorldMeshCommand&);
+    bool submit_world_mesh(std::uint16_t view, const WorldMeshCommand&, const WorldMeshBatch&);
 #if NOVELTEA_ENABLE_EDITOR_VIEWPORT
     [[nodiscard]] bool editor_outline_ready() const noexcept;
     bool submit_editor_outline_depth(std::uint16_t view, const WorldMeshCommand&);
@@ -132,6 +132,8 @@ private:
     uint16_t m_model_program = UINT16_MAX;
     uint16_t m_model_uniform = UINT16_MAX;
     uint16_t m_world_mesh_program = UINT16_MAX;
+    uint16_t m_engine_3d_unlit_program = UINT16_MAX;
+    uint16_t m_neutral_normal_texture = UINT16_MAX;
     uint16_t m_world_surface_program = UINT16_MAX;
 #if NOVELTEA_ENABLE_EDITOR_VIEWPORT
     uint16_t m_editor_mask_program = UINT16_MAX;

@@ -3400,6 +3400,11 @@ core::FlowRunOutcome RuntimeExecutor::run_until_blocked(std::size_t instruction_
                                                 material_id = vis->material->material;
                                                 break;
                                             }
+                                            if (const auto* mesh = std::get_if<core::Mesh>(&att);
+                                                mesh && mesh->material) {
+                                                material_id = mesh->material->material;
+                                                break;
+                                            }
                                         }
                                     }
                                 }
@@ -3410,11 +3415,12 @@ core::FlowRunOutcome RuntimeExecutor::run_until_blocked(std::size_t instruction_
                                             ? core::MaterialClockPolicy::Gameplay
                                             : core::MaterialClockPolicy::UnscaledPresentation;
                                     auto committed_param = m_state.upsert_material_parameter(
-                                        m_project,
-                                        core::DesiredMaterialParameter{
-                                            owner, core::stage_material_occurrence(channel_address),
-                                            *material_id, channel.parameter, *param_value,
-                                            std::nullopt, mat_clock});
+                                        m_project, core::DesiredMaterialParameter{
+                                                       owner,
+                                                       core::StageNodeMaterialOccurrence{
+                                                           value.target.slot, channel_address},
+                                                       *material_id, channel.parameter,
+                                                       *param_value, std::nullopt, mat_clock});
                                     if (!committed_param) {
                                         m_state = source_state;
                                         return fault(committed_param.error());

@@ -7,6 +7,7 @@
 #include "noveltea/assets/asset_cache_keys.hpp"
 #include "noveltea/assets/mandatory_asset_gate.hpp"
 #include "noveltea/render/stage_text_resources.hpp"
+#include "noveltea/render/material.hpp"
 #include "noveltea/core/flow_executor.hpp"
 #include "noveltea/core/session_state.hpp"
 #include "noveltea/presentation/room_presentation.hpp"
@@ -55,7 +56,8 @@ using ScopedActorInstanceId = decltype(std::declval<ScopedActorKey>().instance);
 template<class Asset> class TestLeaseControl final : public assets::AssetLeaseControl<Asset> {
 public:
     explicit TestLeaseControl(Asset asset, std::optional<assets::AssetCacheKey> key = std::nullopt)
-        : m_asset(std::move(asset)), m_key(key.value_or(assets::AssetCacheKey{m_asset.path, {1}}))
+        : m_asset(std::move(asset)),
+          m_key(key.value_or(assets::AssetCacheKey{asset_identity(m_asset), {1}}))
     {
     }
 
@@ -68,6 +70,13 @@ public:
     std::size_t pins() const noexcept { return m_pins; }
 
 private:
+    static std::string asset_identity(const Asset& asset)
+    {
+        if constexpr (requires { asset.path; })
+            return asset.path;
+        else
+            return asset.id;
+    }
     Asset m_asset;
     assets::AssetCacheKey m_key;
     std::size_t m_pins = 0;
@@ -137,6 +146,21 @@ public:
 class FakeWorldResources final : public WorldPresentationResourceResolver {
 public:
     std::optional<assets::ModelAsset> model;
+    std::optional<MaterialDefinition> mesh_material;
+    Result<PreparedSpriteVisual, Diagnostics>
+    resolve_world_mesh(std::optional<AssetId> asset, std::optional<core::MaterialId> material,
+                       std::string_view context) override
+    {
+        auto result = resolve(std::move(asset), material, context);
+        if (result && material && mesh_material) {
+            auto control = std::make_shared<TestLeaseControl<assets::MaterialAsset>>(
+                assets::MaterialAsset{&*mesh_material, material->text()});
+            control->retain_pin_on_owner();
+            result.value_if()->material_lease =
+                assets::AssetLease<assets::MaterialAsset>::adopt_existing_pin_on_owner(control);
+        }
+        return result;
+    }
     Result<PreparedStageModel, Diagnostics> resolve_model(const Model&) override
     {
         if (!model)
@@ -1360,6 +1384,80 @@ TEST_CASE("World light overflow warns once per admitted Stage revision",
     }
 }
 
+TEST_CASE("World Mesh Material and Stage lighting survive realization",
+          "[spatial][stage-backend][lighting]")
+{
+    FakeWorldResources resources;
+    resources.mesh_material.emplace();
+    resources.mesh_material->role = ShaderRole::Engine3D;
+    resources.mesh_material->alpha_mode = MaterialAlphaMode::Blend;
+    std::uint64_t generation = 0;
+    StagePresentationBackend backend(resources, {}, [&](Rect viewport) {
+        ++generation;
+        return Result<RenderSurfaceLease, Diagnostics>::success(
+            std::make_shared<RetainedRenderSurface>(
+                RetainedRenderSurface{{static_cast<std::uint16_t>(generation), generation},
+                                      {static_cast<std::uint16_t>(viewport.width),
+                                       static_cast<std::uint16_t>(viewport.height)}}));
+    });
+    StageNode camera{.id = id<StageNodeId>("camera")};
+    camera.attachments.emplace_back(Camera{Perspective3D{60, 1, 20}});
+    StageNode plane{.id = id<StageNodeId>("plane")};
+    plane.transform.position = {0, 0, -4};
+    const auto material = id<core::MaterialId>("lit");
+    plane.attachments.emplace_back(
+        Mesh{.primitive = MeshPrimitive::Plane,
+             .material =
+                 compiled::MaterialApplication{material,
+                                               {{"u_amount", compiled::MaterialParameterType::Float,
+                                                 compiled::MaterialApplicationLiteralSource{0.5}}},
+                                               {}},
+             .size = {2, 2, 1}});
+    StageNode lamp{.id = id<StageNodeId>("lamp")};
+    lamp.attachments.emplace_back(Light{.kind = LightKind::Hemisphere});
+    const auto lit = id<StageId>("lit");
+    const auto dark = id<StageId>("dark");
+    SpatialDefinitions definitions;
+    Stage stage{
+        lit, StageSpace::World3D, {camera, plane, lamp}, {{{{}, {camera.id}}, ViewportOutput{}}}};
+    stage.tone_mapping = ToneMapping::Reinhard;
+    definitions.stages.emplace(lit, stage);
+    stage.id = dark;
+    stage.nodes.pop_back();
+    stage.tone_mapping = ToneMapping::None;
+    definitions.stages.emplace(dark, stage);
+    const PresentationOwner owner =
+        ShellPresentationOwner{ShellPresentationScopeId::from_number(1)};
+    StageOccurrences occurrences;
+    REQUIRE(occurrences.recompose(definitions, {{{owner, id<StageMountSlotId>("lit")}, lit},
+                                                {{owner, id<StageMountSlotId>("dark")}, dark}}));
+    auto snapshot = std::make_shared<const StageSnapshot>(occurrences.snapshot());
+    REQUIRE(backend.reconcile(snapshot, PresentationSnapshotRevision::from_number(1), {100, 100}));
+    REQUIRE(backend.frame()->outputs.size() == 2);
+    for (const auto& output : backend.frame()->outputs) {
+        REQUIRE(output.world);
+        const auto& batch = std::get<WorldMeshBatch>(output.world->pass.content);
+        REQUIRE(batch.commands.size() == 1);
+        const auto& command = batch.commands.front();
+        REQUIRE(command.material_binding);
+        CHECK(command.material_binding->material.value() == "lit");
+        REQUIRE(command.material_binding->material_uniform_overrides.size() == 1);
+        CHECK(std::get<float>(command.material_binding->material_uniform_overrides.front().value) ==
+              0.5f);
+        CHECK(command.transparent);
+        CHECK_FALSE(command.shadows.cast);
+        CHECK(command.shadows.receive);
+        const bool is_lit = output.world->geometry.stage.slot == id<StageMountSlotId>("lit");
+        CHECK(batch.lighting.sky.x == (is_lit ? 1.0f : 0.0f));
+        CHECK(batch.tone_mapping == (is_lit ? ToneMapping::Reinhard : ToneMapping::None));
+    }
+    resources.mesh_material->role = ShaderRole::Engine2D;
+    backend.invalidate_resources();
+    CHECK_FALSE(
+        backend.reconcile(snapshot, PresentationSnapshotRevision::from_number(2), {100, 100}));
+    CHECK(backend.revision() == PresentationSnapshotRevision::from_number(1));
+}
+
 TEST_CASE("World Stage admission retains the projected output, picking and texture leases",
           "[spatial][stage-backend]")
 {
@@ -1409,6 +1507,10 @@ TEST_CASE("World Stage admission retains the projected output, picking and textu
     const auto& meshes = std::get<WorldMeshBatch>(output.world->pass.content).commands;
     REQUIRE(meshes.size() == 1);
     CHECK(meshes.front().texture.handle == 7);
+    CHECK(meshes.front().primitive_mesh);
+    CHECK_FALSE(meshes.front().material_binding);
+    CHECK(meshes.front().shadows.cast);
+    CHECK_FALSE(meshes.front().shadows.receive);
     REQUIRE(output.batch.commands().size() == 1);
     CHECK(output.batch.commands().front().surface_source == output.world->pass.target->surface);
     const auto hit = backend.pick({50, 50});

@@ -6,6 +6,7 @@
 #include <SDL3/SDL_log.h>
 
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <iterator>
 #include <optional>
@@ -195,6 +196,40 @@ core::Mat4 engine_3d_normal_matrix(const core::Mat4& world) noexcept
         for (std::size_t row = 0; row < 3; ++row)
             normal[col * 4 + row] = c[col * 3 + row] * sign;
     return normal;
+}
+
+Engine3DMaterialInputs pack_world_material_inputs(const WorldMeshBatch& batch,
+                                                  const WorldMeshCommand& command) noexcept
+{
+    Engine3DMaterialInputs result;
+    result.world_transform = command.world;
+    if (const auto camera = core::inverse_affine(batch.camera.view)) {
+        result.camera_world_pos = {(*camera)[12], (*camera)[13], (*camera)[14],
+                                   static_cast<float>(batch.tone_mapping)};
+    }
+    const auto& lighting = batch.lighting;
+    const auto count = std::min<std::size_t>(lighting.direct.size(), 8);
+    result.hemi_sky = {lighting.sky.x, lighting.sky.y, lighting.sky.z, static_cast<float>(count)};
+    result.hemi_ground = {lighting.ground.x, lighting.ground.y, lighting.ground.z, 0};
+    constexpr float radians = 0.01745329251994329577f;
+    for (std::size_t i = 0; i < count; ++i) {
+        const auto& entry = lighting.direct[i];
+        const auto& light = entry.light;
+        const auto offset = i * 4;
+        const std::array position{entry.position.x, entry.position.y, entry.position.z,
+                                  static_cast<float>(light.kind) - 1.0f};
+        const std::array direction{entry.direction.x, entry.direction.y, entry.direction.z,
+                                   light.range};
+        // The evaluated radiance already includes the authored intensity.
+        const std::array color{entry.linear_rgb.x, entry.linear_rgb.y, entry.linear_rgb.z, 1.0f};
+        const std::array spot{std::cos(light.inner_cone_angle_deg * radians),
+                              std::cos(light.outer_cone_angle_deg * radians), -1.0f, 0.0f};
+        std::ranges::copy(position, result.light_pos_type.begin() + offset);
+        std::ranges::copy(direction, result.light_dir_range.begin() + offset);
+        std::ranges::copy(color, result.light_color_intensity.begin() + offset);
+        std::ranges::copy(spot, result.light_spot_shadow.begin() + offset);
+    }
+    return result;
 }
 
 std::optional<uint64_t> material_pipeline_state(const MaterialDefinition& material,
@@ -394,6 +429,42 @@ void BgfxMaterialBinder::bind_standard_uniforms(const ShaderProgramResolution& p
         const auto value = pack_shader_standard_input(*uniform.binding, inputs);
         bgfx::setUniform(uniform_handle(uniform.name), value.data());
     }
+}
+
+bool BgfxMaterialBinder::bind_unmaterialed_world_mesh(const WorldMeshCommand& command,
+                                                      bgfx::TextureHandle texture)
+{
+    const auto world = uniform_handle("u_worldTransform", bgfx::UniformType::Mat4);
+    const auto normal = uniform_handle("u_normalMatrix", bgfx::UniformType::Mat4);
+    const auto base = uniform_handle("u_baseColorFactor");
+    const auto emissive = uniform_handle("u_emissiveFactor");
+    const auto uv = uniform_handle("u_uvTransform");
+    const auto rotation = uniform_handle("u_uvRotation");
+    const auto alpha = uniform_handle("u_alphaParams");
+    const auto base_sampler = sampler_handle("s_baseColor");
+    const auto emissive_sampler = sampler_handle("s_emissive");
+    if (!bgfx::isValid(texture) || !bgfx::isValid(m_neutral_draw_texture) ||
+        !bgfx::isValid(world) || !bgfx::isValid(normal) || !bgfx::isValid(base) ||
+        !bgfx::isValid(emissive) || !bgfx::isValid(uv) || !bgfx::isValid(rotation) ||
+        !bgfx::isValid(alpha) || !bgfx::isValid(base_sampler) || !bgfx::isValid(emissive_sampler))
+        return false;
+    const auto normal_matrix = engine_3d_normal_matrix(command.world);
+    const float one[]{1, 1, 1, 1}, zero[]{0, 0, 0, 0};
+    const float identity_uv[]{0, 0, 1, 1}, identity_rotation[]{1, 0, 0, 0};
+    // z selects the display-space pass-through; preserve source alpha even
+    // when the legacy opaque primitive writes depth without blending.
+    const float alpha_mode[]{2, 0, 1, 0};
+    bgfx::setUniform(world, command.world.data());
+    bgfx::setUniform(normal, normal_matrix.data());
+    bgfx::setUniform(base, one);
+    bgfx::setUniform(emissive, zero);
+    bgfx::setUniform(uv, identity_uv);
+    bgfx::setUniform(rotation, identity_rotation);
+    bgfx::setUniform(alpha, alpha_mode);
+    bgfx::setTexture(0, base_sampler, texture, bgfx_sampler_flags(command.texture_sampler));
+    bgfx::setTexture(4, emissive_sampler, m_neutral_draw_texture,
+                     bgfx_sampler_flags(MaterialTextureSampler::ClampLinear));
+    return true;
 }
 
 BgfxMaterialBindResult BgfxMaterialBinder::bind_resolved_material(

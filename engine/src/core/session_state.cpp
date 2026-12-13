@@ -1447,26 +1447,20 @@ Result<void, Diagnostics> SessionState::set_stage_node_transform(const CompiledP
     return Result<void, Diagnostics>::success();
 }
 
-Result<void, Diagnostics> SessionState::set_stage_node_light(const CompiledProject& project,
-                                                             StageNodeKey key, LightOverride patch)
+namespace {
+const StageNode* resolve_authored_world_node(const CompiledProject& project,
+                                             const SessionState& state, const StageNodeKey& key)
 {
-    auto owner = validate_presentation_owner(project, key.mount.owner);
-    if (!owner)
-        return owner;
-    const auto invalid = [] {
-        return Result<void, Diagnostics>::failure(feature_error(
-            "spatial.invalid_desired_light", "Invalid Light override target or fields"));
-    };
     const auto* spatial = project.spatial();
-    if (!spatial || !valid_stage_node_address(key.address) || !valid_light_override(patch))
-        return invalid();
+    if (!spatial || !valid_stage_node_address(key.address))
+        return nullptr;
     std::optional<StageId> stage_id;
-    if (const auto* mounted = mounted_stage(key.mount))
+    if (const auto* mounted = state.mounted_stage(key.mount))
         stage_id = mounted->stage;
     else if (const auto* continuous =
                  std::get_if<ContinuousStagePresentationOwner>(&key.mount.owner)) {
         if (!valid_continuous_stage_node(*spatial, key))
-            return invalid();
+            return nullptr;
         stage_id = continuous->stage;
     } else {
         const auto room = std::visit(
@@ -1486,7 +1480,7 @@ Result<void, Diagnostics> SessionState::set_stage_node_light(const CompiledProje
             key.mount.owner);
         if (room)
             if (const auto* mounts =
-                    room_configuration_mounts(*spatial, *room, runtime_room(*this, *room))) {
+                    room_configuration_mounts(*spatial, *room, runtime_room(state, *room))) {
                 const auto mount =
                     std::ranges::find(*mounts, key.mount.slot, &RoomStageMount::slot);
                 if (mount != mounts->end())
@@ -1494,12 +1488,28 @@ Result<void, Diagnostics> SessionState::set_stage_node_light(const CompiledProje
             }
     }
     if (!stage_id)
-        return invalid();
+        return nullptr;
     const auto stage = spatial->stages.find(*stage_id);
     if (stage == spatial->stages.end() || stage->second.space != StageSpace::World3D)
+        return nullptr;
+    return find_mounted_stage_node(*spatial, RoomStageMount{key.mount.slot, *stage_id},
+                                   key.address);
+}
+} // namespace
+
+Result<void, Diagnostics> SessionState::set_stage_node_light(const CompiledProject& project,
+                                                             StageNodeKey key, LightOverride patch)
+{
+    auto owner = validate_presentation_owner(project, key.mount.owner);
+    if (!owner)
+        return owner;
+    const auto invalid = [] {
+        return Result<void, Diagnostics>::failure(feature_error(
+            "spatial.invalid_desired_light", "Invalid Light override target or fields"));
+    };
+    if (!valid_light_override(patch))
         return invalid();
-    const auto* node =
-        find_mounted_stage_node(*spatial, RoomStageMount{key.mount.slot, *stage_id}, key.address);
+    const auto* node = resolve_authored_world_node(project, *this, key);
     if (!node)
         return invalid();
     const auto attachment = std::ranges::find_if(
@@ -2085,6 +2095,15 @@ Result<void, Diagnostics> SessionState::upsert_material_parameter(const Compiled
                 return project.find_interactable_definition(occurrence.definition) != nullptr &&
                        material->role == compiled::MaterialRole::Engine2D;
             } else if constexpr (std::is_same_v<O, StageNodeMaterialOccurrence>) {
+                if (material->role == compiled::MaterialRole::Engine3D) {
+                    const auto* node = resolve_authored_world_node(
+                        project, *this, {{value.owner, occurrence.slot}, occurrence.address});
+                    return node && std::ranges::any_of(node->attachments, [&](const auto& item) {
+                               const auto* mesh = std::get_if<Mesh>(&item);
+                               return mesh && mesh->material &&
+                                      mesh->material->material == value.material;
+                           });
+                }
                 if (material->role != compiled::MaterialRole::Engine2D ||
                     !valid_stage_node_address(occurrence.address))
                     return false;

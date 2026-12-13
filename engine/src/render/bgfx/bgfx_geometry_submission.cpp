@@ -314,7 +314,8 @@ bool GeometrySubmission::ready() const noexcept
 bool GeometrySubmission::world_mesh_ready() const noexcept
 {
     return bgfx::isValid(bgfx::ProgramHandle{m_world_mesh_program}) &&
-           bgfx::isValid(bgfx::ProgramHandle{m_world_surface_program});
+           bgfx::isValid(bgfx::ProgramHandle{m_world_surface_program}) &&
+           bgfx::isValid(bgfx::ProgramHandle{m_engine_3d_unlit_program});
 }
 
 template<class GetView>
@@ -361,7 +362,8 @@ bool GeometrySubmission::submit_batch(const QuadBatch& batch, std::uint16_t view
         target);
 }
 
-bool GeometrySubmission::submit_world_mesh(std::uint16_t view, const WorldMeshCommand& command)
+bool GeometrySubmission::submit_world_mesh(std::uint16_t view, const WorldMeshCommand& command,
+                                           const WorldMeshBatch& batch)
 {
     if (command.model) {
 #if NOVELTEA_ENABLE_MODEL_3D
@@ -421,6 +423,42 @@ bool GeometrySubmission::submit_world_mesh(std::uint16_t view, const WorldMeshCo
             return false;
         (*prepared)(view, std::nullopt);
         return true;
+    }
+    if (command.material_binding) {
+        if (!m_shader_materials || !m_render_host->material_binder || command.surface_source)
+            return false;
+        auto world = pack_world_material_inputs(batch, command);
+        world.neutral_normal = bgfx::TextureHandle{m_neutral_normal_texture};
+        const auto& binding = *command.material_binding;
+        PreparedMaterialBindings prepared;
+        std::vector<ShaderProgramDiagnostic> diagnostics;
+        const auto bound = m_render_host->pass(view).bind_material(
+            *m_shader_materials, binding.material,
+            {.role = ShaderRole::Engine3D,
+             .occurrence_uniform_overrides = binding.material_uniform_overrides,
+             .occurrence_texture_overrides = binding.material_texture_overrides,
+             .prepared = &prepared,
+             .engine_3d = &world},
+            {}, std::nullopt, &diagnostics);
+        for (const auto& diagnostic : diagnostics)
+            SDL_Log("[renderer] material diagnostic: %s: %s", diagnostic.context.c_str(),
+                    diagnostic.message.c_str());
+        if (!bound || !bound.value().ok || !bound.value().pipeline_state)
+            return false;
+        prepared.bind();
+        return submit_indexed_world_mesh(*m_render_host, view, command, bound.value().program.idx,
+                                         m_world_surface_program, m_white_texture, m_sampler,
+                                         bound.value().pipeline_state, true);
+    }
+    if (command.primitive_mesh && !command.surface_source) {
+        const bgfx::TextureHandle texture{command.texture.valid() ? command.texture.handle
+                                                                  : m_white_texture};
+        if (!m_render_host->material_binder ||
+            !m_render_host->material_binder->bind_unmaterialed_world_mesh(command, texture))
+            return false;
+        return submit_indexed_world_mesh(*m_render_host, view, command, m_engine_3d_unlit_program,
+                                         m_world_surface_program, m_white_texture, m_sampler,
+                                         std::nullopt, true);
     }
     return submit_indexed_world_mesh(*m_render_host, view, command, m_world_mesh_program,
                                      m_world_surface_program, m_white_texture, m_sampler);
@@ -909,6 +947,7 @@ void GeometrySubmission::initialize(const assets::AssetManager* assets,
     m_model_uniform = bgfx::createUniform("u_ntModel", bgfx::UniformType::Vec4, 3).idx;
 #endif
     m_world_mesh_program = shader_loader.load_program(SystemShader::WorldMesh).idx;
+    m_engine_3d_unlit_program = shader_loader.load_program(SystemShader::Engine3DUnlit).idx;
     m_world_surface_program = shader_loader.load_program(SystemShader::WorldSurface).idx;
 #if NOVELTEA_ENABLE_EDITOR_VIEWPORT
     const std::string editor_base =
@@ -953,6 +992,12 @@ void GeometrySubmission::initialize(const assets::AssetManager* assets,
                                             BGFX_SAMPLER_U_CLAMP | BGFX_SAMPLER_V_CLAMP,
                                             bgfx::copy(&white_pixel, sizeof(white_pixel)))
                           .idx;
+    constexpr std::uint8_t neutral_normal[]{128, 128, 255, 255};
+    m_neutral_normal_texture =
+        bgfx::createTexture2D(1, 1, false, 1, bgfx::TextureFormat::RGBA8,
+                              BGFX_SAMPLER_U_CLAMP | BGFX_SAMPLER_V_CLAMP,
+                              bgfx::copy(neutral_normal, sizeof(neutral_normal)))
+            .idx;
 
     constexpr uint32_t pixels[16] = {
         0xffffffff, 0xff3b82f6, 0xffffffff, 0xff3b82f6, 0xff3b82f6, 0xffffffff,
@@ -995,6 +1040,9 @@ void GeometrySubmission::shutdown(const assets::AssetManager* assets)
         bgfx::destroy(bgfx::TextureHandle{m_checker_texture});
     if (bgfx::isValid(bgfx::TextureHandle{m_white_texture}))
         bgfx::destroy(bgfx::TextureHandle{m_white_texture});
+    if (bgfx::isValid(bgfx::TextureHandle{m_neutral_normal_texture}))
+        bgfx::destroy(bgfx::TextureHandle{m_neutral_normal_texture});
+    m_neutral_normal_texture = UINT16_MAX;
     if (bgfx::isValid(bgfx::UniformHandle{m_sampler}))
         bgfx::destroy(bgfx::UniformHandle{m_sampler});
     if (bgfx::isValid(bgfx::UniformHandle{m_video_alpha_sampler}))
@@ -1008,6 +1056,9 @@ void GeometrySubmission::shutdown(const assets::AssetManager* assets)
     m_model_program = m_model_uniform = UINT16_MAX;
     if (bgfx::isValid(bgfx::ProgramHandle{m_world_mesh_program}))
         bgfx::destroy(bgfx::ProgramHandle{m_world_mesh_program});
+    if (bgfx::isValid(bgfx::ProgramHandle{m_engine_3d_unlit_program}))
+        bgfx::destroy(bgfx::ProgramHandle{m_engine_3d_unlit_program});
+    m_engine_3d_unlit_program = UINT16_MAX;
     if (bgfx::isValid(bgfx::ProgramHandle{m_world_surface_program}))
         bgfx::destroy(bgfx::ProgramHandle{m_world_surface_program});
 #if NOVELTEA_ENABLE_EDITOR_VIEWPORT

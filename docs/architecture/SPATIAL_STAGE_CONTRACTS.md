@@ -602,12 +602,18 @@ publication as Canvas outputs. The viewport compositor samples the completed Wor
 the output's declared stacking position. Render Surface outputs produce the same projected
 image without adding a viewport composite. Input selection walks that same ordered output list
 and ray-picks the topmost admitting World output. Stage frames pin the mesh texture leases
-through admission, composition and predecessor retirement. The built-in mesh pipeline currently
-supports raster textures and tint. Mesh Material applications are rejected during Stage and
-Composition validation, as are Visual Material applications in effective World3D space
-(including nested Compositions). Space-independent Visual Material applications remain valid
-in Compositions that are used by Canvas Stages. LayoutSurface Materials on World planes remain
-supported. Separate World video alpha masks report an admission error. A World camera pose
+through admission, composition and predecessor retirement. Primitive Box and Plane meshes
+share the Engine3D position, normal, tangent, UV and color vertex layout. A Mesh without a
+Material retains the display-space raster texture and tint behavior of the unlit pipeline,
+without tone mapping. A Mesh Material application requires the Engine3D role and owns its
+alpha mode instead of the legacy transparent flag. Its resolved parameter and texture bindings
+are sampled with the owning Stage. Each World output supplies only its Stage's evaluated
+hemisphere and direct lights, tone mapping and camera position. Until shadow surfaces are
+available, unused shadow sampler slots bind a neutral white texture. Visual Material
+applications are still rejected in effective World3D space (including nested Compositions).
+Space-independent Visual Material applications remain valid in Compositions used by Canvas
+Stages. LayoutSurface Materials on World planes remain supported, independently of Engine3D
+Mesh Materials. Separate World video alpha masks report an admission error. A World camera pose
 transition samples the owning node in both
 retained revisions. It interpolates translation, pivot and scale linearly and orientation by
 quaternion SLERP, then reevaluates the projected geometry, billboard poses, transparent order

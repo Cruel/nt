@@ -1,4 +1,5 @@
 #include "stage_realizers.hpp"
+#include "noveltea/render/material.hpp"
 #include "noveltea/render/material_parameter_value.hpp"
 
 #include <algorithm>
@@ -339,9 +340,6 @@ prepare_sprite(Sprites& sprites, const Sprites* previous, const DormantMotions* 
                SpriteResourceResolver& resources, bool refresh_resources, const Clock& clock)
 {
     using Result = core::Result<void, core::Diagnostics>;
-    if (world && visual.material && !panel_material)
-        return failure<void>("stage.world_material_unavailable",
-                             "World mesh submission requires the built-in Material");
     if (sprites.contains(key))
         return Result::success();
     const StageSpriteResource* old = nullptr;
@@ -370,8 +368,15 @@ prepare_sprite(Sprites& sprites, const Sprites* previous, const DormantMotions* 
     const auto context =
         "stage/sprite/" + std::to_string(key.node.number()) + "/" + std::to_string(key.attachment);
     const auto material = visual.material ? std::optional{visual.material->material} : std::nullopt;
-    auto prepared = visual.source ? resources.resolve_visual(*visual.source, material, context)
-                                  : resources.resolve(std::nullopt, material, context);
+    auto prepared =
+        world && !panel_material && material
+            ? resources.resolve_world_mesh(
+                  visual.source
+                      ? std::optional{std::get<core::compiled::ImageVisual>(*visual.source).image}
+                      : std::nullopt,
+                  material, context)
+        : visual.source ? resources.resolve_visual(*visual.source, material, context)
+                        : resources.resolve(std::nullopt, material, context);
     if (!prepared)
         return Result::failure(std::move(prepared).error());
     StageSpriteResource sprite{.visual = visual,
@@ -398,7 +403,15 @@ prepare_sprite(Sprites& sprites, const Sprites* previous, const DormantMotions* 
         set_displayed(sprite, initial.texture, initial.texture_lease);
     }
     if (visual.material) {
-        if (panel_material && !sprite.resource.material)
+        if (world && !panel_material) {
+            const auto* definition = sprite.resource.material_lease
+                                         ? sprite.resource.material_lease->asset().definition
+                                         : nullptr;
+            if (!sprite.resource.material || !definition ||
+                definition->role != ShaderRole::Engine3D)
+                return failure<void>("stage.world_material_role_mismatch",
+                                     "World Mesh requires a resident Engine3D Material");
+        } else if (panel_material && !sprite.resource.material)
             return failure<void>("stage.layout_surface_material_missing",
                                  "LayoutSurface Material was not prepared");
         for (const auto& parameter : visual.material->parameters) {
