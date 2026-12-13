@@ -1,6 +1,6 @@
 # Prepare models on the host and keep playback independent of the evaluator
 
-Status: proposed during Model Foundation design.
+Status: accepted (2026-12-13; #786 / #777, maintainer acceptance without a passing CI revision). See the [certification ledger](../architecture/certifications/model-foundation-certification.md) for exact tested revisions, results and the CI verification handoff.
 
 An artist can re-export a glTF scene with duplicate names and a different node order. Its
 animation can move an explicit Input Region, so changing the target or interpolation can

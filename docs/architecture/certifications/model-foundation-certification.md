@@ -1,9 +1,12 @@
 # Model Foundation V2 certification (#786)
 
-**Status: incomplete — not a certification pass.** The permanent four-witness
-fixture and development runtime witnesses pass. The clean integrated candidate
-and remaining V2 gates are outstanding. Do not promote ADR 0013 or close
-#777/#786 on this evidence.
+**Status: accepted by maintainer (2026-12-13; #786 / #777).** The Model
+Foundation implementation and dedicated local certification gates are complete.
+The maintainer authorized specification closure and ADR 0013 acceptance without
+waiting for a passing CI revision. This is an explicit acceptance disposition,
+not a claim that the entire V2 matrix passed at one revision. The exact local
+results, historical development evidence, and unconfirmed CI-owned checks are
+recorded below. V3 release qualification is unchanged.
 
 ## Candidate evidence
 
@@ -258,10 +261,32 @@ and rerun command are in `local-final-2d-static-controlled/` under
 `b3e4b2568e7034d6d19f8debde673ba2081d0b1867fec1917e80adb74bb5607f`.
 No runtime performance code or acceptance threshold was changed.
 
-## Remaining V2 acceptance
+## Final acceptance disposition — 2026-12-13
+
+The maintainer accepted the 3DA specification and closed #786/#777 on the
+recorded local evidence, with general CI confirmation excluded from closure.
+No passing CI run or revision is asserted. The permanent fixture and tests
+remain in the repository; the acceptance thresholds and test requirements
+are not relaxed. In particular, development evidence is not relabeled as a
+clean integrated rerun.
+
+| Gate | Closure disposition |
+| --- | --- |
+| Permanent Model Reference fixture | Implemented; native structural, binding, scrub, import, package and negative witnesses pass at the integrated checkpoint. All 19 actual-player witnesses passed at the earlier development checkpoint. Integrated live-player rerun remains CI-owned. |
+| Native/Web readback | PASS at `6c7e3184d`: all eight named and two auxiliary regions (13 subregions), 100% matching, max channel error 1/255. |
+| Disabled player capabilities | PASS: actual Ozz-disabled and Model-disabled binaries reject unsupported packages before boot; actual Model-disabled Canvas and primitive-3D runtime admission passes. |
+| Matched #653 performance | PASS at `34b97e26a` after controlled static timing rerun; all counters and thresholds pass. |
+| Dependency admission and Android | Existing first-link admission and recorded Android Debug builds, size and runtime-only linkage evidence retained; complete integrated cross-target requalification is not asserted. |
+| Feature Lab | PASS: ordinary regression 44/44 at the integrated checkpoint; applicability recorded. Optional spatial sweep failures retained separately. |
+| Full CI-owned regression matrix | Not attested at closure. Local policy, formatting and Editor static checks passed; no complete clean Editor test suite or final native CTest pass is claimed. |
+| ADR and roadmap | ADR 0013 accepted; 3DA accepted by maintainer with CI confirmation excluded from closure. |
+
+The following is the retained CI verification handoff, not a list of remaining
+implementation tasks for the closed specification. Any subsequent CI failure
+should be handled on its merits under the ordinary regression workflow.
 
 - Native/Editor WebGL2 readback parity passed at the clean integrated 3DA
-  candidate `6c7e3184d`; see the targeted local checkpoint below.
+  candidate `6c7e3184d`; see the targeted local checkpoint above.
   The native geometry/sampler identity and behind-Model hit witnesses remain
   subject to the full native CI certification.
 - Repeat the passing Debug-only actual player observer/driver for live-ref,
@@ -296,8 +321,9 @@ No runtime performance code or acceptance threshold was changed.
   integrated checkpoint. Preserve the optional spatial sweep findings separately;
   do not claim that the sweep passed. The failed verbs-and-offers checks are
   retained in `feature-lab-test-pinned.json` and `feature-lab-ozz-off-*.json`.
-- Publish exact clean candidate revisions, hashes, build configurations and
-  results before accepting ADR 0013 or marking the roadmap certified.
+- The ledger publishes the exact available candidate revisions, hashes,
+  configurations and results above. The maintainer authorized ADR 0013 and
+  roadmap acceptance without recording a passing CI revision.
 
 ## V3 deferrals
 
