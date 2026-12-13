@@ -98,10 +98,16 @@ validate_model_bindings(const ModelBindingSource& source, std::span<const ModelB
                                                     ModelBindingKind kind, std::uint32_t scene,
                                                     std::string_view key_or_name);
 
-// An explicit scene name never falls back to the declared default.
+struct ModelSceneOrdinal {
+    std::uint32_t index;
+    std::string source_revision;
+};
+
+// An explicit scene name or pinned ordinal never falls back to the declared default.
 [[nodiscard]] Result<std::uint32_t, ModelBindingError>
 resolve_model_scene(const ModelBindingSource& source, std::optional<std::uint32_t> default_scene,
-                    std::optional<std::string_view> scene);
+                    std::optional<std::string_view> scene,
+                    const std::optional<ModelSceneOrdinal>& ordinal = {});
 
 struct ResolvedModelSubtrees {
     std::vector<std::uint32_t> roots;

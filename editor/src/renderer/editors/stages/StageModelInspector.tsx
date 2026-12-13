@@ -135,7 +135,9 @@ export function StageModelInspector({
   const session = useProjectStore((state) => state.projectSessionId);
   const revision = useCommandStore((state) => state.nativeWorkingRevision);
   const [pendingAsset, setPendingAsset] = useState('');
-  const [pendingScene, setPendingScene] = useState<string | undefined>();
+  const [pendingScene, setPendingScene] = useState<Pick<ModelAttachment, 'scene' | 'sceneOrdinal'>>(
+    {},
+  );
   const [inspectedNode, setSelectedNode] = useState('');
   const [draftMode, setDraftMode] = useState<{ key: string; mode: 'replace' | 'additive' } | null>(
     null,
@@ -173,7 +175,10 @@ export function StageModelInspector({
       : null;
   const metadata = result?.model;
   const model = node.model;
-  const scene = metadata ? modelSceneIndex(metadata, model ? model.scene : pendingScene) : null;
+  const selection = model ?? pendingScene;
+  const scene = metadata
+    ? modelSceneIndex(metadata, selection.scene, selection.sceneOrdinal)
+    : null;
   const options =
     metadata && scene !== null ? modelOccurrenceSelectors(metadata, bindings, scene) : null;
   let resolved: ReturnType<typeof resolveModelOccurrenceEditor> | null = null;
@@ -270,7 +275,7 @@ export function StageModelInspector({
           disabled={busy}
           onChange={(key) => {
             setPendingAsset(key);
-            setPendingScene(undefined);
+            setPendingScene({});
           }}
         />
       )}
@@ -295,26 +300,49 @@ export function StageModelInspector({
         <>
           <Selector
             label={t('modelInspector.scene')}
-            value={(model ? model.scene : pendingScene) ?? ''}
-            options={metadata.scenes.flatMap((item, index) =>
-              item.name && metadata.scenes.filter((other) => other.name === item.name).length === 1
-                ? [{ key: item.name, index, label: item.name }]
-                : [],
-            )}
+            value={
+              selection.sceneOrdinal || selection.scene ? (scene === null ? '' : String(scene)) : ''
+            }
+            options={metadata.scenes.map((item, index) => ({
+              key: String(index),
+              index,
+              label:
+                item.name &&
+                metadata.scenes.filter((other) => other.name === item.name).length === 1
+                  ? item.name
+                  : `${item.name || t('modelInspector.unnamed')} [${index + 1}]`,
+            }))}
             disabled={!writable}
             empty={t('stageModel.defaultScene')}
-            onChange={(key) =>
-              model ? edit({ scene: key || undefined }) : setPendingScene(key || undefined)
-            }
+            onChange={(key) => {
+              const index = Number(key);
+              const item = metadata.scenes[index];
+              const name = item?.name;
+              const unique =
+                name && metadata.scenes.filter((other) => other.name === name).length === 1;
+              const next =
+                key === ''
+                  ? { scene: undefined, sceneOrdinal: undefined }
+                  : unique
+                    ? { scene: name, sceneOrdinal: undefined }
+                    : {
+                        scene: undefined,
+                        sceneOrdinal: { index, sourceRevision: metadata.sourceRevision },
+                      };
+              if (model) edit(next);
+              else setPendingScene(next);
+            }}
           />
+          {selection.sceneOrdinal &&
+            selection.sceneOrdinal.sourceRevision !== metadata.sourceRevision && (
+              <p role="alert">{t('modelInspector.revisionChanged')}</p>
+            )}
           {!model && (
             <button
               type="button"
               className={button}
               disabled={!writable || scene === null}
-              onClick={() =>
-                void commit({ asset: ref(asset), ...(pendingScene ? { scene: pendingScene } : {}) })
-              }
+              onClick={() => void commit({ asset: ref(asset), ...pendingScene })}
             >
               {t('stageModel.attach')}
             </button>
@@ -356,7 +384,10 @@ export function StageModelInspector({
               />
               <details>
                 <summary>{t('stageModel.textures')}</summary>
-                {options.textures
+                {(
+                  resolved?.textures ??
+                  options.textures.filter(({ key }) => model.textureOverrides?.[key])
+                )
                   .filter(
                     ({ key, index }) =>
                       model.textureOverrides?.[key] ||

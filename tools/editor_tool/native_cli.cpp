@@ -2488,7 +2488,7 @@ int gltf_stage_import(const Arguments& args)
             continue;
         }
         if (flag != "--mode" && flag != "--scene" && flag != "--node" && flag != "--exclude-clip" &&
-            flag != "--source-revision" && flag != "--camera")
+            flag != "--source-revision" && flag != "--camera" && flag != "--scene-index")
             throw std::invalid_argument("Unknown Stage import option: " + flag);
         if (++i == c.size() || c[i].starts_with("--"))
             throw std::invalid_argument("Missing value for " + flag);
@@ -2506,6 +2506,8 @@ int gltf_stage_import(const Arguments& args)
             throw std::invalid_argument("Index is outside the supported range.");
         if (flag == "--camera")
             request["primaryCameraNode"] = index;
+        else if (flag == "--scene-index")
+            request["sceneIndex"] = index;
         else
             request[flag == "--node" ? "selectedNodes" : "excludedClips"].push_back(index);
     }

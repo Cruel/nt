@@ -204,8 +204,16 @@ ModelBindingResult resolve_model_name(const ModelBindingSource& source,
 
 Result<std::uint32_t, ModelBindingError>
 resolve_model_scene(const ModelBindingSource& source, std::optional<std::uint32_t> default_scene,
-                    std::optional<std::string_view> scene)
+                    std::optional<std::string_view> scene,
+                    const std::optional<ModelSceneOrdinal>& ordinal)
 {
+    if (ordinal) {
+        if (scene || ordinal->index >= source.scenes.size())
+            return IndexResult::failure(ModelBindingError::WrongScene);
+        if (source.source_revision.empty() || ordinal->source_revision != source.source_revision)
+            return IndexResult::failure(ModelBindingError::StaleRevision);
+        return IndexResult::success(ordinal->index);
+    }
     if (scene)
         return select_all({std::string(*scene), {}}, source.scenes.size(),
                           [&](auto i) { return source.scenes[i].name; });

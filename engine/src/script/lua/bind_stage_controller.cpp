@@ -224,7 +224,7 @@ int model_node(lua_State* state)
     if (handle && name)
         index = handle->context->model_node(handle->id, {name, size});
     else if (handle && lua_isinteger(state, 2) && lua_tointeger(state, 2) >= 0 &&
-             lua_tointeger(state, 2) < core::model_limits::scene_nodes) {
+             lua_tointeger(state, 2) < core::model_limits::asset_nodes) {
         const auto candidate = static_cast<std::uint32_t>(lua_tointeger(state, 2));
         if (handle->context->model_pose(handle->id, candidate))
             index = candidate;
@@ -345,7 +345,7 @@ template<bool Durable> int model_clip_command(lua_State* state)
         } else if (key == "clip" || key == "node") {
             auto& selector = key == "clip" ? command.clip : command.node;
             const auto limit =
-                key == "clip" ? core::model_limits::clips : core::model_limits::scene_nodes;
+                key == "clip" ? core::model_limits::clips : core::model_limits::asset_nodes;
             if (value && !value->empty())
                 selector = std::string(*value);
             else if (lua_isinteger(state, -1) && lua_tointeger(state, -1) >= 0 &&

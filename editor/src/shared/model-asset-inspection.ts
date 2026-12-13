@@ -26,6 +26,7 @@ export const modelAssetInspectionSchema = z.object({
         named.extend({
           children: z.array(index),
           mesh: index.nullable(),
+          textureMaterials: z.array(index),
           camera: index.nullable(),
           decomposable: z.boolean(),
           localMatrix: z.array(z.number().finite()).length(16).optional(),
@@ -89,6 +90,7 @@ export const modelStageImportRequestSchema = z
     label: z.string().min(1).max(256),
     sourceRevision,
     scene: z.string().optional(),
+    sceneIndex: index.optional(),
     mode: z.enum(['top-level', 'whole-scene', 'selected']),
     selectedNodes: z.array(index).max(100000),
     excludedClips: z.array(index).max(100000),

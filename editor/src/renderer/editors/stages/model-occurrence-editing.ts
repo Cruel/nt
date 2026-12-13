@@ -17,7 +17,17 @@ export function modelDrawableConflict(node: StageNodeData): boolean {
   );
 }
 
-export function modelSceneIndex(model: ModelInspectionMetadata, scene?: string): number | null {
+export function modelSceneIndex(
+  model: ModelInspectionMetadata,
+  scene?: string,
+  ordinal?: ModelAttachment['sceneOrdinal'],
+): number | null {
+  if (ordinal)
+    return scene === undefined &&
+      ordinal.sourceRevision === model.sourceRevision &&
+      model.scenes[ordinal.index]
+      ? ordinal.index
+      : null;
   if (scene === undefined) return model.defaultScene ?? (model.scenes.length === 1 ? 0 : null);
   const matches = model.scenes.flatMap((item, i) => (item.name === scene ? [i] : []));
   return matches.length === 1 ? matches[0]! : null;
@@ -48,7 +58,9 @@ export function modelOccurrenceSelectors(
   const sceneClips = model.clips.flatMap((clip, i) =>
     clip.channels.some(({ node }) => sceneNodeSet.has(node)) ? [i] : [],
   );
-  const slots = model.materials.flatMap((material, i) => (material.baseColorTexture ? [i] : []));
+  const slots = [
+    ...new Set(sceneNodes.flatMap((index) => model.nodes[index]!.textureMaterials)),
+  ].sort((a, b) => a - b);
   const keys = new Set(bindings.map(({ bindingKey }) => bindingKey));
   const resolvedBindings = new Map(model.bindings.map((item) => [item.bindingKey, item]));
   function selectors(
@@ -98,7 +110,7 @@ export function resolveModelOccurrenceEditor(
   bindings: readonly ModelBinding[],
   attachment: ModelAttachment,
 ) {
-  const scene = modelSceneIndex(model, attachment.scene);
+  const scene = modelSceneIndex(model, attachment.scene, attachment.sceneOrdinal);
   if (scene === null) throw new Error('Select a unique glTF scene.');
   const selectors = modelOccurrenceSelectors(model, bindings, scene);
   const resolve = (options: ModelSelector[], key: string) => {
@@ -153,9 +165,14 @@ export function resolveModelOccurrenceEditor(
       writers.add(key);
     }
   }
-  unique(selectors.textures, Object.keys(attachment.textureOverrides ?? {}));
+  const includedSlots = new Set(
+    [...included].flatMap((index) => model.nodes[index]!.textureMaterials),
+  );
+  const textures = selectors.textures.filter(({ index }) => includedSlots.has(index));
+  unique(textures, Object.keys(attachment.textureOverrides ?? {}));
   return {
     ...selectors,
+    textures,
     nodes,
     writable,
     clips,
@@ -295,6 +312,18 @@ export function modelRootOwnershipTransform(
   const wasOwned = before.rootTransformMode === 'stage-owned';
   const willOwn = next.rootTransformMode === 'stage-owned';
   if (!wasOwned && !willOwn) return undefined;
+  // A deliberate repair of a stale scene pin retains the authored Stage transform.
+  // Its previous rest frame is no longer available, so never attempt to lift it again.
+  if (
+    wasOwned &&
+    willOwn &&
+    before.sceneOrdinal &&
+    before.sceneOrdinal.sourceRevision !== metadata.sourceRevision &&
+    JSON.stringify(before.roots) === JSON.stringify(next.roots)
+  ) {
+    resolveModelOccurrenceEditor(metadata, bindings, next);
+    return undefined;
+  }
   const old = resolveModelOccurrenceEditor(metadata, bindings, before);
   const after = resolveModelOccurrenceEditor(metadata, bindings, next);
   if (old.scene !== after.scene || JSON.stringify(old.roots) !== JSON.stringify(after.roots))

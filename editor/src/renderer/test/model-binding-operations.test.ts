@@ -43,10 +43,31 @@ const model = modelAssetInspectionSchema.parse({
       { name: 'Other', roots: [2] },
     ],
     nodes: [
-      { name: 'Door', children: [3], mesh: 0, camera: null, decomposable: true },
-      { name: 'Door', children: [], mesh: 0, camera: null, decomposable: true },
-      { name: '', children: [], mesh: 0, camera: null, decomposable: true },
-      { name: 'Handle', children: [], mesh: 0, camera: null, decomposable: true },
+      {
+        name: 'Door',
+        children: [3],
+        mesh: 0,
+        textureMaterials: [],
+        camera: null,
+        decomposable: true,
+      },
+      {
+        name: 'Door',
+        children: [],
+        mesh: 0,
+        textureMaterials: [],
+        camera: null,
+        decomposable: true,
+      },
+      { name: '', children: [], mesh: 0, textureMaterials: [], camera: null, decomposable: true },
+      {
+        name: 'Handle',
+        children: [],
+        mesh: 0,
+        textureMaterials: [],
+        camera: null,
+        decomposable: true,
+      },
     ],
     clips: [
       {

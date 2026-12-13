@@ -25,6 +25,7 @@ const model: ModelInspectionMetadata = {
     name,
     children: [],
     mesh: 0,
+    textureMaterials: [],
     camera: null,
     decomposable: true,
   })),

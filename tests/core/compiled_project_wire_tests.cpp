@@ -1003,6 +1003,23 @@ TEST_CASE("Compiled Model attachments validate references and declare only reach
         root["modelNode"] = "Door";
         CHECK(decode_compiled_project(document));
     }
+    SECTION("Compiled Model node identities are asset-global")
+    {
+        raw["model"]["roots"] = {599};
+        raw["model"]["nodeOverrides"][0]["node"] = 600;
+        raw["model"]["nodeKeys"] = {{"door", 600}, {"root", 599}};
+        raw["model"]["playbackCatalog"] =
+            nlohmann::json::parse(R"({"nodeCount":601,"writableNodes":[600],"clips":[]})");
+        raw["model"]["playbackCatalog"]["nodeParents"][600] = 599;
+        raw["inputRegion"]["modelNode"] = "door";
+        const auto decoded = decode_compiled_project(document);
+        if (!decoded)
+            for (const auto& error : decoded.error())
+                WARN(error.code << ": " << error.message << " at " << error.json_pointer);
+        REQUIRE(decoded);
+        raw["model"]["nodeKeys"]["door"] = 601;
+        CHECK_FALSE(decode_compiled_project(document));
+    }
     SECTION("Tracked regions resolve explicit geometry and reject ambient ancestors")
     {
         raw["model"]["nodeKeys"] = {{"handle", 3}, {"root", 2}};

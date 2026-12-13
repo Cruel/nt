@@ -1997,6 +1997,12 @@ pinned_model_attachment_lowerer(const Json& project, const std::filesystem::path
             ModelOccurrenceSelectors selectors;
             if (authored.contains("scene"))
                 selectors.scene = authored.at("scene").get<std::string>();
+            if (authored.contains("sceneOrdinal")) {
+                const auto& ordinal = authored.at("sceneOrdinal");
+                selectors.scene_ordinal =
+                    ModelSceneOrdinal{ordinal.at("index").get<std::uint32_t>(),
+                                      ordinal.at("sourceRevision").get<std::string>()};
+            }
             if (authored.contains("roots"))
                 selectors.roots = authored.at("roots").get<std::vector<std::string>>();
             if (authored.value("rootTransformMode", "model-owned") == "stage-owned")

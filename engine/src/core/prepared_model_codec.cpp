@@ -240,7 +240,7 @@ bool valid_hierarchy(const PreparedModel& model)
 
 bool valid_model(const PreparedModel& model)
 {
-    if (model.nodes.size() >= absent || model.scenes.size() >= absent ||
+    if (model.nodes.size() > model_limits::asset_nodes || model.scenes.size() >= absent ||
         model.meshes.size() >= absent || model.materials.size() >= absent ||
         model.images.size() >= absent)
         return false;
@@ -531,6 +531,8 @@ DiagnosticResult<PreparedModel> decode_prepared_model(std::span<const std::byte>
             break;
     }
     const auto nodes = reader.count(80);
+    if (nodes > model_limits::asset_nodes)
+        return Output::failure(malformed("Prepared Model asset node budget exceeded."));
     for (std::size_t i = 0; i < nodes && reader.ok; ++i) {
         auto& node = model.nodes.emplace_back();
         node.name = reader.string();

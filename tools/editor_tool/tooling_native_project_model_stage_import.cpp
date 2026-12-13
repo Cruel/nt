@@ -103,6 +103,10 @@ bool valid_request(const Json& request)
     for (const auto* key : {"mode", "scene", "sourceRevision", "label"})
         if (request.contains(key) && !request.at(key).is_string())
             return false;
+    if (request.contains("sceneIndex") &&
+        (!valid_index(request.at("sceneIndex")) || request.contains("scene") ||
+         !request.contains("sourceRevision")))
+        return false;
     for (const auto* key : {"dryRun", "importCameras"})
         if (request.contains(key) && !request.at(key).is_boolean())
             return false;
@@ -315,6 +319,8 @@ Json native_project_plan_gltf_stage_import(const Json& request, const Json& reco
         return failure("model.import_mode", "Unknown Model Stage import mode.", stage_path);
     if (request.contains("scene"))
         selection.scene = request.at("scene").get<std::string>();
+    if (request.contains("sceneIndex"))
+        selection.scene_ordinal = ModelSceneOrdinal{request.at("sceneIndex").get<Index>(), revision};
     selection.selected_nodes = request.value("selectedNodes", std::vector<Index>{});
     selection.excluded_clips = request.value("excludedClips", std::vector<Index>{});
     selection.import_cameras = request.value("importCameras", true);
@@ -355,6 +361,10 @@ Json native_project_plan_gltf_stage_import(const Json& request, const Json& reco
             resolve_model_scene(model.binding_source, model.model.default_scene, name)) {
             attachment["scene"] = name;
             admitted.scene = name;
+        } else if (selection.scene_ordinal ||
+                   (model.model.default_scene != value.scene && model.model.scenes.size() != 1)) {
+            attachment["sceneOrdinal"] = {{"index", value.scene}, {"sourceRevision", revision}};
+            admitted.scene_ordinal = ModelSceneOrdinal{value.scene, revision};
         }
         if (selection.mode != ModelStageImportMode::WholeScene) {
             std::vector<std::string> roots;

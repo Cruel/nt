@@ -691,6 +691,7 @@ void prepare_materials(const cgltf_data& data, ModelPreparation& output)
 void prepare_hierarchy(const cgltf_data& data, ModelPreparation& output)
 {
     require(data.scenes_count, "Model must contain at least one glTF scene.");
+    budget(data.nodes_count <= model_limits::asset_nodes, "Model asset node budget exceeded.");
     budget(data.scenes_count <= max_scene_memberships, "Model scene metadata budget exceeded.");
     std::size_t remaining_memberships = max_scene_memberships;
     std::vector<std::optional<PreparedModelBounds>> bounds;
@@ -1057,7 +1058,12 @@ resolve_model_occurrence(const ModelPreparation& model,
             return failure("model.scene_selection", "Model preview scene is out of range.");
         scene_index = *selectors.preview_scene;
     } else {
-        const auto scene = resolve_model_scene(source, model.model.default_scene, selectors.scene);
+        const auto scene = resolve_model_scene(source, model.model.default_scene, selectors.scene,
+                                               selectors.scene_ordinal);
+        if (!scene)
+            if (scene.error() == ModelBindingError::StaleRevision)
+                return failure("model.scene_stale",
+                               "Model scene ordinal needs review after source revision change.");
         if (!scene)
             return failure("model.scene_selection",
                            "Model scene is missing or ambiguous; select a unique glTF scene.");

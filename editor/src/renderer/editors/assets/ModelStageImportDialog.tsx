@@ -47,8 +47,7 @@ export function ModelStageImportDialog({ session, revision, assetId, model, scen
   const scene = model.scenes[sceneIndex]!;
   const uniquelyNamed =
     scene.name !== '' && model.scenes.filter((item) => item.name === scene.name).length === 1;
-  const canSelectScene =
-    uniquelyNamed || model.defaultScene === sceneIndex || model.scenes.length === 1;
+  const canSelectScene = !!scene;
   const nodes = modelBindingTargets(model)
     .filter((target) => target.id.startsWith(`node:${sceneIndex}:`))
     .map((target) => ({ index: Number(target.id.split(':').at(-1)), label: target.label }));
@@ -83,7 +82,7 @@ export function ModelStageImportDialog({ session, revision, assetId, model, scen
         stageId,
         label: stageId,
         sourceRevision: model.sourceRevision,
-        ...(uniquelyNamed ? { scene: scene.name } : {}),
+        ...(uniquelyNamed ? { scene: scene.name } : { sceneIndex }),
         mode,
         selectedNodes: mode === 'selected' ? selected : [],
         excludedClips: excluded,

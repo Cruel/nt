@@ -100,6 +100,35 @@ TEST_CASE("Ozz conversion preserves stepped, cubic and uneven rotation spans", "
     REQUIRE_FALSE(impossible);
     CHECK(impossible.error().find("fidelity") != std::string::npos);
 }
+
+TEST_CASE("Ozz samples a multi-scene asset with more than 512 total nodes", "[model-ozz]")
+{
+    constexpr std::uint32_t nodes = 601, animated = 600;
+    ModelClipMetadata clip{"door",
+                           1,
+                           {{animated,
+                             ModelChannelPath::Translation,
+                             ModelInterpolation::Linear,
+                             {0, 1},
+                             {0, 0, 0, 1, 0, 0}}}};
+    auto converted = convert_model_clip(clip, nodes);
+    REQUIRE(converted);
+    PreparedModel model;
+    model.nodes.resize(nodes);
+    model.scenes = {{"first", {}}, {"second", {}}};
+    for (std::uint32_t i = 0; i < nodes; ++i)
+        model.scenes[i < 300 ? 0 : 1].roots.push_back(i);
+    model.clips.push_back(converted.value());
+    auto encoded = encode_prepared_model(model);
+    REQUIRE(encoded);
+    REQUIRE(decode_prepared_model(encoded.value()));
+    const auto pose = sample_model_clip(converted.value(), nodes, .5f);
+    REQUIRE(pose);
+    REQUIRE((*pose)[animated].position);
+    CHECK(std::abs((*pose)[animated].position->x - .5f) < .001f);
+    CHECK_FALSE(pose->front().position);
+    CHECK_FALSE(convert_model_clip(clip, model_limits::asset_nodes + 1));
+}
 } // namespace
 
 TEST_CASE("Disjoint Ozz writers preserve each other and respect occurrence locks", "[model-ozz]")

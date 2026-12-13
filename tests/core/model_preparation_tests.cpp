@@ -74,6 +74,14 @@ TEST_CASE("Host model preparation accepts multiple scenes without default", "[mo
     REQUIRE(prepared);
     REQUIRE(prepared.value().model.scenes.size() == 2);
     CHECK_FALSE(prepared.value().model.default_scene.has_value());
+    ModelOccurrenceSelectors selectors;
+    selectors.scene_ordinal = ModelSceneOrdinal{1, prepared.value().binding_source.source_revision};
+    const auto selected = resolve_model_occurrence(prepared.value(), {}, selectors);
+    REQUIRE(selected);
+    CHECK(selected.value().scene == 1);
+    selectors.scene_ordinal->source_revision = "stale";
+    CHECK(resolve_model_occurrence(prepared.value(), {}, selectors).error().code ==
+          "model.scene_stale");
     source["scene"] = 2;
     CHECK_FALSE(fixture.prepare(source));
     source.erase("scene");

@@ -19,11 +19,32 @@ const model: ModelInspectionMetadata = {
     { name: 'other', roots: [4] },
   ],
   nodes: [
-    { name: 'body', children: [1, 2], decomposable: true, mesh: 0, camera: null },
-    { name: 'door', children: [], decomposable: true, mesh: 0, camera: null },
-    { name: 'door', children: [], decomposable: false, mesh: 0, camera: null },
-    { name: 'stand', children: [], decomposable: true, mesh: 0, camera: null },
-    { name: 'body', children: [], decomposable: true, mesh: 0, camera: null },
+    {
+      name: 'body',
+      children: [1, 2],
+      decomposable: true,
+      mesh: 0,
+      textureMaterials: [],
+      camera: null,
+    },
+    { name: 'door', children: [], decomposable: true, mesh: 0, textureMaterials: [], camera: null },
+    {
+      name: 'door',
+      children: [],
+      decomposable: false,
+      mesh: 0,
+      textureMaterials: [],
+      camera: null,
+    },
+    {
+      name: 'stand',
+      children: [],
+      decomposable: true,
+      mesh: 0,
+      textureMaterials: [],
+      camera: null,
+    },
+    { name: 'body', children: [], decomposable: true, mesh: 0, textureMaterials: [], camera: null },
   ],
   clips: [
     {
@@ -154,6 +175,41 @@ describe('Model occurrence authoring admission', () => {
       resolveModelOccurrenceEditor(model, bindings, {
         ...occurrence,
         nodeOverrides: { 'right-door': { scale: [1, 1, 2] } },
+      }),
+    ).toThrow(/selector/i);
+  });
+
+  it('pins ambiguous scenes and restricts textures to the selected subtree', () => {
+    const metadata = structuredClone(model);
+    metadata.scenes[1]!.name = 'main';
+    expect(modelSceneIndex(metadata, 'main')).toBeNull();
+    expect(modelSceneIndex(metadata, undefined, { index: 1, sourceRevision })).toBe(1);
+    expect(modelSceneIndex(metadata, undefined, { index: 1, sourceRevision: 'stale' })).toBeNull();
+    metadata.materials = [
+      { name: 'wood', alphaMode: 'OPAQUE', doubleSided: false, baseColorTexture: { image: 0 } },
+      { name: 'metal', alphaMode: 'OPAQUE', doubleSided: false, baseColorTexture: { image: 1 } },
+      { name: 'wood', alphaMode: 'OPAQUE', doubleSided: false, baseColorTexture: { image: 2 } },
+    ];
+    metadata.nodes[0]!.textureMaterials = [0];
+    metadata.nodes[3]!.textureMaterials = [1];
+    metadata.nodes[4]!.textureMaterials = [2];
+    const placement = {
+      ...occurrence,
+      scene: undefined,
+      sceneOrdinal: { index: 0, sourceRevision },
+      roots: ['stand'],
+    };
+    expect(modelOccurrenceSelectors(metadata, bindings, 0).textures.map(({ key }) => key)).toEqual([
+      'wood',
+      'metal',
+    ]);
+    expect(
+      resolveModelOccurrenceEditor(metadata, bindings, placement).textures.map(({ key }) => key),
+    ).toEqual(['metal']);
+    expect(() =>
+      resolveModelOccurrenceEditor(metadata, bindings, {
+        ...placement,
+        textureOverrides: { wood: occurrence.asset },
       }),
     ).toThrow(/selector/i);
   });

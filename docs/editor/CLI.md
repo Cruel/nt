@@ -251,7 +251,7 @@ noveltea localization review <locale> <message-id>... [--dry-run]
 noveltea usages <collection> <id>
 noveltea asset audit
 noveltea asset import <path>... [--dry-run]
-noveltea stage import-gltf <asset-id> <stage-id> [--mode top-level|whole-scene|selected] [--scene <name>] [--node <index>]... [--exclude-clip <index>]... [--source-revision <hash>] [--camera <node-index>] [--no-cameras] [--dry-run]
+noveltea stage import-gltf <asset-id> <stage-id> [--mode top-level|whole-scene|selected] [--scene <name> | --scene-index <index>] [--node <index>]... [--exclude-clip <index>]... [--source-revision <hash>] [--camera <node-index>] [--no-cameras] [--dry-run]
 noveltea entity create <collection> <id> [--dry-run]
 noveltea entity rename <collection> <old-id> <new-id> [--dry-run] [--allow-possible-source-references]
 noveltea entity delete <collection> <id> [--dry-run] [--force] [--allow-possible-source-references]
@@ -308,7 +308,10 @@ scene names, node and clip indices (zero-based positions in the metadata
 arrays), and the Model's `sourceRevision`. Top-level objects are the default;
 `--mode whole-scene` creates a single Model occurrence and `--mode selected`
 takes one or more `--node` values. A multi-scene asset without a default needs
-an explicit `--scene`. If a selected subtree splits an animation, explicitly
+an explicit `--scene` or `--scene-index`. For unnamed or duplicate scene names,
+use `--scene-index` with `--source-revision` (required even for a dry run).
+The generated Stage pins its ordinal selector to that revision so a re-export
+cannot silently change the selected scene. If a selected subtree splits an animation, explicitly
 accept the omission with `--exclude-clip`. Commit requests with node, clip, or
 camera indices require `--source-revision` from inspection. The first imported
 camera is primary unless `--camera` selects another; `--no-cameras` generates

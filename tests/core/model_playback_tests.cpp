@@ -329,7 +329,7 @@ TEST_CASE("Model playback reconstruction preserves phase, ownership and entry se
 
     auto corrupt = saved;
     corrupt.entries.front().definition.channels = {
-        {model_limits::scene_nodes, ModelProperty::Translation}};
+        {model_limits::asset_nodes, ModelProperty::Translation}};
     CHECK_FALSE(ModelPlayback::restore(corrupt));
     corrupt = saved;
     corrupt.entries.front().elapsed = 4;
@@ -337,6 +337,26 @@ TEST_CASE("Model playback reconstruction preserves phase, ownership and entry se
     auto excluded = catalog;
     excluded.excluded.insert(0);
     CHECK_FALSE(restored.value().validate(excluded));
+}
+
+TEST_CASE("Model playback saves asset-global node indices beyond one scene", "[model-ozz]")
+{
+    constexpr std::uint32_t node = 600;
+    ModelPlaybackCatalog catalog{{{2, {{node, ModelProperty::Translation}}}}, {}, {}};
+    catalog.writable.resize(601);
+    catalog.writable[node] = true;
+    ModelPlayback playback;
+    REQUIRE(playback.play(catalog, {0}));
+    TransformOverride desired;
+    desired.scale = noveltea::Vec3{2, 3, 4};
+    REQUIRE(playback.override_node(catalog, node, desired, false));
+    REQUIRE(playback.advance(1, 0));
+    auto restored = ModelPlayback::restore(playback.save_snapshot());
+    REQUIRE(restored);
+    REQUIRE(restored.value().validate(catalog));
+    CHECK(restored.value() == playback);
+    catalog.writable[node] = false;
+    CHECK_FALSE(restored.value().validate(catalog));
 }
 
 TEST_CASE("Reconstructed Model clips preserve the authoritative sparse channel sample",

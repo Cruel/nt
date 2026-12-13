@@ -76,6 +76,13 @@ TEST_CASE("Model occurrences resolve scenes without implicit first-scene fallbac
     REQUIRE(resolve_model_scene(source, 1, "Missing").error() == ModelBindingError::Missing);
     source.scenes[1].name = "First";
     REQUIRE(resolve_model_scene(source, 1, "First").error() == ModelBindingError::Ambiguous);
+    source.source_revision = "revision-one";
+    const ModelSceneOrdinal pinned{1, source.source_revision};
+    REQUIRE(resolve_model_scene(source, {}, {}, pinned).value() == 1);
+    REQUIRE_FALSE(resolve_model_scene(source, {}, "First", pinned));
+    source.source_revision = "revision-two";
+    REQUIRE(resolve_model_scene(source, {}, {}, pinned).error() ==
+            ModelBindingError::StaleRevision);
     source.scenes.pop_back();
     REQUIRE(resolve_model_scene(source, {}, {}).value() == 0);
 }

@@ -339,6 +339,13 @@ export const modelAttachmentSchema = z
     castShadows: z.boolean().optional(),
     receiveShadows: z.boolean().optional(),
     scene: modelSelector.optional(),
+    sceneOrdinal: z
+      .object({
+        index: z.number().int().nonnegative().max(4294967295),
+        sourceRevision: z.string().regex(/^sha256:[0-9a-f]{64}$/u),
+      })
+      .strict()
+      .optional(),
     roots: z.array(modelSelector).min(1).max(512).optional(),
     rootTransformMode: z.enum(['model-owned', 'stage-owned']).optional(),
     excludedClips: z.array(modelSelector).max(128).optional(),

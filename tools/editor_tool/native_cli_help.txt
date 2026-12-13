@@ -62,7 +62,7 @@ Commands:
   asset audit
   asset inspect <id> [--provenance]
   stage import-gltf <asset-id> <stage-id> [--mode top-level|whole-scene|selected]
-      [--scene <name>] [--node <index>]... [--exclude-clip <index>]...
+      [--scene <name> | --scene-index <index>] [--node <index>]... [--exclude-clip <index>]...
       [--source-revision <hash>] [--camera <node-index>] [--no-cameras] [--dry-run]
   asset import <path>... [--dry-run] [--extract-textures]
   entity create <collection> <id> [--dry-run]

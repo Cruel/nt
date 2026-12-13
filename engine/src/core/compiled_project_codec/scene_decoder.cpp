@@ -523,7 +523,7 @@ std::optional<ModelPlaybackCommand> decode_model_playback_command(Decoder& decod
 
     ModelPlaybackCommand cmd{.owner = *owner, .target = std::move(*target), .action = *action};
     cmd.clip = decode_selector("clip", model_limits::clips);
-    cmd.node = decode_selector("node", model_limits::scene_nodes);
+    cmd.node = decode_selector("node", model_limits::asset_nodes);
     if (const auto it = value.find("fadeMs"); it != value.end()) {
         const auto duration =
             decoder.unsigned_integer<std::uint32_t>(*it, pointer_child(pointer, "fadeMs"));

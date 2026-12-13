@@ -2594,7 +2594,7 @@ void bind_runtime_capabilities(lua_State* state, LuaRuntimeBindingState* binding
                     return invalid_options();
             } else if (name == "clip" || name == "node") {
                 auto parsed = selector(value, name == "clip" ? core::model_limits::clips
-                                                             : core::model_limits::scene_nodes);
+                                                             : core::model_limits::asset_nodes);
                 if (!parsed)
                     return invalid_options();
                 (name == "clip" ? command.clip : command.node) = std::move(parsed);

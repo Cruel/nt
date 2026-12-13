@@ -158,7 +158,7 @@ bool valid_animation(Reader r, uint32_t nodes, uint32_t padded, float& duration)
 
 std::optional<ModelClipSections> inspect_model_clip(Bytes bytes, uint32_t nodes)
 {
-    if (!nodes || nodes > model_limits::scene_nodes || bytes.size() > model_limits::source_bytes)
+    if (!nodes || nodes > model_limits::asset_nodes || bytes.size() > model_limits::source_bytes)
         return {};
     Reader r{bytes};
     if (!r.tag("OZ1") || r.word() != nodes)

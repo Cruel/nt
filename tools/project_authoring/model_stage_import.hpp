@@ -19,6 +19,7 @@ struct ModelStageImportRequest {
     bool import_cameras = true;
     std::optional<std::uint32_t> primary_camera_node;
     float aspect = 16.0f / 9.0f;
+    std::optional<core::ModelSceneOrdinal> scene_ordinal;
 };
 
 struct ModelStageObject {

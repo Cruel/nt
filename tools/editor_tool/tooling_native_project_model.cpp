@@ -150,6 +150,12 @@ Json native_project_model_inspection(const fs::path& root, const Json& record)
                   {"mesh", nullable(node.mesh)},
                   {"camera", nullable(details.camera)},
                   {"decomposable", details.decomposable}};
+        std::set<std::uint32_t> slots;
+        if (node.mesh)
+            for (const auto& primitive : model.model.meshes[*node.mesh].primitives)
+                if (primitive.material && model.model.materials[*primitive.material].base_color_texture)
+                    slots.insert(*primitive.material);
+        item["textureMaterials"] = slots;
         if (const auto rest =
                 node.rest_trs ? node.rest_trs : decompose_model_rest_matrix(node.local)) {
             const auto rotation = local_matrix(Transform{.rotation = rest->rotation});

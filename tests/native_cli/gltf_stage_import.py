@@ -73,7 +73,7 @@ def witness(root):
     document = {
         "asset": {"version": "2.0"},
         "scenes": [{"name": "First", "nodes": roots},
-                   {"name": "Second", "nodes": [13]}],
+                   {"name": "Second", "nodes": [13]}, {"nodes": [13]}],
         "nodes": nodes,
         "buffers": [{"byteLength": len(payload)}],
         "bufferViews": [{"buffer": 0, "byteLength": 36},
@@ -194,6 +194,12 @@ def witness(root):
     whole = call(*base, "whole", "--scene", "Second", "--mode", "whole-scene")
     assert len(whole["stage"]["data"]["nodes"]) == 2
     assert whole["stage"]["data"]["nodes"][0]["model"]["rootTransformMode"] == "model-owned"
+    ordinal = call(*base, "unnamed-scene", "--scene-index", 2, "--source-revision", revision,
+                   "--mode", "whole-scene")
+    assert ordinal["stage"]["data"]["nodes"][0]["model"]["sceneOrdinal"] == {
+        "index": 2, "sourceRevision": revision}
+    rejected("model.source_revision", *base, "stale-ordinal", "--scene-index", 2,
+             "--source-revision", "invalid", "--dry-run")
     call("validate")
     if render:
         for stage_id in ("whole", "nested"):

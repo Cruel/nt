@@ -1642,7 +1642,7 @@ Result<void, Diagnostics> validate_stage_node(const StageNode& node,
             if (model->playback_catalog) {
                 const auto& catalog = *model->playback_catalog;
                 if (catalog.writable.empty() ||
-                    catalog.writable.size() > model_limits::scene_nodes ||
+                    catalog.writable.size() > model_limits::asset_nodes ||
                     catalog.clips.size() != model->ozz_clip_count)
                     return fail<void>("model.selection_invalid",
                                       "Invalid Model playback catalog dimensions.");
@@ -1674,7 +1674,7 @@ Result<void, Diagnostics> validate_stage_node(const StageNode& node,
                 if (name.empty() || clip >= model->ozz_clip_count)
                     return fail<void>("model.selection_invalid", "Invalid Model clip key.");
             for (const auto& [name, node_index] : model->node_keys)
-                if (name.empty() || node_index >= model_limits::scene_nodes ||
+                if (name.empty() || node_index >= model_limits::asset_nodes ||
                     (model->playback_catalog &&
                      node_index >= model->playback_catalog->writable.size()))
                     return fail<void>("model.selection_invalid", "Invalid Model node key.");

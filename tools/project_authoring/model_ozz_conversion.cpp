@@ -228,7 +228,7 @@ ConvertedModelClip convert_model_clip(const ModelClipMetadata& clip, uint32_t no
         return ConvertedModelClip::failure(
             "model.clip_fidelity: curve cannot meet Ozz fidelity or sampling bounds");
     };
-    if (!nodes || nodes > core::model_limits::scene_nodes || clip.channels.empty() ||
+    if (!nodes || nodes > core::model_limits::asset_nodes || clip.channels.empty() ||
         !std::isnormal(clip.duration) || clip.duration <= 0)
         return failure();
     Bytes masks(nodes);

@@ -46,6 +46,7 @@ const metadata: NonNullable<ModelAssetInspection['model']> = {
     name,
     children: [],
     mesh: 0,
+    textureMaterials: [0],
     camera: null,
     decomposable: true,
   })),

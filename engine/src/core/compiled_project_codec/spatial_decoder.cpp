@@ -292,7 +292,7 @@ std::optional<Model> decode_model(Decoder& decoder, const Json& value, const std
             const auto node_count = count_v ? decoder.unsigned_integer<std::uint32_t>(
                                                   *count_v, pointer_child(cp, "nodeCount"))
                                             : std::nullopt;
-            if (node_count && (*node_count == 0 || *node_count > model_limits::scene_nodes))
+            if (node_count && (*node_count == 0 || *node_count > model_limits::asset_nodes))
                 decoder.error(k_code_number, "Model playbackCatalog nodeCount out of range.",
                               pointer_child(cp, "nodeCount"));
             else if (node_count && writable_v && clips_v) {
@@ -512,7 +512,7 @@ std::optional<Model> decode_model(Decoder& decoder, const Json& value, const std
                     if (const auto* mask = field(item, "mask"))
                         for (auto index :
                              indices(*mask, pointer_child(ep, "mask"), model_limits::scene_nodes))
-                            if (index >= model_limits::scene_nodes ||
+                            if (index >= model_limits::asset_nodes ||
                                 !settings.mask.insert(index).second)
                                 decoder.error(k_code_number,
                                               "Invalid or duplicate Model mask node.",
@@ -545,7 +545,7 @@ std::optional<Model> decode_model(Decoder& decoder, const Json& value, const std
     decode_key_map("nodeKeys", result.node_keys,
                    result.playback_catalog
                        ? static_cast<std::uint32_t>(result.playback_catalog->writable.size())
-                       : model_limits::scene_nodes);
+                       : model_limits::asset_nodes);
     if (const auto* visibility = field(value, "nodeVisibility")) {
         const auto p = pointer_child(path, "nodeVisibility");
         if (!visibility->is_array() || visibility->size() > model_limits::scene_nodes)

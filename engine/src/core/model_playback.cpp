@@ -29,7 +29,7 @@ bool valid_layer_settings(const ModelLayerSettings& settings)
     return settings.mode <= ModelLayerMode::Additive && std::isfinite(settings.weight) &&
            settings.weight >= 0 && settings.weight <= 1 && settings.mask.size() <= 512 &&
            std::ranges::all_of(settings.mask,
-                               [](auto node) { return node < model_limits::scene_nodes; });
+                               [](auto node) { return node < model_limits::asset_nodes; });
 }
 
 bool valid_layer_mask(const ModelPlaybackCatalog& catalog, const ModelLayerSettings& settings)
@@ -665,7 +665,7 @@ DiagnosticResult<ModelPlayback> ModelPlayback::restore(const SavedModelPlayback&
                                                         : item.elapsed >= max_elapsed))
             return invalid("Saved Model Clip elapsed time is out of range.");
         for (const auto channel : def.channels)
-            if (channel.node >= model_limits::scene_nodes ||
+            if (channel.node >= model_limits::asset_nodes ||
                 channel.property > ModelProperty::Scale ||
                 (item.request.layer == 0 && !owned_channels.insert(channel).second))
                 return invalid("Saved Model Clips have invalid or overlapping channels.");
@@ -677,7 +677,7 @@ DiagnosticResult<ModelPlayback> ModelPlayback::restore(const SavedModelPlayback&
     }
     for (const auto& [node, override_entry] : saved.overrides) {
         const auto& delta = override_entry.additive_delta;
-        if (node >= model_limits::scene_nodes || override_entry.transform == TransformOverride{} ||
+        if (node >= model_limits::asset_nodes || override_entry.transform == TransformOverride{} ||
             override_entry.transform.pivot || override_entry.transform.billboard ||
             !valid_stage_transform_override(override_entry.transform) || delta.pivot ||
             delta.billboard || !valid_stage_transform_override(delta) ||
@@ -694,7 +694,7 @@ DiagnosticResult<ModelPlayback> ModelPlayback::restore(const SavedModelPlayback&
         restored.m_morph_weights.emplace(target, weight);
     }
     for (const auto& [node, visible] : saved.node_visibility) {
-        if (node >= model_limits::scene_nodes)
+        if (node >= model_limits::asset_nodes)
             return invalid("Invalid saved Model visibility override.");
         restored.m_node_visibility.emplace(node, visible);
     }

@@ -2041,7 +2041,7 @@ const sceneInstructionSchema = z.discriminatedUnion('kind', [
     paused: z.boolean().optional(),
     replace: z.boolean().optional(),
     seconds: finiteNumber.optional(),
-    node: z.union([z.string().min(1), z.number().int().min(0).max(511)]).optional(),
+    node: z.union([z.string().min(1), z.number().int().min(0).max(1023)]).optional(),
     layer: z.number().int().min(0).max(7).optional(),
     mode: z.enum(['override', 'additive']).optional(),
     weight: z.number().finite().min(0).max(1).optional(),
@@ -2345,7 +2345,7 @@ const dialogueSemanticCueSchema = z.discriminatedUnion('kind', [
     paused: z.boolean().optional(),
     replace: z.boolean().optional(),
     seconds: finiteNumber.optional(),
-    node: z.union([z.string().min(1), z.number().int().min(0).max(511)]).optional(),
+    node: z.union([z.string().min(1), z.number().int().min(0).max(1023)]).optional(),
     layer: z.number().int().min(0).max(7).optional(),
     mode: z.enum(['override', 'additive']).optional(),
     weight: z.number().finite().min(0).max(1).optional(),
@@ -3050,9 +3050,9 @@ const modelMorphChannelSchema = strict({
   target: modelIndex.max(63),
 });
 const modelPlaybackCatalogSchema = strict({
-  nodeCount: modelIndex.min(1).max(512),
-  writableNodes: z.array(modelIndex.max(511)).max(512),
-  nodeParents: z.array(modelIndex.max(511).nullable()).max(512).optional(),
+  nodeCount: modelIndex.min(1).max(1024),
+  writableNodes: z.array(modelIndex.max(1023)).max(512),
+  nodeParents: z.array(modelIndex.max(1023).nullable()).max(1024).optional(),
   morphChannels: z.array(modelMorphChannelSchema).max(32768).optional(),
   morphKeys: z
     .record(z.string().min(1), z.array(modelMorphChannelSchema).min(1).max(32768))
@@ -3064,11 +3064,11 @@ const modelPlaybackCatalogSchema = strict({
         channels: z
           .array(
             strict({
-              node: modelIndex.max(511),
+              node: modelIndex.max(1023),
               property: z.enum(['translation', 'rotation', 'scale']),
             }),
           )
-          .max(1536),
+          .max(3072),
         morphChannels: z.array(modelMorphChannelSchema).max(32768).optional(),
       }),
     )
@@ -3083,7 +3083,7 @@ const modelInitialClipWireSchema = strict({
   layer: modelIndex.max(7).optional(),
   mode: z.enum(['override', 'additive']).optional(),
   weight: finiteNumber.min(0).max(1).optional(),
-  mask: z.array(modelIndex.max(511)).max(512).optional(),
+  mask: z.array(modelIndex.max(1023)).max(512).optional(),
 });
 const modelWireSchema = strict({
   castShadows: z.boolean().optional(),
@@ -3115,9 +3115,9 @@ const modelWireSchema = strict({
   playbackCatalog: modelPlaybackCatalogSchema.optional(),
   clips: z.array(modelInitialClipWireSchema).max(128).optional(),
   clipKeys: z.record(z.string().min(1), modelIndex.max(127)).optional(),
-  nodeKeys: z.record(z.string().min(1), modelIndex.max(511)).optional(),
+  nodeKeys: z.record(z.string().min(1), modelIndex.max(1023)).optional(),
   nodeVisibility: z
-    .array(strict({ node: modelIndex.max(511), visible: z.boolean() }))
+    .array(strict({ node: modelIndex.max(1023), visible: z.boolean() }))
     .max(512)
     .optional(),
   morphWeights: z.record(z.string().min(1), finiteNumber.min(-4).max(4)).optional(),
@@ -3225,7 +3225,7 @@ const modelWireSchema = strict({
     }
     if (clips.some((entry) => entry.clip >= ozzClipCount || excluded.has(entry.clip))) return false;
     if (clipKeys && Object.values(clipKeys).some((index) => index >= ozzClipCount)) return false;
-    const nodeLimit = playbackCatalog ? playbackCatalog.nodeCount : 512;
+    const nodeLimit = playbackCatalog ? playbackCatalog.nodeCount : 1024;
     if (nodeKeys && Object.values(nodeKeys).some((index) => index >= nodeLimit)) return false;
     return true;
   },
@@ -3238,18 +3238,18 @@ const modelSpawnCatalogSchema = strict({
       strict({
         name: z.string(),
         model: modelWireSchema,
-        roots: z.array(modelIndex.max(511)).max(512),
+        roots: z.array(modelIndex.max(1023)).max(512),
         nodeMaterials: z
           .array(
             strict({
-              node: modelIndex.max(511),
+              node: modelIndex.max(1023),
               slots: z.array(modelIndex).max(64),
               name: z.string().optional(),
             }),
           )
           .max(512),
-        rootKeys: z.record(z.string().min(1), modelIndex.max(511)),
-        nodeBindings: z.record(z.string().min(1), modelIndex.max(511)).optional(),
+        rootKeys: z.record(z.string().min(1), modelIndex.max(1023)),
+        nodeBindings: z.record(z.string().min(1), modelIndex.max(1023)).optional(),
         textureKeys: z.record(z.string().min(1), modelIndex),
       }),
     )

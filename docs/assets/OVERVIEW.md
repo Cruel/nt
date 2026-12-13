@@ -95,6 +95,13 @@ shared geometry request independently of occurrence transforms. Native package e
 focused preview stage the same revision-verified prepared geometry and encoded image files
 under `assets/.prepared-models/<asset-id>/`. Editor Play uses the same native preparation and logical paths.
 
+Model Node indices are asset-global, with 512 nodes admitted per glTF scene and 1,024 per
+Model Asset (the Ozz skeleton capacity). Scene-local budgets constrain counts, not the indices
+used in playback, compiled catalogs, or saved overrides. For a scene without a unique name,
+author a `sceneOrdinal` pinned to the inspected source revision; a changed revision requires
+explicit review. Inspection metadata exposes texture material membership per Model Node so
+the Editor can restrict occurrence overrides to the selected subtrees.
+
 Image preparation parses encoded dimensions before decode,
 atomically expands its temporary reservation for encoded input, decoder output, upload copies, mip
 storage, and scratch, and rejects unsupported or overflowing dimensions before allocating those

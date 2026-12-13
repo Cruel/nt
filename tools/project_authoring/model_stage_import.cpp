@@ -63,8 +63,8 @@ Result fail(std::string code, std::string message)
 core::DiagnosticResult<ModelStageImportPlan>
 plan_model_stage_import(const ModelPreparation& model, const ModelStageImportRequest& request)
 {
-    const auto scene =
-        resolve_model_scene(model.binding_source, model.model.default_scene, request.scene);
+    const auto scene = resolve_model_scene(model.binding_source, model.model.default_scene,
+                                           request.scene, request.scene_ordinal);
     if (!scene)
         return fail("model.scene_selection", "Select a unique glTF scene.");
     if (!std::isfinite(request.aspect) || request.aspect <= 0)
