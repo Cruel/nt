@@ -2084,6 +2084,9 @@ bool GameHost::advance(GameHostAdvanceInput input)
                 [this](core::StageOccurrenceId owner) {
                     m_runtime_audio_adapter.retire_controller(owner);
                 });
+            if (initialized)
+                m_stage_controllers->set_model_pose_lookup(
+                    m_dependencies.controller_model_pose_lookup);
             if (!initialized) {
                 report_runtime_diagnostics(HostFrameStage::AdvanceRuntime,
                                            one({.code = "stage.controller_vm_initialization",

@@ -7736,6 +7736,157 @@ TEST_CASE("Stage Controller Model queries and commits preserve callback and dura
     CHECK(committed.at(right->key) == before.at(right->key));
 }
 
+TEST_CASE("Stage Controller Model spawning selects pinned subtrees and charges weighted budgets",
+          "[model-controller]")
+{
+    Fixture fixture("comprehensive.json", {}, [](nlohmann::json& document) {
+        add_model_playback_stage(document);
+        document["sessionStages"] = model_playback_mounts();
+        auto& prop = document["stages"].back()["nodes"].front();
+        prop["controller"] = nlohmann::json::parse(R"({
+            "script":{"kind":"script","id":"controller"},
+            "maxTransientNodes":4,
+            "dependencies":{"models":[{"kind":"asset","id":"model-prop"}]}
+        })");
+        document["resources"]["scripts"].push_back(
+            {{"id", "controller"}, {"source", {{"kind", "inline-lua"}, {"source", "return {}"}}}});
+        auto& asset = document["resources"]["assets"].back();
+        auto model = nlohmann::json::parse(R"({
+            "asset":{"kind":"asset","id":"model-prop"},"scene":0,"activeNodeCount":3,
+            "ozzClipCount":2,"structureHash":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "clipKeys":{"open":0,"excluded":1},"nodeKeys":{"door":0,"knob":1,"other":2},
+            "textures":[{"slot":0,"image":{"kind":"asset","id":"image-main"}}],
+            "playbackCatalog":{"nodeCount":3,"writableNodes":[0,1,2],
+                "nodeParents":[null,0,null],"clips":[
+                {"duration":2,"channels":[{"node":0,"property":"translation"}]},
+                {"duration":1,"channels":[{"node":2,"property":"scale"}]}]}
+        })");
+        asset["modelSpawn"] = {
+            {"defaultScene", 0},
+            {"scenes",
+             nlohmann::json::array({{{"name", "world"},
+                                     {"model", model},
+                                     {"roots", {0, 2}},
+                                     {"nodeMaterials", nlohmann::json::parse(R"([
+                 {"node":0,"slots":[0]},{"node":1,"slots":[]},{"node":2,"slots":[]}
+             ])")},
+                                     {"rootKeys", {{"door", 0}, {"knob", 1}, {"other", 2}}},
+                                     {"textureKeys", {{"paint", 0}}}}})}};
+    });
+    const auto started = dispatch_settled(*fixture.session, core::StartRuntimeInput{});
+    REQUIRE(started.diagnostics.empty());
+    REQUIRE(started.publication);
+    REQUIRE(started.publication->stages);
+    const auto snapshot = started.publication->stages;
+    const core::MountedStageNode* left = nullptr;
+    const core::MountedStageNode* right = nullptr;
+    for (const auto& stage : snapshot->stages)
+        for (const auto& node : stage.nodes)
+            if (node.authored.path.back().text() == "prop") {
+                if (stage.key.slot.text() == "left")
+                    left = &node;
+                if (stage.key.slot.text() == "right")
+                    right = &node;
+            }
+    REQUIRE(left);
+    REQUIRE(right);
+    const auto* graph = fixture.project.feature_contract();
+    REQUIRE(graph);
+    const auto allowlist = graph->controller_allowlist(*snapshot, left->occurrence);
+    REQUIRE(allowlist);
+    const auto image = core::AssetId::create("image-main").value();
+    CHECK_FALSE(allowlist.value().admitted.contains(image));
+    CHECK(allowlist.value().readiness.resources.contains(image));
+    CHECK(allowlist.value().readiness.required_features.contains("model-3d-ozz"));
+    auto& gateway = fixture.session->gateway();
+    runtime::RuntimeCapabilityIssuer issuer(gateway, gateway.generation());
+    ScriptRuntime controllers;
+    REQUIRE(controllers.initialize({&fixture.sources}));
+    REQUIRE(controllers.prepare_project_modules(fixture.project));
+    const auto environment = controllers.create_controller_environment();
+    REQUIRE(environment);
+    auto prepared = std::make_shared<core::PreparedModel>();
+    prepared->scenes = {{"world", {0, 2}}};
+    prepared->nodes.resize(3);
+    prepared->nodes[0].children = {1};
+    prepared->nodes[1].local[12] = 3;
+    auto bounds = std::make_shared<std::vector<std::optional<core::PreparedModelBounds>>>();
+    core::StageSnapshot published = *snapshot;
+    core::ModelPoseInputMap inputs;
+    bool reject = false;
+    std::size_t admissions = 0;
+    auto forest =
+        std::make_shared<StageControllerTransientForest>([&](const core::StageSnapshot& candidate) {
+            using Result = core::Result<void, core::Diagnostics>;
+            if (reject)
+                return Result::failure({{"test.reject", "Injected admission failure"}});
+            ++admissions;
+            published = candidate;
+            inputs.clear();
+            for (const auto& stage : candidate.stages)
+                for (const auto& node : stage.nodes)
+                    if (node.transient)
+                        inputs.emplace(node.occurrence,
+                                       std::make_shared<core::ModelPoseInputs>(
+                                           core::ModelPoseInputs{prepared, bounds, {}, {}}));
+            return Result::success();
+        });
+    forest->set_model_pose_lookup([&](core::StageOccurrenceId id) {
+        const auto found = inputs.find(id);
+        return found == inputs.end() ? std::shared_ptr<const core::ModelPoseInputs>{}
+                                     : found->second;
+    });
+    auto context = std::make_shared<StageControllerContext>(left->occurrence, &fixture.project,
+                                                            nullptr, forest);
+    core::StageEvaluationSamples samples;
+    const auto invoke = [&](std::string source) {
+        const auto result = controllers.invoke_controller_callback(
+            environment.value(), {.source = std::move(source), .chunk_name = "spawn-model"}, issuer,
+            core::ControllerCommandBatchInput{left->occurrence, left->key, {}}, context,
+            snapshot.get(), &samples);
+        if (!result)
+            UNSCOPED_INFO(result.error().message);
+        REQUIRE(result);
+        CHECK_FALSE((result.value().batch && !result.value().batch->commands.empty()));
+    };
+    invoke(R"(
+        local ctx = __nt_controller_ctx
+        local wrong, err = ctx:spawn_model({asset="image-main"})
+        assert(not wrong and err == "spatial.resource_not_admitted")
+        assert(not ctx:spawn_model({asset="model-prop", scene="missing"}))
+        assert(not ctx:spawn_model({asset="model-prop", roots={"door","knob"}}))
+        assert(not ctx:spawn_model({asset="model-prop", textureOverrides={paint="image-main"}}))
+        first = assert(ctx:spawn_model({asset="model-prop",roots={"door"},
+            inputRegions={{id="grab",modelNode="knob",shape="box"}}}))
+        local knob = assert(first:model_node("knob"))
+        assert(knob:local_matrix()[13] == 3)
+        assert(not first:model_node("other"))
+        assert(knob:set_position(5,0,0))
+        assert(knob:local_matrix()[13] == 5)
+        assert(not knob:commit_transform())
+        second = assert(ctx:spawn_model({asset="model-prop",roots={"door"}}))
+        local full, why = ctx:spawn_model({asset="model-prop",roots={"other"}})
+        assert(not full and why == "spatial.node_limit")
+    )");
+    CHECK(admissions == 2);
+    reject = true;
+    const auto before = published;
+    invoke(R"(
+        assert(not first:destroy())
+        assert(first:model_node("knob"))
+    )");
+    CHECK(published == before);
+    reject = false;
+    invoke(R"(
+        local ctx = __nt_controller_ctx
+        assert(first:destroy())
+        assert(not first:model_node("knob"))
+        third = assert(ctx:spawn_model({asset="model-prop",roots={"other"}}))
+    )");
+    CHECK(admissions == 4);
+    CHECK(fixture.session->presentation_state().model_playback_state().size() == 2);
+}
+
 TEST_CASE("runtime Lua Model playback commands share ordered durable arbitration", "[model-ozz]")
 {
     Fixture fixture("comprehensive.json", {}, [](nlohmann::json& document) {

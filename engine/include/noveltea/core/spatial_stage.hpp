@@ -133,6 +133,9 @@ struct Model {
     std::vector<ModelClipRequest> initial_clips = {};
     std::map<std::string, std::uint32_t> clip_keys = {};
     std::map<std::string, std::uint32_t> node_keys = {};
+    // Host-certified number of included glTF nodes, including empty/sheared
+    // nodes. Missing denotes legacy compiled data, never valid for transient use.
+    std::optional<std::uint32_t> active_node_count = std::nullopt;
 
     [[nodiscard]] ModelPlaybackCatalog effective_playback_catalog() const
     {
@@ -164,6 +167,28 @@ struct Model {
     }
     bool operator==(const Model&) const = default;
 };
+
+// Immutable per-Asset spawn metadata, prepared against the same pinned source
+// as the geometry artifact. No physical source parsing is performed in Lua.
+struct ModelSpawnScene {
+    std::string name;
+    Model model;
+    std::vector<std::uint32_t> roots;
+    std::map<std::uint32_t, std::vector<std::uint32_t>> node_materials;
+    std::map<std::string, std::uint32_t> texture_keys;
+    std::map<std::string, std::uint32_t> root_keys;
+    std::map<std::uint32_t, std::string> node_names = {};
+    std::map<std::string, std::uint32_t> node_bindings = {};
+};
+struct ModelSpawnCatalog {
+    std::optional<std::uint32_t> default_scene;
+    std::vector<ModelSpawnScene> scenes;
+};
+
+[[nodiscard]] Result<Model, Diagnostics>
+select_spawn_model(const ModelSpawnCatalog& catalog, std::optional<std::string_view> scene,
+                   const std::optional<std::vector<std::string>>& roots,
+                   const std::map<std::string, AssetId>& textures);
 
 // All durable playback entrypoints share selector resolution and arbitration.
 [[nodiscard]] Result<ModelPlayback, Diagnostics>

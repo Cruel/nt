@@ -104,7 +104,7 @@ std::optional<Model> decode_model(Decoder& decoder, const Json& value, const std
     if (!decoder.object(value, path,
                         {"asset", "scene", "roots", "rootTransformMode", "nodeOverrides",
                          "textures", "excludedClips", "ozzClipCount", "structureHash",
-                         "playbackCatalog", "clips", "clipKeys", "nodeKeys"}))
+                         "playbackCatalog", "clips", "clipKeys", "nodeKeys", "activeNodeCount"}))
         return std::nullopt;
     auto asset = reference_field<AssetId>(decoder, value, path, "asset", "asset", true);
     const auto* scene_value = decoder.member(value, "scene", path);
@@ -114,6 +114,15 @@ std::optional<Model> decode_model(Decoder& decoder, const Json& value, const std
     if (!asset || !scene)
         return std::nullopt;
     Model result{*asset, {*scene, std::nullopt, false, {}}, {}, {}};
+    if (const auto* count = field(value, "activeNodeCount")) {
+        auto n =
+            decoder.unsigned_integer<std::uint32_t>(*count, pointer_child(path, "activeNodeCount"));
+        if (!n || *n > model_limits::scene_nodes)
+            decoder.error(k_code_number, "Invalid Model active node count.",
+                          pointer_child(path, "activeNodeCount"));
+        else
+            result.active_node_count = *n;
+    }
     if (const auto* count = decoder.member(value, "ozzClipCount", path))
         result.ozz_clip_count =
             decoder.unsigned_integer<std::uint32_t>(*count, pointer_child(path, "ozzClipCount"))
@@ -2133,6 +2142,136 @@ std::optional<StageOutput> output(Decoder& decoder, const Json& value, const std
 }
 
 } // namespace
+
+std::shared_ptr<const ModelSpawnCatalog> decode_model_spawn_catalog(Decoder& decoder,
+                                                                    const Json& value,
+                                                                    std::string_view pointer,
+                                                                    const AssetId& asset)
+{
+    const std::string path(pointer);
+    const auto invalid = [&]() -> std::shared_ptr<const ModelSpawnCatalog> {
+        decoder.error(k_code_type, "Invalid Model spawn catalog.", path);
+        return {};
+    };
+    if (!decoder.object(value, path, {"defaultScene", "scenes"}))
+        return invalid();
+    const auto* scenes = decoder.member(value, "scenes", path);
+    if (!scenes || !scenes->is_array() || scenes->empty() ||
+        scenes->size() > model_limits::scene_nodes)
+        return invalid();
+    ModelSpawnCatalog catalog;
+    if (const auto* index = field(value, "defaultScene")) {
+        catalog.default_scene =
+            decoder.unsigned_integer<std::uint32_t>(*index, pointer_child(path, "defaultScene"));
+        if (!catalog.default_scene || *catalog.default_scene >= scenes->size())
+            return invalid();
+    }
+    const auto indices = [&](const Json& wire, const std::string& p,
+                             std::uint32_t bound) -> std::optional<std::vector<std::uint32_t>> {
+        if (!wire.is_array() || wire.size() > bound)
+            return std::nullopt;
+        auto result =
+            decoder.array<std::uint32_t>(wire, p, [&](const Json& item, const std::string& ip) {
+                return decoder.unsigned_integer<std::uint32_t>(item, ip);
+            });
+        if (!result || std::ranges::any_of(*result, [&](auto n) { return n >= bound; }) ||
+            std::set<std::uint32_t>(result->begin(), result->end()).size() != result->size())
+            return std::nullopt;
+        return result;
+    };
+    for (std::size_t i = 0; i < scenes->size(); ++i) {
+        const auto& wire = (*scenes)[i];
+        const auto p = pointer_child(pointer_child(path, "scenes"), std::to_string(i));
+        if (!decoder.object(wire, p,
+                            {"name", "model", "roots", "nodeMaterials", "rootKeys", "textureKeys",
+                             "nodeBindings"}))
+            return invalid();
+        const auto* name_wire = decoder.member(wire, "name", p);
+        const auto* model_wire = decoder.member(wire, "model", p);
+        const auto* roots_wire = decoder.member(wire, "roots", p);
+        const auto* materials = decoder.member(wire, "nodeMaterials", p);
+        auto name = name_wire ? decoder.string(*name_wire, pointer_child(p, "name")) : std::nullopt;
+        auto model = model_wire ? decode_model(decoder, *model_wire, pointer_child(p, "model"))
+                                : std::nullopt;
+        if (!name || !model || model->asset != asset || model->occurrence.scene != i ||
+            model->occurrence.roots || model->occurrence.stage_owned_root ||
+            !model->occurrence.local_overrides.empty() || !model->initial_clips.empty() ||
+            !model->excluded_clips.empty() || !model->active_node_count ||
+            (model->playback_catalog && !model->playback_catalog->parents) ||
+            (!model->playback_catalog && *model->active_node_count != 0) || !roots_wire ||
+            !materials || !materials->is_array() || materials->size() != *model->active_node_count)
+            return invalid();
+        const auto count =
+            model->playback_catalog
+                ? static_cast<std::uint32_t>(model->playback_catalog->writable.size())
+                : 0u;
+        auto roots = indices(*roots_wire, pointer_child(p, "roots"), count);
+        if (!roots)
+            return invalid();
+        ModelSpawnScene scene{std::move(*name), std::move(*model), std::move(*roots), {}, {}, {}};
+        for (const auto& entry : *materials) {
+            const auto mp = pointer_child(p, "nodeMaterials");
+            if (!decoder.object(entry, mp, {"node", "slots", "name"}))
+                return invalid();
+            const auto* node = decoder.member(entry, "node", mp);
+            const auto* slots = decoder.member(entry, "slots", mp);
+            auto index = node ? decoder.unsigned_integer<std::uint32_t>(*node, mp) : std::nullopt;
+            // Material indices are asset-wide; only the number of selected texture slots
+            // is bounded, not the numeric index of a material.
+            if (!index || *index >= count || !slots || !slots->is_array() ||
+                slots->size() > model_limits::texture_slots)
+                return invalid();
+            auto list = decoder.array<std::uint32_t>(
+                *slots, mp, [&](const Json& item, const std::string& ip) {
+                    return decoder.unsigned_integer<std::uint32_t>(item, ip);
+                });
+            if (!list || !scene.node_materials.emplace(*index, std::move(*list)).second)
+                return invalid();
+            if (const auto* raw_name = field(entry, "name")) {
+                auto node_name = decoder.string(*raw_name, pointer_child(mp, "name"));
+                if (!node_name)
+                    return invalid();
+                scene.node_names.emplace(*index, std::move(*node_name));
+            }
+        }
+        const auto key_map = [&](const char* key, auto& out, bool nodes) {
+            const auto* map = decoder.member(wire, key, p);
+            if (!map || !map->is_object())
+                return false;
+            for (const auto& [name, raw] : map->items()) {
+                auto index = decoder.unsigned_integer<std::uint32_t>(raw, pointer_child(p, key));
+                if (name.empty() || !index ||
+                    (nodes ? !scene.node_materials.contains(*index)
+                           : std::ranges::none_of(scene.node_materials, [&](const auto& entry) {
+                                 return std::ranges::find(entry.second, *index) !=
+                                        entry.second.end();
+                             })))
+                    return false;
+                out.emplace(name, *index);
+            }
+            return true;
+        };
+        if (!key_map("rootKeys", scene.root_keys, true) ||
+            !key_map("textureKeys", scene.texture_keys, false))
+            return invalid();
+        if (wire.contains("nodeBindings") && !key_map("nodeBindings", scene.node_bindings, true))
+            return invalid();
+        if (!scene.node_names.empty() && scene.node_names.size() != scene.node_materials.size())
+            return invalid();
+        if (!catalog.scenes.empty() &&
+            (scene.model.structure_hash != catalog.scenes.front().model.structure_hash ||
+             scene.model.ozz_clip_count != catalog.scenes.front().model.ozz_clip_count))
+            return invalid();
+        // Verify that the complete tree really has the certified number of nodes.
+        ModelSpawnCatalog probe{0, {scene}};
+        auto selection = select_spawn_model(probe, std::nullopt, std::nullopt, {});
+        if (!selection || selection.value().active_node_count != scene.model.active_node_count ||
+            selection.value().textures != scene.model.textures)
+            return invalid();
+        catalog.scenes.push_back(std::move(scene));
+    }
+    return std::make_shared<const ModelSpawnCatalog>(std::move(catalog));
+}
 
 std::optional<CompositionValue> decode_composition_value(Decoder& decoder, const Json& value,
                                                          const std::string& path)

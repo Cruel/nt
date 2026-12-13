@@ -23,6 +23,9 @@ compiled_feature_resources(std::span<const compiled::AssetResource> assets,
                            std::span<const compiled::MaterialInterfaceResource> materials,
                            const compiled::Typography& typography = {});
 
+[[nodiscard]] std::set<FeatureResource>
+compiled_model_ozz_resources(std::span<const compiled::AssetResource> assets);
+
 [[nodiscard]] std::vector<FeatureDependency>
 compiled_typography_roots(const compiled::Typography& typography);
 
@@ -71,7 +74,8 @@ public:
             std::span<const compiled::InteractableDefinition> interactables = {},
             std::span<const compiled::ArchetypeDefinition> archetypes = {},
             std::span<const compiled::SceneDefinition> scenes = {},
-            const compiled::Localization* localization = nullptr);
+            const compiled::Localization* localization = nullptr,
+            const std::set<FeatureResource>& model_ozz_resources = {});
 
     [[nodiscard]] const FeatureClosure& validation() const { return m_declared; }
     [[nodiscard]] const FeatureClosure& package_inclusion() const { return m_declared; }

@@ -1194,6 +1194,66 @@ void collect_model_demands(std::vector<StructuredAssetRequestDescriptor>& reques
             }
 }
 
+void collect_controller_model_demands(std::vector<StructuredAssetRequestDescriptor>& requests,
+                                      const core::StageSnapshot& snapshot,
+                                      const core::FeatureContractGraph& graph,
+                                      const ModelAssetLookup& assets,
+                                      const ModelImageLookup& images,
+                                      core::Diagnostics& diagnostics)
+{
+    // Group by Model Asset and union only the images reachable by Controllers
+    // which can instantiate that Asset. This prefetches leases, not authority.
+    std::map<core::AssetId, std::set<core::AssetId>> scopes;
+    for (const auto& stage : snapshot.stages)
+        for (const auto& node : stage.nodes) {
+            if (!std::ranges::any_of(node.attachments, [](const auto& item) {
+                    return std::holds_alternative<core::StageControllerAttachment>(item);
+                }))
+                continue;
+            auto scope = graph.controller_allowlist(snapshot, node.occurrence);
+            if (!scope) {
+                diagnostics.insert(diagnostics.end(), scope.error().begin(), scope.error().end());
+                continue;
+            }
+            std::set<core::AssetId> candidates;
+            std::set<core::AssetId> models;
+            for (const auto& resource : scope.value().readiness.resources)
+                if (const auto* id = std::get_if<core::AssetId>(&resource))
+                    if (const auto* asset = assets(*id)) {
+                        if (asset->kind == core::compiled::AssetKind::Image)
+                            candidates.insert(*id);
+                        else if (asset->model_spawn)
+                            models.insert(*id);
+                    }
+            for (const auto& model : models)
+                scopes[model].insert(candidates.begin(), candidates.end());
+        }
+    for (const auto& [id, candidates] : scopes) {
+        const auto* asset = assets(id);
+        const auto path = "project:/" + core::prepared_model_path(id.text());
+        const auto request = std::ranges::find_if(requests, [&](const auto& entry) {
+            const auto* geometry = std::get_if<ModelAssetRequest>(&entry.request);
+            return geometry && geometry->path == path;
+        });
+        if (!asset || !asset->model_spawn || request == requests.end())
+            continue;
+        std::vector<TextureAssetRequest> overrides;
+        for (const auto& image : candidates)
+            if (auto value = images(image))
+                overrides.push_back(std::move(*value));
+        for (const auto& scene : asset->model_spawn->scenes) {
+            ModelTextureDemand demand{scene.model.occurrence, {}, overrides};
+            for (const auto& [slot, image] : scene.model.textures)
+                if (auto value = images(image))
+                    demand.images.emplace(slot, std::move(*value));
+                else
+                    diagnostics.push_back(
+                        {"model.texture_missing", "Missing Model binding Image: " + image.text()});
+            request->model_demands.push_back(std::move(demand));
+        }
+    }
+}
+
 core::DiagnosticResult<std::map<std::uint32_t, TextureAssetRequest>>
 model_texture_requests(const ModelAsset& asset, const ModelTextureDemand& demand)
 {
@@ -1238,20 +1298,53 @@ model_texture_requests(const ModelAsset& asset, const ModelTextureDemand& demand
     return Output::success(std::move(result));
 }
 
+std::vector<TextureAssetRequest>
+model_override_texture_requests(const ModelAsset& asset, const ModelTextureDemand& demand,
+                                const std::map<std::uint32_t, TextureAssetRequest>& defaults)
+{
+    std::vector<TextureAssetRequest> result;
+    if (demand.override_images.empty())
+        return result;
+    // Overrides retain slot wrap modes and use the Image's physical filtering.
+    // Only distinct wrap pairs need variants, regardless of material count.
+    std::set<std::pair<core::ModelWrap, core::ModelWrap>> wraps;
+    for (const auto& [index, request] : defaults) {
+        (void)request;
+        const auto& slot = *asset.model.materials[index].base_color_texture;
+        wraps.emplace(slot.wrap_u, slot.wrap_v);
+    }
+    for (const auto& image : demand.override_images)
+        for (const auto& [u, v] : wraps) {
+            core::PreparedModelTextureSlot slot{};
+            slot.wrap_u = u;
+            slot.wrap_v = v;
+            TextureAssetRequest request{.path = image.path};
+            request.model_sampling =
+                model_texture_sampling(slot, image.sampler == MaterialTextureSampler::ClampNearest
+                                                 ? core::compiled::ImageSampling::Nearest
+                                                 : core::compiled::ImageSampling::Linear);
+            result.push_back(std::move(request));
+        }
+    return result;
+}
+
 static void collect_package_models(MandatoryAssetDependencyClosure& result,
                                    const StructuredAssetDependencyIndex::Impl& impl,
                                    const core::StageSnapshot& snapshot)
 {
-    collect_model_demands(
-        result.requests, snapshot,
-        [&](const core::AssetId& id) -> std::optional<TextureAssetRequest> {
-            const auto* image = impl.find_asset(id);
-            if (!image || !image->sampling)
-                return std::nullopt;
-            return std::get<TextureAssetRequest>(
-                texture_descriptor(*image, impl.source_generation, false).request);
-        },
-        result.diagnostics);
+    const auto image_lookup = [&](const core::AssetId& id) -> std::optional<TextureAssetRequest> {
+        const auto* image = impl.find_asset(id);
+        if (!image || !image->sampling)
+            return std::nullopt;
+        return std::get<TextureAssetRequest>(
+            texture_descriptor(*image, impl.source_generation, false).request);
+    };
+    collect_model_demands(result.requests, snapshot, image_lookup, result.diagnostics);
+    if (const auto* graph = impl.package->project().feature_contract())
+        collect_controller_model_demands(
+            result.requests, snapshot, *graph,
+            [&](const core::AssetId& id) { return impl.find_asset(id); }, image_lookup,
+            result.diagnostics);
 }
 
 MandatoryAssetDependencyClosure MandatoryAssetDependencyCollector::collect_spatial_residency(

@@ -2554,9 +2554,17 @@ const assetResourceSchema = z
     strict({
       aliases: z.array(z.string().min(1)),
       id,
-      kind: z.enum(['font', 'video', 'text', 'data', 'binary', 'model']),
+      kind: z.enum(['font', 'video', 'text', 'data', 'binary']),
       path: z.string().min(1),
       localized: z.array(localizedAssetRealizationSchema).optional(),
+    }),
+    strict({
+      aliases: z.array(z.string().min(1)),
+      id,
+      kind: z.literal('model'),
+      path: z.string().min(1),
+      localized: z.array(localizedAssetRealizationSchema).optional(),
+      modelSpawn: z.lazy(() => modelSpawnCatalogSchema).optional(),
     }),
     strict({
       aliases: z.array(z.string().min(1)),
@@ -3023,6 +3031,7 @@ const modelInitialClipWireSchema = strict({
 });
 const modelWireSchema = strict({
   ozzClipCount: modelIndex.max(128),
+  activeNodeCount: modelIndex.max(512).optional(),
   structureHash: z.string().regex(/^[a-f0-9]{64}$/u),
   asset: assetReferenceSchema,
   scene: modelIndex,
@@ -3095,6 +3104,31 @@ const modelWireSchema = strict({
   },
   'Invalid Model playback metadata or excluded clip',
 );
+const modelSpawnCatalogSchema = strict({
+  defaultScene: modelIndex.optional(),
+  scenes: z
+    .array(
+      strict({
+        name: z.string(),
+        model: modelWireSchema,
+        roots: z.array(modelIndex.max(511)).max(512),
+        nodeMaterials: z
+          .array(
+            strict({
+              node: modelIndex.max(511),
+              slots: z.array(modelIndex).max(64),
+              name: z.string().optional(),
+            }),
+          )
+          .max(512),
+        rootKeys: z.record(z.string().min(1), modelIndex.max(511)),
+        nodeBindings: z.record(z.string().min(1), modelIndex.max(511)).optional(),
+        textureKeys: z.record(z.string().min(1), modelIndex),
+      }),
+    )
+    .min(1)
+    .max(512),
+});
 const stageNodeWireFields = strict({
   id,
   transform: spatialTransformSchema.optional(),
@@ -3198,38 +3232,47 @@ const stageNodeWireSchema: z.ZodType<StageNodeWire> = z.lazy(() =>
         path: ['id'],
         message: "Camera node ID 'inherit' is reserved for Room mount policy",
       })
-      .refine((node) => {
-        const tracked = [node.inputRegion, ...(node.inputRegions ?? [])].filter(
-          (region) => region?.modelNode !== undefined,
-        );
-        if (tracked.length === 0) return true;
-        const catalog = node.model?.playbackCatalog;
-        const keys = node.model?.nodeKeys;
-        const parents = catalog?.nodeParents;
-        if (!catalog || !keys || !parents) return false;
-        const ancestors = new Set<number>();
-        for (const region of tracked) {
-          if (!region?.modelNode || !Object.hasOwn(keys, region.modelNode) ||
+      .refine(
+        (node) => {
+          const tracked = [node.inputRegion, ...(node.inputRegions ?? [])].filter(
+            (region) => region?.modelNode !== undefined,
+          );
+          if (tracked.length === 0) return true;
+          const catalog = node.model?.playbackCatalog;
+          const keys = node.model?.nodeKeys;
+          const parents = catalog?.nodeParents;
+          if (!catalog || !keys || !parents) return false;
+          const ancestors = new Set<number>();
+          for (const region of tracked) {
+            if (
+              !region?.modelNode ||
+              !Object.hasOwn(keys, region.modelNode) ||
               (region.shape !== 'rect' && region.shape !== 'box') ||
-              region.sampleVisualAlpha || (region.highlight && region.highlight.kind !== 'none') || region.polygon)
-            return false;
-          let current: number | null = keys[region.modelNode]!;
-          const path = new Set<number>();
-          while (current !== null) {
-            if (current >= parents.length || path.has(current)) return false;
-            path.add(current);
-            ancestors.add(current);
-            current = parents[current]!;
+              region.sampleVisualAlpha ||
+              (region.highlight && region.highlight.kind !== 'none') ||
+              region.polygon
+            )
+              return false;
+            let current: number | null = keys[region.modelNode]!;
+            const path = new Set<number>();
+            while (current !== null) {
+              if (current >= parents.length || path.has(current)) return false;
+              path.add(current);
+              ancestors.add(current);
+              current = parents[current]!;
+            }
           }
-        }
-        return !(node.model?.clips ?? []).some(
-          (entry) => entry.clock === 'ambient' &&
-            catalog.clips[entry.clip]?.channels.some((channel) => ancestors.has(channel.node)),
-        );
-      }, {
-        path: ['model'],
-        message: 'Invalid tracked Model Node geometry, ancestry or ambient clip writer',
-      }),
+          return !(node.model?.clips ?? []).some(
+            (entry) =>
+              entry.clock === 'ambient' &&
+              catalog.clips[entry.clip]?.channels.some((channel) => ancestors.has(channel.node)),
+          );
+        },
+        {
+          path: ['model'],
+          message: 'Invalid tracked Model Node geometry, ancestry or ambient clip writer',
+        },
+      ),
   ),
 );
 const roomMountMappingSchema = z
@@ -3874,10 +3917,13 @@ export function computeCompiledProjectSaveContract(
             })),
           }
         : {}),
-      assets: project.resources.assets.map((asset) =>
-        asset.kind === 'audio' && asset.audioLoop
-          ? { id: asset.id, audioLoop: asset.audioLoop }
-          : asset.id,
+      assets: project.resources.assets.map(
+        (asset): CanonicalJson =>
+          asset.kind === 'audio' && asset.audioLoop
+            ? { id: asset.id, audioLoop: asset.audioLoop }
+            : asset.kind === 'model' && asset.modelSpawn
+              ? { id: asset.id, modelStructure: asset.modelSpawn.scenes[0]!.model.structureHash }
+              : asset.id,
       ),
       layouts: project.resources.layouts.map((layout) =>
         layout.contract?.state

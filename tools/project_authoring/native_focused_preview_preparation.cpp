@@ -604,7 +604,7 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
                 layout = nullptr;
             presentation_project["prefetchHints"] = Json::object();
         }
-        const auto resources = lower_static_authoring_resources(presentation_project);
+        auto resources = lower_static_authoring_resources(presentation_project);
         const auto messages = lower_authoring_messages(presentation_project, !room || interactive);
         const auto layouts = lower_focused_layout_resources(presentation_project, messages);
         auto compiled_localization = lower_compiled_localization(presentation_project, messages);
@@ -615,10 +615,6 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
         for (auto& definition : compiled_localization["locales"])
             if (definition.at("locale") != physical_locale)
                 definition["fontStack"] = Json::array();
-        const auto typed_catalog = core::editor::decode_focused_resource_catalog_text(
-            Json{{"assets", resources.at("assets")}, {"layouts", layouts}}.dump());
-        if (!typed_catalog)
-            throw Failure(4, diagnostic_message(typed_catalog.error()));
         // Focused documents mount the effective Room stacks, not archetype templates.
         std::optional<std::pair<std::string, std::uint32_t>> preview_scene;
         if (standalone_model && options.model_scene)
@@ -630,6 +626,11 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
             pinned_controller_source_reader(staging.sources, staging.revisions);
         infer_stage_controller_resources(spatial, resources.at("scripts"), controller_source_reader,
                                          project.value("inputActions", Json::object()));
+        lower_controller_model_catalogs(resources["assets"], spatial, model_lowerer);
+        const auto typed_catalog = core::editor::decode_focused_resource_catalog_text(
+            Json{{"assets", resources.at("assets")}, {"layouts", layouts}}.dump());
+        if (!typed_catalog)
+            throw Failure(4, diagnostic_message(typed_catalog.error()));
         Json initial_room_project;
         std::optional<FocusedRoomSemantics> room_semantics;
         std::optional<FocusedRoomExecution> room_execution;
@@ -1271,7 +1272,8 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
         }
         const auto graph = core::FeatureContractGraph::compile(
             *typed.value().definitions, catalog, {}, override_roots, &kinds, {}, {}, {}, {}, {},
-            typed.value().localization ? &*typed.value().localization : nullptr);
+            typed.value().localization ? &*typed.value().localization : nullptr,
+            core::compiled_model_ozz_resources(typed_catalog.value().assets));
         if (!graph)
             throw Failure(4, diagnostic_message(graph.error()));
         if (!standalone_layout && !room) {

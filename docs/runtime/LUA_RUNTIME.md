@@ -175,6 +175,21 @@ unique names, or zero-based indices; excluded clips fail closed. Disposable Mode
 cannot change authored tracked-region hit geometry. Durable commands are unavailable to
 preview Controllers and modal Stage Activities.
 
+`ctx:spawn_model({asset="door", scene="Main", roots={"door-node"},
+textureOverrides={paint="blue"}})` instantiates a pinned Model Asset in a World Stage.
+Omit `scene` to use its default or sole scene; omit `roots` to include the whole scene.
+Root selectors and material slots use Model binding keys or unambiguous source names.
+An optional `parent` is a live Stage Node handle. `position`, `scale` and `pivot` use the
+same vector tables as other transient spawns. To attach explicit transient hit geometry,
+pass `inputRegions={{id="grab", modelNode="door-node", shape="box",
+minimum={x=-0.5,y=-0.5,z=-0.5}, maximum={x=0.5,y=0.5,z=0.5}}}`; these regions follow the
+disposable Model pose. Models and override Images must be directly admitted by the owning
+Controller's inferred or explicit dependencies. Asset-bound textures are readied transitively,
+without becoming directly authorized spawn inputs. Each Model consumes the number of included
+glTF nodes (at least one) from both transient node budgets; each Controller may own at most
+64 live Models. Failed selection, budget, or presentation admission returns `nil, err`
+without publishing the candidate.
+
 For remappable controls, declare a Project Input Action in `project.yaml`, for example
 `inputActions: {move_right: {keyboard: [right, d], gamepad: [gamepad_dpad_right]}}`.
 Each device permits zero to two unique keys. Engine action IDs and F10 are reserved; wheel tokens

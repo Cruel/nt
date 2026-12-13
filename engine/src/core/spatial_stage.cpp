@@ -2219,6 +2219,105 @@ StageOccurrences::bind_desired_motion(const StageMotionState& desired_motion)
     return Result<std::vector<StageNodeKey>, Diagnostics>::success(std::move(missing));
 }
 
+Result<Model, Diagnostics> select_spawn_model(const ModelSpawnCatalog& catalog,
+                                              std::optional<std::string_view> scene,
+                                              const std::optional<std::vector<std::string>>& roots,
+                                              const std::map<std::string, AssetId>& textures)
+{
+    using Output = Result<Model, Diagnostics>;
+    std::optional<std::uint32_t> selected;
+    if (scene) {
+        for (std::uint32_t i = 0; i < catalog.scenes.size(); ++i)
+            if (catalog.scenes[i].name == *scene) {
+                if (selected)
+                    return fail<Model>("model.scene_selection", "Ambiguous Model scene.");
+                selected = i;
+            }
+    } else
+        selected = catalog.default_scene        ? catalog.default_scene
+                   : catalog.scenes.size() == 1 ? std::optional<std::uint32_t>{0}
+                                                : std::nullopt;
+    if (!selected || *selected >= catalog.scenes.size())
+        return fail<Model>("model.scene_selection", "Missing or ambiguous Model scene.");
+    const auto& source = catalog.scenes[*selected];
+    auto result = source.model;
+    if (!result.playback_catalog || !result.playback_catalog->parents) {
+        if (result.active_node_count == 0 && !roots && textures.empty() && source.roots.empty() &&
+            source.node_materials.empty())
+            return Output::success(std::move(result));
+        return fail<Model>("model.spawn_catalog", "Model spawn metadata is incomplete.");
+    }
+    auto& playback = *result.playback_catalog;
+    auto& parents = *playback.parents;
+    if (parents.size() != playback.writable.size())
+        return fail<Model>("model.spawn_catalog", "Invalid Model hierarchy catalog.");
+    std::vector<std::uint32_t> selected_roots;
+    if (roots) {
+        for (const auto& key : *roots) {
+            const auto found = source.root_keys.find(key);
+            if (found == source.root_keys.end())
+                return fail<Model>("model.selection_invalid", "Unknown or ambiguous Model root.");
+            selected_roots.push_back(found->second);
+        }
+        result.occurrence.roots = selected_roots;
+    } else
+        selected_roots = source.roots;
+    if (roots && selected_roots.empty())
+        return fail<Model>("model.selection_invalid", "Empty Model root selection.");
+    std::set<std::uint32_t> included;
+    std::set<std::uint32_t> materials;
+    auto pending = selected_roots;
+    while (!pending.empty()) {
+        const auto node = pending.back();
+        pending.pop_back();
+        const auto slots = source.node_materials.find(node);
+        if (node >= parents.size() || slots == source.node_materials.end() ||
+            !included.insert(node).second)
+            return fail<Model>("model.selection_invalid", "Invalid or overlapping Model roots.");
+        materials.insert(slots->second.begin(), slots->second.end());
+        for (std::uint32_t i = 0; i < parents.size(); ++i)
+            if (parents[i] == node)
+                pending.push_back(i);
+    }
+    for (std::uint32_t i = 0; i < parents.size(); ++i)
+        if (!included.contains(i)) {
+            playback.writable[i] = false;
+            parents[i].reset();
+        } else if (parents[i] && !included.contains(*parents[i]))
+            parents[i].reset();
+    if (!source.node_names.empty()) {
+        std::map<std::string, std::size_t> counts;
+        for (const auto index : included)
+            if (const auto name = source.node_names.find(index);
+                name != source.node_names.end() && !name->second.empty())
+                ++counts[name->second];
+        result.node_keys.clear();
+        for (const auto index : included)
+            if (const auto name = source.node_names.find(index); name != source.node_names.end() &&
+                                                                 !name->second.empty() &&
+                                                                 counts[name->second] == 1)
+                result.node_keys.emplace(name->second, index);
+        for (const auto& [name, index] : source.node_bindings)
+            if (included.contains(index))
+                result.node_keys.insert_or_assign(name, index);
+    } else
+        std::erase_if(result.node_keys,
+                      [&](const auto& entry) { return !included.contains(entry.second); });
+    std::erase_if(result.textures,
+                  [&](const auto& entry) { return !materials.contains(entry.first); });
+    std::set<std::uint32_t> overridden;
+    for (const auto& [key, image] : textures) {
+        const auto found = source.texture_keys.find(key);
+        if (found == source.texture_keys.end() || !materials.contains(found->second) ||
+            !overridden.insert(found->second).second)
+            return fail<Model>("model.texture_slot_invalid",
+                               "Unknown, duplicate or unselected Model texture slot.");
+        result.textures.insert_or_assign(found->second, image);
+    }
+    result.active_node_count = static_cast<std::uint32_t>(included.size());
+    return Output::success(std::move(result));
+}
+
 Result<ModelPlayback, Diagnostics>
 apply_model_playback_command(const Model& model, const ModelPlayback* previous,
                              const compiled::ModelPlaybackCommand& command, bool skipping)

@@ -35,6 +35,7 @@
 namespace noveltea::core {
 using DesiredAudioInstanceId = StrongId<struct DesiredAudioInstanceTag>;
 struct SpatialDefinitions;
+struct ModelSpawnCatalog;
 struct RoomSpatialConfiguration;
 class FeatureContractGraph;
 enum class PresentationPlane : std::uint8_t;
@@ -287,6 +288,7 @@ struct AssetResource {
     std::optional<std::uint32_t> height;
     std::vector<LocalizedAssetRealization> localized;
     std::optional<AudioLoopRange> audio_loop = std::nullopt;
+    std::shared_ptr<const ModelSpawnCatalog> model_spawn = {};
 };
 [[nodiscard]] inline std::optional<AudioLoopRange>
 resolve_audio_loop_range(const AssetResource& physical_asset,

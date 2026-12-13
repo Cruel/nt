@@ -3,6 +3,7 @@
 import json
 from pathlib import Path
 import shutil
+import struct
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
@@ -109,6 +110,96 @@ def main():
             assert "spatial-3d" not in manifest.get("required_features", [])
             assert "assets/images/controller-image.png" not in paths
             assert "assets/images/dynamic-image.png" in paths
+
+        # An animated Model with no authored occurrence must still derive both
+        # features and include its bound Image plus its literal/explicit roots.
+        image("binding-image")
+        model_path = root / "assets/models/door.glb"
+        model_path.parent.mkdir(parents=True, exist_ok=True)
+        png = (root / "assets/images/white.png").read_bytes()
+        payload = struct.pack("<23f", 0, 0, 0, 1, 0, 0, 0, 1, 0,
+                              0, 0, 1, 0, 0, 1,
+                              0, 1, 0, 0, 0, 1, 0, 0) + png
+        gltf = {
+            "asset": {"version": "2.0"}, "scene": 0,
+            "scenes": [{"name": "Main", "nodes": [0]}],
+            "nodes": [{"name": "Door", "mesh": 0, "children": [1]}, {"name": "Knob"}],
+            "buffers": [{"byteLength": len(payload)}],
+            "bufferViews": [{"buffer": 0, "byteLength": 36},
+                            {"buffer": 0, "byteOffset": 36, "byteLength": 24},
+                            {"buffer": 0, "byteOffset": 60, "byteLength": 8},
+                            {"buffer": 0, "byteOffset": 68, "byteLength": 24},
+                            {"buffer": 0, "byteOffset": 92, "byteLength": len(png)}],
+            "accessors": [{"bufferView": 0, "componentType": 5126, "count": 3,
+                           "type": "VEC3", "min": [0, 0, 0], "max": [1, 1, 0]},
+                          {"bufferView": 1, "componentType": 5126, "count": 3, "type": "VEC2"},
+                          {"bufferView": 2, "componentType": 5126, "count": 2,
+                           "type": "SCALAR", "min": [0], "max": [1]},
+                          {"bufferView": 3, "componentType": 5126, "count": 2, "type": "VEC3"}],
+            "images": [{"bufferView": 4, "mimeType": "image/png"}],
+            "textures": [{"source": 0}],
+            "materials": [{"name": "Paint", "pbrMetallicRoughness": {
+                "baseColorTexture": {"index": 0}}}],
+            "meshes": [{"primitives": [{"attributes": {"POSITION": 0, "TEXCOORD_0": 1},
+                                       "material": 0}]}],
+            "animations": [{"name": "Open", "samplers": [{"input": 2, "output": 3}],
+                            "channels": [{"sampler": 0, "target": {
+                                "node": 0, "path": "translation"}}]}],
+        }
+        payload += b"\x00" * (-len(payload) % 4)
+        header = json.dumps(gltf).encode("utf-8")
+        header += b" " * (-len(header) % 4)
+        chunks = (struct.pack("<II", len(header), 0x4e4f534a) + header
+                  + struct.pack("<II", len(payload), 0x004e4942) + payload)
+        model_path.write_bytes(struct.pack("<III", 0x46546c67, 2, 12 + len(chunks)) + chunks)
+        (root / "records/assets/door.yaml").write_text("""id: door
+label: Door
+data:
+  kind: model
+  source: {type: project-file, path: assets/models/door.glb}
+  mimeType: model/gltf-binary
+  extension: .glb
+  imageMetadata: null
+  modelBindings:
+    - {bindingKey: door-node, kind: node, scene: {name: Main}, path: [{name: Door}]}
+    - {bindingKey: paint, kind: texture, material: {name: Paint}, image: binding-image}
+""", encoding="utf-8")
+        helper.write_text('return function(ctx) ctx:spawn_model({asset="door", '
+                          'scene="Main", roots={"door-node"}, '
+                          'textureOverrides={paint="controller-image"}}) end\n',
+                          encoding="utf-8")
+        invoke("validate")
+        if "--package" in sys.argv[3:]:
+            game, controller, manifest, paths = export()
+            assert controller["inferredDependencies"] == {
+                "assets": [{"kind": "asset", "id": "controller-image"}],
+                "models": [{"kind": "asset", "id": "door"}]}
+            assert set(manifest["required_features"]) == {"spatial-3d", "model-3d", "model-3d-ozz"}
+            asset = next(asset for asset in game["resources"]["assets"] if asset["id"] == "door")
+            scene = asset["modelSpawn"]["scenes"][0]
+            assert scene["model"]["activeNodeCount"] == 2
+            assert scene["rootKeys"]["door-node"] == 0 and scene["textureKeys"]["paint"] == 0
+            assert scene["model"]["textures"] == [{"slot": 0, "image": {
+                "kind": "asset", "id": "binding-image"}}]
+            assert {"assets/.prepared-models/door/model.ntpm",
+                    "assets/images/binding-image.png", "assets/images/controller-image.png"} <= paths
+            assert "assets/images/unrelated-image.png" not in paths
+        # Dynamic IDs require explicit declarations, and the Model is still
+        # included when there are no literal Model occurrences.
+        stage.write_text(stage.read_text(encoding="utf-8").replace(
+            "          assets: [dynamic-image]\n",
+            "          assets: [dynamic-image]\n          models: [door]\n"), encoding="utf-8")
+        helper.write_text('return function(ctx, id) ctx:spawn_model({asset=id}) end\n',
+                          encoding="utf-8")
+        invoke("validate")
+        if "--package" in sys.argv[3:]:
+            _, controller, manifest, paths = export()
+            assert "inferredDependencies" not in controller
+            assert controller["dependencies"]["models"] == [{"kind": "asset", "id": "door"}]
+            assert "model-3d-ozz" in manifest["required_features"]
+            assert "assets/.prepared-models/door/model.ntpm" in paths
+            assert "assets/images/binding-image.png" in paths
+            assert "assets/images/controller-image.png" not in paths
 
 
 if __name__ == "__main__":

@@ -34,6 +34,11 @@ void infer_stage_controller_resources(
     const ControllerSourceReader& read_source = {},
     const nlohmann::json& input_actions = nlohmann::json::object());
 
+// Attach pinned Asset-wide spawn metadata only for reachable Controller Model
+// declarations. Keep Model-free and unrelated Asset records unchanged.
+void lower_controller_model_catalogs(nlohmann::json& assets, const nlohmann::json& spatial,
+                                     const ModelAttachmentLowerer& lower_model);
+
 // Compiles a single already-admitted native Project generation. This does not
 // read a warmed runtime artifact, mutate authoring data, or publish a cache.
 // Callers must pin and recheck source authority around the compilation.
