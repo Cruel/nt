@@ -451,6 +451,16 @@ void certify_owner_default_stripping(const std::filesystem::path& fixture_source
 {
     Fixture fixture(fixture_source);
     const auto root = fixture.root.string();
+    // Supply explicit defaults locally: the canonical Feature Lab no longer
+    // carries these redundant members.
+    write(fixture.root / "editor.yaml",
+          "chapters:\n  records: {}\n  assignments: {}\ntags:\n  records: {}\n"
+          "recordMetadata: {}\n");
+    const auto policy_path = fixture.root / "i18n/project.yaml";
+    auto policy = read(policy_path);
+    if (policy.find("sourceLocaleLock:") == std::string::npos)
+        policy += "sourceLocaleLock: null\n";
+    write(policy_path, policy);
     for (const auto& [path, minimum] :
          {std::pair<std::string, int>{"editor.yaml", 3}, {"i18n/project.yaml", 1}}) {
         const auto before = read(fixture.root / path);
