@@ -547,7 +547,10 @@ AssetWorldPresentationResourceResolver::resolve_stage_text(const core::StageText
         icon_dimensions.emplace(id, Vec2{static_cast<float>(width), static_cast<float>(height)});
         prepared.material_resources->icons.emplace(id, std::move(*visual.texture_lease));
     }
-    options.icon_dimensions = [&](const core::AssetId& id) { return icon_dimensions.at(id); };
+    options.icon_dimensions = [&](const core::AssetId& id) {
+        const auto found = icon_dimensions.find(id);
+        return found != icon_dimensions.end() ? found->second : Vec2{};
+    };
     for (const auto& alias : aliases) {
         if (alias == kSystemFontAlias || alias.empty())
             continue; // The renderer owns the permanent safe system face.
@@ -595,7 +598,11 @@ AssetWorldPresentationResourceResolver::resolve_stage_text(const core::StageText
             return fail("stage.text_shaping_failed", "Stage Text did not produce a shaped layout");
         for (auto& glyph : layout.glyphs) {
             if (glyph.icon) {
-                const auto& lease = prepared.material_resources->icons.at(glyph.icon->asset_id);
+                const auto found = prepared.material_resources->icons.find(glyph.icon->asset_id);
+                if (found == prepared.material_resources->icons.end())
+                    return fail("stage.text_icon_unavailable",
+                                "Stage Text icon was not admitted: " + glyph.icon->asset_id.text());
+                const auto& lease = found->second;
                 glyph.icon->texture.handle = lease->handle;
                 glyph.icon->sampler = lease->sampler;
                 continue;
