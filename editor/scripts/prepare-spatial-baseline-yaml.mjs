@@ -161,4 +161,4 @@ for (const relative of paths.sort()) {
   });
 }
 for (const change of staged) await writeFile(path.join(root, change.path), change.after);
-console.log(JSON.stringify(staged.map(({ after, ...entry }) => entry)));
+console.log(JSON.stringify(staged.map(({ after: _after, ...entry }) => entry)));
