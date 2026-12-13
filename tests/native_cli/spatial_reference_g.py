@@ -331,6 +331,8 @@ def main():
     parser.add_argument("--player-invariance", action="store_true",
                         help="Run pause clock and recorded semantic replay witnesses")
     parser.add_argument("--audio-host", type=Path, help="Run the authored package PCM witness")
+    parser.add_argument("--web-icon-package", type=Path,
+                        help="Export a startup projection of the same Fixture G icon surfaces")
     parser.add_argument("--compiler-identity", help="Configured CTest compiler identity")
     args = parser.parse_args()
     if args.compiler_identity == "":
@@ -359,6 +361,30 @@ def main():
         assert invoke("fmt", "--check", "--strip-defaults")["changed"] == 0
         assert invoke("fmt", "--strip-defaults")["changed"] == 0
         assert authored_files(root) == before, "Canonical fixture changed under fmt"
+
+        if args.web_icon_package:
+            # Only alter the disposable startup route. Use the same authored
+            # Canvas/World Stages and Dialogue text as the native witness.
+            # The browser does not need tooling-only navigation injection.
+            manifest = root / "project.yaml"
+            startup = manifest.read_text(encoding="utf-8")
+            assert startup.endswith("entrypoint:\n  kind: room\n  id: hall\n")
+            manifest.write_text(startup.removesuffix("  id: hall\n") +
+                                "  id: web-icons\n", encoding="utf-8")
+            (root / "records/rooms/web-icons.yaml").write_text(
+                "id: web-icons\nlabel: Web icon witness\ndata:\n"
+                "  displayName: Web icon witness\n"
+                "  description: Canvas, World and Dialogue icons.\n"
+                "  stages:\n    - {slotId: world, stage: world}\n"
+                "    - {slotId: canvas, stage: canvas}\n"
+                "  lifecycle:\n    afterEnter:\n      - id: begin\n"
+                "        kind: call-dialogue\n        dialogue: story\n",
+                encoding="utf-8")
+            invoke("fmt", "--strip-defaults")
+            diagnostics = invoke("validate")["diagnostics"]
+            assert not diagnostics, diagnostics
+            invoke("package", "export", "--output", args.web_icon_package.resolve())
+            return
 
         if args.player:
             player_witness(args.player.resolve(), Path(temp), invoke, args.player_shell,

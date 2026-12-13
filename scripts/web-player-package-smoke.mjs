@@ -34,6 +34,9 @@ function parseArgs(argv) {
     } else if (argv[index] === '--fixture-d-textures') {
       if (index + 1 >= argv.length) throw new Error('--fixture-d-textures requires an output directory');
       options.fixtureDTextures = path.resolve(argv[++index]);
+    } else if (argv[index] === '--fixture-g-icons') {
+      if (index + 1 >= argv.length) throw new Error('--fixture-g-icons requires an output directory');
+      options.fixtureGIcons = path.resolve(argv[++index]);
     } else {
       throw new Error(`unknown argument: ${argv[index]}`);
     }
@@ -42,10 +45,13 @@ function parseArgs(argv) {
   if (options.alpha && !options.video) throw new Error('--alpha requires --video');
   if (options.imgui && options.video) throw new Error('--imgui and --video are separate smoke modes');
   if (options.profilePersistence && (!options.packagePath || options.video || options.imgui ||
-      options.startViaTitle || options.fixtureDTextures))
+      options.startViaTitle || options.fixtureDTextures || options.fixtureGIcons))
     throw new Error('--profile-persistence requires its authored fixture package and is a separate smoke mode');
   if (options.fixtureDTextures && (!options.packagePath || options.video || options.imgui || options.startViaTitle))
     throw new Error('--fixture-d-textures requires an explicit package and is a separate Debug player mode');
+  if (options.fixtureGIcons && (!options.packagePath || options.video || options.imgui ||
+      options.startViaTitle || options.fixtureDTextures))
+    throw new Error('--fixture-g-icons requires its explicit startup package and is a separate player mode');
   options.buildDir = path.resolve(root, options.buildDir);
   return options;
 }
@@ -154,7 +160,8 @@ try {
   });
   try {
     const page = await browser.newPage({
-      viewport: options.fixtureDTextures ? { width: 1280, height: 720 } : { width: 960, height: 540 },
+      viewport: options.fixtureDTextures || options.fixtureGIcons
+        ? { width: 1280, height: 720 } : { width: 960, height: 540 },
       deviceScaleFactor: 1,
     });
     const pageErrors = [];
@@ -248,7 +255,7 @@ try {
         },
       });
     }, { videoSmoke: Boolean(options.video), startViaTitle: Boolean(options.startViaTitle), alphaSmoke: Boolean(options.alpha),
-      fixtureDTextures: Boolean(options.fixtureDTextures) });
+      fixtureDTextures: Boolean(options.fixtureDTextures || options.fixtureGIcons) });
 
     const waitForStartup = async () => {
       try {
@@ -482,6 +489,63 @@ try {
         files,
         counts,
       }, null, 2) + '\n');
+    }
+
+    if (options.fixtureGIcons) {
+      await fs.mkdir(options.fixtureGIcons, { recursive: false });
+      const deadline = Date.now() + startupTimeoutMs;
+      let counts = null;
+      let stable = 0;
+      let previous;
+      while (Date.now() < deadline) {
+        const screenshot = await page.screenshot({ type: 'png' });
+        const sample = await page.evaluate(async (encoded) => {
+          const bitmap = await createImageBitmap(
+            await (await fetch(`data:image/png;base64,${encoded}`)).blob());
+          const canvas = document.createElement('canvas');
+          canvas.width = bitmap.width;
+          canvas.height = bitmap.height;
+          const context = canvas.getContext('2d');
+          context.drawImage(bitmap, 0, 0);
+          bitmap.close();
+          if (canvas.width !== 1280 || canvas.height !== 720)
+            throw new Error('Fixture G capture dimensions differ from native target');
+          const pixels = context.getImageData(0, 0, canvas.width, canvas.height).data;
+          const count = (color, [x0, y0, x1, y1]) => {
+            let total = 0;
+            for (let y = y0; y < y1; ++y) {
+              for (let x = x0; x < x1; ++x) {
+                const offset = (y * canvas.width + x) * 4;
+                if (color.every((channel, i) => Math.abs(pixels[offset + i] - channel) <= 3))
+                  ++total;
+              }
+            }
+            return total;
+          };
+          return {
+            canvas: count([224, 32, 32], [50, 35, 350, 260]),
+            world: count([32, 224, 32], [400, 150, 800, 450]),
+            dialogue: count([224, 32, 32], [180, 530, 1100, 640]),
+          };
+        }, screenshot.toString('base64'));
+        counts = sample;
+        const good = Object.values(counts).every((count) => count >= 100);
+        stable = good && JSON.stringify(counts) === JSON.stringify(previous) ? stable + 1 : 0;
+        previous = counts;
+        if (stable >= 2) {
+          await fs.writeFile(path.join(options.fixtureGIcons, 'player.png'), screenshot);
+          break;
+        }
+        await page.waitForTimeout(100);
+      }
+      if (stable < 2)
+        throw new Error(`Fixture G Web icon surfaces did not settle: ${JSON.stringify(counts)}`);
+      const files = {};
+      for (const name of required) files[name] = await fileHash(path.join(stage, name));
+      await fs.writeFile(path.join(options.fixtureGIcons, 'renderer.json'), JSON.stringify({
+        backend: 'WebGL2', browser: browser.version(), packageSha256: checksum, files, counts,
+      }, null, 2) + '\n');
+      console.log('[web-player-package-smoke] Fixture G icon pixels: ' + JSON.stringify(counts));
     }
 
     const result = await page.evaluate(() => ({
