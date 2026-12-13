@@ -239,8 +239,8 @@ std::optional<bool> StageControllerHost::invoke(
     if (m_counters)
         ++m_counters->first;
     // Event dispatch starts from the last merged frame rather than the
-    // parent-first frame accumulator. Remove this owner's previous clip
-    // contribution so a stop/replace in its callback cannot resurrect it.
+    // parent-first frame accumulator. Reconstruct the Model channels without
+    // this owner so a stop/replace cannot resurrect an earlier clip sample.
     std::optional<core::StageEvaluationSamples> event_samples;
     if (callback != "on_mount" && callback != "on_fixed_update" && callback != "on_update" &&
         std::ranges::any_of(occurrence.context->samples(), [](const auto& entry) {
@@ -257,9 +257,12 @@ std::optional<bool> StageControllerHost::invoke(
             }
         for (auto& [id, sample] : event_samples->controllers) {
             const auto found = others.find(id);
-            sample.model_clip_nodes = found == others.end()
-                                          ? std::map<std::uint32_t, core::TransformOverride>{}
-                                          : found->second.model_clip_nodes;
+            sample.model_nodes = found == others.end()
+                                     ? std::map<std::uint32_t, core::TransformOverride>{}
+                                     : found->second.model_nodes;
+            sample.model_clip_nodes.clear();
+            sample.model_activity_local =
+                found != others.end() && found->second.model_activity_local;
         }
     }
     auto invoked = m_scripts.invoke_controller_callback(

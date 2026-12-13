@@ -1526,10 +1526,14 @@ void merge_controller_samples(ControllerSamples& target, const ControllerSamples
     for (const auto& [id, value] : source) {
         auto& destination = target[id];
         merge_transform(destination.transform, value.transform);
+        // Resolve each owner's clips before its manual writes, then merge that
+        // owner's channels over earlier Controllers. Keeping two separately
+        // accumulated layers would give a parent's manual writes precedence
+        // over a child's clip on the same channel.
+        for (const auto& [node, transform] : value.model_clip_nodes)
+            merge_transform(destination.model_nodes[node], transform);
         for (const auto& [node, transform] : value.model_nodes)
             merge_transform(destination.model_nodes[node], transform);
-        for (const auto& [node, transform] : value.model_clip_nodes)
-            merge_transform(destination.model_clip_nodes[node], transform);
         destination.model_activity_local |= value.model_activity_local;
         if (value.visible)
             destination.visible = value.visible;

@@ -1,4 +1,5 @@
 #include "host/stage_controller_clock.hpp"
+#include "noveltea/script/stage_controller_context.hpp"
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -7,6 +8,25 @@ namespace {
 
 using namespace std::chrono_literals;
 using core::LayoutClockDomain;
+
+TEST_CASE("Controller Model channel arbitration follows owner merge order", "[model-controller]")
+{
+    const auto occurrence = core::StageOccurrenceId::from_number(1);
+    script::ControllerSamples parent, child, merged;
+    parent[occurrence].model_nodes[0].position = Vec3{1, 0, 0};
+    parent[occurrence].model_nodes[0].scale = Vec3{2, 2, 2};
+    child[occurrence].model_clip_nodes[0].position = Vec3{3, 0, 0};
+    script::merge_controller_samples(merged, parent);
+    script::merge_controller_samples(merged, child);
+    CHECK(merged.at(occurrence).model_nodes.at(0).position == Vec3{3, 0, 0});
+    CHECK(merged.at(occurrence).model_nodes.at(0).scale == Vec3{2, 2, 2});
+    child[occurrence].model_nodes[0].position = Vec3{4, 0, 0};
+    merged.clear();
+    script::merge_controller_samples(merged, parent);
+    script::merge_controller_samples(merged, child);
+    CHECK(merged.at(occurrence).model_nodes.at(0).position == Vec3{4, 0, 0});
+    CHECK(child.at(occurrence).model_clip_nodes.at(0).position == Vec3{3, 0, 0});
+}
 
 TEST_CASE("Stage Controller clock clamps variable updates and bounds fixed-step catch-up")
 {

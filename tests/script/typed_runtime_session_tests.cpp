@@ -7798,7 +7798,8 @@ TEST_CASE("Durable Model Controller batches reconstruct through semantic Rollbac
             .target = {prop->key.mount.slot, prop->key.address}};
         move.action = Action::OverrideNode;
         move.node = std::uint32_t{0};
-        move.transform.position = Vec3{x, 0, 0};
+        move.transform = core::TransformOverride{};
+        move.transform->position = Vec3{x, 0, 0};
         core::compiled::ModelPlaybackCommand seek{.target = move.target};
         seek.action = Action::Seek;
         seek.clip = std::uint32_t{0};
