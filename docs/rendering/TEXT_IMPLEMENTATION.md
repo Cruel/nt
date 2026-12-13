@@ -126,6 +126,14 @@ the image. A missing texture leaves the measured space intact and produces a bou
 Focused Stage and Text Style preparation pins authored
 icon image sources (including localized realizations) through the same
 authoring dependency graph used for other presentation resources.
+Stage Text admits all icon texture leases with its shaped layout, using the
+selected physical Image Asset's intrinsic dimensions, before publishing a
+candidate. A failed mandatory icon leaves the previous Stage intact. Canvas
+parallax, flattened groups and World planar/billboard Text use the same
+straight-RGBA quad program and occurrence transform as glyph submission.
+World Text depth-tests with LEQUAL without writing depth. The full-reveal
+geometry budget includes icons even when a Motion Track initially hides them;
+the current reveal sample changes alpha and submission, not residency or layout.
 Runtime export projects Message icon dependencies from its flattened included
 locale catalogs (including source fallback), independently of ordinary Asset
 references. Excluded-only icons can be pruned without discarding an icon used

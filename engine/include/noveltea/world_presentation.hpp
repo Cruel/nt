@@ -43,6 +43,8 @@ struct WorldPresentationImageResource {
     core::AssetId asset_id;
     std::string logical_path;
     MaterialTextureSampler sampler = MaterialTextureSampler::ClampLinear;
+    std::optional<std::uint32_t> width = std::nullopt;
+    std::optional<std::uint32_t> height = std::nullopt;
 };
 
 struct FocusedStageTextFonts {

@@ -2,6 +2,7 @@
 
 #include <noveltea/assets/asset_request.hpp>
 #include <noveltea/assets/typed_assets.hpp>
+#include <noveltea/core/domain_ids.hpp>
 #include <noveltea/render/quad_batch.hpp>
 
 #include <map>
@@ -14,6 +15,8 @@ namespace noveltea {
 // The glyph atlas is renderer-owned and is intentionally not retained here:
 // replay resolves its current page, but never a newer authored Material.
 struct StageTextMaterialResources {
+    // Physical Image realization selected at admission, keyed by authored identity.
+    std::map<core::AssetId, assets::AssetLease<assets::TextureAsset>> icons;
     struct Binding {
         ShaderProgramResolution resolution;
         assets::AssetLease<assets::MaterialAsset> material;

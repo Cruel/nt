@@ -9,6 +9,7 @@
 
 #include <cstdint>
 #include <functional>
+#include <limits>
 #include <map>
 #include <optional>
 #include <string>
@@ -144,6 +145,21 @@ struct ActiveTextLayout {
     std::size_t source_grapheme_count = 0;
 
     [[nodiscard]] std::optional<std::string> object_at(Vec2 logical_point) const;
+
+    // Reserve the complete layout, not just currently revealed glyphs.
+    // A glyph can produce fill, shadow and two decorations; an icon replaces
+    // fill/shadow with one straight-RGBA quad, retaining both decorations.
+    [[nodiscard]] std::size_t full_reveal_quad_budget() const noexcept
+    {
+        std::size_t quads = 0;
+        for (const auto& glyph : glyphs) {
+            const std::size_t count = glyph.icon ? 3 : 4;
+            if (count > std::numeric_limits<std::size_t>::max() - quads)
+                return std::numeric_limits<std::size_t>::max();
+            quads += count;
+        }
+        return quads;
+    }
 };
 
 [[nodiscard]] float active_text_cluster_reveal(double reveal, double feather, std::size_t count,

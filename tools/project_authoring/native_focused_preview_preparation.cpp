@@ -695,6 +695,22 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
                 core::parse_rich_text(sample, {.static_text = !options.text_playback});
             if (!parsed.diagnostics.empty())
                 throw Failure(4, diagnostic_message(parsed.diagnostics));
+            // A detached sample may be changed after its working closure was
+            // prepared. Never let an icon escape that pinned asset authority.
+            for (const auto& run : parsed.runs) {
+                if (!run.icon)
+                    continue;
+                const auto& id = run.icon->asset_id.text();
+                const auto selected = snapshot.localized_assets.find(id);
+                const auto& physical =
+                    selected == snapshot.localized_assets.end() ? id : selected->second;
+                const auto is_image = [&](const std::string& key) {
+                    return project.contains("assets") && project.at("assets").contains(key) &&
+                           project.at("assets").at(key).at("data").value("kind", "") == "image";
+                };
+                if (!is_image(id) || !is_image(physical))
+                    throw Failure(4, "Unadmitted focused Text Style icon Image Asset: " + id);
+            }
             const double w = reference.at("width").get<double>();
             const double h = reference.at("height").get<double>();
             spatial["stages"] = Json::array(

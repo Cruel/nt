@@ -586,7 +586,7 @@ data:
     - id: title
       transform: {transform}
       text:
-        content: {{text: "[size=60]Stage Text[/size]", markup: active-text}}
+        content: {{text: "[size=60]Stage Text [icon=red scale=1.5 align=baseline][/size]", markup: active-text}}
         bounds: {bounds}
         reveal: 1
 ''')
@@ -596,32 +596,119 @@ data:
                 require((width, height) == (1280, 720), "Stage Text capture extent")
                 require(sum(1 for i in range(0, len(pixels), 4) if pixels[i] > 200) > 100,
                         "Stage Text glyphs are missing")
+                require(sum(1 for i in range(0, len(pixels), 4)
+                            if pixels[i] > 200 and pixels[i + 1] < 35 and pixels[i + 2] < 35) > 100,
+                        "Stage Text inline icon is missing")
                 first = output.read_bytes()
                 call(args)
                 require(output.read_bytes() == first, "Stage Text capture is not deterministic")
+                if family == "b":
+                    original = fixture.read_text()
+                    for transform_field in ("billboard: y-axis", "rotationDeg: [0, 20, 0]"):
+                        fixture.write_text(original.replace("billboard: full", transform_field)
+                                           .replace("        reveal: 1", "        pixelsPerMeter: 120\n        reveal: 1"))
+                        call(args)
+                        _, _, rgba = decode_png(output)
+                        require(sum(1 for i in range(0, len(rgba), 4)
+                                    if tuple(rgba[i:i + 3]) == RED) > 100,
+                                f"World Text icon missing for {transform_field}")
+                    fixture.write_text(original)
                 fixture.write_text(fixture.read_text().replace("reveal: 1", "reveal: 0"))
                 call(args)
                 _, _, pixels = decode_png(output)
                 require(not any(pixels[i] > 200 for i in range(0, len(pixels), 4)),
                         "Unrevealed Stage Text emitted visible glyphs")
+            canvas = projects["a"] / "records/stages/text-stage.yaml"
+            canvas.write_text('''id: text-stage
+label: Icon parallax and flatten witness
+data:
+  space: canvas-2d
+  nodes:
+    - id: camera
+      camera: {projection: canvas-2d, referenceSize: [1920, 1080], parallaxReferenceDistance: 1000}
+    - id: parallax
+      transform: {position: [200, 200, 0]}
+      zpos: 200
+      zzoom: true
+      text:
+        content: {text: "[size=120][icon=red][/size]", markup: active-text}
+        bounds: {x: 0, "y": 0, width: 500, height: 200}
+    - id: flat
+      transform: {position: [940, 200, 0]}
+      flatten: true
+      children:
+        - id: text
+          text:
+            content: {text: "[size=120][icon=green][/size]", markup: active-text}
+            bounds: {x: 0, "y": 0, width: 500, height: 200}
+''')
+            call(frame_args("text-stage", output))
+            _, _, rgba = decode_png(output)
+            for color in (RED, GREEN):
+                require(sum(1 for i in range(0, len(rgba), 4)
+                            if tuple(rgba[i:i + 3]) == color) > 100,
+                        f"Canvas parallax or flattened icon missing: {color}")
+            tracks = projects["a"] / "records/motion-tracks"
+            tracks.mkdir(exist_ok=True)
+            shutil.copy2(source_root / "tests/projects/spatial-reference-d/records/motion-tracks/reveal.yaml",
+                         tracks / "reveal.yaml")
+            canvas.write_text(canvas.read_text().split("    - id: flat")[0] +
+                              "      motion: {track: reveal}\n")
+            strengths = []
+            for sample_time in (0, 500, 1000):
+                call(frame_args("text-stage", output, "a", "--time-ms", str(sample_time)))
+                _, _, rgba = decode_png(output)
+                strengths.append(max(rgba[i] - rgba[i + 1] for i in range(0, len(rgba), 4)))
+            require(strengths[0] < strengths[1] < strengths[2],
+                    f"Motion Track icon reveal did not produce fractional alpha: {strengths}")
             style = ["--project", str(projects["a"]), "render", "text-style", "sample",
                      "--output", str(output), "--backend", requested_backend, "--width", "640",
-                     "--sample", "[b]Sample[/b]", "--time-ms", "250"]
+                     "--sample", "[b]Sample[/b] [icon=red]", "--time-ms", "250"]
             call(style)
             _, _, pixels = decode_png(output)
             require(sum(1 for i in range(0, len(pixels), 4) if pixels[i] > 200) > 100,
                     "Text Style sample did not render")
+            require(sum(1 for i in range(0, len(pixels), 4)
+                        if pixels[i] > 200 and pixels[i + 1] < 35 and pixels[i + 2] < 35) > 100,
+                    "Text Style sample inline icon did not render")
             first = output.read_bytes()
             call(style)
             require(output.read_bytes() == first, "Text Style sample is not deterministic")
             invalid = list(style)
-            invalid[invalid.index("[b]Sample[/b]")] = "[wait]Forbidden"
+            invalid[invalid.index("[b]Sample[/b] [icon=red]")] = "[wait]Forbidden"
             call(invalid, 4)
             require(output.read_bytes() == first, "Invalid sample replaced the published frame")
+            invalid_icon = list(style)
+            invalid_icon[invalid_icon.index("[b]Sample[/b] [icon=red]")] = "[icon=missing-icon]"
+            call(invalid_icon, 4)
+            require(output.read_bytes() == first, "Missing icon replaced the published frame")
             invalid = list(style)
             invalid[invalid.index("sample")] = "missing-style"
             call(invalid, 4)
             require(output.read_bytes() == first, "Invalid style replaced the published frame")
+            project = projects["a"]
+            policy = project / "i18n/project.yaml"
+            policy.write_text(policy.read_text() +
+                              "  fr: {supported: true, parentLocale: en, fontStack: null}\n")
+            variant = project / "records/assets/localized-red.yaml"
+            variant.write_text((project / "records/assets/green.yaml").read_text()
+                               .replace("id: green", "id: localized-red")
+                               .replace("assets/images/green.png", "assets/images/localized-red.png"))
+            shutil.copy2(project / "assets/images/green.png",
+                         project / "assets/images/localized-red.png")
+            maps = project / "i18n/assets"
+            maps.mkdir(exist_ok=True)
+            (maps / "fr.yaml").write_text(
+                "red:\n  asset: localized-red\n"
+                "  origin: ai\n  review: needs-review\n"
+                "  sourceFingerprint: fnv1a:ecfefeb37b02a0df67014ef9f7e899c3\n")
+            call(style + ["--locale", "fr"])
+            _, _, pixels = decode_png(output)
+            require(sum(1 for i in range(0, len(pixels), 4)
+                        if tuple(pixels[i:i + 3]) == GREEN) > 100,
+                    "Localized Text Style icon did not use its physical override")
+            require(not any(tuple(pixels[i:i + 3]) == RED for i in range(0, len(pixels), 4)),
+                    "Localized Text Style retained the source icon pixels")
             print("Stage Text and Text Style focused-render witness passed.")
             return
 

@@ -51,6 +51,13 @@ Use the Image Asset's ID, not a filesystem path. Duplicate or unknown attributes
 Assets and non-Image Assets are invalid. Icons are allowed in static Stage Text and Text
 Style samples as well as interactive text. Localized Messages may reference different
 Image Assets, and localized Asset mappings select the corresponding physical image.
+Icon height is the enclosing font size times scale; width preserves the Image's
+natural aspect ratio. Baseline alignment places the bottom on the baseline,
+bottom alignment uses the line descender, and center alignment uses the font's
+cap-height midline. Lines expand to contain taller icons. Inside `[fx=...]`,
+icons inherit reveal and tint but are not warped by text shaders. Both Canvas
+and World Stage Text, focused editor previews, and `noveltea render stage` /
+`noveltea render text-style` support these tokens.
 For a Lua text expression that constructs icon markup dynamically, declare each possible
 Image Asset in `additionalDependencies.targets` as a record reference to `assets` so it
 is included in runtime packages that exclude unused Assets. Interpolated Message arguments

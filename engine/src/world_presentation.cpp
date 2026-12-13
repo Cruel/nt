@@ -372,7 +372,9 @@ void AssetWorldPresentationResourceResolver::bind_project(const core::CompiledPr
                                  : MaterialTextureSampler::ClampLinear;
         catalog.images.push_back({.asset_id = asset.id,
                                   .logical_path = "project:/" + resolved->path,
-                                  .sampler = sampler});
+                                  .sampler = sampler,
+                                  .width = resolved->width,
+                                  .height = resolved->height});
     }
     catalog.animations = project.animations();
     catalog.localization =
@@ -519,6 +521,33 @@ AssetWorldPresentationResourceResolver::resolve_stage_text(const core::StageText
     }
     PreparedStageText prepared;
     prepared.material_resources = std::make_shared<StageTextMaterialResources>();
+    std::map<core::AssetId, Vec2> icon_dimensions;
+    for (const auto& run : document.runs) {
+        if (!run.icon || icon_dimensions.contains(run.icon->asset_id))
+            continue;
+        const auto& id = run.icon->asset_id;
+        const auto image = m_images.find(id.text());
+        if (image == m_images.end())
+            return fail("stage.text_icon_unavailable",
+                        "Missing Stage Text Image Asset: " + id.text());
+        auto resource = resolve(id, std::nullopt, context);
+        if (!resource)
+            return Result::failure(std::move(resource).error());
+        auto& visual = resource.value();
+        if (!visual.texture_lease || !visual.texture ||
+            visual.texture->handle == assets::invalid_typed_asset_handle)
+            return fail("stage.text_icon_unavailable", "Missing Stage Text texture: " + id.text());
+        // Focused manifests pin the selected physical bytes before resolving
+        // Text; their admitted texture supplies the intrinsic extent.
+        const auto width = image->second.width.value_or(visual.texture->width);
+        const auto height = image->second.height.value_or(visual.texture->height);
+        if (!width || !height)
+            return fail("stage.text_icon_unavailable",
+                        "Missing Stage Text Image dimensions: " + id.text());
+        icon_dimensions.emplace(id, Vec2{static_cast<float>(width), static_cast<float>(height)});
+        prepared.material_resources->icons.emplace(id, std::move(*visual.texture_lease));
+    }
+    options.icon_dimensions = [&](const core::AssetId& id) { return icon_dimensions.at(id); };
     for (const auto& alias : aliases) {
         if (alias == kSystemFontAlias || alias.empty())
             continue; // The renderer owns the permanent safe system face.
@@ -564,15 +593,24 @@ AssetWorldPresentationResourceResolver::resolve_stage_text(const core::StageText
         const auto page_document = active_text_document_page(document, page);
         if (!layout.used_shaped_layout && !page_document.plain_text.empty())
             return fail("stage.text_shaping_failed", "Stage Text did not produce a shaped layout");
-        for (const auto& glyph : layout.glyphs)
+        for (auto& glyph : layout.glyphs) {
+            if (glyph.icon) {
+                const auto& lease = prepared.material_resources->icons.at(glyph.icon->asset_id);
+                glyph.icon->texture.handle = lease->handle;
+                glyph.icon->sampler = lease->sampler;
+                continue;
+            }
             if (!glyph.has_shaped_glyph || !glyph.shaped_glyph.font ||
                 glyph.shaped_glyph.glyph_id == 0)
                 return fail("stage.text_glyph_unavailable",
                             "Stage Text contains an unshaped or missing glyph");
+        }
         // Padding follows the admitted typography rather than the reveal sample or
         // any custom vertex shader displacement. SDF spread is eight raster pixels;
         // also allow for the renderer's outline, glow and offset shadow envelope.
         for (const auto& glyph : layout.glyphs) {
+            if (glyph.icon)
+                continue;
             const auto& style = glyph.text_style;
             const auto& shaped = glyph.shaped_glyph;
             const float logical_per_pixel =

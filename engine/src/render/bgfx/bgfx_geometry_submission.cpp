@@ -587,15 +587,13 @@ bool GeometrySubmission::prepare_promotion(const QuadCommand& command,
            prepare_quad_geometry(command, geometry);
 }
 
-bool GeometrySubmission::prepare_straight_quad(const QuadCommand& command,
-                                               PreparedQuadGeometry& geometry,
-                                               bgfx::ProgramHandle& program,
-                                               PreparedMaterialBindings& bindings) const
+bool GeometrySubmission::bind_straight_quad(const QuadCommand& command,
+                                            bgfx::ProgramHandle& program,
+                                            PreparedMaterialBindings& bindings) const
 {
     program = bgfx::ProgramHandle{m_quad_program};
     const bgfx::UniformHandle sampler{m_sampler};
-    if (!bgfx::isValid(program) || !bgfx::isValid(sampler) || !command.texture.valid() ||
-        !prepare_quad_geometry(command, geometry))
+    if (!bgfx::isValid(program) || !bgfx::isValid(sampler) || !command.texture.valid())
         return false;
     bindings.samplers.push_back(
         {0, sampler, bgfx::TextureHandle{command.texture.handle},
@@ -725,10 +723,10 @@ GeometrySubmission::prepare_direct_canvas(std::span<const RetainedDirectCanvasBa
             if (!command.text) {
                 ++total;
             } else if (command.text->layout) {
-                const auto glyphs = command.text->layout->glyphs.size();
-                if (glyphs > (SIZE_MAX - text_quads) / 4)
+                const auto quads = command.text->layout->full_reveal_quad_budget();
+                if (quads > SIZE_MAX - text_quads)
                     return reject("stage.transient_capacity", "Invalid retained Text budget");
-                text_quads += 4 * glyphs;
+                text_quads += quads;
             }
         }
     }
@@ -823,11 +821,11 @@ GeometrySubmission::admit_direct_canvas(std::span<const QuadBatch* const> batche
     for (const auto* batch : batches)
         for (const auto& command : batch->commands())
             if (command.text && command.text->layout) {
-                const auto glyphs = command.text->layout->glyphs.size();
-                if (glyphs > (SIZE_MAX - text_quads) / 4)
+                const auto quads = command.text->layout->full_reveal_quad_budget();
+                if (quads > SIZE_MAX - text_quads)
                     return Result::failure({{.code = "stage.transient_capacity",
                                              .message = "Direct Canvas Text budget overflow"}});
-                text_quads += 4 * glyphs;
+                text_quads += quads;
             }
     if (!m_render_host->direct_stage_text.reserve(std::max(text_quad_budget, text_quads),
                                                   active_text_vertex_layout()))

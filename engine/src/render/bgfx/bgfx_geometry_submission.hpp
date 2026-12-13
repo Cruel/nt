@@ -78,8 +78,8 @@ public:
     void submit_editor_grid(std::uint16_t view, Rect viewport, RasterScissor clip,
                             const core::CameraMatrices& camera);
 #endif
-    bool prepare_straight_quad(const QuadCommand&, PreparedQuadGeometry&, bgfx::ProgramHandle&,
-                               PreparedMaterialBindings&) const;
+    bool bind_straight_quad(const QuadCommand&, bgfx::ProgramHandle&,
+                            PreparedMaterialBindings&) const;
     bool prepare_promotion(const QuadCommand&, PreparedQuadGeometry&);
     bool bind_resident_promotion(const QuadCommand&) const;
     void submit_promotion(std::uint16_t view, std::uint16_t texture,

@@ -373,8 +373,8 @@ void DirectCanvasDemand::add_output(const RealizedStageFrame& frame,
     add(output.batch, extra);
     // Budget for every Text occurrence in this mount, not only the currently
     // visible subset: visibility and reveal tracks can expose it without a
-    // new structural publication. Each glyph can emit fill, shadow, underline
-    // and strike quads. Repeated transition endpoints count independently.
+    // new structural publication. Reserve glyphs and inline icons with their
+    // decorations. Repeated transition endpoints count independently.
     if (frame.snapshot && !frame.texts.empty()) {
         const auto stage = std::ranges::find(frame.snapshot->stages, output.geometry.stage,
                                              &core::MountedStage::key);
@@ -383,11 +383,11 @@ void DirectCanvasDemand::add_output(const RealizedStageFrame& frame,
                 auto text = frame.texts.lower_bound({node.occurrence, 0});
                 for (; text != frame.texts.end() && text->first.node == node.occurrence; ++text)
                     if (text->second.layout) {
-                        auto glyphs = text->second.layout->glyphs.size();
+                        auto quads = text->second.layout->full_reveal_quad_budget();
                         if (text->second.preview_pages)
                             for (const auto& page : text->second.preview_pages->layouts)
-                                glyphs = std::max(glyphs, page->glyphs.size());
-                        add_text_quads(glyphs > SIZE_MAX / 4 ? SIZE_MAX : 4 * glyphs);
+                                quads = std::max(quads, page->full_reveal_quad_budget());
+                        add_text_quads(quads);
                     }
             }
         }

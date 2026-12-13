@@ -296,10 +296,11 @@ core::Result<void, core::Diagnostics> StageSurfaceExecutor::draw_stage_surface_p
                   indices = 96 + 6 * RenderSurfacePool::capacity;
     const auto account_text = [&](const StageTextPaint& paint) {
         if (paint.layout) {
-            // Four potential quads (fill, shadow, underline, strike), with
+            // Include full-reveal icon geometry, with the same conservative
             // allowance for the larger text vertex stride and alignment.
-            vertices += 64 * paint.layout->glyphs.size();
-            indices += 24 * paint.layout->glyphs.size();
+            const auto quads = paint.layout->full_reveal_quad_budget();
+            vertices += 16 * quads;
+            indices += 6 * quads;
         }
     };
     std::uint16_t needed_slots = 0;

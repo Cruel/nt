@@ -3535,6 +3535,17 @@ ProjectSession::prepare_focused_working(std::uint64_t expected_revision, std::st
                                       std::string(id);
                     return;
                 }
+                if (tag == "icon") {
+                    const auto record = normalized_record(owner, admission_error);
+                    if (!record)
+                        return;
+                    if (!record->contains("data") ||
+                        member_string(record->at("data"), "kind") != "image") {
+                        admission_error =
+                            "Focused text icon requires an Image Asset: " + std::string(id);
+                        return;
+                    }
+                }
                 if (result.owners.insert(owner).second)
                     pending.push_back(owner);
             });

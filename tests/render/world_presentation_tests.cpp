@@ -4,6 +4,9 @@
 
 #include "noveltea/core/compiled_project_codec.hpp"
 #include "noveltea/active_text_layout.hpp"
+#include "noveltea/assets/asset_cache_keys.hpp"
+#include "noveltea/assets/mandatory_asset_gate.hpp"
+#include "noveltea/render/stage_text_resources.hpp"
 #include "noveltea/core/flow_executor.hpp"
 #include "noveltea/core/session_state.hpp"
 #include "noveltea/presentation/room_presentation.hpp"
@@ -59,6 +62,7 @@ public:
     void mark_used_on_owner() noexcept override {}
     const Asset& asset_on_owner() const noexcept override { return m_asset; }
     const assets::AssetCacheKey& cache_key_on_owner() const noexcept override { return m_key; }
+    std::size_t pins() const noexcept { return m_pins; }
 
 private:
     Asset m_asset;
@@ -693,6 +697,124 @@ TEST_CASE("Controller samples realize disposable Camera, Material, opacity and T
     REQUIRE(resources.prepared_texts ==
             std::vector<std::string>{"Authored", "Controller", "Authored"});
     CHECK(backend.take_diagnostics().empty());
+}
+
+TEST_CASE("Stage Text retains resident inline icons across failed candidate admission",
+          "[spatial][stage-backend][text]")
+{
+    assets::AssetManager assets;
+    const assets::TextureAssetRequest request{.path = "project:/icon.png"};
+    auto control = std::make_shared<TextureLeaseControl>(
+        assets::TextureAsset{.handle = 7, .path = request.path, .width = 80, .height = 40});
+    control->retain_pin_on_owner();
+    std::vector<assets::StructuredAssetLeaseRecord> leases;
+    leases.push_back(
+        {{request, assets::make_texture_cache_key(request, assets.source_generation_on_owner())},
+         assets::AssetLease<assets::TextureAsset>::adopt_existing_pin_on_owner(control)});
+    assets.set_supplemental_leases_on_owner(assets::StructuredAssetLeaseSet(std::move(leases)));
+    AssetWorldPresentationResourceResolver resources(assets);
+    WorldPresentationResourceCatalog catalog;
+    catalog.images = {{id<AssetId>("icon"), request.path},
+                      {id<AssetId>("missing"), "project:/missing.png"}};
+    resources.bind_catalog(std::move(catalog));
+    resources.set_stage_text_shaper([](const StyledText& text) {
+        TextLayout layout;
+        layout.bounds = text.bounds;
+        TextLine line;
+        ShapedRun run;
+        float x = 0;
+        for (const auto& span : text.spans) {
+            REQUIRE(span.icon);
+            run.glyphs.push_back({.source_byte_begin = span.source_byte_begin,
+                                  .source_byte_end = span.source_byte_end,
+                                  .position = {x, 0},
+                                  .advance = {span.icon->size.x, 0},
+                                  .logical_pixel_size = span.size,
+                                  .is_icon = true});
+            x += span.icon->size.x;
+        }
+        line.visual_runs.push_back(std::move(run));
+        layout.lines.push_back(std::move(line));
+        return layout;
+    });
+    StageNode camera{.id = id<StageNodeId>("camera")};
+    camera.attachments.emplace_back(Camera{Canvas2D{{100, 100}, 1, 100}});
+    StageNode text{.id = id<StageNodeId>("text")};
+    const auto reveal = GENERATE(0.0, 1.0);
+    text.attachments.emplace_back(
+        StageText{.content = {InlineText{"[icon=icon]"}, TextMarkup::ActiveText},
+                  .bounds = {0, 0, 100, 100},
+                  .reveal = reveal});
+    StageNode sprite{.id = id<StageNodeId>("sprite")};
+    sprite.canvas_bounds = Rect{0, 0, 40, 40};
+    sprite.attachments.emplace_back(
+        core::Visual{.source = compiled::ImageVisual{id<AssetId>("icon")},
+                     .material = std::nullopt,
+                     .color = std::nullopt,
+                     .bounds = {0, 0, 40, 40}});
+    sprite.attachments.emplace_back(InputRegion{.id = id<InputRegionId>("hit"),
+                                                .shape = Rect{0, 0, 40, 40},
+                                                .alpha_mask = std::nullopt,
+                                                .canvas_bounds_linked = true});
+    const auto stage_id = id<StageId>("stage");
+    SpatialDefinitions definitions;
+    definitions.stages.emplace(stage_id, Stage{stage_id,
+                                               StageSpace::Canvas2D,
+                                               {camera, sprite, text},
+                                               {{{{}, {camera.id}}, ViewportOutput{}}}});
+    const StageMount mount{{ShellPresentationOwner{ShellPresentationScopeId::from_number(1)},
+                            id<StageMountSlotId>("main")},
+                           stage_id};
+    StageOccurrences occurrences;
+    REQUIRE(occurrences.recompose(definitions, {mount}));
+    StagePresentationBackend backend(resources);
+    const auto first = PresentationSnapshotRevision::from_number(1);
+    const auto second = PresentationSnapshotRevision::from_number(2);
+    REQUIRE(backend.reconcile(std::make_shared<const StageSnapshot>(occurrences.snapshot()), first,
+                              {100, 100}));
+    const auto generation = backend.generation();
+    const auto& commands = backend.frame()->outputs.front().batch.commands();
+    REQUIRE(commands.size() == 2);
+    REQUIRE(commands.back().text);
+    CHECK(commands.front().texture.handle == 7);
+    const auto layout = commands.back().text->layout;
+    REQUIRE(layout->glyphs.size() == 1);
+    REQUIRE(layout->glyphs.front().icon);
+    CHECK(layout->glyphs.front().icon->texture.handle == 7);
+    CHECK(layout->glyphs.front().bounds.width ==
+          Catch::Approx(2 * layout->glyphs.front().bounds.height));
+    DirectCanvasDemand demand;
+    demand.add_frame(*backend.frame());
+    CHECK(demand.text_quads == 3);
+    const auto hit = backend.pick({30, 30});
+    REQUIRE(hit);
+    CHECK(control->pins() >= 2);
+    assets.clear_supplemental_leases_on_owner();
+    const auto retained_pins = control->pins();
+    REQUIRE(retained_pins > 0);
+    auto replacement = std::make_shared<TextureLeaseControl>(
+        assets::TextureAsset{.handle = 17, .path = request.path, .width = 80, .height = 40});
+    replacement->retain_pin_on_owner();
+    std::vector<assets::StructuredAssetLeaseRecord> candidate_leases;
+    candidate_leases.push_back(
+        {{request, assets::make_texture_cache_key(request, assets.source_generation_on_owner())},
+         assets::AssetLease<assets::TextureAsset>::adopt_existing_pin_on_owner(replacement)});
+    assets.set_supplemental_leases_on_owner(
+        assets::StructuredAssetLeaseSet(std::move(candidate_leases)));
+    auto& authored = std::get<StageText>(definitions.stages.at(stage_id).nodes[2].attachments[0]);
+    authored.content.source = InlineText{"[icon=icon][icon=missing]"};
+    REQUIRE(occurrences.recompose(definitions, {mount}));
+    backend.invalidate_resources();
+    REQUIRE_FALSE(backend.reconcile(std::make_shared<const StageSnapshot>(occurrences.snapshot()),
+                                    second, {100, 100}));
+    CHECK(backend.revision() == first);
+    CHECK(backend.generation() == generation);
+    CHECK(backend.frame()->outputs.front().batch.commands().back().text->layout == layout);
+    CHECK(backend.frame()->outputs.front().batch.commands().front().texture.handle == 7);
+    REQUIRE(backend.pick({30, 30}));
+    CHECK(backend.pick({30, 30})->node == hit->node);
+    CHECK(control->pins() == retained_pins);
+    CHECK(replacement->pins() == 1);
 }
 
 TEST_CASE("Stage Canvas publication retains pixels, input and leases on late output failure",

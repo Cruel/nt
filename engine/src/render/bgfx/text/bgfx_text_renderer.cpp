@@ -681,15 +681,36 @@ std::optional<PreparedStageTextDraw> BgfxTextRenderer::prepare_active_text(
         if (glyph.glyph_reveal_progress <= 0.0f)
             continue;
         if (glyph.icon) {
+            if (stage) {
+                if (!stage->material_resources)
+                    return std::nullopt;
+                const auto lease = stage->material_resources->icons.find(glyph.icon->asset_id);
+                if (lease == stage->material_resources->icons.end() ||
+                    lease->second->handle != glyph.icon->texture.handle ||
+                    !glyph.icon->texture.valid())
+                    return std::nullopt;
+                lease->second.mark_used_on_owner();
+            }
             Color tint = glyph.icon->tint;
             tint.a *= glyph.alpha * glyph.glyph_reveal_progress;
             if (glyph.icon->texture.valid() && tint.a > 0) {
-                auto& command = batches.emplace_back().icon;
+                auto& batch = batches.emplace_back();
+                auto& command = batch.icon;
                 command = std::make_unique<QuadCommand>();
                 command->rect = glyph.bounds;
                 command->color = tint;
                 command->texture = glyph.icon->texture;
                 command->texture_sampler = glyph.icon->sampler;
+                // Use the text arena's vertex layout for straight-RGBA quads too.
+                // The quad shader reads only position, UV and color.
+                const auto& rect = glyph.bounds;
+                const auto x = rect.x, y = rect.y;
+                const auto right = x + rect.width, bottom = y + rect.height;
+                batch.vertices = {{x, y, 0, 0, tint.r, tint.g, tint.b, tint.a},
+                                  {right, y, 1, 0, tint.r, tint.g, tint.b, tint.a},
+                                  {right, bottom, 1, 1, tint.r, tint.g, tint.b, tint.a},
+                                  {x, bottom, 0, 1, tint.r, tint.g, tint.b, tint.a}};
+                batch.indices = {0, 1, 2, 0, 2, 3};
             }
             if (glyph.has_shaped_glyph)
                 append_decorations(glyph, glyph.shaped_glyph);
@@ -840,34 +861,31 @@ std::optional<PreparedStageTextDraw> BgfxTextRenderer::prepare_active_text(
     std::vector<Draw> draws;
     const auto prepare_batches = [&](const std::vector<ActiveTextDrawBatch>& ordered_batches) {
         for (const auto& batch : ordered_batches) {
-            if (batch.icon) {
-                if (validation_only)
-                    continue;
-                bgfx_backend::PreparedQuadGeometry quad;
-                bgfx_backend::PreparedMaterialBindings bindings;
-                bgfx::ProgramHandle program;
-                if (geometry.prepare_straight_quad(*batch.icon, quad, program, bindings))
-                    draws.push_back(
-                        {quad.vertices, quad.indices, program, std::move(bindings), 0, 1});
-                else if (stage)
-                    return false;
-                continue;
-            }
             const auto& vertices = batch.vertices;
             const auto& indices = batch.indices;
-            const size_t page_index = batch.key.page;
-            const bgfx::TextureHandle atlas =
-                page_index == kDecorationPage ? m_decoration_texture : m_atlas.texture(page_index);
             if (vertices.empty() || indices.empty()) {
                 continue;
             }
-            if (!bgfx::isValid(atlas)) {
-                if (stage)
-                    return false;
-                continue;
-            }
             bgfx_backend::PreparedMaterialBindings bindings;
-            const bgfx::ProgramHandle program = resolve_batch_program(batch, atlas, bindings);
+            bgfx::ProgramHandle program{bgfx::kInvalidHandle};
+            if (batch.icon) {
+                if (!geometry.bind_straight_quad(*batch.icon, program, bindings)) {
+                    if (stage)
+                        return false;
+                    continue;
+                }
+            } else {
+                const size_t page_index = batch.key.page;
+                const bgfx::TextureHandle atlas = page_index == kDecorationPage
+                                                      ? m_decoration_texture
+                                                      : m_atlas.texture(page_index);
+                if (!bgfx::isValid(atlas)) {
+                    if (stage)
+                        return false;
+                    continue;
+                }
+                program = resolve_batch_program(batch, atlas, bindings);
+            }
             if (!bgfx::isValid(program)) {
                 if (stage)
                     return false;
