@@ -35,7 +35,7 @@ android {
     def enableNovelTeaThreads = providers.gradleProperty("novelteaEnableThreads")
             .orElse("true").get().toBoolean()
     def enableNovelTeaOzzAnimation = providers.gradleProperty("novelteaEnableOzzAnimation")
-            .orElse("false").get().toBoolean()
+            .orElse("true").get().toBoolean()
     if (!(generatedAbi in ["arm64-v8a", "x86_64"])) {
         throw new GradleException("novelteaAbi must be 'arm64-v8a' or 'x86_64'.")
     }

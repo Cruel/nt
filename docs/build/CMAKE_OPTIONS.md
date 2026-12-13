@@ -33,6 +33,8 @@ developer frontends that opt into it.
 |---|---|---|
 | `NOVELTEA_BUILD_SANDBOX` | `ON` | Build the sandbox application. |
 | `NOVELTEA_BUILD_PLAYER` | `ON` | Build the dedicated release-facing `noveltea-player` application. |
+| `NOVELTEA_ENABLE_MODEL_3D` | `ON` | Enable 3D Model rendering and the `model-3d` player capability. |
+| `NOVELTEA_ENABLE_OZZ_ANIMATION` | Value of `NOVELTEA_ENABLE_MODEL_3D` | Enable the Ozz Model animation evaluator, the native host-only offline converter, and the `model-3d-ozz` player capability. Set `OFF` for static-only Model builds. Explicit `ON` with Model support disabled is invalid. |
 | `NOVELTEA_BUILD_HOST_TOOLS` | `ON` | Build native editor/host-tool targets, including the embedded shaderc tooling. Player-only builds can disable this to avoid compiling host tooling. |
 | `NOVELTEA_ENABLE_COVERAGE` | `OFF` | Instrument first-party targets in native GCC builds for informational gcov coverage. See [Coverage](COVERAGE.md). |
 | `NOVELTEA_BUILD_BENCHMARKS` | `OFF` | Build the existing native JSON/Lua microbenchmark executable (`noveltea-benchmark`); separate from the graphics app. |
@@ -43,6 +45,11 @@ developer frontends that opt into it.
 | `NOVELTEA_COMPILE_SHADERS` | `ON` | Compile bgfx shader binaries through the host `noveltea` CLI's embedded shaderc. Set `OFF` to use prebuilt shaders from `NOVELTEA_PREBUILT_SHADER_ASSET_ROOT`. |
 | `NOVELTEA_ENABLE_THREADS` | `ON` | Enable NovelTea's SDL job workers. Canonical native, Android, and Web presets enable this; explicit `*-no-threads` presets select cooperative execution. Threaded Web artifacts require `SharedArrayBuffer` and cross-origin isolation. |
 | `NOVELTEA_JOB_WORKER_COUNT` | `0` | Number of NovelTea SDL job workers. `0` selects the native automatic policy (`clamp(logical CPU count - 1, 1, 4)`). Threaded Web presets must set an explicit count and currently use `1`; non-threaded builds require `0`. |
+
+Existing CMake caches retain their selected feature values. To adopt the Ozz default in an older
+Model-enabled build, reconfigure its preset with `-U NOVELTEA_ENABLE_OZZ_ANIMATION` or explicitly
+set `-DNOVELTEA_ENABLE_OZZ_ANIMATION=ON`. Android Gradle builds default to Ozz enabled; use
+`-PnovelteaEnableOzzAnimation=false` for a static-only Android player.
 
 ### Dependency Acquisition
 

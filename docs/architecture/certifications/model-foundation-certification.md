@@ -126,11 +126,14 @@ oracle unit tests also passed.
   integration, exact configuration, actual disabled templates and link/binary
   closure. Development package/bootstrap mixed-source, Canvas and primitive-3D
   closure now pass; prior first-link evidence is not yet requalified.
-- Run full native CTest, editor check/test, web-debug and cxx-policy, Android
-  debug Gradle/native build and repository schema/module/CLI link-closure gates.
-  Android admission was explicitly deferred to the maintainer's other host
-  in the #780 first-link record; the corresponding V2 evidence is not yet
-  available here.
+- Run full native CTest, editor check/test, web-debug and cxx-policy, and
+  repository schema/module/CLI link-closure gates. Android Debug Gradle/native
+  builds passed with Ozz both enabled and disabled at the integrated revision
+  `e22e0a6ac3f2b5143b42e6c510c6c9b6c4a27b1b` on `dev-nt`. The Android
+  compiler-policy audit and runtime-only link closure also passed. The packaged
+  native library grew by 171,504 bytes. See the [first-link admission record](../CXX_RUNTIME_DEPENDENCY_POLICY.md#ozz-first-link-admission-780)
+  for configurations, measurements and APK identities. Physical-device playback
+  was not tested.
 - Reuse the exact historical #653 same-host report at
   `build/reports/spatial-phase5a/w5-historical-matched` (revision
   `c1c7a9667812106ca9ae496bea812ad50d6c01b7`, 300 frames, three repeats)

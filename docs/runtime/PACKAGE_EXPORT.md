@@ -29,8 +29,10 @@ baking an override into a rest-relative matrix. They carry an Asset-wide
 Both fields participate in the existing Stage and Composition Save Contract projection.
 Any declared attachment with a positive count requires `model-3d-ozz`, even if the Stage is
 unmounted or the occurrence excludes every clip. A template must provide all three features
-including `model-3d` and `spatial-3d`. Until [Ozz admission](../architecture/CXX_RUNTIME_DEPENDENCY_POLICY.md#ozz-first-link-admission-in-progress-780)
-completes, production preparation rejects animated Models and templates advertise only static support.
+including `model-3d` and `spatial-3d`. Following [Ozz admission](../architecture/CXX_RUNTIME_DEPENDENCY_POLICY.md#ozz-first-link-admission-780),
+native preparation and player templates enable Ozz by default with Model support. Static-only
+builds explicitly disable Ozz; their templates do not advertise `model-3d-ozz`, and preparation
+without the native Ozz converter rejects animated Models.
 Encoded raster bytes live separately as `image-<index>.png` or `image-<index>.jpg`
 in that directory. The package inventory includes those files and excludes the raw
 glTF container and mesh dependencies. A linked Image Asset retains its ordinary path.
