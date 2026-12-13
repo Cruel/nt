@@ -181,7 +181,9 @@ def main():
         raise ValueError("Missing Web WASM binary")
     transport = output / "static-multimaterial"
     transport.mkdir()
-    native_png = transport / "native-0.png"
+    # Native preparation requires an empty output directory. Keep the native
+    # renderer's readback outside the transport directory.
+    native_png = output / "native-0.png"
     response = subprocess.run([str(cli), "--no-daemon", "--json", "--project", str(project),
                                "render", "stage", "static-multimaterial", "--backend", "software",
                                "--locale", "fr", "--width", str(WIDTH), "--height", str(HEIGHT),

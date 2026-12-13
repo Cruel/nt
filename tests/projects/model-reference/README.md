@@ -26,8 +26,18 @@ Native validation, selector repair, Stage import and source/clip rejection:
 python3 tests/native_cli/model_reference.py <native-cli> .
 ```
 
-Append `--package` with an Ozz-enabled native CLI and runtime package compiler
-identity to check the reachable Model feature closure.
+Append `--render` under Xvfb with an Ozz-enabled native CLI to check the rigid
+scrub at 0, 500, 1200 and 2000 ms, including a repeated 500 ms seek. The oracle
+measures independent expected color centroids, projected extents and area for
+the rotating/translating Door, Motion Track Marker, Lever override and ambient
+Dial. It is a static-scrub witness, not proof of live Save/Load or Replay.
+
+Append `--package --preparation <noveltea-focused-preparation-certify>` with an
+Ozz-enabled native CLI and runtime package compiler identity to check animated,
+static, mixed-source, primitive-only and Canvas-only feature closure, bootstrap
+admission and corrupt Prepared Model rejection. Append `--output <new-directory>`
+to retain the actual package variants, images and disposable Project after the
+run (the Project is intentionally mutated by the negative/closure tests).
 
 Static rendering (Linux with Xvfb):
 

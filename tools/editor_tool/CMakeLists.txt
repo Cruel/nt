@@ -664,7 +664,9 @@ if(BUILD_TESTING)
     if(NOVELTEA_ENABLE_MODEL_3D)
         add_test(NAME native_cli_model_reference
             COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tests/native_cli/model_reference.py"
-                "$<TARGET_FILE:noveltea-native-cli>" "${CMAKE_SOURCE_DIR}" ${_gltf_stage_import_options})
+                "$<TARGET_FILE:noveltea-native-cli>" "${CMAKE_SOURCE_DIR}"
+                --preparation "$<TARGET_FILE:noveltea-focused-preparation-certify>"
+                ${_gltf_stage_import_options})
         set_tests_properties(native_cli_model_reference PROPERTIES TIMEOUT 420)
     endif()
     unset(_gltf_stage_import_options)

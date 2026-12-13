@@ -5,7 +5,9 @@
 #include "source_authority.hpp"
 #include <noveltea/core/player_bootstrap.hpp>
 #include <noveltea/core/editor_runtime_protocol.hpp>
+#include <noveltea/core/prepared_model_codec.hpp>
 
+#include <algorithm>
 #include <chrono>
 #include <fstream>
 #include <iostream>
@@ -46,6 +48,87 @@ struct Fixture {
 int main(int argc, char** argv)
 {
     try {
+        if (argc == 3 && std::string_view(argv[1]) == "--model-package-admission") {
+            // Exercise the actual exported ZIP through the ordinary player
+            // bootstrap boundary, not a synthetic manifest or mocked loader.
+            const auto request = nlohmann::json::parse(std::cin);
+            const auto read = [](const fs::path& path) {
+                std::ifstream stream(path, std::ios::binary);
+                require(bool(stream), "Could not read " + path.string());
+                return std::string{std::istreambuf_iterator<char>(stream),
+                                   std::istreambuf_iterator<char>()};
+            };
+            const auto bytes = read(argv[2]);
+            const auto package = std::as_bytes(std::span(bytes));
+            const auto features = request.at("features").get<std::vector<std::string>>();
+            const auto config =
+                nlohmann::json{
+                    {"format", "noveltea.player-config"},
+                    {"formatVersion", 1},
+                    {"displayName", "Model Reference"},
+                    {"applicationId", "org.noveltea.model-reference"},
+                    {"saveNamespace", "org.noveltea.model-reference"},
+                    {"versionName", "0.1.0"},
+                    {"package", {{"path", "fixture.ntpkg"}, {"sha256", core::sha256_hex(package)}}},
+                    {"capabilities", nlohmann::json::array()},
+                    {"display",
+                     {{"referenceResolution", {{"width", 1280}, {"height", 720}}},
+                      {"worldRasterPolicy", "capped"},
+                      {"barColor", "#000000"}}},
+                    {"accessibility",
+                     {{"uiScale", {{"enabled", true}, {"minimum", 1}, {"maximum", 2}}},
+                      {"textScale", {{"enabled", true}, {"minimum", 1}, {"maximum", 2}}}}}}
+                    .dump();
+            const auto admit = [&](const std::vector<std::string>& available) {
+                return core::verify_player_config_and_package_view(config, package, {}, available);
+            };
+            const auto admitted = admit(features);
+            for (const auto& diagnostic : admitted.diagnostics)
+                std::cerr << diagnostic.path << ": " << diagnostic.message << '\n';
+            require(admitted.success(), "Actual package rejected with its required features.");
+            for (const std::string feature : {"model-3d", "model-3d-ozz"}) {
+                if (std::ranges::find(features, feature) == features.end())
+                    continue;
+                auto available = features;
+                std::erase(available, feature);
+                const auto rejected = admit(available);
+                require(!rejected.success() &&
+                            std::ranges::any_of(
+                                rejected.diagnostics,
+                                [&](const auto& d) {
+                                    return d.category ==
+                                               core::PlayerBootstrapError::PackageContent &&
+                                           d.path == "/package/required_features" &&
+                                           d.message.find(feature) != std::string::npos;
+                                }),
+                        "Missing " + feature + " did not fail closed at package admission.");
+            }
+            if (request.contains("preparedModel")) {
+                const auto source = read(request.at("preparedModel").get<std::string>());
+                const auto artifact = std::as_bytes(std::span(source));
+                const auto decoded = core::decode_prepared_model(artifact);
+                require(bool(decoded), "Exported Prepared Model cannot be decoded.");
+                require(!core::decode_prepared_model(artifact.first(artifact.size() - 1)),
+                        "Truncated exported Prepared Model was admitted.");
+                const auto& clips = decoded.value().clips;
+                require(!clips.empty(), "Animated package did not contain Ozz clips.");
+                // Preserve the complete outer framing, including clip lengths.
+                // Corrupt only the last embedded Ozz archive's magic byte.
+                const auto& clip = clips.back();
+                require(!clip.empty() && artifact.size() >= clip.size(),
+                        "Invalid embedded clip length.");
+                const auto offset = artifact.size() - clip.size();
+                require(std::ranges::equal(artifact.subspan(offset), clip),
+                        "Unexpected Prepared Model clip framing.");
+                std::vector<std::byte> corrupt(artifact.begin(), artifact.end());
+                corrupt[offset] ^= std::byte{0xff};
+                require(!core::decode_prepared_model(corrupt),
+                        "Outer-valid corrupt Ozz clip was admitted.");
+            }
+            std::cout
+                << "Model Reference actual package admission and negative feature gates passed.\n";
+            return 0;
+        }
         if (argc == 3 && std::string_view(argv[1]) == "--model-texture-journal") {
             Fixture fixture(fs::canonical(argv[2]));
             const auto root = fixture.directory / "project";
