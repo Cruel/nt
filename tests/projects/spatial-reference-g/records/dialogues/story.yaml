@@ -1,0 +1,60 @@
+id: story
+label: Story
+data:
+  displayName: Story
+  entryBlockId: opening
+  meta: {
+      channel: witness
+    }
+  blocks:
+    - id: opening
+      type: sequence
+      segments:
+        - id: first
+          type: line
+          text: {
+              text: "First [icon=red] [pause 750ms lock] signal.",
+              markup: active-text
+            }
+          meta: {
+              beat: 1
+            }
+        - id: second
+          type: line
+          presentationMode: nvl
+          windowPolicy: append
+          text: {
+              text: "Second [icon=green] signal.",
+              markup: active-text
+            }
+          meta: {
+              beat: 2
+            }
+        - id: barrier
+          type: line
+          presentationMode: nvl
+          windowPolicy: append
+          text: {
+              text: "Third [icon=red] signal.",
+              markup: active-text
+            }
+          meta: {
+              beat: 3
+            }
+        - id: clear
+          type: line
+          presentationMode: nvl
+          windowPolicy: append
+          clearWindow: true
+          blockRollback: true
+          text: {
+              text: "Fourth [icon=green] signal.",
+              markup: active-text
+            }
+          meta: {
+              beat: 4
+            }
+  completion: {
+      kind: room,
+      id: hall
+    }

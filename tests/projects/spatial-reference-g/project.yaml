@@ -1,0 +1,69 @@
+schema: noveltea.project.workspace
+schemaVersion: 1
+project:
+  id: spatial-reference-g
+  name: Spatial Reference G
+  version: 0.1.0
+settings:
+  app:
+    displayName: Spatial Reference G
+    applicationId: org.noveltea.spatial-reference-g
+    saveNamespace: org.noveltea.spatial-reference-g
+    versionName: 0.1.0
+  audio:
+    voiceDucking:
+      enabled: true
+  display:
+    referenceResolution: {
+        width: 1920,
+        height: 1080
+      }
+export:
+  runtime:
+    id: runtime-default
+    label: Runtime Package
+    kind: runtime
+    includeChecksums: true
+    stripEditorData: true
+    stripShaderSources: true
+    compileShadersBeforeExport: true
+    shaderVariants: [
+      glsl-330,
+      essl-300,
+      metal
+      ]
+    excludeUnusedAssets: true
+    localization:
+      locales: [
+        en
+        ]
+      defaultLocale: en
+      quality: development
+  profiles: []
+  assetMemoryPolicies: []
+bootstrapModule: bootstrap
+inventories:
+  - {
+      id: inventory,
+      label: Inventory
+    }
+interactableInstances: {}
+inputActions:
+  advance: {
+      keyboard: [
+        enter
+      ],
+      gamepad: [
+        gamepad_south
+      ]
+    }
+unlocks:
+  ending:
+    kind: ending
+profileProperties:
+  count:
+    type: integer
+    defaultValue: 0
+entrypoint:
+  kind: room
+  id: hall

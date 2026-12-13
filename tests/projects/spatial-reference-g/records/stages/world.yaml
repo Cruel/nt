@@ -1,0 +1,43 @@
+id: world
+label: World inline icon
+data:
+  space: world-3d
+  nodes:
+    - id: camera
+      transform: {
+          position: [
+            0,
+            0,
+            6
+          ]
+        }
+      camera: {
+          projection: perspective-3d,
+          fovDeg: 50,
+          near: 0.1,
+          far: 100
+        }
+    - id: caption
+      transform: {
+          position: [
+            -1,
+            1,
+            0
+          ],
+          billboard: full
+        }
+      text:
+        pixelsPerMeter: 100
+        bounds: {
+            x: 0,
+            "y": 0,
+            width: 240,
+            height: 160
+          }
+        content: {
+            text: "[size=100][icon=green][/size]",
+            markup: active-text
+          }
+      motion: {
+          track: reveal
+        }

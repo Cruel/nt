@@ -806,6 +806,10 @@ nlohmann::json run_ui_test(const nlohmann::json& request,
     });
     if (!runtime_ui.configure_fonts(frontend_assets.font_config()))
         return fail("RuntimeUI font configuration failed.");
+    runtime_ui.bind_message_localization(
+        decoded_project.value_if()->localization(),
+        std::string(running_game.value_if()->get()->runtime_locale()),
+        decoded_project.value_if());
     if (!executor.run_until_idle(64))
         return fail("RuntimeUI asset initialization did not settle.");
 

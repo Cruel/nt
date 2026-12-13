@@ -772,6 +772,7 @@ Json native_project_workspace_preflight(const fs::path& root, bool agent_sync, b
                                                          "profiles",
                                                          "unlocks",
                                                          "profileProperties",
+                                                         "inputActions",
                                                          "entrypoint",
                                                          "inventories",
                                                          "interactableInstances"};

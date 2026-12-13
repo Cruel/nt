@@ -26,7 +26,7 @@ data:
         - id: diff
           type: line
           text:
-            text: Unchanged notice. [color=#960000]Only this newly emphasized phrase[/color]. Unchanged ending.
+            text: "Unchanged notice. [color=#960000]Only this newly emphasized phrase[/color]. [icon=pilot-button-sprite] [icon=pilot-button-sprite scale=1.5 align=center tint=#8fd8ff] [fx=lab-nod][icon=pilot-button-sprite][/fx] Unchanged ending."
             markup: active-text
         - id: objects
           type: line

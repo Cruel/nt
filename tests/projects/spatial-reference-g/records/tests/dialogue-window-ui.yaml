@@ -1,0 +1,44 @@
+id: dialogue-window-ui
+label: Dialogue Window icons
+data:
+  displayName: Dialogue Window icons
+  preview: {
+      selectedStepId: start
+    }
+  steps:
+    - id: start
+      label: Settle initial room lifecycle
+      input: tick
+    - id: landing
+      label: Enter radio landing
+      input: navigate
+      navigate: {
+          exitId: landing
+        }
+    - id: enter
+      label: Enter the icon dialogue
+      input: navigate
+      navigate: {
+          exitId: story
+        }
+      expectations:
+        - id: active
+          type: ui-element
+          operator: eq
+          uiElement:
+            documentId: runtime_dialogue
+            selector: "#rt_body"
+            field: visible
+            value: true
+    - id: append
+      label: Append a second line to the Dialogue Window
+      input: continue
+      expectations:
+        - id: retained-icon
+          type: ui-element
+          operator: present
+          uiElement:
+            documentId: runtime_dialogue
+            selector: ".dialogue-retained-entry img"
+            field: present
+            value: true

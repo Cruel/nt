@@ -1,0 +1,23 @@
+id: hall
+label: Hall
+data:
+  displayName: Hall
+  description: Persistent radio and Canvas reveal witness.
+  stages:
+    - {
+        slotId: canvas,
+        stage: canvas
+      }
+  exits:
+    - id: landing
+      label: Enter radio landing
+      direction: east
+      target: landing
+  lifecycle:
+    afterEnter:
+      - id: radio
+        kind: run-lua
+        source: |
+          assert(audio.set_music('radio', {owner='session', start_ms=250}))
+          assert(audio.set_filter({kind='bus', purpose='music'},
+              {kind='low-pass', cutoff_hz=800}, {owner='session'}))

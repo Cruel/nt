@@ -45,7 +45,25 @@ data:
                 width: 0.9777777777777777,
                 height: 1
               }
-  description: Use Continue and the conversation choices. Reopen Feature Lab for check instructions.
+          - id: icon-caption
+            transform: {
+                position: [
+                  80,
+                  80,
+                  0
+                ]
+              }
+            text:
+              bounds: {
+                  x: 0,
+                  "y": 0,
+                  width: 1000,
+                  height: 160
+                }
+              content:
+                text: "[size=64][icon=pilot-button-sprite] Stage Text [icon=pilot-button-sprite scale=1.5 align=center tint=#8fd8ff][/size]"
+                markup: active-text
+  description: Use Continue and the conversation choices. Compare the Stage Text icons with the dialogue icons, including tint, alignment and the non-warping icon inside a text effect.
   lifecycle:
     afterEnter:
       - id: begin

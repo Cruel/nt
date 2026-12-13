@@ -1,0 +1,283 @@
+id: player-loop
+label: Player loop
+data:
+  displayName: Player loop
+  preview: {
+      selectedStepId: seed
+    }
+  steps:
+    - id: seed
+      label: Seed durable progress
+      input: set-profile-state
+      setProfileState: {
+          unlocks: [
+            ending
+          ],
+          properties: {
+            count: 2
+          }
+        }
+      expectations:
+        - id: count
+          type: expect-profile-property
+          operator: eq
+          profileProperty: {
+              id: count,
+              value: 2
+            }
+        - id: ending
+          type: expect-profile-unlocked
+          operator: eq
+          profileUnlocked: {
+              id: ending,
+              unlocked: true
+            }
+    - id: observe-audio
+      label: Observe settled session audio
+      input: set-text-locale
+      setTextLocale: {
+          locale: en
+        }
+      expectations:
+        - id: filter
+          type: expect-audio-filter
+          operator: eq
+          audioFilter:
+            absent: false
+            target: {
+                kind: bus,
+                purpose: music
+              }
+            filterKind: low-pass
+            cutoffHz: 800
+            order: 2
+            wet: 1
+            declaringOwner: {
+                kind: session
+              }
+        - id: radio
+          type: expect-desired-audio
+          operator: eq
+          desiredAudio:
+            absent: false
+            instanceId: background-music
+            asset: radio
+            purpose: music
+            loopRange: {
+                startMs: 125,
+                endMs: 500
+              }
+    - id: voice
+      label: Independent Voice locale
+      input: set-voice-locale
+      setVoiceLocale: {
+          locale: en
+        }
+    - id: save
+      label: Quicksave before entering dialogue
+      input: quick-save
+    - id: enter-landing
+      label: Enter the settled Room
+      input: navigate
+      navigate: {
+          exitId: landing
+        }
+      expectations:
+        - id: landing
+          type: current-room
+          operator: eq
+          currentRoom: {
+              roomId: landing
+            }
+        - id: low-pass
+          type: expect-audio-filter
+          operator: eq
+          audioFilter:
+            absent: false
+            target: {
+                kind: bus,
+                purpose: music
+              }
+            filterKind: low-pass
+            cutoffHz: 400
+            order: 2
+            wet: 1
+        - id: high-pass
+          type: expect-audio-filter
+          operator: eq
+          audioFilter: {
+              target: {
+                kind: bus,
+                purpose: music
+              },
+              filterKind: high-pass,
+              absent: false,
+              cutoffHz: 100,
+              order: 4,
+              wet: 1
+            }
+        - id: reverb
+          type: expect-audio-filter
+          operator: eq
+          audioFilter: {
+              target: {
+                kind: bus,
+                purpose: music
+              },
+              filterKind: reverb,
+              absent: false,
+              roomSize: 0.6,
+              damping: 0.2,
+              wet: 0.5,
+              width: 1
+            }
+    - id: back
+      label: Rewind the settled Room
+      input: rollback
+      rollback: {
+          steps: 1
+        }
+      expectations:
+        - id: room
+          type: current-room
+          operator: eq
+          currentRoom: {
+              roomId: hall
+            }
+        - id: history
+          type: expect-rollback-available
+          operator: eq
+          rollbackAvailable: {
+              canRollback: false,
+              canRollforward: true
+            }
+        - id: filter
+          type: expect-audio-filter
+          operator: eq
+          audioFilter:
+            absent: false
+            target: {
+                kind: bus,
+                purpose: music
+              }
+            filterKind: low-pass
+            cutoffHz: 800
+            order: 2
+            wet: 1
+            declaringOwner: {
+                kind: session
+              }
+    - id: forward
+      label: Restore the retained Room future
+      input: rollforward
+      rollforward: {
+          steps: 1
+        }
+      expectations:
+        - id: room
+          type: current-room
+          operator: eq
+          currentRoom: {
+              roomId: landing
+            }
+        - id: filter
+          type: expect-audio-filter
+          operator: eq
+          audioFilter:
+            absent: false
+            target: {
+                kind: bus,
+                purpose: music
+              }
+            filterKind: low-pass
+            cutoffHz: 400
+            order: 2
+            wet: 1
+        - id: high-pass
+          type: expect-audio-filter
+          operator: eq
+          audioFilter: {
+              target: {
+                kind: bus,
+                purpose: music
+              },
+              filterKind: high-pass,
+              absent: false,
+              cutoffHz: 100,
+              order: 4,
+              wet: 1
+            }
+        - id: reverb
+          type: expect-audio-filter
+          operator: eq
+          audioFilter: {
+              target: {
+                kind: bus,
+                purpose: music
+              },
+              filterKind: reverb,
+              absent: false,
+              roomSize: 0.6,
+              damping: 0.2,
+              wet: 0.5,
+              width: 1
+            }
+    - id: enter-story
+      label: Enter the Dialogue
+      input: navigate
+      navigate: {
+          exitId: story
+        }
+      expectations:
+        - id: dialogue
+          type: active-flow
+          operator: eq
+          activeFlow: {
+              kind: dialogue,
+              flowId: story
+            }
+    - id: load
+      label: Restore hall and retain profile
+      input: quick-load
+      expectations:
+        - id: hall
+          type: current-room
+          operator: eq
+          currentRoom: {
+              roomId: hall
+            }
+        - id: count
+          type: expect-profile-property
+          operator: eq
+          profileProperty: {
+              id: count,
+              value: 2
+            }
+        - id: filter
+          type: expect-audio-filter
+          operator: eq
+          audioFilter:
+            absent: false
+            target: {
+                kind: bus,
+                purpose: music
+              }
+            filterKind: low-pass
+            cutoffHz: 800
+            order: 2
+            wet: 1
+            declaringOwner: {
+                kind: session
+              }
+        - id: radio
+          type: expect-desired-audio
+          operator: eq
+          desiredAudio:
+            absent: false
+            instanceId: background-music
+            asset: radio
+            purpose: music
+            loopRange: {
+                startMs: 125,
+                endMs: 500
+              }

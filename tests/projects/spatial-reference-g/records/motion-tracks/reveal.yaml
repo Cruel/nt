@@ -1,0 +1,20 @@
+id: reveal
+label: Icon reveal
+data:
+  durationMs: 1000
+  loop: once
+  blend: replace
+  root:
+    type: keyframes
+    durationMs: 1000
+    target: self
+    property: textReveal
+    frames:
+      - {
+          timeMs: 0,
+          value: 0
+        }
+      - {
+          timeMs: 1000,
+          value: 1
+        }

@@ -1,0 +1,27 @@
+id: landing
+label: Radio landing
+data:
+  displayName: Radio landing
+  description: A settled Room boundary with an owner-scoped filter override.
+  stages:
+    - {
+        slotId: world,
+        stage: world
+      }
+  exits:
+    - id: story
+      label: Enter story
+      direction: east
+      target: story
+  lifecycle:
+    afterEnter:
+      - id: radio-filters
+        kind: run-lua
+        source: |
+          assert(audio.set_filter({kind='bus', purpose='music'},
+              {kind='low-pass', cutoff_hz=400}, {owner='current-room'}))
+          assert(audio.set_filter({kind='bus', purpose='music'},
+              {kind='high-pass', cutoff_hz=100, order=4}, {owner='current-room'}))
+          assert(audio.set_filter({kind='bus', purpose='music'},
+              {kind='reverb', room_size=0.6, damping=0.2, wet=0.5},
+              {owner='current-room'}))

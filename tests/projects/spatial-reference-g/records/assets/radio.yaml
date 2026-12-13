@@ -1,0 +1,15 @@
+id: radio
+label: Radio
+data:
+  kind: audio
+  source: {
+      type: project-file,
+      path: assets/audio/radio.wav
+    }
+  mimeType: audio/wav
+  extension: .wav
+  imageMetadata: null
+  audioLoop: {
+      startMs: 125,
+      endMs: 500
+    }

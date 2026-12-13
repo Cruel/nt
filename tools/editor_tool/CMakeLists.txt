@@ -516,6 +516,10 @@ if(BUILD_TESTING)
                 --cli "$<TARGET_FILE:noveltea-native-cli>"
                 --source-root "${CMAKE_SOURCE_DIR}" --stage-text-only)
         set_tests_properties(native_cli_focused_stage_text PROPERTIES TIMEOUT 120)
+        add_test(NAME native_cli_spatial_reference_g
+            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tests/native_cli/spatial_reference_g.py"
+                "$<TARGET_FILE:noveltea-native-cli>" "${CMAKE_SOURCE_DIR}")
+        set_tests_properties(native_cli_spatial_reference_g PROPERTIES TIMEOUT 180)
         add_test(NAME native_cli_focused_stage_preparation
             COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tests/native_cli/stage_preparation.py"
                 "$<TARGET_FILE:noveltea-native-cli>" "${CMAKE_SOURCE_DIR}" --render)

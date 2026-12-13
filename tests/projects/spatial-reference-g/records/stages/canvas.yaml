@@ -1,0 +1,35 @@
+id: canvas
+label: Canvas inline icon
+data:
+  space: canvas-2d
+  nodes:
+    - id: camera
+      camera: {
+          projection: canvas-2d,
+          referenceSize: [
+            1920,
+            1080
+          ]
+        }
+    - id: caption
+      transform: {
+          position: [
+            120,
+            100,
+            0
+          ]
+        }
+      text:
+        bounds: {
+            x: 0,
+            "y": 0,
+            width: 1000,
+            height: 180
+          }
+        content: {
+            text: "[size=120][icon=red][/size]",
+            markup: active-text
+          }
+      motion: {
+          track: reveal
+        }
