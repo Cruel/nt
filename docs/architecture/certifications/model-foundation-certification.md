@@ -103,6 +103,46 @@ The static-scrub/closure rerun log is `final-scrub-closure.log`. Targeted pinned
 clang-format, Python compilation, generator byte check and all three pixel
 oracle unit tests also passed.
 
+## Integrated candidate checkpoint — 2026-12-13
+
+Native implementation revision `a918efff050d2576e7b369cf54234371f4bb0cd5`
+includes the #803 bounds-check fix. The subsequent schema-reference performance
+fix at `6c7e3184d5197ca122a41341ed09177a77115f11` changes only Editor reference
+projection/caching; it does not change the native package, renderer or fixture.
+Both revisions are integrated into local `master`. The clean certification
+worktree remains at `6c7e3184d` for the remaining matched builds and measurements.
+
+| Gate | Integrated result |
+| --- | --- |
+| Native Model Reference | PASS: Ozz-enabled authoring-release CLI and preparation helper; binding repair/reorder, rigid static scrub, Stage import, malformed and unsupported assets, five package feature combinations, and bootstrap/corrupt Prepared Model rejection. `integrated-native-1.log`. |
+| Native static materials | PASS for native semantic checks only: 100% in all eight named and both auxiliary regions (13 subregions); native pixels identical to the earlier development Web comparison. `integrated-static-native/report.json` is explicitly `scope: native-only`, not a new Web parity pass. |
+| Feature Lab regression | PASS: 44/44 ordinary tests, zero failures/errors/blocked. Pinned FFmpeg. `feature-lab-integrated-regression.json`. The optional `--verify-spatial` sweep's three pre-existing verbs-and-offers failures also reproduce with Ozz disabled and remain recorded separately. |
+| Feature Lab applicability | The dedicated permanent Model Reference Project provides the Model-specific authored runtime witnesses, including synthetic GLB fixtures and negative import cases. This certification ticket introduces no additional gameplay feature requiring a duplicate Lab example; ordinary Lab regression passes. |
+| Editor static checks | PASS: full check, lint, typecheck, authoring graph metadata (10,064 fields), schema inventory (60 roots, 3,880 nodes, 46 operations) and schema policy. `schema-cache-editor-check.log`. |
+| Editor test suite | NOT a clean suite pass: 2,830 passed, 287 skipped, one failed across 368 files. Schema-reference regression passed after removing redundant projection work (9/9 focused tests). The new sole failure in candidate revalidation expected two validation calls but received three; isolated retry passed all five runnable tests, one skipped. `integrated-editor-test-cached.log`, `schema-reference-cached-retest.log`, `candidate-revalidation-retry.log`. No timeout or assertion was weakened. |
+| Native source policy | PASS: source runtime policy following bounds checks, JSON/module boundaries, pinned formatting (904 files), schema policy and Linux Debug dependency compile-flag audit (380 first-party, 476 dependency, 240 RmlUi commands). Full final native build/CTest remains outstanding. |
+| Oracle and benchmark preparation | PASS: generated fixture byte check, three pixel oracle unit tests and 13 baseline preparation tests. These do not establish matched performance. |
+| Android | Prior integrated Android arm64 Debug admission on `dev-nt` passed both Ozz configurations, packaged runtime-only linkage and policy; Ozz-default Android build passed. See first-link admission record. |
+
+Native authoring-release CLI SHA-256:
+`9800a0dc62d0caf45de57b4762dd6b01c2c9d95b8f02bdfe7d83f981dec484b9`.
+Preparation helper SHA-256:
+`244edec4d14c8b22c80510fd45d78ff8353f00dd727d3cf2af081484b35df1b7`.
+Fresh Linux Debug player linked at the clean candidate, SHA-256
+`980e3b64ee8a7cff399dbc0bc2bc7e840c525824710693c477e6ceb71834453e`;
+its live witness run is not yet complete. Native static pixel SHA-256:
+`bec5393afcb4a8f924a62ef5aec6c119bf874e55b057027e80c8c5b32226caf5`.
+
+The regenerated packages in `build/reports/issue-786/integrated-native-1/`:
+
+| Package | SHA-256 |
+| --- | --- |
+| Animated (byte-identical to the passing fourth development checkpoint) | `e95e92cbf2150aeee076cb1d7c9080505884bffd46b569f8dd31d15b84ee98e4` |
+| Static only | `db277aaacfb821052bafcda48905a8d3f0e0baf13b7ab2ca185483c69b692623` |
+| Static root of animated source | `4149a4395b8908f335a4f76a3036b65db7db6feba4807092acdc9ce76a04de79` |
+| Primitive only | `3f51f743dc0f8e0ba9bd6c9b6fe0051bca65d78f3bd73c3b96b670306315923e` |
+| Canvas only | `6eb60033f44b30ee85cc8e18395d70756dc4aefeb8c49ee0143f9757a336e447` |
+
 ## Remaining V2 acceptance
 
 - Repeat the passing Linux native and independent Editor WebGL2/WASM comparator
@@ -141,12 +181,10 @@ oracle unit tests also passed.
   in [spatial-2d-baseline.md](spatial-2d-baseline.md), retaining
   `room-stage-gates.json` and requiring p50 <=+5%, p95 <=+10% and zero counter
   regressions.
-- Feature Lab: this checkpoint adds certification-only automation, not runtime
-  behavior, so no new Feature Lab example is required for these changes. The
-  Model Foundation specification-wide applicability review and Feature Lab
-  regression remain open; Model Reference is not a substitute. The failed
-  verbs-and-offers checks are retained in `feature-lab-test-pinned.json` and
-  `feature-lab-ozz-off-*.json` under `build/reports/issue-786/`.
+- The ordinary Feature Lab regression and applicability review passed at the
+  integrated checkpoint. Preserve the optional spatial sweep findings separately;
+  do not claim that the sweep passed. The failed verbs-and-offers checks are
+  retained in `feature-lab-test-pinned.json` and `feature-lab-ozz-off-*.json`.
 - Publish exact clean candidate revisions, hashes, build configurations and
   results before accepting ADR 0013 or marking the roadmap certified.
 
