@@ -36,6 +36,7 @@ enum class ShaderRole {
     Postprocess,
     HotspotOverlay,
     Transition,
+    Engine3D,
 };
 
 enum class ShaderStage {

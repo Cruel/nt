@@ -115,6 +115,9 @@ export const runtimeMaterialDefinitionSchema = strict({
   display_name: z.string(),
   role: z.enum(shaderRoleValues),
   shader: z.string().min(1),
+  alphaMode: z.enum(['opaque', 'mask', 'blend']).optional(),
+  alphaCutoff: z.number().finite().min(0).max(1).optional(),
+  doubleSided: z.boolean().optional(),
   uniforms: z.record(z.string().min(1), shaderUniformValueSchema),
   textures: z.record(
     z.string().min(1),
@@ -124,6 +127,10 @@ export const runtimeMaterialDefinitionSchema = strict({
       filter: z.enum(materialTextureFilterValues),
     }),
   ),
+}).superRefine((material, context) => {
+  for (const key of ['alphaMode', 'alphaCutoff', 'doubleSided'] as const)
+    if (material[key] !== undefined && material.role !== 'engine-3d')
+      context.addIssue({ code: 'custom', path: [key], message: '3D pipeline fields require the Engine3D role.' });
 });
 export const shaderMaterialProjectWireSchema = strict({
   schema: z.literal(SHADER_MATERIAL_SCHEMA),
@@ -390,6 +397,9 @@ export async function buildShaderMaterialProject(
       display_name: record.label,
       role: resolved.role,
       shader: shaderId,
+      ...(resolved.role === 'engine-3d'
+        ? { alphaMode: resolved.alphaMode, alphaCutoff: resolved.alphaCutoff, doubleSided: resolved.doubleSided }
+        : {}),
       uniforms,
       textures,
     });
@@ -495,7 +505,8 @@ function buildRuntimeShader(
       resolved.role === 'rmlui-decorator' ||
       resolved.role === 'postprocess' ||
       resolved.role === 'hotspot-overlay' ||
-      resolved.role === 'transition';
+      resolved.role === 'transition' ||
+      resolved.role === 'engine-3d';
     const rendererSamplerNames = new Set(
       migratedRendererSamplerContract
         ? (roleContract?.reservedInterface.samplers
@@ -511,6 +522,16 @@ function buildRuntimeShader(
     );
     for (const [name, input] of reflected) {
       if (reflectionConflicts.has(name)) continue;
+      if (input.kind === 'uniform' && rendererUniformNames.has(name)) {
+        if (resolved.role === 'engine-3d' && authoredOverrides.parameters[name])
+          diagnostics.push(
+            diagnostic(
+              `/materials/${materialId}/data/parameters/${name}`,
+              'Renderer-owned uniform cannot have an authored override.',
+            ),
+          );
+        continue;
+      }
       if (input.arraySize !== 1) {
         diagnostics.push(
           diagnostic(
@@ -550,7 +571,6 @@ function buildRuntimeShader(
         samplers[name] = { type: 'texture2d', stage: input.registerIndex, binding };
         continue;
       }
-      if (rendererUniformNames.has(name)) continue;
       if (input.type !== 'vec4') {
         diagnostics.push(
           diagnostic(

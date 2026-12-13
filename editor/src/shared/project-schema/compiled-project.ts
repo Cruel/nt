@@ -100,6 +100,7 @@ const compiledMaterialRoleSchema = z.enum([
   'postprocess',
   'hotspot-overlay',
   'transition',
+  'engine-3d',
 ]);
 const compiledMaterialParameterTypeSchema = z.enum([
   'float',

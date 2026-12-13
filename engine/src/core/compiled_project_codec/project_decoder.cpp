@@ -1008,7 +1008,8 @@ detail::decode_material_interface(Decoder& decoder, const nlohmann::json& item,
                                                  {"rmlui-filter", MaterialRole::RmlUiFilter},
                                                  {"postprocess", MaterialRole::Postprocess},
                                                  {"hotspot-overlay", MaterialRole::HotspotOverlay},
-                                                 {"transition", MaterialRole::Transition}})
+                                                 {"transition", MaterialRole::Transition},
+                                                 {"engine-3d", MaterialRole::Engine3D}})
             : std::nullopt;
     auto parameters =
         parameters_value

@@ -11,7 +11,7 @@ import {
 } from '../../shared/project-schema/authoring-material-presets';
 
 describe('Material contract registry projection', () => {
-  it('defines the six current roles and twenty stable V1 preset identities', () => {
+  it('defines the seven current roles and twenty-three stable V1 preset identities', () => {
     expect(materialContractRoleIds).toEqual([
       'engine-2d',
       'active-text',
@@ -19,6 +19,7 @@ describe('Material contract registry projection', () => {
       'postprocess',
       'hotspot-overlay',
       'transition',
+      'engine-3d',
     ]);
     expect(materialContractPresetIds).toEqual([
       'engine-2d',
@@ -41,6 +42,9 @@ describe('Material contract registry projection', () => {
       'transition-rule-mask',
       'transition-wipe',
       'transition-iris',
+      'engine-3d-unlit',
+      'engine-3d-pbr',
+      'engine-3d-toon',
     ]);
     expect(materialPresetIdValues).toEqual(materialContractPresetIds);
 
@@ -85,5 +89,32 @@ describe('Material contract registry projection', () => {
       s_hotspotImage: 'required',
       s_hotspotMask: 'required',
     });
+  });
+
+  it('pins Engine3D sampler stages, renderer uniform arrays and preset capabilities', () => {
+    const role = materialContractRegistry.roles.find((candidate) => candidate.id === 'engine-3d');
+    expect(role?.reservedInterface.samplers.map((slot) => [slot.name, slot.stage])).toEqual([
+      ['s_baseColor', 0],
+      ['s_metallicRoughness', 1],
+      ['s_normal', 2],
+      ['s_occlusion', 3],
+      ['s_emissive', 4],
+      ['s_shadowMap0', 12],
+      ['s_shadowMap1', 13],
+      ['s_shadowMap2', 14],
+    ]);
+    expect(role?.reservedInterface.rendererUniforms).toContainEqual(
+      expect.objectContaining({ name: 'u_lightPosType', arraySize: 8, stage: 'fragment' }),
+    );
+    expect(role?.reservedInterface.rendererUniforms).toContainEqual(
+      expect.objectContaining({ name: 'u_shadowMatrices', arraySize: 3, physicalType: 'mat4' }),
+    );
+    const unlit = materialContractRegistry.presets.find((preset) => preset.id === 'engine-3d-unlit');
+    expect(unlit?.capabilities).toEqual(
+      expect.objectContaining({
+        uniforms: expect.objectContaining({ u_cameraWorldPos: 'disabled', u_uvTransform: 'optional' }),
+        samplers: expect.objectContaining({ s_normal: 'disabled', s_shadowMap0: 'disabled' }),
+      }),
+    );
   });
 });

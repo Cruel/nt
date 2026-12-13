@@ -78,6 +78,8 @@ foreach(_variant IN LISTS NOVELTEA_SHADER_VARIANTS)
                 -i "${NOVELTEA_BGFX_SHADER_INCLUDE_DIR}")
             if(_program STREQUAL "text" OR _program MATCHES "^active_text_")
                 list(APPEND _args --varyingdef "${NOVELTEA_SHADER_SOURCE_DIR}/text.varying.def.sc")
+            elseif(_program MATCHES "^engine_3d_")
+                list(APPEND _args --varyingdef "${NOVELTEA_SHADER_SOURCE_DIR}/world/varying.def.sc")
             endif()
             if(_noveltea_use_cli)
                 execute_process(

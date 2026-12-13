@@ -351,6 +351,301 @@
         "blend": "replace",
         "outputAlpha": "premultiplied"
       }
+    },
+    {
+      "id": "engine-3d",
+      "reservedInterface": {
+        "attributes": [
+          {
+            "name": "a_position",
+            "physicalType": "vec3",
+            "semantic": "POSITION"
+          },
+          {
+            "name": "a_normal",
+            "physicalType": "vec3",
+            "semantic": "NORMAL"
+          },
+          {
+            "name": "a_tangent",
+            "physicalType": "vec4",
+            "semantic": "TANGENT"
+          },
+          {
+            "name": "a_texcoord0",
+            "physicalType": "vec2",
+            "semantic": "TEXCOORD0"
+          },
+          {
+            "name": "a_color0",
+            "physicalType": "vec4",
+            "semantic": "COLOR0"
+          }
+        ],
+        "varyings": [
+          {
+            "name": "v_texcoord0",
+            "physicalType": "vec2",
+            "semantic": "TEXCOORD0"
+          },
+          {
+            "name": "v_color0",
+            "physicalType": "vec4",
+            "semantic": "COLOR0"
+          },
+          {
+            "name": "v_worldPos",
+            "physicalType": "vec3",
+            "semantic": "TEXCOORD1"
+          },
+          {
+            "name": "v_worldNormal",
+            "physicalType": "vec3",
+            "semantic": "TEXCOORD2"
+          },
+          {
+            "name": "v_worldTangent",
+            "physicalType": "vec4",
+            "semantic": "TEXCOORD3"
+          }
+        ],
+        "predefinedUniforms": [
+          {
+            "name": "u_modelViewProj",
+            "physicalType": "mat4",
+            "semantic": "bgfx.model_view_projection"
+          }
+        ],
+        "rendererUniforms": [
+          {
+            "name": "u_worldTransform",
+            "physicalType": "mat4",
+            "semantic": "engine.world3d.worldTransform",
+            "arraySize": 1,
+            "stage": "vertex"
+          },
+          {
+            "name": "u_normalMatrix",
+            "physicalType": "mat4",
+            "semantic": "engine.world3d.normalMatrix",
+            "arraySize": 1,
+            "stage": "vertex"
+          },
+          {
+            "name": "u_uvTransform",
+            "physicalType": "vec4",
+            "semantic": "engine.world3d.uvTransform",
+            "arraySize": 1,
+            "stage": "fragment"
+          },
+          {
+            "name": "u_uvRotation",
+            "physicalType": "vec4",
+            "semantic": "engine.world3d.uvRotation",
+            "arraySize": 1,
+            "stage": "fragment"
+          },
+          {
+            "name": "u_alphaParams",
+            "physicalType": "vec4",
+            "semantic": "engine.world3d.alphaParams",
+            "arraySize": 1,
+            "stage": "fragment"
+          },
+          {
+            "name": "u_cameraWorldPos",
+            "physicalType": "vec4",
+            "semantic": "engine.world3d.cameraWorldPos",
+            "arraySize": 1,
+            "stage": "fragment"
+          },
+          {
+            "name": "u_hemiSky",
+            "physicalType": "vec4",
+            "semantic": "engine.world3d.hemiSky",
+            "arraySize": 1,
+            "stage": "fragment"
+          },
+          {
+            "name": "u_hemiGround",
+            "physicalType": "vec4",
+            "semantic": "engine.world3d.hemiGround",
+            "arraySize": 1,
+            "stage": "fragment"
+          },
+          {
+            "name": "u_lightPosType",
+            "physicalType": "vec4",
+            "semantic": "engine.world3d.lightPosType",
+            "arraySize": 8,
+            "stage": "fragment"
+          },
+          {
+            "name": "u_lightDirRange",
+            "physicalType": "vec4",
+            "semantic": "engine.world3d.lightDirRange",
+            "arraySize": 8,
+            "stage": "fragment"
+          },
+          {
+            "name": "u_lightColorIntensity",
+            "physicalType": "vec4",
+            "semantic": "engine.world3d.lightColorIntensity",
+            "arraySize": 8,
+            "stage": "fragment"
+          },
+          {
+            "name": "u_lightSpotShadow",
+            "physicalType": "vec4",
+            "semantic": "engine.world3d.lightSpotShadow",
+            "arraySize": 8,
+            "stage": "fragment"
+          },
+          {
+            "name": "u_shadowMatrices",
+            "physicalType": "mat4",
+            "semantic": "engine.world3d.shadowMatrices",
+            "arraySize": 3,
+            "stage": "fragment"
+          },
+          {
+            "name": "u_shadowParams",
+            "physicalType": "vec4",
+            "semantic": "engine.world3d.shadowParams",
+            "arraySize": 3,
+            "stage": "fragment"
+          }
+        ],
+        "samplers": [
+          {
+            "name": "s_baseColor",
+            "semantic": "material.baseColor",
+            "physicalType": "texture2d",
+            "stage": 0,
+            "sourceOwnership": "author",
+            "addressPolicy": [
+              "clamp",
+              "repeat"
+            ],
+            "filterPolicy": [
+              "nearest",
+              "linear"
+            ],
+            "observation": "rgba-color"
+          },
+          {
+            "name": "s_metallicRoughness",
+            "semantic": "material.metallicRoughness",
+            "physicalType": "texture2d",
+            "stage": 1,
+            "sourceOwnership": "author",
+            "addressPolicy": [
+              "clamp",
+              "repeat"
+            ],
+            "filterPolicy": [
+              "nearest",
+              "linear"
+            ],
+            "observation": "linear-data"
+          },
+          {
+            "name": "s_normal",
+            "semantic": "material.normal",
+            "physicalType": "texture2d",
+            "stage": 2,
+            "sourceOwnership": "author",
+            "addressPolicy": [
+              "clamp",
+              "repeat"
+            ],
+            "filterPolicy": [
+              "nearest",
+              "linear"
+            ],
+            "observation": "normal"
+          },
+          {
+            "name": "s_occlusion",
+            "semantic": "material.occlusion",
+            "physicalType": "texture2d",
+            "stage": 3,
+            "sourceOwnership": "author",
+            "addressPolicy": [
+              "clamp",
+              "repeat"
+            ],
+            "filterPolicy": [
+              "nearest",
+              "linear"
+            ],
+            "observation": "linear-data"
+          },
+          {
+            "name": "s_emissive",
+            "semantic": "material.emissive",
+            "physicalType": "texture2d",
+            "stage": 4,
+            "sourceOwnership": "author",
+            "addressPolicy": [
+              "clamp",
+              "repeat"
+            ],
+            "filterPolicy": [
+              "nearest",
+              "linear"
+            ],
+            "observation": "rgba-color"
+          },
+          {
+            "name": "s_shadowMap0",
+            "semantic": "engine.shadowMap0",
+            "physicalType": "texture2d",
+            "stage": 12,
+            "sourceOwnership": "renderer",
+            "addressPolicy": [
+              "clamp"
+            ],
+            "filterPolicy": [
+              "nearest"
+            ],
+            "observation": "depth"
+          },
+          {
+            "name": "s_shadowMap1",
+            "semantic": "engine.shadowMap1",
+            "physicalType": "texture2d",
+            "stage": 13,
+            "sourceOwnership": "renderer",
+            "addressPolicy": [
+              "clamp"
+            ],
+            "filterPolicy": [
+              "nearest"
+            ],
+            "observation": "depth"
+          },
+          {
+            "name": "s_shadowMap2",
+            "semantic": "engine.shadowMap2",
+            "physicalType": "texture2d",
+            "stage": 14,
+            "sourceOwnership": "renderer",
+            "addressPolicy": [
+              "clamp"
+            ],
+            "filterPolicy": [
+              "nearest"
+            ],
+            "observation": "depth"
+          }
+        ]
+      },
+      "standardSemanticAvailability": [],
+      "pipelineState": {
+        "blend": "premultiplied-alpha",
+        "outputAlpha": "premultiplied"
+      }
     }
   ],
   "presets": [
@@ -880,6 +1175,249 @@
         "fixture": "transition-dual-scene",
         "geometry": "quad",
         "background": "checker"
+      }
+    },
+    {
+      "id": "engine-3d-unlit",
+      "label": "Engine 3D Unlit",
+      "role": "engine-3d",
+      "contractIdentity": "noveltea.material-preset:engine-3d-unlit:1",
+      "shader": {
+        "vertexSource": "engine:/world/vs_engine_3d.sc",
+        "fragmentSource": "engine:/world/fs_engine_3d_unlit.sc",
+        "varyingDefinition": "engine:/world/varying.def.sc",
+        "programName": "engine_3d_unlit",
+        "standardUniforms": {}
+      },
+      "capabilities": {
+        "uniforms": {
+          "u_worldTransform": "optional",
+          "u_normalMatrix": "optional",
+          "u_uvTransform": "optional",
+          "u_uvRotation": "optional",
+          "u_alphaParams": "optional",
+          "u_cameraWorldPos": "disabled",
+          "u_hemiSky": "disabled",
+          "u_hemiGround": "disabled",
+          "u_lightPosType": "disabled",
+          "u_lightDirRange": "disabled",
+          "u_lightColorIntensity": "disabled",
+          "u_lightSpotShadow": "disabled",
+          "u_shadowMatrices": "disabled",
+          "u_shadowParams": "disabled"
+        },
+        "samplers": {
+          "s_baseColor": "optional",
+          "s_metallicRoughness": "disabled",
+          "s_normal": "disabled",
+          "s_occlusion": "disabled",
+          "s_emissive": "optional",
+          "s_shadowMap0": "disabled",
+          "s_shadowMap1": "disabled",
+          "s_shadowMap2": "disabled"
+        }
+      },
+      "defaultParameters": {
+        "u_baseColorFactor": {
+          "type": "vec4",
+          "default": [
+            1,
+            1,
+            1,
+            1
+          ]
+        },
+        "u_emissiveFactor": {
+          "type": "vec4",
+          "default": [
+            0,
+            0,
+            0,
+            1
+          ]
+        }
+      },
+      "preview": {
+        "fixture": "engine-3d-unlit-cube",
+        "geometry": "cube",
+        "background": "dark"
+      }
+    },
+    {
+      "id": "engine-3d-pbr",
+      "label": "Engine 3D PBR",
+      "role": "engine-3d",
+      "contractIdentity": "noveltea.material-preset:engine-3d-pbr:1",
+      "shader": {
+        "vertexSource": "engine:/world/vs_engine_3d.sc",
+        "fragmentSource": "engine:/world/fs_engine_3d_pbr.sc",
+        "varyingDefinition": "engine:/world/varying.def.sc",
+        "programName": "engine_3d_pbr",
+        "standardUniforms": {}
+      },
+      "capabilities": {
+        "uniforms": {
+          "u_worldTransform": "optional",
+          "u_normalMatrix": "optional",
+          "u_uvTransform": "optional",
+          "u_uvRotation": "optional",
+          "u_alphaParams": "optional",
+          "u_cameraWorldPos": "optional",
+          "u_hemiSky": "optional",
+          "u_hemiGround": "optional",
+          "u_lightPosType": "optional",
+          "u_lightDirRange": "optional",
+          "u_lightColorIntensity": "optional",
+          "u_lightSpotShadow": "optional",
+          "u_shadowMatrices": "optional",
+          "u_shadowParams": "optional"
+        },
+        "samplers": {
+          "s_baseColor": "optional",
+          "s_metallicRoughness": "optional",
+          "s_normal": "optional",
+          "s_occlusion": "optional",
+          "s_emissive": "optional",
+          "s_shadowMap0": "optional",
+          "s_shadowMap1": "optional",
+          "s_shadowMap2": "optional"
+        }
+      },
+      "defaultParameters": {
+        "u_baseColorFactor": {
+          "type": "vec4",
+          "default": [
+            1,
+            1,
+            1,
+            1
+          ]
+        },
+        "u_pbrParams": {
+          "type": "vec4",
+          "default": [
+            1,
+            1,
+            1,
+            1
+          ]
+        },
+        "u_emissiveFactor": {
+          "type": "vec4",
+          "default": [
+            0,
+            0,
+            0,
+            1
+          ]
+        }
+      },
+      "preview": {
+        "fixture": "engine-3d-pbr-cube",
+        "geometry": "cube",
+        "background": "dark"
+      }
+    },
+    {
+      "id": "engine-3d-toon",
+      "label": "Engine 3D Toon",
+      "role": "engine-3d",
+      "contractIdentity": "noveltea.material-preset:engine-3d-toon:1",
+      "shader": {
+        "vertexSource": "engine:/world/vs_engine_3d.sc",
+        "fragmentSource": "engine:/world/fs_engine_3d_toon.sc",
+        "varyingDefinition": "engine:/world/varying.def.sc",
+        "programName": "engine_3d_toon",
+        "standardUniforms": {}
+      },
+      "capabilities": {
+        "uniforms": {
+          "u_worldTransform": "optional",
+          "u_normalMatrix": "optional",
+          "u_uvTransform": "optional",
+          "u_uvRotation": "optional",
+          "u_alphaParams": "optional",
+          "u_cameraWorldPos": "optional",
+          "u_hemiSky": "optional",
+          "u_hemiGround": "optional",
+          "u_lightPosType": "optional",
+          "u_lightDirRange": "optional",
+          "u_lightColorIntensity": "optional",
+          "u_lightSpotShadow": "optional",
+          "u_shadowMatrices": "optional",
+          "u_shadowParams": "optional"
+        },
+        "samplers": {
+          "s_baseColor": "optional",
+          "s_metallicRoughness": "disabled",
+          "s_normal": "disabled",
+          "s_occlusion": "disabled",
+          "s_emissive": "optional",
+          "s_shadowMap0": "optional",
+          "s_shadowMap1": "optional",
+          "s_shadowMap2": "optional"
+        }
+      },
+      "defaultParameters": {
+        "u_baseColorFactor": {
+          "type": "vec4",
+          "default": [
+            1,
+            1,
+            1,
+            1
+          ]
+        },
+        "u_shadowTint": {
+          "type": "vec4",
+          "default": [
+            0.35,
+            0.38,
+            0.52,
+            1
+          ]
+        },
+        "u_toonBands": {
+          "type": "vec4",
+          "default": [
+            3,
+            0.5,
+            0.05,
+            0.25
+          ]
+        },
+        "u_toonSpecRim": {
+          "type": "vec4",
+          "default": [
+            32,
+            3,
+            0.4,
+            1
+          ]
+        },
+        "u_rimColor": {
+          "type": "vec4",
+          "default": [
+            1,
+            1,
+            1,
+            1
+          ]
+        },
+        "u_emissiveFactor": {
+          "type": "vec4",
+          "default": [
+            0,
+            0,
+            0,
+            1
+          ]
+        }
+      },
+      "preview": {
+        "fixture": "engine-3d-toon-cube",
+        "geometry": "cube",
+        "background": "dark"
       }
     }
   ]

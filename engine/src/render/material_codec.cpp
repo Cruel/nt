@@ -152,6 +152,8 @@ void add_diagnostic(std::vector<MaterialDiagnostic>& diagnostics, MaterialDiagno
 {
     if (role == "engine-2d")
         return ShaderRole::Engine2D;
+    if (role == "engine-3d")
+        return ShaderRole::Engine3D;
     if (role == "active-text")
         return ShaderRole::ActiveText;
     if (role == "rmlui-decorator")
@@ -1021,6 +1023,52 @@ void parse_shader_definition(std::string_view id, const nlohmann::json& shader_j
     parse_shader_roles(shader_json, shader, diagnostics);
     parse_shader_role_bindings(shader_json, shader, diagnostics);
 
+    if (contains_role(shader, ShaderRole::Engine3D)) {
+        const auto* role = material_role_contract("engine-3d");
+        const auto presets = material_preset_contracts();
+        const auto preset = std::ranges::find_if(presets, [&](const auto& candidate) {
+            return candidate.contract_identity == shader.interface_contract;
+        });
+        if (preset == presets.end() || preset->role != "engine-3d" || !role) {
+            add_diagnostic(diagnostics, MaterialDiagnosticCode::IncompatibleShaderRole, shader_path,
+                           "Engine3D shader requires an Engine3D preset contract");
+        } else {
+            std::array<bool, 15> used_stages{};
+            for (const auto& sampler : shader.samplers) {
+                const auto slot = std::ranges::find_if(
+                    role->samplers, [&](const auto& entry) { return entry.name == sampler.name; });
+                const bool reserved = slot != role->samplers.end();
+                const bool permitted =
+                    !reserved ||
+                    std::ranges::any_of(preset->sampler_capabilities, [&](const auto& capability) {
+                        return capability.slot == sampler.name && capability.state != "disabled";
+                    });
+                if (sampler.stage > 14 || used_stages[sampler.stage] || sampler.binding ||
+                    !permitted ||
+                    (reserved ? sampler.stage != slot->stage
+                              : sampler.stage < 5 || sampler.stage > 11)) {
+                    add_diagnostic(diagnostics, MaterialDiagnosticCode::InvalidSamplerDeclaration,
+                                   shader_path + "/samplers/" + sampler.name,
+                                   "Engine3D sampler violates fixed stage or preset ownership");
+                } else {
+                    used_stages[sampler.stage] = true;
+                }
+            }
+            for (const auto& uniform : shader.uniforms)
+                if (uniform.binding ||
+                    std::ranges::any_of(
+                        role->renderer_uniforms,
+                        [&](const auto& entry) { return entry.name == uniform.name; }) ||
+                    std::ranges::any_of(role->predefined_uniforms, [&](const auto& entry) {
+                        return entry.name == uniform.name;
+                    }))
+                    add_diagnostic(
+                        diagnostics, MaterialDiagnosticCode::InvalidUniformDeclaration,
+                        shader_path + "/uniforms/" + uniform.name,
+                        "Engine3D renderer uniform cannot be declared as an author input");
+        }
+    }
+
     project.shaders.push_back(std::move(shader));
 }
 
@@ -1307,6 +1355,40 @@ void parse_material_definition(std::string_view id, const nlohmann::json& materi
         add_diagnostic(diagnostics, MaterialDiagnosticCode::UnsupportedBlendPolicy,
                        field_path(base_path, "blend"),
                        "Material blend is owned by the role/preset pipeline contract");
+    }
+
+    for (const auto* field : {"alphaMode", "alphaCutoff", "doubleSided"}) {
+        const auto it = material_json.find(field);
+        if (it == material_json.end())
+            continue;
+        const auto path = field_path(base_path, field);
+        if (material.role != ShaderRole::Engine3D) {
+            add_diagnostic(diagnostics, MaterialDiagnosticCode::IncompatibleShaderRole, path,
+                           "3D pipeline fields require the Engine3D role");
+            continue;
+        }
+        if (std::string_view(field) == "alphaMode") {
+            if (*it == "opaque")
+                material.alpha_mode = MaterialAlphaMode::Opaque;
+            else if (*it == "mask")
+                material.alpha_mode = MaterialAlphaMode::Mask;
+            else if (*it == "blend")
+                material.alpha_mode = MaterialAlphaMode::Blend;
+            else
+                add_diagnostic(diagnostics, MaterialDiagnosticCode::InvalidFieldType, path,
+                               "alphaMode must be opaque, mask, or blend");
+        } else if (std::string_view(field) == "alphaCutoff") {
+            if (it->is_number() && it->get<double>() >= 0.0 && it->get<double>() <= 1.0)
+                material.alpha_cutoff = it->get<float>();
+            else
+                add_diagnostic(diagnostics, MaterialDiagnosticCode::InvalidFieldType, path,
+                               "alphaCutoff must be a number in [0, 1]");
+        } else if (it->is_boolean()) {
+            material.double_sided = it->get<bool>();
+        } else {
+            add_diagnostic(diagnostics, MaterialDiagnosticCode::InvalidFieldType, path,
+                           "doubleSided must be a boolean");
+        }
     }
 
     if (material_json.contains("postprocess_scope")) {

@@ -91,6 +91,35 @@ TEST_CASE("material binder maps sampler policy to bgfx flags")
     CHECK(bgfx_sampler_flags(MaterialTextureSampler::RepeatLinear) == 0);
 }
 
+TEST_CASE("Engine3D material pipeline respects alpha mode and mirrored culling")
+{
+    using namespace noveltea;
+    using namespace noveltea::bgfx_backend;
+    MaterialDefinition material;
+    material.role = ShaderRole::Engine3D;
+    auto world = core::identity_matrix;
+    world[0] = -2.0f;
+    world[5] = 3.0f;
+    world[10] = 4.0f;
+    CHECK(engine_3d_transform_mirrored(world));
+    const auto normal = engine_3d_normal_matrix(world);
+    CHECK(normal[0] == -12.0f);
+    CHECK(normal[5] == 8.0f);
+    CHECK(normal[10] == 6.0f);
+    REQUIRE(material_pipeline_state(material, true));
+    CHECK((*material_pipeline_state(material, true) & BGFX_STATE_WRITE_Z) != 0);
+    CHECK((*material_pipeline_state(material, true) & BGFX_STATE_CULL_CCW) != 0);
+    material.alpha_mode = MaterialAlphaMode::Mask;
+    CHECK((*material_pipeline_state(material, false) & BGFX_STATE_WRITE_Z) != 0);
+    material.alpha_mode = MaterialAlphaMode::Blend;
+    material.double_sided = true;
+    const auto state = *material_pipeline_state(material, true);
+    CHECK((state & BGFX_STATE_WRITE_Z) == 0);
+    CHECK((state & BGFX_STATE_CULL_MASK) == 0);
+    CHECK((state & BGFX_STATE_BLEND_MASK) ==
+          BGFX_STATE_BLEND_FUNC(BGFX_STATE_BLEND_ONE, BGFX_STATE_BLEND_INV_SRC_ALPHA));
+}
+
 TEST_CASE("Transition role uses replacement output and clamps progress")
 {
     using namespace noveltea;

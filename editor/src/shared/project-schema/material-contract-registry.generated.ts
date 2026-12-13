@@ -9,6 +9,7 @@ export const materialContractRoleIds = [
   'postprocess',
   'hotspot-overlay',
   'transition',
+  'engine-3d',
 ] as const;
 
 export const materialContractPresetIds = [
@@ -32,6 +33,9 @@ export const materialContractPresetIds = [
   'transition-rule-mask',
   'transition-wipe',
   'transition-iris',
+  'engine-3d-unlit',
+  'engine-3d-pbr',
+  'engine-3d-toon',
 ] as const;
 
 export const materialContractFingerprints = {
@@ -57,6 +61,9 @@ export const materialContractFingerprints = {
   'transition-rule-mask': 'sha256:9f6ccb492b65e20ee1b4c2f6984107dc646a83e2592eec239eea7d4ac8793887',
   'transition-wipe': 'sha256:28a35dbc894fafd0154d87d3de3de452e873ed0d1b3e0a93ee9dabe824c1ec8b',
   'transition-iris': 'sha256:6928a859c7238b476279106fcafa8f289ffbb29661da9eabe81a89ea9af370d1',
+  'engine-3d-unlit': 'sha256:eec40fece99531c79ab62bb9bd607ab38248d047e60b3bf6a26bf949e73b6dc2',
+  'engine-3d-pbr': 'sha256:6b90ee7e277f12e5a50d4c1c805d05222bfabd59557da57500c6cf7d86cc391e',
+  'engine-3d-toon': 'sha256:24b3b065b4abae24cd91baf664cfb19f7dd7215dde9bda350dee95d0567408a9',
 } as const;
 
 export const materialContractRegistry = {
@@ -141,6 +148,18 @@ export const materialContractRegistry = {
     {
       ...registry.presets[19],
       contractFingerprint: materialContractFingerprints['transition-iris'],
+    },
+    {
+      ...registry.presets[20],
+      contractFingerprint: materialContractFingerprints['engine-3d-unlit'],
+    },
+    {
+      ...registry.presets[21],
+      contractFingerprint: materialContractFingerprints['engine-3d-pbr'],
+    },
+    {
+      ...registry.presets[22],
+      contractFingerprint: materialContractFingerprints['engine-3d-toon'],
     },
   ],
 } as const;

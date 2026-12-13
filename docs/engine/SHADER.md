@@ -6,7 +6,7 @@ NovelTea does not expose Shader as an authored Project record. Materials are the
 
 Built-in Material Presets provide the default rendering contract for ordinary Materials. A preset defines the Material role, engine shader stages, interface/binding metadata, default render state, and preview harness. Presets are engine-owned stable contracts and are not Project records.
 
-The canonical engine-owned registry is `engine/material-contracts/material-contract-registry.json`. It defines six roles and twenty preset contracts, including reserved renderer interface slots, standard-semantic availability, sampler stages and policies, pipeline state, deterministic preview fixtures, and the inputs used to derive each contract fingerprint. `scripts/generate-material-contract-registry.mjs` deterministically produces checked-in TypeScript and C++ projections; normal native builds consume the C++ projection directly and do not require Node. CI runs the generator in drift-check mode.
+The canonical engine-owned registry is `engine/material-contracts/material-contract-registry.json`. It defines seven roles and twenty-three preset contracts, including reserved renderer interface slots, standard-semantic availability, sampler stages and policies, pipeline state, deterministic preview fixtures, and the inputs used to derive each contract fingerprint. `scripts/generate-material-contract-registry.mjs` deterministically produces checked-in TypeScript and C++ projections; normal native builds consume the C++ projection directly and do not require Node. CI runs the generator in drift-check mode.
 
 Each preset keeps its stable `noveltea.material-preset:<preset>:1` identity and also has a derived `sha256:` contract fingerprint. The identity names the V1 contract while the fingerprint changes when its canonical resolved ABI inputs change. Source-program compilation carries both values so cache/program identity cannot silently reuse a program compiled against a different resolved contract.
 
@@ -126,6 +126,33 @@ Standard engine bindings remain typed runtime-owned inputs. Examples include tim
 Postprocess scope is occurrence state rather than Material state: each Postprocess Effect selects the closed `world` or `full-game-viewport` scope independently. The postprocess role owns `s_texColor` at stage 0 as `engine.postprocess_source`, and the renderer supplies the current premultiplied composition surface with the contract's fixed clamp/linear sampling and replacement pipeline state. Hotspot and RmlUi presets retain their role-specific sampler/uniform ownership rules.
 
 The `transition` role uses the same replacement pipeline state and premultiplied output. Its renderer supplies two completed composition surfaces through `s_source` (stage 0) and `s_target` (stage 1), both clamp/linear. These slots cannot have authored texture sources. `u_progress` is a renderer-bound logical float in `[0, 1]` carried in the `x` component of the physical `vec4`; time and resolution use the role's standard semantics. Custom textures use stages 2 and above. The `transition-rule-mask` preset requires an author-provided `s_rule` at stage 2; the other built-in presets are `transition-dissolve`, `transition-wipe`, and `transition-iris`. Select `material` as the Room navigation policy kind and reference the authored Transition Material to activate this composition. Its author-owned texture dependencies are included in mandatory readiness and packaging.
+
+## Engine3D
+
+The `engine-3d` role provides `engine-3d-unlit`, `engine-3d-pbr`, and `engine-3d-toon`.
+Only this role accepts inherited `alphaMode` (opaque, mask, or blend), `alphaCutoff` (default 0.5),
+and `doubleSided` (default false). Opaque and mask write depth and force alpha to one;
+blend uses premultiplied blending without depth writes. Mirrored world transforms reverse culling.
+
+The five vertex attributes are position, normal, tangent with handedness, UV, and color.
+Custom vertex sources can include `world/noveltea_3d_lighting.sc` and call
+`noveltea_3d_world_vertex` to obtain world position, normal and tangent.
+The renderer owns the world and normal matrices in the vertex stage, and UV, alpha, light,
+camera and shadow uniforms in the fragment stage. `u_alphaParams.xy` packs alpha mode
+(opaque 0, mask 1, blend 2) and cutoff. The fragment helper applies the cutoff and
+premultiplies the final display RGB. The camera uniform's fourth component selects
+ACES (0), Reinhard (1), or no tone mapping (2). Unlit bypasses tone mapping.
+
+Direct light arrays have eight entries. Position/type packs directional 0, point 1, spot 2;
+direction/range packs the light's forward direction and range; color/intensity is linear RGB
+and scalar intensity; spot/shadow packs inner and outer cone cosines and the shadow index
+(-1 for none). Hemisphere sky and ground alpha components hold direct-light and shadow counts.
+Shadow matrices map world positions into normalized texture coordinates; the shadow parameters
+pack bias, normal bias, inverse resolution and active mask. Three separate point/clamp shadow
+samplers at stages 12–14 avoid dynamic sampler indexing. Texture stages 0–4 are the fixed
+base-color, metallic-roughness, normal, occlusion and emissive slots; custom samplers use 5–11.
+The registry certifies which reserved uniforms and samplers are optional or disabled for each preset.
+The renderer must supply linear color samples and a neutral normal texture for absent normal maps.
 
 ## ActiveText
 

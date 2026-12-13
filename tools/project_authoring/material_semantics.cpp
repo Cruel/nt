@@ -241,10 +241,25 @@ ValidationResult resolve_material(std::string_view material_id, std::string_view
     }
     Json sources = preset.at("shader");
     Json preview = preset.at("preview");
+    const bool engine3d = text(role, "id") == "engine-3d";
+    Json pipeline = Json::object();
+    if (engine3d) {
+        pipeline["alphaMode"] = "opaque";
+        pipeline["alphaCutoff"] = 0.5;
+        pipeline["doubleSided"] = false;
+    }
     const auto base_sources = sources;
 
     for (auto it = chain.records.rbegin(); it != chain.records.rend(); ++it) {
         const auto& data = it->at("data");
+        for (const auto* field : {"alphaMode", "alphaCutoff", "doubleSided"})
+            if (const auto* value = member(&data, field)) {
+                if (!engine3d)
+                    add(result, std::string("/data/") + field, "material.pipeline.role",
+                        "3D pipeline fields require the Engine3D role.");
+                else
+                    pipeline[field] = *value;
+            }
         if (const auto* shader = member(&data, "shader"))
             for (const auto& source : shader->object_range()) {
                 if (source.key() != "vertex" && source.key() != "fragment" &&
@@ -258,6 +273,13 @@ ValidationResult resolve_material(std::string_view material_id, std::string_view
                 sources[field] = kind == "project" ? "project:/" + path : path;
             }
         for (const auto& entry : data.at("parameters").object_range()) {
+            if (engine3d &&
+                std::ranges::any_of(
+                    noveltea::generated_material_contracts::role_engine_3d_renderer_uniforms,
+                    [&](const auto& slot) { return slot.name == entry.key(); }))
+                add(result, "/data/parameters/" + escape(entry.key()),
+                    "material.parameter.renderer-owned",
+                    "Renderer-owned uniform cannot have an authored override.");
             Json value =
                 parameters.contains(entry.key()) ? parameters.at(entry.key()) : Json::object();
             value = shallow_merge(std::move(value), entry.value());
@@ -438,6 +460,8 @@ ValidationResult resolve_material(std::string_view material_id, std::string_view
     effective["authoredTextures"] = authored_textures;
     effective["preview"] = preview;
     effective["custom"] = custom;
+    for (const auto& field : pipeline.object_range())
+        effective[field.key()] = field.value();
     result.effective_json = effective.to_string();
     return result;
 }
@@ -518,6 +542,18 @@ ValidationResult validate_material_shader_compiler_result(std::string_view resul
     for (const auto& [name, input] : reflected) {
         const bool sampler = input.at("kind") == "sampled-image";
         const auto path = prefix + (sampler ? "/textures/" : "/parameters/") + escape(name);
+        if (!sampler && text(&material, "role") == "engine-3d") {
+            const auto& uniforms =
+                noveltea::generated_material_contracts::role_engine_3d_renderer_uniforms;
+            if (std::ranges::any_of(uniforms,
+                                    [&](const auto& slot) { return slot.name == name; })) {
+                if (material.at("authoredParameters").contains(name))
+                    add(result, path, "material.parameter.renderer-owned",
+                        "Renderer-owned uniform cannot have an authored override.");
+                // Physical type, array length and stage are certified by the shader compiler.
+                continue;
+            }
+        }
         if (input.at("arraySize").as<std::size_t>() != 1)
             add(result, path, "material.shader.reflected-array",
                 "Reflected Shader arrays are not supported.");

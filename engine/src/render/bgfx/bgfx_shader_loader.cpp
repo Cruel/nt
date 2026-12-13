@@ -18,6 +18,12 @@ const char* system_shader_name(SystemShader shader)
         return "quad";
     case SystemShader::ModelUnlit:
         return "model_unlit";
+    case SystemShader::Engine3DUnlit:
+        return "engine_3d_unlit";
+    case SystemShader::Engine3DPbr:
+        return "engine_3d_pbr";
+    case SystemShader::Engine3DToon:
+        return "engine_3d_toon";
     case SystemShader::WorldMesh:
         return "world_mesh";
     case SystemShader::WorldSurface:

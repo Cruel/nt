@@ -1,6 +1,7 @@
 #pragma once
 
 #include "noveltea/assets/asset_manager.hpp"
+#include "noveltea/core/spatial_math.hpp"
 #include "noveltea/render/material.hpp"
 #include "noveltea/render/quad_batch.hpp"
 #include "noveltea/render/render_surface.hpp"
@@ -48,7 +49,13 @@ struct PreparedMaterialBindings {
         bgfx::TextureHandle texture;
         std::uint32_t flags;
     };
+    struct RendererUniform {
+        bgfx::UniformHandle handle;
+        std::array<float, 48> value{};
+        std::uint16_t count = 1;
+    };
     std::vector<Uniform> uniforms;
+    std::vector<RendererUniform> renderer_uniforms;
     std::vector<Sampler> samplers;
     // Keep the exact resolved program and custom sampler resources resident
     // even if the publication lookup scope changes before a replay.
@@ -60,6 +67,8 @@ struct PreparedMaterialBindings {
     {
         for (const auto& uniform : uniforms)
             bgfx::setUniform(uniform.handle, uniform.value.data());
+        for (const auto& uniform : renderer_uniforms)
+            bgfx::setUniform(uniform.handle, uniform.value.data(), uniform.count);
         for (const auto& sampler : samplers)
             bgfx::setTexture(sampler.stage, sampler.handle, sampler.texture, sampler.flags);
     }
@@ -70,9 +79,30 @@ resolve_renderer_draw_texture(const QuadCommand* command, bgfx::TextureHandle ne
                               const MaterialTextureAssignment* assignment = nullptr) noexcept;
 [[nodiscard]] PackedMaterialUniform pack_material_uniform(const ShaderUniformValue& value) noexcept;
 [[nodiscard]] std::optional<uint64_t> material_pipeline_state(ShaderRole role) noexcept;
+[[nodiscard]] std::optional<uint64_t> material_pipeline_state(const MaterialDefinition& material,
+                                                              bool mirrored) noexcept;
+[[nodiscard]] core::Mat4 engine_3d_normal_matrix(const core::Mat4& world) noexcept;
+[[nodiscard]] bool engine_3d_transform_mirrored(const core::Mat4& world) noexcept;
 [[nodiscard]] std::array<float, 4>
 pack_shader_standard_input(ShaderInputSemantic semantic, const ShaderStandardInputs& inputs,
                            const QuadCommand* quad_command = nullptr) noexcept;
+
+struct Engine3DMaterialInputs {
+    core::Mat4 world_transform = core::identity_matrix;
+    std::array<float, 4> uv_transform{0, 0, 1, 1};
+    std::array<float, 4> uv_rotation{1, 0, 0, 0};
+    std::array<float, 4> camera_world_pos{};
+    std::array<float, 4> hemi_sky{};
+    std::array<float, 4> hemi_ground{};
+    std::array<float, 32> light_pos_type{};
+    std::array<float, 32> light_dir_range{};
+    std::array<float, 32> light_color_intensity{};
+    std::array<float, 32> light_spot_shadow{};
+    std::array<float, 48> shadow_matrices{};
+    std::array<float, 12> shadow_params{};
+    // Texture fallback for a missing normal map (linear RGB: 0.5, 0.5, 1).
+    bgfx::TextureHandle neutral_normal = BGFX_INVALID_HANDLE;
+};
 
 struct BgfxMaterialBindInputs {
     ShaderRole role = ShaderRole::Engine2D;
@@ -94,11 +124,13 @@ struct BgfxMaterialBindInputs {
     PreparedMaterialBindings* prepared = nullptr;
     std::array<std::array<float, 4>, 4> text_style_uniforms{};
     const StageTextMaterialResources::Binding* retained_text_binding = nullptr;
+    const Engine3DMaterialInputs* engine_3d = nullptr;
 };
 
 struct BgfxMaterialBindResult {
     bgfx::ProgramHandle program = BGFX_INVALID_HANDLE;
     bool ok = false;
+    std::optional<std::uint64_t> pipeline_state = std::nullopt;
 };
 
 class BgfxMaterialBinder {
@@ -148,7 +180,9 @@ public:
     void clear();
 
 private:
-    [[nodiscard]] bgfx::UniformHandle uniform_handle(std::string_view name);
+    [[nodiscard]] bgfx::UniformHandle
+    uniform_handle(std::string_view name, bgfx::UniformType::Enum type = bgfx::UniformType::Vec4,
+                   std::uint16_t count = 1);
     [[nodiscard]] bgfx::UniformHandle sampler_handle(std::string_view name);
     [[nodiscard]] bgfx::TextureHandle
     texture_for_source(std::string_view source, MaterialTextureSampler sampler,

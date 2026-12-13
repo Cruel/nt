@@ -1,0 +1,219 @@
+#ifndef NOVELTEA_3D_LIGHTING_SC
+#define NOVELTEA_3D_LIGHTING_SC
+
+#if BGFX_SHADER_TYPE_VERTEX
+uniform mat4 u_worldTransform;
+uniform mat4 u_normalMatrix;
+
+struct NtWorldVertex
+{
+    highp vec3 position;
+    highp vec3 normal;
+    highp vec4 tangent;
+};
+
+NtWorldVertex noveltea_3d_world_vertex(vec3 pos, vec3 normal, vec4 tangent)
+{
+    NtWorldVertex result;
+    result.position = mul(u_worldTransform, vec4(pos, 1.0)).xyz;
+    result.normal = normalize(mul(u_normalMatrix, vec4(normal, 0.0)).xyz);
+    vec3 t = mul(u_worldTransform, vec4(tangent.xyz, 0.0)).xyz;
+    t = normalize(t - result.normal * dot(result.normal, t));
+    vec3 x = mul(u_worldTransform, vec4(1.0, 0.0, 0.0, 0.0)).xyz;
+    vec3 y = mul(u_worldTransform, vec4(0.0, 1.0, 0.0, 0.0)).xyz;
+    vec3 z = mul(u_worldTransform, vec4(0.0, 0.0, 1.0, 0.0)).xyz;
+    result.tangent = vec4(t, tangent.w * (dot(cross(x, y), z) < 0.0 ? -1.0 : 1.0));
+    return result;
+}
+#else
+uniform vec4 u_uvTransform;
+uniform vec4 u_uvRotation;
+uniform vec4 u_alphaParams;
+
+vec2 noveltea_3d_uv(vec2 uv)
+{
+    vec2 p = uv * u_uvTransform.zw;
+    vec2 cs = u_uvRotation.xy;
+    return u_uvTransform.xy + vec2(cs.x * p.x - cs.y * p.y, cs.y * p.x + cs.x * p.y);
+}
+
+vec3 noveltea_3d_display_rgb(vec3 rgb)
+{
+    rgb = max(rgb, vec3_splat(0.0));
+    return mix(rgb * 12.92, 1.055 * pow(rgb, vec3_splat(1.0 / 2.4)) - 0.055,
+               step(vec3_splat(0.0031308), rgb));
+}
+
+vec4 noveltea_3d_output(vec3 rgb, float alpha)
+{
+    // x: opaque=0, mask=1, blend=2; y: cutoff.
+    if (u_alphaParams.x == 1.0 && alpha < u_alphaParams.y)
+        discard;
+    if (u_alphaParams.x < 2.0)
+        alpha = 1.0;
+    return vec4(noveltea_3d_display_rgb(rgb) * alpha, alpha);
+}
+
+#if !defined(NOVELTEA_3D_UNLIT)
+uniform vec4 u_cameraWorldPos;
+uniform vec4 u_hemiSky;
+uniform vec4 u_hemiGround;
+uniform vec4 u_lightPosType[8];
+uniform vec4 u_lightDirRange[8];
+uniform vec4 u_lightColorIntensity[8];
+uniform vec4 u_lightSpotShadow[8];
+uniform mat4 u_shadowMatrices[3];
+uniform vec4 u_shadowParams[3];
+SAMPLER2D(s_shadowMap0, 12);
+SAMPLER2D(s_shadowMap1, 13);
+SAMPLER2D(s_shadowMap2, 14);
+
+vec3 noveltea_apply_tone_mapping(vec3 linearRgb, float mode)
+{
+    vec3 c = max(linearRgb, vec3_splat(0.0));
+    if (mode == 0.0)
+        return clamp((c * (2.51 * c + 0.03)) / (c * (2.43 * c + 0.59) + 0.14),
+                     vec3_splat(0.0), vec3_splat(1.0));
+    if (mode == 1.0)
+        return c / (vec3_splat(1.0) + c);
+    return c;
+}
+
+highp float noveltea_shadow_depth(int index, highp vec2 uv)
+{
+    if (index == 0)
+        return texture2D(s_shadowMap0, uv).r;
+    if (index == 1)
+        return texture2D(s_shadowMap1, uv).r;
+    return texture2D(s_shadowMap2, uv).r;
+}
+
+highp float noveltea_sample_shadow_pcf(int shadowIndex, highp vec3 worldPos, highp vec3 worldNormal)
+{
+    if (shadowIndex < 0 || shadowIndex >= 3 || float(shadowIndex) >= u_hemiGround.w)
+        return 1.0;
+    highp vec4 params = u_shadowParams[shadowIndex];
+    if (params.w < 0.5)
+        return 1.0;
+    highp vec4 projected = mul(u_shadowMatrices[shadowIndex],
+                              vec4(worldPos + worldNormal * params.y, 1.0));
+    if (projected.w <= 0.0)
+        return 1.0;
+    highp vec3 p = projected.xyz / projected.w;
+    // Renderer supplies the clip-to-texture transform in the shadow matrix.
+    if (any(lessThan(p, vec3_splat(0.0))) || any(greaterThan(p, vec3_splat(1.0))))
+        return 1.0;
+    highp float sum = 0.0;
+    for (int y = -1; y <= 1; ++y)
+        for (int x = -1; x <= 1; ++x)
+        {
+            highp vec2 uv = p.xy + vec2(float(x), float(y)) * params.z;
+            sum += step(p.z - params.x, noveltea_shadow_depth(shadowIndex, uv));
+        }
+    return sum / 9.0;
+}
+
+struct NtDirectLight
+{
+    highp vec3 direction;
+    highp vec3 radiance;
+};
+
+NtDirectLight noveltea_3d_direct_light(int index, highp vec3 pos, highp vec3 normal)
+{
+    highp vec4 pt = u_lightPosType[index];
+    highp vec4 dr = u_lightDirRange[index];
+    vec4 ci = u_lightColorIntensity[index];
+    vec4 ss = u_lightSpotShadow[index];
+    NtDirectLight light;
+    highp float attenuation = 1.0;
+    // type: directional=0, point=1, spot=2; shadow index: -1 when absent.
+    if (pt.w < 0.5)
+        light.direction = -normalize(dr.xyz);
+    else
+    {
+        highp vec3 delta = pt.xyz - pos;
+        highp float d2 = dot(delta, delta);
+        light.direction = delta * inversesqrt(max(d2, 0.0001));
+        highp float ratio = d2 / max(dr.w * dr.w, 0.0001);
+        highp float window = clamp(1.0 - ratio * ratio, 0.0, 1.0);
+        attenuation = window * window / max(d2, 0.0001);
+        if (pt.w > 1.5)
+        {
+            highp float cone = dot(-light.direction, normalize(dr.xyz));
+            highp float falloff = clamp((cone - ss.y) / max(ss.x - ss.y, 0.00001), 0.0, 1.0);
+            attenuation *= falloff * falloff;
+        }
+    }
+    light.radiance = ci.rgb * ci.w * attenuation *
+                     noveltea_sample_shadow_pcf(int(ss.z), pos, normal);
+    return light;
+}
+
+vec3 noveltea_3d_hemisphere(vec3 normal)
+{
+    return mix(u_hemiGround.rgb, u_hemiSky.rgb, normal.y * 0.5 + 0.5);
+}
+
+highp vec3 noveltea_eval_pbr_lighting(highp vec3 pos, highp vec3 normal, highp vec3 baseColor,
+                                    highp float metallic, highp float roughness, highp float occlusion)
+{
+    highp vec3 n = normalize(normal);
+    highp vec3 v = normalize(u_cameraWorldPos.xyz - pos);
+    highp float nv = max(dot(n, v), 0.0001);
+    metallic = clamp(metallic, 0.0, 1.0);
+    roughness = clamp(roughness, 0.045, 1.0);
+    highp float a = roughness * roughness;
+    highp float a2 = a * a;
+    highp vec3 f0 = mix(vec3_splat(0.04), baseColor, metallic);
+    highp vec3 result = noveltea_3d_hemisphere(n) * baseColor * (1.0 - metallic) * occlusion;
+    for (int i = 0; i < 8; ++i)
+    {
+        if (float(i) >= u_hemiSky.w)
+            break;
+        NtDirectLight light = noveltea_3d_direct_light(i, pos, n);
+        highp vec3 l = light.direction;
+        highp vec3 h = normalize(v + l);
+        highp float nl = max(dot(n, l), 0.0);
+        highp float nh = max(dot(n, h), 0.0);
+        highp float vh = max(dot(v, h), 0.0);
+        highp float denom = nh * nh * (a2 - 1.0) + 1.0;
+        highp float d = a2 / max(3.14159265 * denom * denom, 0.00000001);
+        highp float gv = nl * sqrt(nv * nv * (1.0 - a2) + a2);
+        highp float gl = nv * sqrt(nl * nl * (1.0 - a2) + a2);
+        highp float visibility = 0.5 / max(gv + gl, 0.0001);
+        highp vec3 f = f0 + (vec3_splat(1.0) - f0) * pow(1.0 - vh, 5.0);
+        highp vec3 diffuse = (vec3_splat(1.0) - f) * (1.0 - metallic) * baseColor / 3.14159265;
+        result += (diffuse + d * visibility * f) * light.radiance * nl;
+    }
+    return result;
+}
+
+vec3 noveltea_eval_toon_lighting(highp vec3 pos, highp vec3 normal, vec3 baseColor,
+                                vec3 shadowTint, vec4 bands, vec4 specRim, vec3 rimColor)
+{
+    highp vec3 n = normalize(normal);
+    highp vec3 v = normalize(u_cameraWorldPos.xyz - pos);
+    vec3 result = noveltea_3d_hemisphere(n) * baseColor;
+    float count = max(floor(bands.x + 0.5), 2.0) - 1.0;
+    float softness = clamp(bands.z, 0.0001, 0.49);
+    for (int i = 0; i < 8; ++i)
+    {
+        if (float(i) >= u_hemiSky.w)
+            break;
+        NtDirectLight light = noveltea_3d_direct_light(i, pos, n);
+        float nl = max(dot(n, light.direction), 0.0);
+        float level = clamp(nl * count, 0.0, count);
+        float shade = min(floor(level) + smoothstep(bands.y - softness,
+                                                   bands.y + softness, fract(level)), count) / count;
+        float spec = pow(max(dot(n, normalize(v + light.direction)), 0.0), max(specRim.x, 1.0));
+        float rim = pow(1.0 - clamp(dot(n, v), 0.0, 1.0), max(specRim.y, 0.001));
+        result += light.radiance * (baseColor * mix(shadowTint, vec3_splat(1.0), shade)
+                  + vec3_splat(bands.w * spec * step(0.0001, nl))
+                  + rimColor * rim * specRim.z * mix(1.0, nl, clamp(specRim.w, 0.0, 1.0)));
+    }
+    return result;
+}
+#endif
+#endif
+#endif

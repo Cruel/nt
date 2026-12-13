@@ -115,6 +115,12 @@ struct MaterialTextureAssignment {
     bool inherit_filter = false;
 };
 
+enum class MaterialAlphaMode : std::uint8_t {
+    Opaque,
+    Mask,
+    Blend,
+};
+
 struct MaterialDefinition {
     MaterialId id;
     ShaderRole role = ShaderRole::Engine2D;
@@ -123,6 +129,9 @@ struct MaterialDefinition {
     std::vector<MaterialUniformAssignment> uniforms;
     std::vector<MaterialTextureAssignment> textures;
     bool fallback = false;
+    MaterialAlphaMode alpha_mode = MaterialAlphaMode::Opaque;
+    float alpha_cutoff = 0.5f;
+    bool double_sided = false;
 };
 
 struct ShaderMaterialProject {

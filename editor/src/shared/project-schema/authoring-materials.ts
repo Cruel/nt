@@ -27,7 +27,8 @@ import { withSchemaDocumentation } from './schema-documentation';
 
 export const materialTextureAddressValues = ['clamp', 'repeat'] as const;
 export const materialTextureFilterValues = ['inherit', 'nearest', 'linear'] as const;
-export const materialPreviewGeometryValues = ['quad', 'rounded-rect', 'sprite', 'glyphs'] as const;
+export const materialPreviewGeometryValues = ['quad', 'rounded-rect', 'sprite', 'glyphs', 'cube', 'plane'] as const;
+export const materialAlphaModeValues = ['opaque', 'mask', 'blend'] as const;
 export const materialPreviewBackgroundValues = ['transparent', 'checker', 'dark', 'light'] as const;
 export type MaterialTextureAddress = (typeof materialTextureAddressValues)[number];
 export type MaterialTextureFilter = (typeof materialTextureFilterValues)[number];
@@ -141,6 +142,9 @@ export const materialDataSchema = z
     kind: z.literal('material').default('material'),
     base: materialBaseSchema,
     displayName: z.string().optional(),
+    alphaMode: z.enum(materialAlphaModeValues).optional(),
+    alphaCutoff: z.number().finite().min(0).max(1).optional(),
+    doubleSided: z.boolean().optional(),
     shader: materialShaderOverrideSchema.optional(),
     parameters: z.record(z.string().min(1), materialParameterOverrideSchema).default({}),
     textures: z.record(z.string().min(1), materialTextureDataSchema).default({}),
@@ -181,6 +185,9 @@ export type MaterialProvenance =
 export interface ResolvedMaterialData {
   preset: MaterialPresetDefinition;
   role: ShaderRole;
+  alphaMode?: (typeof materialAlphaModeValues)[number];
+  alphaCutoff?: number;
+  doubleSided?: boolean;
   vertexSource: string;
   fragmentSource: string;
   varyingDefinition: string;
@@ -336,6 +343,9 @@ function resolvedFromPreset(preset: MaterialPresetDefinition): ResolvedMaterialD
   return {
     preset,
     role: preset.role,
+    ...(preset.role === 'engine-3d'
+      ? { alphaMode: 'opaque' as const, alphaCutoff: 0.5, doubleSided: false }
+      : {}),
     vertexSource: preset.vertexSource,
     fragmentSource: preset.fragmentSource,
     varyingDefinition: preset.varyingDefinition,
@@ -386,8 +396,13 @@ function applyMaterialOverrides(
   };
   if (data.preview?.geometry) provenance['preview.geometry'] = source;
   if (data.preview?.background) provenance['preview.background'] = source;
+  for (const key of ['alphaMode', 'alphaCutoff', 'doubleSided'] as const)
+    if (data[key] !== undefined) provenance[key] = source;
   return {
     ...base,
+    ...(data.alphaMode !== undefined ? { alphaMode: data.alphaMode } : {}),
+    ...(data.alphaCutoff !== undefined ? { alphaCutoff: data.alphaCutoff } : {}),
+    ...(data.doubleSided !== undefined ? { doubleSided: data.doubleSided } : {}),
     vertexSource,
     fragmentSource,
     varyingDefinition,
@@ -460,8 +475,30 @@ export function resolveMaterialData(
     return { data: null, diagnostics };
   }
   let resolved = resolvedFromPreset(rootPreset);
-  for (const entry of chain.reverse())
+  for (const entry of chain.reverse()) {
+    if (rootPreset.role !== 'engine-3d') {
+      for (const key of ['alphaMode', 'alphaCutoff', 'doubleSided'] as const)
+        if (entry.data[key] !== undefined)
+          diagnostics.push(
+            diagnostic(
+              `/materials/${entry.id}/data/${key}`,
+              '3D pipeline fields require the Engine3D role.',
+            ),
+          );
+    } else {
+      const role = materialContractRegistry.roles.find((candidate) => candidate.id === 'engine-3d');
+      for (const slot of role?.reservedInterface.rendererUniforms ?? [])
+        if (entry.data.parameters[slot.name] !== undefined)
+          diagnostics.push(
+            diagnostic(
+              `/materials/${entry.id}/data/parameters/${slot.name}`,
+              'Renderer-owned uniform cannot have an authored override.',
+            ),
+          );
+    }
     resolved = applyMaterialOverrides(resolved, entry.data, entry.id);
+  }
+  if (diagnostics.length) return { data: null, diagnostics };
   return { data: resolved, diagnostics };
 }
 export function resolveMaterialAuthoredOverrides(

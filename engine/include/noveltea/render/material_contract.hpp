@@ -11,6 +11,8 @@ struct MaterialContractInterfaceSlot {
     std::string_view name;
     std::string_view physical_type;
     std::string_view semantic;
+    std::uint8_t array_size = 1;
+    std::string_view stage{};
 };
 
 struct MaterialContractPolicyValues {
@@ -72,6 +74,7 @@ struct MaterialPresetContract {
     std::string_view varying_definition;
     std::string_view program_name;
     std::span<const MaterialContractCapability> sampler_capabilities;
+    std::span<const MaterialContractCapability> uniform_capabilities{};
     std::string_view default_parameters_json;
     MaterialContractPreviewFixture preview;
 };

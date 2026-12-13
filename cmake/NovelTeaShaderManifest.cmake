@@ -4,6 +4,9 @@ set(NOVELTEA_SHADER_PROGRAMS
     quad     vs_quad.sc     fs_quad.sc
     world_mesh world/vs_mesh.sc fs_quad.sc
     model_unlit world/vs_mesh.sc world/fs_model.sc
+    engine_3d_unlit world/vs_engine_3d.sc world/fs_engine_3d_unlit.sc
+    engine_3d_pbr world/vs_engine_3d.sc world/fs_engine_3d_pbr.sc
+    engine_3d_toon world/vs_engine_3d.sc world/fs_engine_3d_toon.sc
     world_surface world/vs_mesh.sc fs_premultiplied_quad.sc
     video_alpha vs_quad.sc fs_video_alpha.sc
     video_yuv vs_video_yuv.sc fs_video_yuv.sc

@@ -359,6 +359,7 @@ enum class MaterialRole : std::uint8_t {
     Postprocess,
     HotspotOverlay,
     Transition,
+    Engine3D,
 };
 enum class MaterialParameterType : std::uint8_t {
     Float,

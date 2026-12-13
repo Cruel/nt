@@ -783,8 +783,8 @@ TEST_CASE("Material contract registry exposes stable V1 identities and renderer-
 {
     const auto roles = noveltea::material_role_contracts();
     const auto presets = noveltea::material_preset_contracts();
-    REQUIRE(roles.size() == 6);
-    REQUIRE(presets.size() == 20);
+    REQUIRE(roles.size() == 7);
+    REQUIRE(presets.size() == 23);
 
     const auto* transition_role = noveltea::material_role_contract("transition");
     REQUIRE(transition_role != nullptr);
@@ -835,6 +835,66 @@ TEST_CASE("Material contract registry exposes stable V1 identities and renderer-
     CHECK(engine_role->pipeline_state.output_alpha == "premultiplied");
     CHECK(noveltea::material_contract_fingerprint_algorithm() == "sha256");
     CHECK(noveltea::material_contract_fingerprint_encoding() == "canonical-json-v1");
+}
+
+TEST_CASE("Engine3D runtime material metadata enforces fixed ownership and pipeline fields")
+{
+    using namespace noveltea;
+    auto document = nlohmann::json::parse(R"json({
+      "schema":"noveltea.shader-materials",
+      "shaders":{
+        "model":{
+          "stages":{},
+          "uniforms":{},
+          "samplers":{"s_baseColor":{"type":"texture2d","stage":0,"binding":null}},
+          "roles":["engine-3d"],
+          "role_bindings":{}
+        }
+      },
+      "materials":{"model":{"role":"engine-3d","shader":"model",
+                            "alphaMode":"mask","alphaCutoff":0.25,"doubleSided":true}}
+    })json");
+    const auto* preset = material_preset_contract("engine-3d-unlit");
+    REQUIRE(preset);
+    auto& shader = document["shaders"]["model"];
+    shader["interface_contract"] = preset->contract_identity;
+    shader["interface_fingerprint"] = preset->contract_fingerprint;
+    const auto parsed = parse_shader_material_project_json(document.dump());
+    REQUIRE(parsed.ok());
+    REQUIRE(parsed.project->materials.size() == 1);
+    CHECK(parsed.project->materials.front().alpha_mode == MaterialAlphaMode::Mask);
+    CHECK(parsed.project->materials.front().alpha_cutoff == 0.25f);
+    CHECK(parsed.project->materials.front().double_sided);
+    SECTION("rejects out-of-range and occupied sampler stages")
+    {
+        shader["samplers"]["s_custom"] = {
+            {"type", "texture2d"}, {"stage", 15}, {"binding", nullptr}};
+        CHECK_FALSE(parse_shader_material_project_json(document.dump()).ok());
+        shader["samplers"]["s_custom"]["stage"] = 12;
+        CHECK_FALSE(parse_shader_material_project_json(document.dump()).ok());
+        shader["samplers"]["s_custom"]["stage"] = 5;
+        CHECK(parse_shader_material_project_json(document.dump()).ok());
+    }
+    SECTION("rejects disabled samplers and authored renderer uniforms")
+    {
+        shader["samplers"]["s_shadowMap0"] = {
+            {"type", "texture2d"}, {"stage", 12}, {"binding", nullptr}};
+        CHECK_FALSE(parse_shader_material_project_json(document.dump()).ok());
+        shader["samplers"].erase("s_shadowMap0");
+        shader["uniforms"]["u_worldTransform"] = {{"type", "vec4"}, {"default", {1, 1, 1, 1}}};
+        CHECK_FALSE(parse_shader_material_project_json(document.dump()).ok());
+    }
+    SECTION("rejects pipeline fields on 2D materials")
+    {
+        const auto* engine2d = material_preset_contract("engine-2d");
+        REQUIRE(engine2d);
+        shader["interface_contract"] = engine2d->contract_identity;
+        shader["interface_fingerprint"] = engine2d->contract_fingerprint;
+        shader["roles"] = {"engine-2d"};
+        shader["samplers"] = nlohmann::json::object();
+        document["materials"]["model"]["role"] = "engine-2d";
+        CHECK_FALSE(parse_shader_material_project_json(document.dump()).ok());
+    }
 }
 
 TEST_CASE("packaged shader contract fingerprints must match the runtime registry")

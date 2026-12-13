@@ -408,6 +408,62 @@ TEST_CASE("shipped Material preset programs pass canonical contract certificatio
     std::filesystem::remove_all(temp);
 }
 
+TEST_CASE("Engine3D custom vertex and fixed sampler ABI certify across shader profiles")
+{
+    const auto temp = unique_temp_dir("engine-3d-contract");
+    auto options = make_options(temp);
+    options.engine_shader_root = std::filesystem::path(NOVELTEA_SOURCE_DIR) / "engine/shaders/bgfx";
+    options.variants =
+        noveltea::shader_compile_variants_from_names({"glsl-330", "essl-300", "metal"});
+    const auto* preset = noveltea::material_preset_contract("engine-3d-pbr");
+    REQUIRE(preset != nullptr);
+    write_text(options.project_root / "shaders/custom.vs.sc",
+               R"sc($input a_position, a_normal, a_tangent, a_texcoord0, a_color0
+$output v_texcoord0, v_color0, v_worldPos, v_worldNormal, v_worldTangent
+#include "bgfx_shader.sh"
+#include "world/noveltea_3d_lighting.sc"
+void main()
+{
+    vec3 pos = a_position + vec3(0.0, 0.1, 0.0);
+    NtWorldVertex vertex = noveltea_3d_world_vertex(pos, a_normal, a_tangent);
+    gl_Position = mul(u_modelViewProj, vec4(pos, 1.0));
+    v_texcoord0 = a_texcoord0;
+    v_color0 = a_color0;
+    v_worldPos = vertex.position;
+    v_worldNormal = vertex.normal;
+    v_worldTangent = vertex.tangent;
+}
+)sc");
+    noveltea::ShaderSourceProgramRequest request{
+        .vertex_source = "project:/shaders/custom.vs.sc",
+        .fragment_source = std::string(preset->fragment_source),
+        .varying_definition = std::string(preset->varying_definition),
+        .interface_contract = std::string(preset->contract_identity),
+        .interface_fingerprint = std::string(preset->contract_fingerprint),
+    };
+    const noveltea::ShaderCompilerService compiler;
+    const auto result = compiler.compile_source_program(request, options);
+    for (const auto& diagnostic : result.diagnostics)
+        INFO(diagnostic.message);
+    CHECK(result.success());
+
+    request.fragment_source = "project:/shaders/custom.fs.sc";
+    options.variants = noveltea::shader_compile_variants_from_names({"glsl-330"});
+    for (const auto stage : {5, 12, 15}) {
+        write_text(options.project_root / "shaders/custom.fs.sc",
+                   "$input v_texcoord0, v_color0, v_worldPos, v_worldNormal, v_worldTangent\n"
+                   "#include \"bgfx_shader.sh\"\nSAMPLER2D(s_custom, " +
+                       std::to_string(stage) +
+                       ");\nvoid main() { gl_FragColor = texture2D(s_custom, v_texcoord0) * "
+                       "v_color0; }\n");
+        const auto compiled = compiler.compile_source_program(request, options);
+        for (const auto& diagnostic : compiled.diagnostics)
+            INFO(diagnostic.message);
+        CHECK(compiled.success() == (stage == 5));
+    }
+    std::filesystem::remove_all(temp);
+}
+
 TEST_CASE("Material source programs certify renderer ABI and reflected sampler stages")
 {
     const auto temp = unique_temp_dir("material-contract");

@@ -487,6 +487,11 @@ void add_contract_diagnostic(std::vector<ShaderCompileDiagnostic>& diagnostics, 
             continue;
         }
         if (input.kind == ShaderReflectedInputKind::SampledImage) {
+            if (role.id == "engine-3d" && input.register_index > 14) {
+                add_contract_diagnostic(diagnostics, stage, source_path,
+                                        "Engine3D sampler stages must be in 0..14.");
+                valid = false;
+            }
             if (reserved_predefined || reserved_renderer_uniform) {
                 add_contract_diagnostic(
                     diagnostics, stage, source_path,
@@ -520,7 +525,7 @@ void add_contract_diagnostic(std::vector<ShaderCompileDiagnostic>& diagnostics, 
             } else {
                 for (const auto& reserved : role.samplers)
                     if (input.register_index == reserved.stage &&
-                        (reserved.source_ownership == "renderer" ||
+                        (role.id == "engine-3d" || reserved.source_ownership == "renderer" ||
                          sampler_capability(preset, reserved.name) != "disabled")) {
                         add_contract_diagnostic(
                             diagnostics, stage, source_path,
@@ -549,11 +554,23 @@ void add_contract_diagnostic(std::vector<ShaderCompileDiagnostic>& diagnostics, 
         const auto* predefined = reserved_uniform(role.predefined_uniforms);
         const auto* reserved = renderer != nullptr ? renderer : predefined;
         if (reserved != nullptr) {
-            if (input.type != reserved->physical_type || input.array_size != 1) {
+            if (renderer != nullptr &&
+                std::ranges::any_of(preset.uniform_capabilities, [&](const auto& capability) {
+                    return capability.slot == input.name && capability.state == "disabled";
+                })) {
+                add_contract_diagnostic(diagnostics, stage, source_path,
+                                        "Renderer-owned uniform '" + input.name +
+                                            "' is disabled by the selected Material preset.");
+                valid = false;
+            }
+            if (input.type != reserved->physical_type ||
+                input.array_size != reserved->array_size ||
+                (!reserved->stage.empty() && reserved->stage != to_string(stage))) {
                 add_contract_diagnostic(
                     diagnostics, stage, source_path,
                     "Renderer-owned uniform '" + input.name + "' must reflect as " +
-                        std::string(reserved->physical_type) + " with array size 1.");
+                        std::string(reserved->physical_type) + " with array size " +
+                        std::to_string(reserved->array_size) + " in its declared stage.");
                 valid = false;
             }
         } else if (input.type != "vec4" || input.array_size != 1) {
@@ -568,7 +585,7 @@ void add_contract_diagnostic(std::vector<ShaderCompileDiagnostic>& diagnostics, 
     if (stage == ShaderStage::Vertex) {
         for (const auto& uniform : role.renderer_uniforms) {
             // ActiveText style uniforms are fragment inputs, optionally consumed by a Material.
-            if (role.id == "active-text")
+            if (role.id == "active-text" || role.id == "engine-3d")
                 continue;
             const auto* input = find_input(uniform.name);
             if (input == nullptr || input->kind != ShaderReflectedInputKind::Uniform) {
@@ -2320,6 +2337,38 @@ ShaderSourceProgramCompileResult ShaderCompilerService::compile_source_program(
         }
     }
 
+    if (role_contract && role_contract->id == "engine-3d") {
+        // A draw has one texture binding per stage, even when both shader
+        // stages sample it. Validate the combined interface for each profile.
+        for (const auto& variant : effective_options.variants) {
+            std::array<std::string_view, 15> names{};
+            for (const auto& output : result.outputs) {
+                if (output.variant != variant.name)
+                    continue;
+                const auto source = std::ranges::find_if(stages, [&](const auto& stage) {
+                    return stage.stage == output.stage;
+                });
+                for (const auto& input : output.reflected_inputs) {
+                    if (input.kind != ShaderReflectedInputKind::SampledImage ||
+                        input.register_index >= names.size())
+                        continue;
+                    auto& name = names[input.register_index];
+                    if (!name.empty() && name != input.name)
+                        add_diagnostic(result.diagnostics, ShaderCompileSeverity::Error,
+                                       ShaderCompileDiagnosticCode::ContractViolation, ShaderId{},
+                                       output.stage, variant.name,
+                                       source != stages.end() ? source->source.path
+                                                              : std::filesystem::path{},
+                                       output.output_path, {}, 0,
+                                       "Engine3D sampler stage " +
+                                           std::to_string(input.register_index) +
+                                           " is shared by '" + std::string(name) +
+                                           "' and '" + input.name + "'.");
+                    name = input.name;
+                }
+            }
+        }
+    }
     write_cache_manifest(manifest_path, cache_manifest, result.diagnostics);
     return result;
 }

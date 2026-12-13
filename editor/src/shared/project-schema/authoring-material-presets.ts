@@ -47,7 +47,7 @@ export interface MaterialPresetDefinition {
   uniforms: Readonly<Record<string, MaterialPresetUniform>>;
   samplers: Readonly<Record<string, MaterialPresetSampler>>;
   preview: {
-    geometry: 'quad' | 'rounded-rect' | 'sprite' | 'glyphs';
+    geometry: 'quad' | 'rounded-rect' | 'sprite' | 'glyphs' | 'cube' | 'plane';
     background: 'transparent' | 'checker' | 'dark' | 'light';
   };
 }

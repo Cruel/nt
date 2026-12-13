@@ -106,6 +106,7 @@ function validateRegistry(registry) {
     'postprocess',
     'hotspot-overlay',
     'transition',
+    'engine-3d',
   ];
   const expectedPresetIds = [
     'engine-2d',
@@ -128,11 +129,14 @@ function validateRegistry(registry) {
     'transition-rule-mask',
     'transition-wipe',
     'transition-iris',
+    'engine-3d-unlit',
+    'engine-3d-pbr',
+    'engine-3d-toon',
   ];
   if (JSON.stringify(roleIds) !== JSON.stringify(expectedRoleIds))
-    fail('roles must define exactly the six current Material roles in canonical order.');
+    fail('roles must define exactly the seven current Material roles in canonical order.');
   if (JSON.stringify(presetIds) !== JSON.stringify(expectedPresetIds))
-    fail('presets must define exactly the twenty current Material presets in canonical order.');
+    fail('presets must define exactly the twenty-three current Material presets in canonical order.');
 
   const roleSet = new Set(roleIds);
   for (const [index, role] of roles.entries()) {
@@ -148,6 +152,17 @@ function validateRegistry(registry) {
       expectArray(reserved[key], `${base}.reservedInterface.${key}`);
     expectArray(role.standardSemanticAvailability, `${base}.standardSemanticAvailability`);
     expectObject(role.pipelineState, `${base}.pipelineState`);
+
+    if (role.id === 'engine-3d') {
+      for (const uniform of reserved.rendererUniforms) {
+        if (!['vertex', 'fragment'].includes(uniform.stage))
+          fail(`${base}: Engine3D renderer uniform '${uniform.name}' requires a stage.`);
+        if (!Number.isInteger(uniform.arraySize) || uniform.arraySize < 1 ||
+            uniform.arraySize > (uniform.physicalType === 'mat4' ? 4 : 8) ||
+            !['vec4', 'mat4'].includes(uniform.physicalType))
+          fail(`${base}: Engine3D renderer uniform '${uniform.name}' has an invalid physical ABI.`);
+      }
+    }
 
     const samplerNames = new Set();
     const samplerStages = new Set();
@@ -201,6 +216,14 @@ function validateRegistry(registry) {
       if (!['required', 'optional', 'disabled'].includes(state))
         fail(`${base}.capabilities.samplers.${slot} has invalid state '${state}'.`);
     }
+    const reservedUniforms = new Set(roleContract.reservedInterface.rendererUniforms.map((uniform) => uniform.name));
+    for (const [slot, state] of Object.entries(preset.capabilities.uniforms ?? {})) {
+      if (!reservedUniforms.has(slot)) fail(`${base} declares unknown renderer uniform '${slot}'.`);
+      if (!['optional', 'disabled'].includes(state))
+        fail(`${base}.capabilities.uniforms.${slot} has invalid state '${state}'.`);
+    }
+    if (preset.role === 'engine-3d' && Object.keys(preset.capabilities.uniforms ?? {}).length !== reservedUniforms.size)
+      fail(`${base} must declare every Engine3D renderer uniform capability.`);
   }
 
   return { roles, presets, roleIds, presetIds };
@@ -278,7 +301,8 @@ function policyInitializer(values) {
 }
 
 function interfaceSlotInitializer(slot) {
-  return `{.name = ${cppString(slot.name)}, .physical_type = ${cppString(slot.physicalType)}, .semantic = ${cppString(slot.semantic)}}`;
+  const extra = slot.arraySize === undefined ? '' : `, .array_size = ${slot.arraySize}, .stage = ${cppString(slot.stage)}`;
+  return `{.name = ${cppString(slot.name)}, .physical_type = ${cppString(slot.physicalType)}, .semantic = ${cppString(slot.semantic)}${extra}}`;
 }
 
 function generatedCpp(registry) {
@@ -360,6 +384,13 @@ function generatedCpp(registry) {
     for (const [slot, state] of capabilities)
       lines.push(`    {.slot = ${cppString(slot)}, .state = ${cppString(state)}},`);
     lines.push('}};', '');
+    if (preset.capabilities.uniforms) {
+      const uniforms = Object.entries(preset.capabilities.uniforms);
+      lines.push(`inline constexpr std::array<MaterialContractCapability, ${uniforms.length}> preset_${id}_uniform_capabilities{{`);
+      for (const [slot, state] of uniforms)
+        lines.push(`    {.slot = ${cppString(slot)}, .state = ${cppString(state)}},`);
+      lines.push('}};', '');
+    }
   }
 
   lines.push(`inline constexpr std::array<MaterialPresetContract, ${registry.presets.length}> presets{{`);
@@ -376,6 +407,8 @@ function generatedCpp(registry) {
     lines.push(`        .varying_definition = ${cppString(preset.shader.varyingDefinition)},`);
     lines.push(`        .program_name = ${cppString(preset.shader.programName)},`);
     lines.push(`        .sampler_capabilities = preset_${id}_sampler_capabilities,`);
+    if (preset.capabilities.uniforms)
+      lines.push(`        .uniform_capabilities = preset_${id}_uniform_capabilities,`);
     lines.push(`        .default_parameters_json = ${cppString(canonicalJson(preset.defaultParameters))},`);
     lines.push('        .preview = {');
     lines.push(`            .fixture = ${cppString(preset.preview.fixture)},`);

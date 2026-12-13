@@ -642,6 +642,8 @@ std::string_view to_string(ShaderRole role) noexcept
         return "hotspot-overlay";
     case ShaderRole::Transition:
         return "transition";
+    case ShaderRole::Engine3D:
+        return "engine-3d";
     }
     return "unknown";
 }

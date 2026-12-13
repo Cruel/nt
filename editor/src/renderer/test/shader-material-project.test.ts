@@ -261,6 +261,54 @@ describe('canonical Material shader lowering', () => {
     ).toBe(true);
   });
 
+  it('inherits Engine3D pipeline fields and rejects them on other roles', async () => {
+    const project = createAuthoringProject();
+    project.materials.base = {
+      id: 'base',
+      label: 'Base',
+      data: {
+        ...defaultMaterialData('Base', 'engine-3d-pbr'),
+        alphaMode: 'mask',
+        alphaCutoff: 0.3,
+        doubleSided: true,
+      },
+    };
+    project.materials.child = {
+      id: 'child',
+      label: 'Child',
+      data: {
+        kind: 'material',
+        base: { kind: 'material', material: { $ref: { collection: 'materials', id: 'base' } } },
+        parameters: {},
+        textures: {},
+        alphaMode: 'blend',
+      },
+    };
+    expect(resolveMaterialData(project, 'child').data).toMatchObject({
+      role: 'engine-3d',
+      alphaMode: 'blend',
+      alphaCutoff: 0.3,
+      doubleSided: true,
+    });
+    const built = await buildShaderMaterialProject(project);
+    expect(built.project.materials.child).toMatchObject({
+      role: 'engine-3d',
+      alphaMode: 'blend',
+      alphaCutoff: 0.3,
+      doubleSided: true,
+    });
+    project.materials.panel = {
+      id: 'panel',
+      label: 'Panel',
+      data: { ...defaultMaterialData('Panel', 'engine-2d'), doubleSided: false },
+    };
+    expect(validateMaterialData(project, 'panel', project.materials.panel)).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ path: '/materials/panel/data/doubleSided' }),
+      ]),
+    );
+  });
+
   it('preserves authored semantic values and editor metadata when changing Material base contracts', () => {
     const data = {
       ...defaultMaterialData('Tinted', 'postprocess-tint'),

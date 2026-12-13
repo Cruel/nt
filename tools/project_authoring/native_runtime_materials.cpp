@@ -172,10 +172,14 @@ Json runtime_material(const Json& project, const Json& effective, const Json& sh
         }
         textures[name] = std::move(entry);
     }
-    return {{"role", effective.at("role")},
-            {"shader", shader_id},
-            {"uniforms", uniforms},
-            {"textures", textures}};
+    Json material{{"role", effective.at("role")},
+                  {"shader", shader_id},
+                  {"uniforms", uniforms},
+                  {"textures", textures}};
+    if (effective.at("role") == "engine-3d")
+        for (const auto* field : {"alphaMode", "alphaCutoff", "doubleSided"})
+            material[field] = effective.at(field);
+    return material;
 }
 } // namespace
 

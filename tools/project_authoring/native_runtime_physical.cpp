@@ -508,6 +508,10 @@ void reconcile_shader_reflections(Json& metadata, const Json& project,
     material["uniforms"] = Json::object();
     material["textures"] = Json::object();
     for (const auto& [name, input] : reflected) {
+        if (input.kind == ShaderReflectedInputKind::Uniform &&
+            std::ranges::any_of(role->at("reservedInterface").at("rendererUniforms"),
+                                [&](const auto& slot) { return slot.at("name") == name; }))
+            continue;
         if (input.array_size != 1 ||
             (input.kind == ShaderReflectedInputKind::Uniform && input.type != "vec4"))
             throw PreparationError("runtime-artifact.shader-reflection.unsupported",
@@ -561,12 +565,6 @@ void reconcile_shader_reflections(Json& metadata, const Json& project,
                 material["textures"][name] = std::move(entry);
             continue;
         }
-        bool renderer_uniform = false;
-        for (const auto& reserved : role->at("reservedInterface").at("rendererUniforms"))
-            if (reserved.at("name") == name)
-                renderer_uniform = true;
-        if (renderer_uniform)
-            continue;
         const auto& parameters = effective.at("parameters");
         const Json parameter = parameters.contains(name) ? parameters.at(name) : Json::object();
         const std::string type = parameter.value("type", std::string("vec4"));
