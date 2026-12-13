@@ -3278,6 +3278,7 @@ TEST_CASE("Model Controllers merge parent-first and keep authored tracked region
             assert(door:local_matrix()[13] == 1)
             assert(door:set_position(2,0,0))
             assert(door:world_matrix()[13] == 2)
+            assert(ctx:root():set_admits_input("handle", true))
             assert(not door:commit_transform())
             assert(not ctx:node("../parent"))
         end}
