@@ -814,6 +814,7 @@ function buildDefaultSceneStep(type: SceneStepType, label?: string): SceneStepDa
     type,
     label: label ?? type.replaceAll('-', ' '),
     enabled: true,
+    blockRollback: false,
     timeline: { trackId: 'main', startMs: 0, durationMs: 0 },
     completionDependencies: [],
   };
@@ -883,6 +884,7 @@ function buildDefaultSceneStep(type: SceneStepType, label?: string): SceneStepDa
       return {
         ...common,
         type,
+        seenTracking: 'normal',
         text: inlineTextContent(),
         speaker: null,
         wait: 'input',
@@ -971,7 +973,13 @@ function buildDefaultSceneStep(type: SceneStepType, label?: string): SceneStepDa
         type,
         prompt: null,
         options: [
-          { id: 'option', label: inlineTextContent('Option'), effects: [], targetStepId: 'start' },
+          {
+            id: 'option',
+            label: inlineTextContent('Option'),
+            seenTracking: 'normal',
+            effects: [],
+            targetStepId: 'start',
+          },
         ],
         autosaveSafePoint: true,
       };

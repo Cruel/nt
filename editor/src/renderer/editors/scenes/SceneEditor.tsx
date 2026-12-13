@@ -2831,6 +2831,7 @@ export function SceneEditor({ tab }: WorkbenchEditorProps) {
                             selected.options.map((option) => option.id),
                             'option',
                           ),
+                          seenTracking: 'normal',
                           label: {
                             source: { kind: 'inline', text: 'Option' },
                             markup: 'active-text',

@@ -541,6 +541,9 @@ export function defaultDialogueSegment<T extends DialogueSegmentType = 'line'>(
       ? {
           id,
           type,
+          blockRollback: false,
+          clearWindow: false,
+          seenTracking: 'normal',
           speaker: null,
           text: inlineTextContent(),
           cues: [],
@@ -585,6 +588,10 @@ export function defaultDialogueData(label = 'Dialogue'): DialogueData {
   return {
     kind: 'dialogue',
     displayName: label,
+    presentationMode: 'adv',
+    windowPolicy: 'replace',
+    includeChoicesInWindow: false,
+    maxWindowEntries: 100,
     defaultSpeaker: null,
     stageSlots: [],
     mediaSlots: [],
