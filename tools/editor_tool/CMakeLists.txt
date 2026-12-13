@@ -800,6 +800,14 @@ if(BUILD_TESTING)
                     "--compiler-identity=${NOVELTEA_NATIVE_CLI_COMPILER_IDENTITY}")
             set_tests_properties(native_cli_spatial_reference_g_invariance PROPERTIES
                 TIMEOUT 240 SKIP_RETURN_CODE 77 LABELS "gpu;presentation;fixture-g")
+            add_test(NAME native_cli_spatial_reference_g_speech_pixels
+                COMMAND "${NOVELTEA_FIXTURE_G_XVFB_RUN}" -a
+                    "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tests/native_cli/spatial_reference_g.py"
+                    "$<TARGET_FILE:noveltea-native-cli>" "${CMAKE_SOURCE_DIR}"
+                    --player "$<TARGET_FILE:noveltea-player>" --player-speech-pixels
+                    "--compiler-identity=${NOVELTEA_NATIVE_CLI_COMPILER_IDENTITY}")
+            set_tests_properties(native_cli_spatial_reference_g_speech_pixels PROPERTIES
+                TIMEOUT 240 SKIP_RETURN_CODE 77 LABELS "audio;gpu;presentation;fixture-g")
         endif()
     endif()
     if(CMAKE_SYSTEM_NAME STREQUAL "Linux")

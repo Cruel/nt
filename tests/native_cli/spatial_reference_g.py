@@ -20,7 +20,7 @@ from focused_render import authored_files, decode_png, GREEN, RED
 
 
 def player_witness(player, directory, invoke, shell_only=False, profile_shell=False,
-                   invariance=False):
+                   invariance=False, speech_pixels=False):
     """Run the exported authored Project through the real native player.
 
     A fixed 60 Hz Debug player schedule drives normal input routing, not
@@ -101,6 +101,48 @@ def player_witness(player, directory, invoke, shell_only=False, profile_shell=Fa
     adv = (180, 530, 1100, 640)
     nvl = (140, 20, 400, 180)
     history = (380, 200, 520, 320)
+    if speech_pixels:
+        # Use the authored Voice cue, normal miniaudio playback and the actual
+        # renderer. The device clock is not the fixed Debug gameplay clock:
+        # sample a bounded early interval rather than asserting one exact
+        # voice-envelope value at a wall-clock-dependent frame.
+        speech = [(10, "navigate:landing"), (15, "navigate:speech")]
+        voiced = speech + [(20, "inspect-feature:speech:begin")]
+        reactive = (0, 40, 650, 380)
+        cast = (650, 130, 1100, 500)
+
+        def red_extent(pixels):
+            x0, y0, x1, y1 = reactive
+            xs = [x for y in range(y0, y1) for x in range(x0, x1)
+                  if pixels[(y * 1280 + x) * 4:(y * 1280 + x) * 4 + 3] == bytes(RED)]
+            assert len(xs) >= 100, "Missing authored reactive sprite"
+            return min(xs), max(xs), len(xs)
+
+        _, neutral = capture("speech-neutral", 19, speech, dialogue="speech")
+        before = red_extent(neutral)
+        neutral_green = color_pixels(neutral, GREEN, cast)
+        assert neutral_green >= 100 and color_pixels(neutral, RED, cast) == 0
+        samples = []
+        for frame in (24, 28, 32):
+            states, pixels = capture(f"speech-voiced-{frame}", frame, voiced,
+                                     dialogue="speech")
+            assert states[frame][0] == "voiced", states
+            extent = red_extent(pixels)
+            red = color_pixels(pixels, RED, cast)
+            green = color_pixels(pixels, GREEN, cast)
+            samples.append((extent, red, green))
+            if extent[0] > before[0] + 2 and red > 100 and green == 0:
+                break
+        else:
+            raise AssertionError(("No jointly rendered speech response", before, samples))
+        _, settled = capture("speech-settled", 160, voiced, dialogue="speech")
+        assert red_extent(settled) == before, "Reactive sprite failed to settle"
+        assert color_pixels(settled, GREEN, cast) == neutral_green
+        assert color_pixels(settled, RED, cast) == 0
+        print("Fixture G physical Voice: displaced reactive sprite, speaking Character "
+              f"and neutral restoration passed: {before}, {samples}.", flush=True)
+        return
+
     if invariance:
         pause = enter + [(42, "pause"), (43, "observe"), (80, "observe")]
         short, short_pixels = capture("pause-short", 90, pause, data_root=directory / "pause-a")
@@ -330,6 +372,8 @@ def main():
                         help="Run authored profile and preferences shell inputs")
     parser.add_argument("--player-invariance", action="store_true",
                         help="Run pause clock and recorded semantic replay witnesses")
+    parser.add_argument("--player-speech-pixels", action="store_true",
+                        help="Run actual Voice-driven Stage and Character pixel witnesses")
     parser.add_argument("--audio-host", type=Path, help="Run the authored package PCM witness")
     parser.add_argument("--web-icon-package", type=Path,
                         help="Export a startup projection of the same Fixture G icon surfaces")
@@ -388,7 +432,8 @@ def main():
 
         if args.player:
             player_witness(args.player.resolve(), Path(temp), invoke, args.player_shell,
-                           args.player_profile_shell, args.player_invariance)
+                           args.player_profile_shell, args.player_invariance,
+                           args.player_speech_pixels)
             assert authored_files(root) == before, "Player witness mutated authored source"
             return
         if args.audio_host:

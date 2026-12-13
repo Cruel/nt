@@ -2054,10 +2054,13 @@ TEST_CASE("Fixture G authored radio and speech share the physical mixer", "[.fix
             if (image) {
                 result.texture = assets::TextureAsset{
                     .handle = static_cast<std::uint16_t>(image->text() == "red" ? 1 : 2),
-                    .path = image->text(), .width = 8, .height = 8};
+                    .path = image->text(),
+                    .width = 8,
+                    .height = 8};
                 result.logical_size = Size{8, 8};
             }
-            return core::Result<PreparedSpriteVisual, core::Diagnostics>::success(std::move(result));
+            return core::Result<PreparedSpriteVisual, core::Diagnostics>::success(
+                std::move(result));
         }
     } images;
     StagePresentationBackend stage(images);
