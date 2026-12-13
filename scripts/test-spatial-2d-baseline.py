@@ -7,6 +7,7 @@ import io
 import json
 from pathlib import Path
 import subprocess
+import shutil
 import tarfile
 import tempfile
 import unittest
@@ -90,6 +91,58 @@ class Preparation(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "Room/Stage preparation precondition failed"):
             baseline.prepare_current_schema(self.source, baseline.ROOM_STAGE_REVISION)
         self.assertEqual(self.hashes(), before)
+
+
+@unittest.skipUnless(shutil.which("node") and
+                     (baseline.ROOT / "editor/node_modules/zod").exists(),
+                     "canonical YAML preparation requires Editor schema dependencies")
+class CanonicalPreparation(unittest.TestCase):
+    def test_schema_only_conversion_and_idempotence(self):
+        with tempfile.TemporaryDirectory() as temp:
+            source = Path(temp)
+            (source / "records/dialogues").mkdir(parents=True)
+            (source / "i18n").mkdir()
+            project = source / "project.yaml"
+            project.write_text(
+                "project: {id: feature-lab}\n"
+                "bootstrapModule: {$ref: {collection: scripts, id: boot}}\n")
+            (source / "typography.yaml").write_text("{}\n")
+            dialogue = source / "records/dialogues/witness.yaml"
+            dialogue.write_text(
+                "id: witness\nlabel: Witness\ndata:\n"
+                "  entryBlockId: start\n  blocks:\n"
+                "    - id: start\n      type: sequence\n      segments:\n"
+                "        - id: line\n          type: line\n"
+                "          text: {source: {kind: inline, text: 'Held line'}, markup: plain}\n")
+            before = {p: baseline.digest(p.read_bytes()) for p in (project, dialogue)}
+            self.assertIsNone(baseline.prepare_canonical_yaml(source, baseline.ROOM_STAGE_REVISION))
+            self.assertEqual(before, {p: baseline.digest(p.read_bytes()) for p in before})
+            report = baseline.prepare_canonical_yaml(source, baseline.CANONICAL_YAML_REVISION)
+            self.assertEqual(report["mode"], "canonical-reference-text-v1")
+            changes = {x["path"]: x for x in report["files"]}
+            self.assertEqual(set(changes), {"project.yaml", "records/dialogues/witness.yaml"})
+            self.assertEqual(changes["project.yaml"]["converted_paths"], ["/bootstrapModule"])
+            self.assertIn("bootstrapModule: boot", project.read_text())
+            self.assertIn("text: Held line", dialogue.read_text())
+            for p in before:
+                entry = changes[str(p.relative_to(source))]
+                self.assertEqual(entry["before_sha256"], before[p])
+                self.assertEqual(entry["after_sha256"], baseline.digest(p.read_bytes()))
+            self.assertEqual(baseline.prepare_canonical_yaml(
+                source, baseline.CANONICAL_YAML_REVISION)["files"], [])
+
+    def test_wrong_reference_target_rejected_without_writes(self):
+        with tempfile.TemporaryDirectory() as temp:
+            source = Path(temp)
+            (source / "records").mkdir()
+            (source / "i18n").mkdir()
+            project = source / "project.yaml"
+            original = "project: {id: feature-lab}\nbootstrapModule: {$ref: {collection: rooms, id: boot}}\n"
+            project.write_text(original)
+            (source / "typography.yaml").write_text("{}\n")
+            with self.assertRaises(subprocess.CalledProcessError):
+                baseline.prepare_canonical_yaml(source, baseline.CANONICAL_YAML_REVISION)
+            self.assertEqual(project.read_text(), original)
 
 
 class MatchedParity(unittest.TestCase):

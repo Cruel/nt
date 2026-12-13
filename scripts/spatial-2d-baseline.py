@@ -21,6 +21,8 @@ FIXTURE_PATH = "tests/projects/feature-lab"
 TYPOGRAPHY_REVISION = "d3b027336697e3541ecfededf1953e3ae649b1d9"
 PREPARATION_REVISION = "8b56e5107d7ef8db510d324576a605e87a58cac1"
 ROOM_STAGE_REVISION = "06bdc3eb2f76bdf946318af1e1e27000ee8d2324"
+BARE_REFERENCE_REVISION = "b37488dbbed4f5157f3f3db61d95465b6db33d2a"
+CANONICAL_YAML_REVISION = "6137b607bba82d68167e846fc5e7b6393a4b039a"
 PREPARATION_PATHS = (
     "project.yaml", "typography.yaml",
     "records/dialogues/active-text.yaml", "records/dialogues/stress-text.yaml",
@@ -94,6 +96,30 @@ def fixture_blob(revision, path):
 
 def digest(data):
     return hashlib.sha256(data).hexdigest()
+
+
+def prepare_canonical_yaml(source, revision):
+    """Convert only source spelling after the pinned historical migrations.
+
+    No contemporary Feature Lab content enters the workload. The strict
+    schema reader identifies the old reference/text wrappers; the adapter
+    records exact before/after hashes and proves each conversion reversible.
+    """
+    bare = subprocess.run(
+        ["git", "merge-base", "--is-ancestor", BARE_REFERENCE_REVISION, revision], cwd=ROOT)
+    if bare.returncode == 1:
+        return None
+    bare.check_returncode()
+    canonical = subprocess.run(
+        ["git", "merge-base", "--is-ancestor", CANONICAL_YAML_REVISION, revision], cwd=ROOT)
+    if canonical.returncode == 1:
+        raise RuntimeError("Intermediate canonical YAML revision is not a supported benchmark candidate")
+    canonical.check_returncode()
+    adapter = ROOT / "editor/scripts/prepare-spatial-baseline-yaml.mjs"
+    report = subprocess.check_output(["node", str(adapter), str(source)], cwd=ROOT, text=True)
+    return {"mode": "canonical-reference-text-v1",
+            "adapter_sha256": digest(adapter.read_bytes()),
+            "files": json.loads(report)}
 
 
 def prepare_current_schema(source, revision):
@@ -252,6 +278,12 @@ def main():
                 package = output / f"{name}.ntpkg"
                 fixture = output / name
                 make_fixture(source, fixture, name == "active")
+                canonical = prepare_canonical_yaml(fixture, revision)
+                if canonical is not None:
+                    manifest.setdefault("canonical_yaml_preparation", {})[name] = canonical
+                    # Retain the conversion provenance even if package export fails.
+                    (output / "manifest.json").write_text(
+                        json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
                 run(cli, "--project", fixture, "package", "export", "--output", package,
                     "--include-unused-assets", "--allow-localization-warnings")
                 manifest["packages"][name] = {
