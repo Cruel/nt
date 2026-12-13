@@ -156,7 +156,7 @@ def witness(cli, source, project, package_export, render=False, preparation=None
     static = inspect("static-multimaterial")
     assert static["defaultScene"] is None
     assert len(static["scenes"]) == 2
-    assert "model.unlit_fallback" in {
+    assert "model.unlit_fallback" not in {
         d["code"] for d in call("asset", "inspect", "static-multimaterial")["diagnostics"]
     }
     asset = "articulated-rigid"

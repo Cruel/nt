@@ -198,9 +198,9 @@ data:
                                "imageMetadata": {"width": width, "height": height,
                                                  "hasAlpha": inspector["images"][0]["hasAlpha"],
                                                  "orientation": 1}}},
-            "binding": {"kind": "texture", "bindingKey": "paint",
-                        "material": {"name": "Paint"},
-                        "image": {"$ref": {"collection": "assets", "id": "inspector-extracted"}}}})
+            "binding": {"kind": "material", "bindingKey": "paint",
+                        "sourceMaterial": {"name": "Paint"},
+                        "textureOverrides": {"baseColor": {"$ref": {"collection": "assets", "id": "inspector-extracted"}}}}})
         assert result["ok"]
         print("Native journal rejected stale extraction and published, undid and redid exact bytes.")
         revisions = []
@@ -326,9 +326,9 @@ data:
         imported = invoke([*base, "asset", "import", localized_pattern])
         localized_id = next(item["assetId"] for item in imported["assets"] if item["kind"] == "image")
         stage.write_text(stage.read_text().replace(
-            "scene: First}", "scene: First, textureOverrides: {Paint: blue}}"
+            "scene: First}", "scene: First, textureOverrides: {Paint: {baseColor: blue}}}"
         ).replace(
-            "scene: Second}", "scene: Second, textureOverrides: {Trim: blue}}"
+            "scene: Second}", "scene: Second, textureOverrides: {Trim: {baseColor: blue}}}"
         ), encoding="utf-8")
         locale_config = project / "i18n/project.yaml"
         with locale_config.open("a", encoding="utf-8") as file:

@@ -128,6 +128,29 @@ const modelBindingFields = {
     .optional(),
 };
 
+export const modelTextureChannelValues = [
+  'baseColor',
+  'metallicRoughness',
+  'normal',
+  'occlusion',
+  'emissive',
+] as const;
+export type ModelTextureChannel = (typeof modelTextureChannelValues)[number];
+const modelImageRefSchema = z
+  .object({
+    $ref: z.object({ collection: z.literal('assets'), id: entityIdSchema }).strict(),
+  })
+  .strict();
+export const modelTextureChannelsSchema = z
+  .object({
+    baseColor: modelImageRefSchema.optional(),
+    metallicRoughness: modelImageRefSchema.optional(),
+    normal: modelImageRefSchema.optional(),
+    occlusion: modelImageRefSchema.optional(),
+    emissive: modelImageRefSchema.optional(),
+  })
+  .strict();
+
 export const modelBindingSchema = z.discriminatedUnion('kind', [
   z
     .object({
@@ -147,14 +170,9 @@ export const modelBindingSchema = z.discriminatedUnion('kind', [
   z
     .object({
       ...modelBindingFields,
-      kind: z.literal('texture'),
-      material: modelNameSelectorSchema,
-      image: z
-        .object({
-          $ref: z.object({ collection: z.literal('assets'), id: entityIdSchema }).strict(),
-        })
-        .strict()
-        .optional(),
+      kind: z.literal('material'),
+      sourceMaterial: modelNameSelectorSchema,
+      textureOverrides: modelTextureChannelsSchema.optional(),
     })
     .strict(),
 ]);
@@ -291,7 +309,7 @@ export const assetDataSchema = withSchemaDocumentation(
               ? [binding.scene, ...binding.path]
               : binding.kind === 'clip'
                 ? [binding.clip]
-                : [binding.material];
+                : [binding.sourceMaterial];
           if (
             selectors.some((selector) => selector.occurrence !== undefined) &&
             !binding.sourceRevision

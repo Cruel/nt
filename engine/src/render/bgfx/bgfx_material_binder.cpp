@@ -467,6 +467,74 @@ bool BgfxMaterialBinder::bind_unmaterialed_world_mesh(const WorldMeshCommand& co
     return true;
 }
 
+bool BgfxMaterialBinder::bind_model_pbr(const WorldMeshCommand& command,
+                                        const WorldMeshBatch& batch, bgfx::TextureHandle white,
+                                        bgfx::TextureHandle neutral_normal)
+{
+    if (!command.model || !command.model->pbr || !bgfx::isValid(white) ||
+        !bgfx::isValid(neutral_normal))
+        return false;
+    const auto& part = *command.model;
+    const auto& pbr = *part.pbr;
+    auto factors = pbr.factors;
+    if (!pbr.textures[static_cast<std::size_t>(core::ModelTextureChannel::Normal)].valid())
+        factors[2] = 0.0f;
+    const auto world = pack_world_material_inputs(batch, command);
+    const auto normal = engine_3d_normal_matrix(command.world);
+    const auto& c = command.color;
+    const std::array<float, 4> base{c.r, c.g, c.b, c.a};
+    const std::array<float, 4> emissive{pbr.emissive[0], pbr.emissive[1], pbr.emissive[2], 1};
+    const std::array<float, 4> rotation{std::cos(part.rotation), std::sin(part.rotation), 0, 0};
+    const std::array<float, 4> alpha{static_cast<float>(part.alpha_mode), part.alpha_cutoff, 0, 0};
+    const auto bind = [&](std::string_view name, std::span<const float> values,
+                          bgfx::UniformType::Enum type = bgfx::UniformType::Vec4) {
+        const auto count =
+            static_cast<std::uint16_t>(values.size() / (type == bgfx::UniformType::Mat4 ? 16 : 4));
+        const auto handle = uniform_handle(name, type, count);
+        if (!bgfx::isValid(handle))
+            return false;
+        bgfx::setUniform(handle, values.data(), count);
+        return true;
+    };
+    if (!bind("u_worldTransform", command.world, bgfx::UniformType::Mat4) ||
+        !bind("u_normalMatrix", normal, bgfx::UniformType::Mat4) ||
+        !bind("u_baseColorFactor", base) || !bind("u_pbrParams", factors) ||
+        !bind("u_emissiveFactor", emissive) || !bind("u_uvTransform", part.uv_transform) ||
+        !bind("u_uvRotation", rotation) || !bind("u_alphaParams", alpha) ||
+        !bind("u_cameraWorldPos", world.camera_world_pos) || !bind("u_hemiSky", world.hemi_sky) ||
+        !bind("u_hemiGround", world.hemi_ground) || !bind("u_lightPosType", world.light_pos_type) ||
+        !bind("u_lightDirRange", world.light_dir_range) ||
+        !bind("u_lightColorIntensity", world.light_color_intensity) ||
+        !bind("u_lightSpotShadow", world.light_spot_shadow) ||
+        !bind("u_shadowMatrices", world.shadow_matrices, bgfx::UniformType::Mat4) ||
+        !bind("u_shadowParams", world.shadow_params))
+        return false;
+    constexpr std::array<std::string_view, 5> samplers{"s_baseColor", "s_metallicRoughness",
+                                                       "s_normal", "s_occlusion", "s_emissive"};
+    for (std::uint8_t stage = 0; stage < samplers.size(); ++stage) {
+        const auto sampler = sampler_handle(samplers[stage]);
+        const auto& supplied = pbr.textures[stage];
+        const bgfx::TextureHandle texture =
+            supplied.valid() ? bgfx::TextureHandle{supplied.handle}
+            : stage == static_cast<std::uint8_t>(core::ModelTextureChannel::Normal) ? neutral_normal
+                                                                                    : white;
+        if (!bgfx::isValid(sampler) || !bgfx::isValid(texture))
+            return false;
+        // Use the immutable typed texture's slot-specific sampler flags.
+        bgfx::setTexture(stage, sampler, texture);
+    }
+    constexpr std::array<std::string_view, 3> shadows{"s_shadowMap0", "s_shadowMap1",
+                                                      "s_shadowMap2"};
+    for (std::uint8_t index = 0; index < shadows.size(); ++index) {
+        const auto sampler = sampler_handle(shadows[index]);
+        if (!bgfx::isValid(sampler))
+            return false;
+        bgfx::setTexture(static_cast<std::uint8_t>(12 + index), sampler, white,
+                         bgfx_sampler_flags(MaterialTextureSampler::ClampNearest));
+    }
+    return true;
+}
+
 BgfxMaterialBindResult BgfxMaterialBinder::bind_resolved_material(
     const MaterialId& material_id, const MaterialDefinition& material,
     const ShaderProgramResolution& resolution, bgfx::ProgramHandle program,

@@ -134,7 +134,7 @@ struct Mesh {
 struct Model {
     AssetId asset;
     PreparedModelStaticOccurrence occurrence;
-    std::map<std::uint32_t, AssetId> textures;
+    std::map<ModelTextureKey, AssetId> textures;
     std::vector<std::uint32_t> excluded_clips;
     std::uint32_t ozz_clip_count = 0;
     std::string structure_hash{};
@@ -195,6 +195,7 @@ struct ModelSpawnScene {
     std::map<std::string, std::uint32_t> root_keys;
     std::map<std::uint32_t, std::string> node_names = {};
     std::map<std::string, std::uint32_t> node_bindings = {};
+    std::set<std::uint32_t> unlit_materials = {};
 };
 struct ModelSpawnCatalog {
     std::optional<std::uint32_t> default_scene;
@@ -202,10 +203,12 @@ struct ModelSpawnCatalog {
     std::string source_revision;
 };
 
+using NamedModelTextures = std::map<std::string, std::map<ModelTextureChannel, AssetId>>;
+
 [[nodiscard]] Result<Model, Diagnostics>
 select_spawn_model(const ModelSpawnCatalog& catalog, std::optional<std::string_view> scene,
                    const std::optional<std::vector<std::string>>& roots,
-                   const std::map<std::string, AssetId>& textures,
+                   const NamedModelTextures& textures,
                    const std::optional<ModelSceneOrdinal>& ordinal = {});
 
 // All durable playback entrypoints share selector resolution and arbitration.

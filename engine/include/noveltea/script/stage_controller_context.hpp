@@ -144,7 +144,7 @@ public:
     [[nodiscard]] core::Result<core::Model, core::Diagnostics>
     prepare_spawn_model(const core::AssetId& asset, std::optional<std::string_view> scene,
                         const std::optional<std::vector<std::string>>& roots,
-                        const std::map<std::string, core::AssetId>& textures,
+                        const core::NamedModelTextures& textures,
                         const std::optional<core::ModelSceneOrdinal>& ordinal = {}) const;
     [[nodiscard]] core::Result<void, core::Diagnostics> destroy(core::StageOccurrenceId id);
     [[nodiscard]] core::Result<void, core::Diagnostics>

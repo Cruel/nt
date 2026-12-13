@@ -262,7 +262,7 @@ Json native_project_model_inspection(const fs::path& root, const Json& record)
                    "Model dependency topology changed; update the declared source dependencies.");
     const auto authored = data.value("modelBindings", Json::array());
     std::set<std::string> keys;
-    std::set<std::uint32_t> bound_materials;
+    std::set<ModelTextureKey> bound_textures;
     for (std::size_t i = 0; i < authored.size(); ++i) {
         const auto definition = noveltea::cli::decode_authoring_model_binding(authored[i]);
         const auto path = prefix + "/modelBindings/" + std::to_string(i);
@@ -273,10 +273,20 @@ Json native_project_model_inspection(const fs::path& root, const Json& record)
         if (result) {
             item["resolvedIndex"] = result.value().index;
             item["resolvedScene"] = nullable(result.value().scene);
-            if (authored[i].contains("image") &&
-                !bound_materials.insert(result.value().index).second)
-                diagnostic(diagnostics, "model.texture_binding_conflict", path,
-                           "More than one image binding targets the same material slot.");
+            if (authored[i].contains("textureOverrides"))
+                for (const auto& [name, image] : authored[i].at("textureOverrides").items()) {
+                    (void)image;
+                    const auto channel = parse_model_texture_channel(name);
+                    const auto texture_path = path + "/textureOverrides/" + name;
+                    if (!channel || result.value().kind != ModelBindingKind::Material ||
+                        (model.model.materials[result.value().index].unlit &&
+                         *channel != ModelTextureChannel::BaseColor))
+                        diagnostic(diagnostics, "model.texture_channel_invalid", texture_path,
+                                   "Incompatible Model texture channel.");
+                    else if (!bound_textures.insert({result.value().index, *channel}).second)
+                        diagnostic(diagnostics, "model.texture_binding_conflict", texture_path,
+                                   "More than one image binding targets the same material channel.");
+                }
         } else {
             const auto error = model_binding_diagnostic(result.error());
             diagnostic(diagnostics, error.code, path, error.message);
@@ -343,13 +353,15 @@ Json native_project_model_diagnostics(const Json& project, const fs::path& root,
             diagnostics.push_back(finding);
         const auto bindings = data.value("modelBindings", Json::array());
         for (std::size_t i = 0; i < bindings.size(); ++i) {
-            if (!bindings[i].contains("image"))
+            if (!bindings[i].contains("textureOverrides"))
                 continue;
-            const auto image = bindings[i].at("image").at("$ref").at("id").get<std::string>();
-            if (!assets.contains(image) || assets.at(image).at("data").at("kind") != "image")
-                diagnostic(diagnostics, "model.texture_asset_kind",
-                           "/assets/" + id + "/data/modelBindings/" + std::to_string(i) + "/image",
-                           "Model texture binding must reference an Image Asset.");
+            for (const auto& [channel, value] : bindings[i].at("textureOverrides").items()) {
+                const auto image = value.at("$ref").at("id").get<std::string>();
+                if (!assets.contains(image) || assets.at(image).at("data").at("kind") != "image")
+                    diagnostic(diagnostics, "model.texture_asset_kind",
+                               "/assets/" + id + "/data/modelBindings/" + std::to_string(i) + "/textureOverrides/" + channel,
+                               "Model texture binding must reference an Image Asset.");
+            }
         }
     }
     std::erase_if(cache, [&](const auto& entry) { return !used.contains(entry.first); });

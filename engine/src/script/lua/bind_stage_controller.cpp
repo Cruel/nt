@@ -1034,7 +1034,7 @@ template<SpawnKind Kind> int spawn(lua_State* state)
         std::optional<std::string> scene;
         std::optional<core::ModelSceneOrdinal> ordinal;
         std::optional<std::vector<std::string>> roots;
-        std::map<std::string, core::AssetId> textures;
+        core::NamedModelTextures textures;
         lua_pushnil(state);
         while (lua_next(state, 2) != 0) {
             const auto key = signal_string(state, -2);
@@ -1096,16 +1096,35 @@ template<SpawnKind Kind> int spawn(lua_State* state)
                 valid = lua_istable(state, -1);
                 if (valid) {
                     const auto table = lua_absindex(state, -1);
+                    std::size_t count = 0;
                     lua_pushnil(state);
                     while (lua_next(state, table) != 0) {
                         auto slot = signal_string(state, -2);
-                        auto image = signal_string(state, -1);
-                        auto id = image ? core::AssetId::create(*image) : core::AssetId::create("");
-                        if (!slot || slot->empty() || !id ||
-                            textures.size() >= core::model_limits::texture_slots)
+                        if (!slot || slot->empty() || !lua_istable(state, -1) ||
+                            textures.size() >= core::model_limits::texture_slots) {
                             valid = false;
-                        else
-                            textures.emplace(std::move(*slot), std::move(id).value());
+                        } else {
+                            const auto channels = lua_absindex(state, -1);
+                            auto& entries = textures[*slot];
+                            lua_pushnil(state);
+                            while (lua_next(state, channels) != 0) {
+                                const auto name = signal_string(state, -2);
+                                const auto channel =
+                                    name ? core::parse_model_texture_channel(*name) : std::nullopt;
+                                const auto image = signal_string(state, -1);
+                                auto id = image ? core::AssetId::create(*image)
+                                                : core::AssetId::create("");
+                                if (!channel || !id || ++count > core::model_limits::texture_slots)
+                                    valid = false;
+                                else
+                                    entries.emplace(*channel, std::move(id).value());
+                                lua_pop(state, 1);
+                                if (!valid) {
+                                    lua_pop(state, 1);
+                                    break;
+                                }
+                            }
+                        }
                         lua_pop(state, 1);
                         if (!valid) {
                             lua_pop(state, 1);
@@ -1133,9 +1152,12 @@ template<SpawnKind Kind> int spawn(lua_State* state)
             return rejected(state, code.c_str());
         }
         resources.emplace_back(*asset);
-        for (const auto& [slot, image] : textures) {
+        for (const auto& [slot, channels] : textures) {
             (void)slot;
-            resources.emplace_back(image);
+            for (const auto& [channel, image] : channels) {
+                (void)channel;
+                resources.emplace_back(image);
+            }
         }
         auto selected = std::move(model).value();
         // Explicit region geometry is part of the same atomic spawn. Model
@@ -1956,7 +1978,7 @@ StageControllerContext::spawn(core::StageNode root,
 core::Result<core::Model, core::Diagnostics> StageControllerContext::prepare_spawn_model(
     const core::AssetId& asset, std::optional<std::string_view> scene,
     const std::optional<std::vector<std::string>>& roots,
-    const std::map<std::string, core::AssetId>& textures,
+    const core::NamedModelTextures& textures,
     const std::optional<core::ModelSceneOrdinal>& ordinal) const
 {
     using Result = core::Result<core::Model, core::Diagnostics>;
@@ -1975,15 +1997,18 @@ core::Result<core::Model, core::Diagnostics> StageControllerContext::prepare_spa
     if (!record->model_spawn)
         return transient_failure<core::Model>("model.spawn_catalog",
                                               "Missing Model spawn catalog.");
-    for (const auto& [key, image] : textures) {
+    for (const auto& [key, channels] : textures) {
         (void)key;
-        if (!allowed.value().admitted.contains(image))
-            return transient_failure<core::Model>("spatial.resource_not_admitted",
-                                                  "Model texture override is not admitted.");
-        const auto* source = m_project.find_asset(image);
-        if (!source || source->kind != core::compiled::AssetKind::Image)
-            return transient_failure<core::Model>("spatial.resource_kind",
-                                                  "Expected an Image texture override.");
+        for (const auto& [channel, image] : channels) {
+            (void)channel;
+            if (!allowed.value().admitted.contains(image))
+                return transient_failure<core::Model>("spatial.resource_not_admitted",
+                                                      "Model texture override is not admitted.");
+            const auto* source = m_project.find_asset(image);
+            if (!source || source->kind != core::compiled::AssetKind::Image)
+                return transient_failure<core::Model>("spatial.resource_kind",
+                                                      "Expected an Image texture override.");
+        }
     }
     return core::select_spawn_model(*record->model_spawn, scene, roots, textures, ordinal);
 }

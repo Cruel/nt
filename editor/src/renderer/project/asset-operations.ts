@@ -40,7 +40,7 @@ export interface AssetImportPayload {
 export interface ModelTextureImportPayload {
   asset: ImportedAssetMetadata;
   modelAssetId: string;
-  binding: Extract<ModelBinding, { kind: 'texture' }>;
+  binding: Extract<ModelBinding, { kind: 'material' }>;
   fileOrigin: 'copied-by-import';
 }
 
@@ -210,7 +210,10 @@ export function importModelTexturePatches(
   try {
     const binding = {
       ...payload.binding,
-      image: { $ref: { collection: 'assets' as const, id } },
+      textureOverrides: {
+        ...payload.binding.textureOverrides,
+        baseColor: { $ref: { collection: 'assets' as const, id } },
+      },
     };
     const bindings = modelBindingPatch(payload.modelAssetId, data, binding.bindingKey, binding);
     return {

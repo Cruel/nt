@@ -1830,7 +1830,7 @@ core::ModelBinding decode_authoring_model_binding(const Json& value)
     } else if (value.at("kind") == "clip") {
         result.selector = ModelClipSelector{selector(value.at("clip"))};
     } else {
-        result.selector = ModelTextureSelector{selector(value.at("material"))};
+        result.selector = ModelMaterialSelector{selector(value.at("sourceMaterial"))};
     }
     return result;
 }
@@ -1944,7 +1944,7 @@ pinned_model_attachment_lowerer(const Json& project, const std::filesystem::path
     struct PreparedAsset {
         ModelPreparation prepared;
         std::vector<ModelBinding> bindings;
-        std::map<std::uint32_t, Json> images;
+        std::map<ModelTextureKey, Json> images;
         std::string structure_hash;
     };
     return [&project, root, &revisions, preview_scene,
@@ -1981,10 +1981,19 @@ pinned_model_attachment_lowerer(const Json& project, const std::filesystem::path
                     const auto diagnostic = model_binding_diagnostic(resolved.error());
                     fail(diagnostic.code, diagnostic.message);
                 }
-                if (raw.contains("image") &&
-                    !record.images.emplace(resolved.value().index, require_image(raw.at("image")))
-                         .second)
-                    fail("model.texture_binding_conflict", "Duplicate Model texture binding.");
+                for (const auto& [name, image] : object(raw, "textureOverrides").items()) {
+                    const auto channel = parse_model_texture_channel(name);
+                    if (!channel || resolved.value().kind != ModelBindingKind::Material ||
+                        (record.prepared.model.materials[resolved.value().index].unlit &&
+                         *channel != ModelTextureChannel::BaseColor))
+                        fail("model.texture_channel_invalid",
+                             "Incompatible Model texture channel: " + name);
+                    if (!record.images
+                             .emplace(ModelTextureKey{resolved.value().index, *channel},
+                                      require_image(image))
+                             .second)
+                        fail("model.texture_binding_conflict", "Duplicate Model texture binding.");
+                }
                 record.bindings.push_back(std::move(binding));
             }
             record.structure_hash =
@@ -2087,22 +2096,36 @@ pinned_model_attachment_lowerer(const Json& project, const std::filesystem::path
                     wire["additive"] = true;
                 result["nodeOverrides"].push_back(std::move(wire));
             }
-            std::map<std::uint32_t, Json> images;
+            std::map<ModelTextureKey, Json> images;
+            std::set<std::uint32_t> selected_materials;
             for (const auto node : resolved.value().subtrees.nodes)
                 if (const auto mesh = record.prepared.model.nodes[node].mesh)
                     for (const auto& primitive : record.prepared.model.meshes[*mesh].primitives)
-                        if (primitive.material && record.images.contains(*primitive.material))
-                            images.emplace(*primitive.material,
-                                           record.images.at(*primitive.material));
-            for (std::size_t i = 0; i < selectors.texture_overrides.size(); ++i)
-                images.insert_or_assign(
-                    resolved.value().texture_overrides[i],
-                    require_image(
-                        authored.at("textureOverrides").at(selectors.texture_overrides[i])));
+                        if (primitive.material)
+                            selected_materials.insert(*primitive.material);
+            for (const auto& [key, image] : record.images)
+                if (selected_materials.contains(key.material))
+                    images.emplace(key, image);
+            for (std::size_t i = 0; i < selectors.texture_overrides.size(); ++i) {
+                const auto slot = resolved.value().texture_overrides[i];
+                for (const auto& [name, image] :
+                     authored.at("textureOverrides").at(selectors.texture_overrides[i]).items()) {
+                    const auto channel = parse_model_texture_channel(name);
+                    if (!channel || (record.prepared.model.materials[slot].unlit &&
+                                     *channel != ModelTextureChannel::BaseColor))
+                        fail("model.texture_channel_invalid",
+                             "Incompatible Model texture channel: " + name);
+                    images.insert_or_assign(ModelTextureKey{slot, *channel}, require_image(image));
+                }
+            }
+            if (images.size() > model_limits::texture_slots)
+                fail("model.budget_exceeded", "Model texture override budget exceeded.");
             for (const auto& [slot, image] : images) {
                 if (!result.contains("textures"))
                     result["textures"] = Json::array();
-                result["textures"].push_back({{"slot", slot}, {"image", image}});
+                result["textures"].push_back({{"slot", slot.material},
+                                              {"channel", model_texture_channel_name(slot.channel)},
+                                              {"image", image}});
             }
             const auto node_count = static_cast<std::uint32_t>(record.prepared.model.nodes.size());
             if (node_count > 0) {
@@ -2197,7 +2220,7 @@ pinned_model_attachment_lowerer(const Json& project, const std::filesystem::path
                                           ? ModelBindingKind::Node
                                       : std::holds_alternative<ModelClipSelector>(binding.selector)
                                           ? ModelBindingKind::Clip
-                                          : ModelBindingKind::Texture;
+                                          : ModelBindingKind::Material;
                     const auto target = resolve_model_name(binding_source, record.bindings, kind,
                                                            occurrence.scene, binding.key);
                     if (!target)
@@ -2351,13 +2374,16 @@ pinned_model_attachment_lowerer(const Json& project, const std::filesystem::path
             if (!subtrees)
                 fail("model.spawn_catalog", "Unable to resolve full Model scene.");
             Json materials = Json::array();
+            std::set<std::uint32_t> unlit_materials;
             for (const auto node : subtrees.value().nodes) {
                 std::set<std::uint32_t> slots;
                 if (const auto mesh = record.prepared.model.nodes[node].mesh)
                     for (const auto& primitive : record.prepared.model.meshes[*mesh].primitives)
-                        if (primitive.material &&
-                            record.prepared.model.materials[*primitive.material].base_color_texture)
+                        if (primitive.material) {
                             slots.insert(*primitive.material);
+                            if (record.prepared.model.materials[*primitive.material].unlit)
+                                unlit_materials.insert(*primitive.material);
+                        }
                 materials.push_back(
                     {{"node", node}, {"slots", slots}, {"name", source.nodes[node].name}});
             }
@@ -2372,10 +2398,11 @@ pinned_model_attachment_lowerer(const Json& project, const std::filesystem::path
                  {"model", std::move(model)},
                  {"roots", subtrees.value().roots},
                  {"nodeMaterials", std::move(materials)},
+                 {"unlitMaterials", unlit_materials},
                  {"rootKeys", collect_keys(ModelBindingKind::Node, scene, node_names)},
                  {"nodeBindings", std::move(node_bindings)},
                  {"textureKeys",
-                  collect_keys(ModelBindingKind::Texture, scene, source.materials)}});
+                  collect_keys(ModelBindingKind::Material, scene, source.materials)}});
         }
         return catalog;
     };

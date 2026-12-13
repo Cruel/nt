@@ -45,7 +45,9 @@ def scene_document():
                        "type": "VEC3", "min": [0, 0, 0], "max": [1, 1, 0]}],
         "meshes": [{"primitives": [{"attributes": {"POSITION": 0}, "material": 0}]}],
         "materials": [{"name": "Surface", "pbrMetallicRoughness": {
-            "baseColorTexture": {"index": 0}}}],
+            "baseColorTexture": {"index": 0}, "metallicRoughnessTexture": {"index": 0}},
+            "normalTexture": {"index": 0}, "occlusionTexture": {"index": 0},
+            "emissiveTexture": {"index": 0}}],
         "textures": [{"source": 0}],
     }
 
@@ -78,6 +80,10 @@ with tempfile.TemporaryDirectory(prefix="noveltea-model-cli-") as directory:
     assert metadata["defaultScene"] is None and len(metadata["scenes"]) == 2, metadata
     assert metadata["nodes"][0]["localBounds"] == {"min": [0, 0, 0], "max": [1, 1, 0]}
     assert metadata["materials"][0]["baseColorTexture"]["colorSpace"] == "srgb"
+    channels = ("baseColor", "metallicRoughness", "normal", "occlusion", "emissive")
+    for channel in channels:
+        assert metadata["materials"][0][channel + "Texture"]["colorSpace"] == (
+            "srgb" if channel in ("baseColor", "emissive") else "linear")
     assert '"defaultScene": null' in command("asset", "inspect", model["assetId"], json_output=False)
 
     record = project / "records/assets" / (model["assetId"] + ".yaml")
@@ -110,7 +116,9 @@ with tempfile.TemporaryDirectory(prefix="noveltea-model-cli-") as directory:
     assert len(extracted["assets"]) == 2, extracted
     linked = command("asset", "inspect", model["assetId"])["model"]["bindings"]
     assert len(linked) == 1 and linked[0]["resolvedIndex"] == 0, linked
-    image_id = linked[0]["image"]["$ref"]["id"]
+    image_id = linked[0]["textureOverrides"]["baseColor"]["$ref"]["id"]
+    assert set(linked[0]["textureOverrides"]) == set(channels)
+    assert {ref["$ref"]["id"] for ref in linked[0]["textureOverrides"].values()} == {image_id}
     assert command("asset", "inspect", image_id)["record"]["data"]["kind"] == "image"
     repeated = command("asset", "import", source_path, "--extract-textures")
     assert len(repeated["assets"]) == 1 and repeated["assets"][0]["alreadyImported"]
@@ -153,7 +161,7 @@ with tempfile.TemporaryDirectory(prefix="noveltea-model-cli-") as directory:
     assert len(images) == 1 and len(models) == 2, batch
     for entry in models:
         binding = command("asset", "inspect", entry["assetId"])["model"]["bindings"][0]
-        assert binding["image"]["$ref"]["id"] == images[0]["assetId"], binding
+        assert binding["textureOverrides"]["baseColor"]["$ref"]["id"] == images[0]["assetId"], binding
     assert command("asset", "audit")["untrackedFiles"] == []
 
     # Interrupt extraction on both sides of YAML publication. Recovery must

@@ -13,6 +13,12 @@ namespace noveltea {
 inline constexpr std::uint16_t layout_surface_producer_capacity = 24;
 inline constexpr std::uint16_t layout_surface_views_per_producer = 20;
 
+struct ModelPbrDraw {
+    std::array<float, 4> factors{1, 1, 1, 1};
+    std::array<float, 3> emissive{};
+    std::array<Texture, 5> textures{};
+};
+
 struct ModelDrawBuffers {
     std::uint16_t vertices;
     std::uint16_t indices;
@@ -22,6 +28,7 @@ struct ModelDrawBuffers {
     std::array<float, 4> uv_transform;
     float rotation;
     std::map<std::uint32_t, float> morph_weights = {};
+    std::optional<ModelPbrDraw> pbr = std::nullopt;
 };
 
 struct WorldMeshCommand {

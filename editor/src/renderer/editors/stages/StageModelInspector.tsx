@@ -5,6 +5,7 @@ import { useProjectStore } from '@/project/project-store';
 import type { ModelAssetInspection } from '../../../shared/model-asset-inspection';
 import type { AuthoringProject } from '../../../shared/project-schema/authoring-project';
 import type { StageNodeData } from '../../../shared/project-schema/authoring-spatial';
+import { modelTextureChannelValues } from '../../../shared/project-schema/authoring-assets';
 import {
   modelDrawableConflict,
   modelSceneIndex,
@@ -395,24 +396,35 @@ export function StageModelInspector({
                         (other) => other.index === index && model.textureOverrides?.[other.key],
                       ),
                   )
-                  .map(({ key, label }) => (
-                    <Selector
-                      key={key}
-                      label={label}
-                      value={model.textureOverrides?.[key]?.$ref.id ?? ''}
-                      disabled={!writable}
-                      options={Object.values(project.assets)
-                        .filter((item) => item.data.kind === 'image')
-                        .map((item, index) => ({ key: item.id, index, label: item.label }))}
-                      empty={t('modelInspector.embedded')}
-                      onChange={(id) => {
-                        const values = { ...model.textureOverrides };
-                        if (id) values[key] = ref(id);
-                        else delete values[key];
-                        edit({ textureOverrides: Object.keys(values).length ? values : undefined });
-                      }}
-                    />
-                  ))}
+                  .flatMap(({ key, label, index }) =>
+                    modelTextureChannelValues
+                      .filter(
+                        (channel) => channel === 'baseColor' || !metadata?.materials[index]?.unlit,
+                      )
+                      .map((channel) => (
+                        <Selector
+                          key={`${key}:${channel}`}
+                          label={`${label} · ${channel}`}
+                          value={model.textureOverrides?.[key]?.[channel]?.$ref.id ?? ''}
+                          disabled={!writable}
+                          options={Object.values(project.assets)
+                            .filter((item) => item.data.kind === 'image')
+                            .map((item, index) => ({ key: item.id, index, label: item.label }))}
+                          empty={t('modelInspector.embedded')}
+                          onChange={(id) => {
+                            const values = { ...model.textureOverrides };
+                            const channels = { ...values[key] };
+                            if (id) channels[channel] = ref(id);
+                            else delete channels[channel];
+                            if (Object.keys(channels).length) values[key] = channels;
+                            else delete values[key];
+                            edit({
+                              textureOverrides: Object.keys(values).length ? values : undefined,
+                            });
+                          }}
+                        />
+                      )),
+                  )}
               </details>
               <details open>
                 <summary>{t('stageModel.nodes')}</summary>

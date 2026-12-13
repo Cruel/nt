@@ -179,6 +179,8 @@ public:
     // Built-in unmaterialed primitives preserve the original display-space
     // texture/tint and coverage instead of applying authored linear shading.
     bool bind_unmaterialed_world_mesh(const WorldMeshCommand&, bgfx::TextureHandle texture);
+    bool bind_model_pbr(const WorldMeshCommand&, const WorldMeshBatch&, bgfx::TextureHandle white,
+                        bgfx::TextureHandle neutral_normal);
 
     [[nodiscard]] bgfx::UniformHandle sampler_handle_for(std::string_view name)
     {

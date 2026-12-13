@@ -101,7 +101,7 @@ export function modelOccurrenceSelectors(
   return {
     nodes: selectors('node', sceneNodes, model.nodes),
     clips: selectors('clip', sceneClips, model.clips),
-    textures: selectors('texture', slots, model.materials),
+    textures: selectors('material', slots, model.materials),
   };
 }
 

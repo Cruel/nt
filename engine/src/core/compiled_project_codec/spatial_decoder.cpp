@@ -269,14 +269,23 @@ std::optional<Model> decode_model(Decoder& decoder, const Json& value, const std
             for (std::size_t i = 0; i < textures->size(); ++i) {
                 const auto& item = (*textures)[i];
                 const auto entry = pointer_index(p, i);
-                if (!decoder.object(item, entry, {"slot", "image"}))
+                if (!decoder.object(item, entry, {"slot", "channel", "image"}))
                     continue;
                 const auto* slot = decoder.member(item, "slot", entry);
+                const auto* semantic = decoder.member(item, "channel", entry);
+                const auto name = semantic
+                                      ? decoder.string(*semantic, pointer_child(entry, "channel"))
+                                      : std::nullopt;
+                const auto channel = name ? parse_model_texture_channel(*name) : std::nullopt;
+                if (!channel)
+                    decoder.error(k_code_type, "Invalid Model texture channel.",
+                                  pointer_child(entry, "channel"));
                 auto image = reference_field<AssetId>(decoder, item, entry, "image", "asset", true);
                 const auto index = slot ? decoder.unsigned_integer<std::uint32_t>(
                                               *slot, pointer_child(entry, "slot"))
                                         : std::nullopt;
-                if (index && image && !result.textures.emplace(*index, *image).second)
+                if (index && image && channel &&
+                    !result.textures.emplace(ModelTextureKey{*index, *channel}, *image).second)
                     decoder.error(k_code_duplicate, "Duplicate resolved Model texture slot.",
                                   entry);
             }
@@ -2415,7 +2424,7 @@ std::shared_ptr<const ModelSpawnCatalog> decode_model_spawn_catalog(Decoder& dec
         const auto p = pointer_child(pointer_child(path, "scenes"), std::to_string(i));
         if (!decoder.object(wire, p,
                             {"name", "model", "roots", "nodeMaterials", "rootKeys", "textureKeys",
-                             "nodeBindings"}))
+                             "nodeBindings", "unlitMaterials"}))
             return invalid();
         const auto* name_wire = decoder.member(wire, "name", p);
         const auto* model_wire = decoder.member(wire, "model", p);
@@ -2487,6 +2496,24 @@ std::shared_ptr<const ModelSpawnCatalog> decode_model_spawn_catalog(Decoder& dec
             return invalid();
         if (wire.contains("nodeBindings") && !key_map("nodeBindings", scene.node_bindings, true))
             return invalid();
+        const auto* unlit = decoder.member(wire, "unlitMaterials", p);
+        if (!unlit || !unlit->is_array())
+            return invalid();
+        for (const auto& item : *unlit) {
+            const auto index =
+                decoder.unsigned_integer<std::uint32_t>(item, pointer_child(p, "unlitMaterials"));
+            if (!index || !scene.unlit_materials.insert(*index).second ||
+                std::ranges::none_of(scene.node_materials, [&](const auto& entry) {
+                    return std::ranges::find(entry.second, *index) != entry.second.end();
+                }))
+                return invalid();
+        }
+        for (const auto& [key, image] : scene.model.textures) {
+            (void)image;
+            if (scene.unlit_materials.contains(key.material) &&
+                key.channel != ModelTextureChannel::BaseColor)
+                return invalid();
+        }
         if (!scene.node_names.empty() && scene.node_names.size() != scene.node_materials.size())
             return invalid();
         if (!catalog.scenes.empty() &&

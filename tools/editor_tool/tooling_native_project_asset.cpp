@@ -262,20 +262,20 @@ std::string model_bytes(std::span<const std::byte> bytes)
     return {reinterpret_cast<const char*>(bytes.data()), bytes.size()};
 }
 
-Json texture_binding(const noveltea::authoring::ModelPreparation& model, std::size_t material,
-                     const std::string& image_id)
+Json material_binding(const noveltea::authoring::ModelPreparation& model, std::size_t material,
+                      const Json& textures)
 {
     const auto& names = model.binding_source.materials;
     const auto& name = names[material];
     Json selector{{"name", name}};
     Json binding{{"bindingKey", "material-" + std::to_string(material + 1)},
-                 {"kind", "texture"},
-                 {"image", image_id}};
+                 {"kind", "material"},
+                 {"textureOverrides", textures}};
     if (name.empty() || std::count(names.begin(), names.end(), name) > 1) {
         selector["occurrence"] = std::count(names.begin(), names.begin() + material, name);
         binding["sourceRevision"] = model.binding_source.source_revision;
     }
-    binding["material"] = std::move(selector);
+    binding["sourceMaterial"] = std::move(selector);
     return binding;
 }
 
@@ -1171,6 +1171,7 @@ Json native_project_asset_import(const Json& request, ProjectSession& session, c
                 const auto folder = utf8(from_utf8(asset_path).parent_path());
                 std::map<std::uint32_t, std::string> image_ids;
                 std::map<std::uint32_t, std::size_t> existing_material_bindings;
+                std::set<noveltea::core::ModelTextureKey> linked_channels;
                 Json bindings = Json::array();
                 std::set<std::string> binding_keys;
                 if (existing_model) {
@@ -1195,9 +1196,16 @@ Json native_project_asset_import(const Json& request, ProjectSession& session, c
                         return fail("Model source changed during texture extraction.");
                     for (std::size_t index = 0; index < bindings.size(); ++index) {
                         binding_keys.insert(bindings[index].at("bindingKey").get<std::string>());
-                        if (bindings[index].at("kind") == "texture")
+                        if (bindings[index].at("kind") == "material") {
+                            const auto material = resolved[index].at("resolvedIndex").get<std::uint32_t>();
                             existing_material_bindings.emplace(
-                                resolved[index].at("resolvedIndex").get<std::uint32_t>(), index);
+                                material, index);
+                            for (const auto& [name, image] : bindings[index].value("textureOverrides", Json::object()).items()) {
+                                (void)image;
+                                if (const auto channel = noveltea::core::parse_model_texture_channel(name))
+                                    linked_channels.emplace(material, *channel);
+                            }
+                        }
                     }
                 }
                 Json dependency_paths = Json::array();
@@ -1296,11 +1304,14 @@ Json native_project_asset_import(const Json& request, ProjectSession& session, c
                     std::set<std::uint32_t> needed;
                     for (std::uint32_t material = 0; material < model->model.materials.size();
                          ++material) {
-                        const auto& slot = model->model.materials[material].base_color_texture;
-                        const auto existing = existing_material_bindings.find(material);
-                        if (slot && (existing == existing_material_bindings.end() ||
-                                     !bindings[existing->second].contains("image")))
-                            needed.insert(slot->image);
+                        const auto& source_material = model->model.materials[material];
+                        for (const auto channel : noveltea::core::model_texture_channels) {
+                            if (source_material.unlit && channel != noveltea::core::ModelTextureChannel::BaseColor)
+                                continue;
+                            const auto& slot = source_material.texture(channel);
+                            if (slot && !linked_channels.contains({material, channel}))
+                                needed.insert(slot->image);
+                        }
                     }
                     for (std::uint32_t index = 0; index < model->model.images.size(); ++index) {
                         if (image_ids.contains(index) || !needed.contains(index))
@@ -1321,18 +1332,32 @@ Json native_project_asset_import(const Json& request, ProjectSession& session, c
                     }
                 }
                 for (std::size_t index = 0; index < model->model.materials.size(); ++index) {
-                    const auto& slot = model->model.materials[index].base_color_texture;
-                    if (!slot || !image_ids.contains(slot->image))
+                    const auto& source_material = model->model.materials[index];
+                    Json textures = Json::object();
+                    for (const auto channel : noveltea::core::model_texture_channels) {
+                        if (source_material.unlit && channel != noveltea::core::ModelTextureChannel::BaseColor)
+                            continue;
+                        const auto& slot = source_material.texture(channel);
+                        if (slot && image_ids.contains(slot->image) &&
+                            !linked_channels.contains({static_cast<std::uint32_t>(index), channel}))
+                            textures[std::string(noveltea::core::model_texture_channel_name(channel))] = image_ids.at(slot->image);
+                    }
+                    if (textures.empty())
                         continue;
-                    auto next = texture_binding(*model, index, image_ids.at(slot->image));
+                    auto next = material_binding(*model, index, textures);
                     if (const auto existing = existing_material_bindings.find(index);
                         existing != existing_material_bindings.end()) {
-                        if (!bindings[existing->second].contains("image")) {
-                            bindings[existing->second]["image"] = next.at("image");
+                        auto merged = bindings[existing->second].value("textureOverrides", Json::object());
+                        const auto previous = merged;
+                        for (const auto& [channel, image] : textures.items())
+                            if (!merged.contains(channel))
+                                merged[channel] = image;
+                        if (merged != previous) {
+                            bindings[existing->second]["textureOverrides"] = merged;
                             binding_edits.push_back({"/data/modelBindings/" +
                                                          std::to_string(existing->second) +
-                                                         "/image",
-                                                     next.at("image").dump(),
+                                                         "/textureOverrides",
+                                                     merged.dump(),
                                                      YamlCommentDisposition::Keep,
                                                      {}});
                         }

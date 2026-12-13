@@ -136,7 +136,7 @@ struct PreparedRegionHighlight {
 
 struct PreparedStageModel {
     assets::AssetLease<assets::ModelAsset> geometry;
-    std::map<std::uint32_t, assets::AssetLease<assets::TextureAsset>> textures;
+    std::map<core::ModelTextureKey, assets::AssetLease<assets::TextureAsset>> textures;
 };
 
 class SpriteResourceResolver {

@@ -263,12 +263,14 @@ scene/node memberships, 1,048,576 scene/clip pairs and 4,194,304 clip/root
 memberships; aggregate sparse-index validation is limited to 64 MiB.
 
 Optional `modelBindings` entries carry a unique `bindingKey`, a `kind` of
-`node`, `clip`, or `texture`, and an explicit source selector. Node selectors use
-`scene` and `path`, clip selectors use `clip`, and texture selectors use
-`material`. Each name selector is an object with `name` and an optional zero-based
+`node`, `clip`, or `material`, and an explicit source selector. Node selectors use
+`scene` and `path`, clip selectors use `clip`, and material selectors use
+`sourceMaterial`. Each name selector is an object with `name` and an optional zero-based
 `occurrence`. Ordinal-dependent bindings also require `sourceRevision`; changed
 source bytes cause a stale-binding diagnostic rather than silently retargeting them.
-Texture bindings may carry an ordinary Image Asset reference in `image`. Model Assets
+Material bindings may carry ordinary Image Asset references in a sparse `textureOverrides`
+mapping keyed by `baseColor`, `metallicRoughness`, `normal`, `occlusion`, and `emissive`.
+These bindings can address texture-free materials as well. Model Assets
 themselves are not localizable.
 
 The Editor Model inspector reads host-prepared metadata for the active working
@@ -289,7 +291,7 @@ node. The following Stage excerpt selects an authored scene and a subtree.
     scene: Main
     roots: [Desk]
     textureOverrides:
-      Wood: oak
+      Wood: {baseColor: oak, normal: oak-normal}
     nodeOverrides:
       Drawer: {position: [0, 0, 0.1]}
   inputRegion:
@@ -326,7 +328,10 @@ scene, node, clip, camera, material, image, dependency and binding metadata. Use
 `asset import --extract-textures <path>` for explicit extraction; for an already
 imported self-contained model, pass its Project source path. Extraction preserves
 existing authored bindings and writes newly extracted image records and updated
-bindings together.
+bindings together. The import extracts all five applicable PBR channels, reusing a
+single Image Asset for channels that share the same source image. Base color and
+emissive channels use sRGB, while metallic/roughness, normal, and occlusion use linear
+sampling; the same physical image may therefore have distinct GPU realizations.
 
 ## Validation
 

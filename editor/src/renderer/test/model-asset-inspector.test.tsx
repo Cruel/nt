@@ -152,15 +152,15 @@ describe('Model Asset Inspector', () => {
   it('edits the existing Image binding when multiple public keys address one texture slot', async () => {
     const project = createAuthoringProject();
     const alias: ModelBinding = {
-      kind: 'texture',
+      kind: 'material',
       bindingKey: 'wood-alias',
-      material: { name: 'Wood' },
+      sourceMaterial: { name: 'Wood' },
     };
     const imageBinding: ModelBinding = {
-      kind: 'texture',
+      kind: 'material',
       bindingKey: 'wood-image',
-      material: { name: 'Wood' },
-      image: { $ref: { collection: 'assets', id: 'grain' } },
+      sourceMaterial: { name: 'Wood' },
+      textureOverrides: { baseColor: { $ref: { collection: 'assets', id: 'grain' } } },
     };
     project.assets.cabinet = {
       id: 'cabinet',
@@ -217,7 +217,10 @@ describe('Model Asset Inspector', () => {
             data: {
               modelBindings: [
                 alias,
-                { ...imageBinding, image: { $ref: { collection: 'assets', id: 'paint' } } },
+                {
+                  ...imageBinding,
+                  textureOverrides: { baseColor: { $ref: { collection: 'assets', id: 'paint' } } },
+                },
               ],
             },
           },

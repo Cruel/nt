@@ -5,6 +5,7 @@
 
 #include <array>
 #include <cstddef>
+#include <compare>
 #include <cstdint>
 #include <map>
 #include <optional>
@@ -102,6 +103,17 @@ inline constexpr std::array model_texture_channels{
     ModelTextureChannel::BaseColor, ModelTextureChannel::MetallicRoughness,
     ModelTextureChannel::Normal, ModelTextureChannel::Occlusion, ModelTextureChannel::Emissive};
 
+struct ModelTextureKey {
+    std::uint32_t material;
+    ModelTextureChannel channel = ModelTextureChannel::BaseColor;
+    constexpr ModelTextureKey(std::uint32_t slot,
+                              ModelTextureChannel semantic = ModelTextureChannel::BaseColor)
+        : material(slot), channel(semantic)
+    {
+    }
+    auto operator<=>(const ModelTextureKey&) const = default;
+};
+
 [[nodiscard]] constexpr std::string_view model_texture_channel_name(ModelTextureChannel channel)
 {
     switch (channel) {
@@ -117,6 +129,15 @@ inline constexpr std::array model_texture_channels{
         return "emissive";
     }
     return {};
+}
+
+[[nodiscard]] constexpr std::optional<ModelTextureChannel>
+parse_model_texture_channel(std::string_view name)
+{
+    for (auto channel : model_texture_channels)
+        if (model_texture_channel_name(channel) == name)
+            return channel;
+    return std::nullopt;
 }
 
 struct PreparedModelMaterial {

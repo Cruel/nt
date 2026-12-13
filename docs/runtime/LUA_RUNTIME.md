@@ -187,7 +187,7 @@ cannot change authored tracked-region hit geometry. Durable commands are unavail
 preview Controllers and modal Stage Activities.
 
 `ctx:spawn_model({asset="door", scene="Main", roots={"door-node"},
-textureOverrides={paint="blue"}})` instantiates a pinned Model Asset in a World Stage.
+textureOverrides={paint={baseColor="blue"}}})` instantiates a pinned Model Asset in a World Stage.
 Omit `scene` and `sceneOrdinal` to use the default or sole scene; omit `roots` to include the whole scene.
 For unnamed or duplicate scenes, use `sceneOrdinal={index=1, sourceRevision="sha256:…"}`
 with the zero-based scene index and exact revision from Model inspection, instead of `scene`.

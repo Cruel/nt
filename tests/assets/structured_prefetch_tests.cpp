@@ -2097,6 +2097,50 @@ TEST_CASE("Model textures resolve occurrence and asset bindings before slot samp
           assets::make_texture_cache_key(wrapped.value(), {42}));
 }
 
+TEST_CASE("Model material channels select independent color spaces and overrides", "[model]")
+{
+    assets::ModelAsset asset;
+    asset.path = "assets/.prepared-models/probe/model.ntpm";
+    asset.model.scenes.push_back({"Scene", {0}});
+    asset.model.nodes.push_back({.name = "Mesh", .mesh = 0});
+    core::PreparedModelPrimitive primitive;
+    primitive.material = 0;
+    primitive.vertices.resize(3);
+    primitive.vertices[1].position = {1, 0, 0};
+    primitive.vertices[2].position = {0, 1, 0};
+    primitive.indices = {0, 1, 2};
+    asset.model.meshes.push_back({{primitive}});
+    asset.mesh_bounds.push_back(core::prepared_model_mesh_bounds(asset.model.meshes[0]));
+    asset.model.images.push_back({"image/png", 1, 1});
+    core::PreparedModelMaterial material;
+    for (auto channel : core::model_texture_channels)
+        material.texture(channel) = core::PreparedModelTextureSlot{.image = 0};
+    asset.model.materials.push_back(material);
+    assets::ModelTextureDemand demand{.selection = {.scene = 0}};
+    using Channel = core::ModelTextureChannel;
+    demand.images.emplace(core::ModelTextureKey{0, Channel::Normal},
+                          assets::TextureAssetRequest{.path = "assets/normal.png"});
+    const auto requests = assets::model_texture_requests(asset, demand);
+    REQUIRE(requests);
+    REQUIRE(requests.value().size() == 5);
+    for (auto channel : core::model_texture_channels) {
+        const auto& request = requests.value().at({0, channel});
+        REQUIRE(request.model_sampling);
+        CHECK(request.model_sampling->color_space ==
+              (channel == Channel::BaseColor || channel == Channel::Emissive
+                   ? assets::TextureColorSpace::Srgb
+                   : assets::TextureColorSpace::Linear));
+        if (channel == Channel::Normal)
+            CHECK(request.path == "assets/normal.png");
+    }
+    asset.model.materials[0].unlit = true;
+    CHECK_FALSE(assets::model_texture_requests(asset, demand));
+    demand.images.clear();
+    const auto unlit = assets::model_texture_requests(asset, demand);
+    REQUIRE(unlit);
+    CHECK(unlit.value().size() == 1);
+}
+
 TEST_CASE("Model geometry participates in mounted readiness and speculative prefetch", "[model]")
 {
     auto document = read_comprehensive_project();

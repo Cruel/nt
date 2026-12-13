@@ -60,10 +60,10 @@ describe('authoring asset schema helpers', () => {
           sourceRevision: 'sha256:' + 'a'.repeat(64),
         },
         {
-          kind: 'texture',
+          kind: 'material',
           bindingKey: 'wood',
-          material: { name: 'Wood' },
-          image: { $ref: { collection: 'assets', id: 'wood-grain' } },
+          sourceMaterial: { name: 'Wood' },
+          textureOverrides: { baseColor: { $ref: { collection: 'assets', id: 'wood-grain' } } },
         },
       ],
     };

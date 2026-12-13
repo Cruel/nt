@@ -643,8 +643,12 @@ void analyze_controller_calls(SourceAnalysis& output, const std::vector<Token>& 
             output.controller_requires_spatial_3d = true;
             if (const auto found = fields.find("textureOverrides"); found != fields.end())
                 for (const auto& [_, value] : controller_named_fields(tokens, found->second))
-                    if (const auto index = literal(value))
-                        add("images", *index);
+                    for (const auto& [channel, image] : controller_named_fields(tokens, value)) {
+                        if (channel == "baseColor" || channel == "metallicRoughness" ||
+                            channel == "normal" || channel == "occlusion" || channel == "emissive")
+                            if (const auto index = literal(image))
+                                add("images", *index);
+                    }
         } else {
             extract("asset", "audio");
         }

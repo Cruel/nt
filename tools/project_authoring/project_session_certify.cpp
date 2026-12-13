@@ -2121,8 +2121,8 @@ ctx:spawn_mesh({primitive = "box"})
 ctx:spawn_mesh({primitive = "plane", texture = "mesh-texture", material = "mat"})
 ctx:spawn_text({style = "caption", material = "font-mat"})
 ctx:spawn_composition({composition = "widget"})
-ctx:spawn_model({asset = "door", textureOverrides = {albedo = "door-image",
-    ["metal-surface"] = "metal-image", ignored = choose("not-a-literal"),
+ctx:spawn_model({asset = "door", textureOverrides = {albedo = {baseColor = "door-image"},
+    ["metal-surface"] = {metallicRoughness = "metal-image"}, ignored = choose("not-a-literal"),
     nested = {asset = "not-a-texture"}}})
 ctx:spawn_model({asset = dynamic_model, textureOverrides = overrides})
 ctx:play_sfx("sound", {})

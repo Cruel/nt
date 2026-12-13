@@ -17,6 +17,7 @@ import {
 } from './authoring-flow';
 import { visualSchema } from './authoring-animations';
 import { materialApplicationSchema } from './authoring-material-applications';
+import { modelTextureChannelsSchema } from './authoring-assets';
 import { hotspotHighlightSchema, imageNormalizedRectSchema } from './authoring-hotspots';
 import { cursorTargetSchema } from './authoring-cursor-vocabulary';
 import { motionTrackSchema } from './authoring-motion-tracks';
@@ -349,7 +350,7 @@ export const modelAttachmentSchema = z
     roots: z.array(modelSelector).min(1).max(512).optional(),
     rootTransformMode: z.enum(['model-owned', 'stage-owned']).optional(),
     excludedClips: z.array(modelSelector).max(128).optional(),
-    textureOverrides: z.record(modelSelector, assetRefSchema).optional(),
+    textureOverrides: z.record(modelSelector, modelTextureChannelsSchema).optional(),
     nodeOverrides: z.record(modelSelector, modelNodeOverride).optional(),
     morphWeights: z.record(modelSelector, z.number().finite().min(-4).max(4)).optional(),
     nodeVisibility: nativeOperation(

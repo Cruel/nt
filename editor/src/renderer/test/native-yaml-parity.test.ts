@@ -279,20 +279,20 @@ data:
       model:
         asset: door
         scene: Main
-        textureOverrides: {Paint: blue}
+        textureOverrides: {Paint: {baseColor: blue}}
         clips: [{clip: Open, loopMode: loop}]
 `;
     const normalized = decodeSparseRecordYaml('stages', source);
     const encoded = encodeSparseRecordYaml('stages', normalized);
     expect(encoded).not.toContain('$ref');
-    expect(encoded).toContain('Paint: blue');
+    expect(encoded).toContain('baseColor: blue');
     expect(decodeSparseRecordYaml('stages', encoded)).toEqual(normalized);
     expect(() =>
       decodeSparseRecordYaml(
         'stages',
-        source.replace('Paint: blue', 'Paint: {$ref: {collection: assets, id: blue}}'),
+        source.replace('baseColor: blue', 'baseColor: {$ref: {collection: assets, id: blue}}'),
       ),
-    ).toThrow(/\/data\/nodes\/0\/model\/textureOverrides\/Paint/);
+    ).toThrow(/\/data\/nodes\/0\/model\/textureOverrides\/Paint\/baseColor/);
   });
 });
 

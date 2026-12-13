@@ -114,11 +114,27 @@ void rebuild_world(RealizedStageOutput& output, const Sprites& sprites, const St
                                  {slot.offset[0], slot.offset[1], slot.scale[0], slot.scale[1]},
                                  slot.rotation,
                                  part->morph_weights};
-            if (material.base_color_texture) {
+            if (index) {
                 const auto texture = resource.textures.find(*index);
-                if (texture == resource.textures.end())
+                if (texture != resource.textures.end())
+                    command.texture = Texture{texture->second.asset().handle};
+                else if (material.base_color_texture)
                     continue;
-                command.texture = Texture{texture->second.asset().handle};
+            }
+            if (!material.unlit) {
+                ModelPbrDraw pbr;
+                pbr.factors = {material.metallic_factor, material.roughness_factor,
+                               material.normal_scale, material.occlusion_strength};
+                pbr.emissive = material.emissive_factor;
+                if (index) {
+                    for (const auto channel : core::model_texture_channels) {
+                        const auto texture = resource.textures.find({*index, channel});
+                        if (texture != resource.textures.end())
+                            pbr.textures[static_cast<std::size_t>(channel)] =
+                                Texture{texture->second.asset().handle};
+                    }
+                }
+                command.model->pbr = std::move(pbr);
             }
 #if NOVELTEA_ENABLE_EDITOR_VIEWPORT
             command.editor_occurrence = draw.node;

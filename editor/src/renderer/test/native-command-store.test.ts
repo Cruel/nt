@@ -549,7 +549,7 @@ describe('native-backed renderer commands', () => {
         payload: {
           asset,
           modelAssetId: 'cabinet',
-          binding: { kind: 'texture', bindingKey: 'wood', material: { name: 'Wood' } },
+          binding: { kind: 'material', bindingKey: 'wood', sourceMaterial: { name: 'Wood' } },
           fileOrigin: 'copied-by-import',
         },
       });
@@ -566,7 +566,12 @@ describe('native-backed renderer commands', () => {
         assets: {
           cabinet: {
             data: {
-              modelBindings: [{ bindingKey: 'wood', image: { $ref: { id: 'cabinet-texture' } } }],
+              modelBindings: [
+                {
+                  bindingKey: 'wood',
+                  textureOverrides: { baseColor: { $ref: { id: 'cabinet-texture' } } },
+                },
+              ],
             },
           },
           'cabinet-texture': { id: 'cabinet-texture' },

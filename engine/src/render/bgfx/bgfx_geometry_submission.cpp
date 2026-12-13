@@ -368,29 +368,37 @@ bool GeometrySubmission::submit_world_mesh(std::uint16_t view, const WorldMeshCo
     if (command.model) {
 #if NOVELTEA_ENABLE_MODEL_3D
         const auto& part = *command.model;
-        const bgfx::ProgramHandle program{m_model_program};
+        const bgfx::ProgramHandle program{part.pbr ? m_model_pbr_program : m_model_program};
         const bgfx::UniformHandle uniform{m_model_uniform};
         const bgfx::TextureHandle texture{command.texture.valid() ? command.texture.handle
                                                                   : m_white_texture};
-        if (!bgfx::isValid(program) || !bgfx::isValid(uniform) || !bgfx::isValid(texture) ||
-            part.vertices == UINT16_MAX || part.indices == UINT16_MAX)
+        if (!bgfx::isValid(program) || part.vertices == UINT16_MAX || part.indices == UINT16_MAX)
             return false;
-        const auto& uv = part.uv_transform;
-        const auto& c = command.color;
-        const float data[]{c.r,
-                           c.g,
-                           c.b,
-                           c.a,
-                           uv[0],
-                           uv[1],
-                           uv[2],
-                           uv[3],
-                           std::cos(part.rotation),
-                           std::sin(part.rotation),
-                           static_cast<float>(part.alpha_mode),
-                           part.alpha_cutoff};
-        bgfx::setUniform(uniform, data, 3);
-        bgfx::setTexture(0, bgfx::UniformHandle{m_sampler}, texture);
+        if (part.pbr) {
+            if (!m_render_host->material_binder ||
+                !m_render_host->material_binder->bind_model_pbr(command, batch, {m_white_texture},
+                                                                {m_neutral_normal_texture}))
+                return false;
+        } else {
+            if (!bgfx::isValid(uniform) || !bgfx::isValid(texture))
+                return false;
+            const auto& uv = part.uv_transform;
+            const auto& c = command.color;
+            const float data[]{c.r,
+                               c.g,
+                               c.b,
+                               c.a,
+                               uv[0],
+                               uv[1],
+                               uv[2],
+                               uv[3],
+                               std::cos(part.rotation),
+                               std::sin(part.rotation),
+                               static_cast<float>(part.alpha_mode),
+                               part.alpha_cutoff};
+            bgfx::setUniform(uniform, data, 3);
+            bgfx::setTexture(0, bgfx::UniformHandle{m_sampler}, texture);
+        }
         bgfx::setTransform(command.world.data());
         auto state = BGFX_STATE_WRITE_RGB | BGFX_STATE_WRITE_A | BGFX_STATE_DEPTH_TEST_LEQUAL;
         if (!part.double_sided)
@@ -944,6 +952,7 @@ void GeometrySubmission::initialize(const assets::AssetManager* assets,
     m_quad_program = shader_loader.load_program(SystemShader::Quad).idx;
 #if NOVELTEA_ENABLE_MODEL_3D
     m_model_program = shader_loader.load_program(SystemShader::ModelUnlit).idx;
+    m_model_pbr_program = shader_loader.load_program(SystemShader::Engine3DPbr).idx;
     m_model_uniform = bgfx::createUniform("u_ntModel", bgfx::UniformType::Vec4, 3).idx;
 #endif
     m_world_mesh_program = shader_loader.load_program(SystemShader::WorldMesh).idx;
@@ -1051,9 +1060,11 @@ void GeometrySubmission::shutdown(const assets::AssetManager* assets)
         bgfx::destroy(bgfx::ProgramHandle{m_quad_program});
     if (bgfx::isValid(bgfx::ProgramHandle{m_model_program}))
         bgfx::destroy(bgfx::ProgramHandle{m_model_program});
+    if (bgfx::isValid(bgfx::ProgramHandle{m_model_pbr_program}))
+        bgfx::destroy(bgfx::ProgramHandle{m_model_pbr_program});
     if (bgfx::isValid(bgfx::UniformHandle{m_model_uniform}))
         bgfx::destroy(bgfx::UniformHandle{m_model_uniform});
-    m_model_program = m_model_uniform = UINT16_MAX;
+    m_model_program = m_model_pbr_program = m_model_uniform = UINT16_MAX;
     if (bgfx::isValid(bgfx::ProgramHandle{m_world_mesh_program}))
         bgfx::destroy(bgfx::ProgramHandle{m_world_mesh_program});
     if (bgfx::isValid(bgfx::ProgramHandle{m_engine_3d_unlit_program}))

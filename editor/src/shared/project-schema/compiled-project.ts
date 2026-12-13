@@ -3108,7 +3108,13 @@ const modelWireSchema = strict({
     .max(512)
     .optional(),
   textures: z
-    .array(strict({ slot: modelIndex, image: assetReferenceSchema }))
+    .array(
+      strict({
+        slot: modelIndex,
+        channel: z.enum(['baseColor', 'metallicRoughness', 'normal', 'occlusion', 'emissive']),
+        image: assetReferenceSchema,
+      }),
+    )
     .max(64)
     .optional(),
   excludedClips: z.array(modelIndex).max(128).optional(),
@@ -3252,6 +3258,7 @@ const modelSpawnCatalogSchema = strict({
         rootKeys: z.record(z.string().min(1), modelIndex.max(1023)),
         nodeBindings: z.record(z.string().min(1), modelIndex.max(1023)).optional(),
         textureKeys: z.record(z.string().min(1), modelIndex),
+        unlitMaterials: z.array(modelIndex),
       }),
     )
     .min(1)

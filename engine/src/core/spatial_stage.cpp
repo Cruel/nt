@@ -2738,7 +2738,7 @@ StageOccurrences::bind_desired_motion(const StageMotionState& desired_motion)
 Result<Model, Diagnostics> select_spawn_model(const ModelSpawnCatalog& catalog,
                                               std::optional<std::string_view> scene,
                                               const std::optional<std::vector<std::string>>& roots,
-                                              const std::map<std::string, AssetId>& textures,
+                                              const NamedModelTextures& textures,
                                               const std::optional<ModelSceneOrdinal>& ordinal)
 {
     using Output = Result<Model, Diagnostics>;
@@ -2814,16 +2814,24 @@ Result<Model, Diagnostics> select_spawn_model(const ModelSpawnCatalog& catalog,
     std::erase_if(result.node_keys,
                   [&](const auto& entry) { return !included.contains(entry.second); });
     std::erase_if(result.textures,
-                  [&](const auto& entry) { return !materials.contains(entry.first); });
+                  [&](const auto& entry) { return !materials.contains(entry.first.material); });
     std::set<std::uint32_t> overridden;
-    for (const auto& [key, image] : textures) {
+    for (const auto& [key, channels] : textures) {
         const auto found = source.texture_keys.find(key);
         if (found == source.texture_keys.end() || !materials.contains(found->second) ||
             !overridden.insert(found->second).second)
             return fail<Model>("model.texture_slot_invalid",
                                "Unknown, duplicate or unselected Model texture slot.");
-        result.textures.insert_or_assign(found->second, image);
+        for (const auto& [channel, image] : channels) {
+            if (source.unlit_materials.contains(found->second) &&
+                channel != ModelTextureChannel::BaseColor)
+                return fail<Model>("model.texture_channel_invalid",
+                                   "Unlit Model material only accepts baseColor.");
+            result.textures.insert_or_assign(ModelTextureKey{found->second, channel}, image);
+        }
     }
+    if (result.textures.size() > model_limits::texture_slots)
+        return fail<Model>("model.budget_exceeded", "Model texture override budget exceeded.");
     result.active_node_count = static_cast<std::uint32_t>(included.size());
     return Output::success(std::move(result));
 }

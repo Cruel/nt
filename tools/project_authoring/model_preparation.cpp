@@ -817,8 +817,6 @@ void prepare_materials(const cgltf_data& data, ModelPreparation& output)
                 "Invalid glTF emissive strength.");
         for (std::size_t axis = 0; axis < prepared.emissive_factor.size(); ++axis)
             prepared.emissive_factor[axis] = material.emissive_factor[axis] * emissive_strength;
-        if (!material.unlit)
-            warn(output, "model.unlit_fallback", "PBR material is rendered using unlit fallback.");
         const std::array<const cgltf_texture_view*, 5> textures{
             &material.pbr_metallic_roughness.base_color_texture,
             &material.pbr_metallic_roughness.metallic_roughness_texture, &material.normal_texture,
@@ -857,8 +855,6 @@ void prepare_materials(const cgltf_data& data, ModelPreparation& output)
             prepared.texture(channel) = slot;
         }
         output.binding_source.materials.push_back(prepared.name);
-        output.binding_source.material_has_texture.push_back(
-            prepared.base_color_texture.has_value());
         output.model.materials.push_back(std::move(prepared));
     }
     // The implicit glTF material is a real, stable slot just like an explicitly authored one.
@@ -879,7 +875,6 @@ void prepare_materials(const cgltf_data& data, ModelPreparation& output)
                 material.name = key;
                 output.model.materials.push_back(std::move(material));
                 output.binding_source.materials.push_back(std::move(key));
-                output.binding_source.material_has_texture.push_back(false);
             }
             primitive.material = default_material;
         }
@@ -1211,8 +1206,7 @@ ModelPreparation prepare(const fs::path& source, const fs::path& boundary)
     for (const auto& mesh : output.model.meshes) {
         std::set<std::uint32_t> slots;
         for (const auto& primitive : mesh.primitives)
-            if (primitive.material &&
-                output.binding_source.material_has_texture[*primitive.material])
+            if (primitive.material)
                 slots.insert(*primitive.material);
         mesh_slots.emplace_back(slots.begin(), slots.end());
     }
@@ -1227,7 +1221,7 @@ ModelPreparation prepare(const fs::path& source, const fs::path& boundary)
                 slots.insert(mesh_slots[*node.mesh].begin(), mesh_slots[*node.mesh].end());
             pending.insert(pending.end(), node.children.begin(), node.children.end());
         }
-        scene.texture_materials.assign(slots.begin(), slots.end());
+        scene.materials.assign(slots.begin(), slots.end());
     }
     require(cgltf_validate(data.get()) == cgltf_result_success, "Invalid glTF structure.");
     // The same structural contract is checked at preparation and at the eventual player boundary.
@@ -1298,7 +1292,7 @@ resolve_model_occurrence(const ModelPreparation& model,
     if (auto error =
             resolve(ModelBindingKind::Node, selectors.node_overrides, result.node_overrides))
         return Output::failure(std::move(*error));
-    if (auto error = resolve(ModelBindingKind::Texture, selectors.texture_overrides,
+    if (auto error = resolve(ModelBindingKind::Material, selectors.texture_overrides,
                              result.texture_overrides))
         return Output::failure(std::move(*error));
 

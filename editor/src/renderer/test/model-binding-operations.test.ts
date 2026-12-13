@@ -137,20 +137,20 @@ describe('Model Binding authoring', () => {
     expect(
       bindingForTarget(targets.find((target) => target.id === 'clip:0')!, 'open', newRevision),
     ).toEqual({ kind: 'clip', bindingKey: 'open', clip: { name: 'Open' } });
-    expect(targets.some((target) => target.id === 'texture:0')).toBe(false);
+    expect(targets.some((target) => target.id === 'material:0')).toBe(true);
     expect(
       bindingForTarget(
-        targets.find((target) => target.id === 'texture:1')!,
+        targets.find((target) => target.id === 'material:1')!,
         'wood',
         newRevision,
         'grain',
       ),
     ).toEqual({
-      kind: 'texture',
+      kind: 'material',
       bindingKey: 'wood',
-      material: { name: 'Wood', occurrence: 1 },
+      sourceMaterial: { name: 'Wood', occurrence: 1 },
       sourceRevision: newRevision,
-      image: { $ref: { collection: 'assets', id: 'grain' } },
+      textureOverrides: { baseColor: { $ref: { collection: 'assets', id: 'grain' } } },
     });
   });
 
@@ -178,7 +178,7 @@ describe('Model Binding authoring', () => {
     expect(redone.ok).toBe(true);
     expect(getBindings(redone.state.document)).toEqual([remapped]);
     const texture = bindingForTarget(
-      targets.find((target) => target.id === 'texture:1')!,
+      targets.find((target) => target.id === 'material:1')!,
       'wood',
       newRevision,
       'grain',
@@ -211,7 +211,7 @@ describe('Model Binding authoring', () => {
 
   it('extracts an Image Asset and binds it in one undoable command', () => {
     const initial = createInitialCommandBusState(toJsonValue(project()));
-    const target = modelBindingTargets(model).find((item) => item.id === 'texture:1')!;
+    const target = modelBindingTargets(model).find((item) => item.id === 'material:1')!;
     const binding = bindingForTarget(target, 'wood', newRevision);
     const extracted = executeCommand(initial, {
       type: 'asset.extractModelTexture',
@@ -238,7 +238,10 @@ describe('Model Binding authoring', () => {
     expect(updated.assets['cabinet-texture']).toBeDefined();
     expect(parseAssetData(updated.assets.cabinet!.data)!.modelBindings).toEqual([
       oldBinding,
-      { ...binding, image: { $ref: { collection: 'assets', id: 'cabinet-texture' } } },
+      {
+        ...binding,
+        textureOverrides: { baseColor: { $ref: { collection: 'assets', id: 'cabinet-texture' } } },
+      },
     ]);
     const undone = undoCommand(extracted.state);
     expect(undone.ok).toBe(true);

@@ -37,7 +37,7 @@ using StructuredAssetRequest =
 
 struct ModelTextureDemand {
     core::PreparedModelStaticOccurrence selection;
-    std::map<std::uint32_t, TextureAssetRequest> images;
+    std::map<core::ModelTextureKey, TextureAssetRequest> images;
     std::vector<TextureAssetRequest> override_images = {};
 };
 
@@ -58,11 +58,11 @@ void collect_controller_model_demands(std::vector<StructuredAssetRequestDescript
                                       const ModelAssetLookup& assets,
                                       const ModelImageLookup& images,
                                       core::Diagnostics& diagnostics);
-core::DiagnosticResult<std::map<std::uint32_t, TextureAssetRequest>>
+core::DiagnosticResult<std::map<core::ModelTextureKey, TextureAssetRequest>>
 model_texture_requests(const ModelAsset& asset, const ModelTextureDemand& demand);
-std::vector<TextureAssetRequest>
-model_override_texture_requests(const ModelAsset& asset, const ModelTextureDemand& demand,
-                                const std::map<std::uint32_t, TextureAssetRequest>& defaults);
+std::vector<TextureAssetRequest> model_override_texture_requests(
+    const ModelAsset& asset, const ModelTextureDemand& demand,
+    const std::map<core::ModelTextureKey, TextureAssetRequest>& defaults);
 
 struct MandatoryAssetDependencyClosure {
     std::vector<StructuredAssetRequestDescriptor> requests;

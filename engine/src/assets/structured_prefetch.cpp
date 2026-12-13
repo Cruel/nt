@@ -1254,41 +1254,54 @@ void collect_controller_model_demands(std::vector<StructuredAssetRequestDescript
     }
 }
 
-core::DiagnosticResult<std::map<std::uint32_t, TextureAssetRequest>>
+core::DiagnosticResult<std::map<core::ModelTextureKey, TextureAssetRequest>>
 model_texture_requests(const ModelAsset& asset, const ModelTextureDemand& demand)
 {
-    using Output = core::DiagnosticResult<std::map<std::uint32_t, TextureAssetRequest>>;
+    using Output = core::DiagnosticResult<std::map<core::ModelTextureKey, TextureAssetRequest>>;
     auto pose = core::evaluate_static_model_pose(asset.model, asset.mesh_bounds, demand.selection,
                                                  core::identity_matrix);
     if (!pose)
         return Output::failure(pose.error());
-    std::map<std::uint32_t, TextureAssetRequest> result;
+    std::map<core::ModelTextureKey, TextureAssetRequest> result;
+    std::set<std::uint32_t> visited;
     for (const auto& sample : pose.value().nodes) {
         const auto mesh = asset.model.nodes[sample.node].mesh;
         if (!mesh)
             continue;
         for (const auto& primitive : asset.model.meshes[*mesh].primitives) {
-            if (!primitive.material || result.contains(*primitive.material))
+            if (!primitive.material || !visited.insert(*primitive.material).second)
                 continue;
             const auto index = *primitive.material;
-            const auto& slot = asset.model.materials[index].base_color_texture;
-            if (!slot)
-                continue;
-            TextureAssetRequest request;
-            std::optional<core::compiled::ImageSampling> filter;
-            if (const auto image = demand.images.find(index); image != demand.images.end()) {
-                request.path = image->second.path;
-                filter = image->second.sampler == MaterialTextureSampler::ClampNearest
-                             ? core::compiled::ImageSampling::Nearest
-                             : core::compiled::ImageSampling::Linear;
-            } else {
-                const auto& image_info = asset.model.images[slot->image];
-                request.path =
-                    asset.path.substr(0, asset.path.rfind('/') + 1) +
-                    core::prepared_model_image_filename(slot->image, image_info.mime_type);
+            const auto& material = asset.model.materials[index];
+            for (const auto channel : core::model_texture_channels) {
+                if (material.unlit && channel != core::ModelTextureChannel::BaseColor)
+                    continue;
+                const core::ModelTextureKey key{index, channel};
+                const auto& slot = material.texture(channel);
+                const auto image = demand.images.find(key);
+                if (!slot && image == demand.images.end())
+                    continue;
+                TextureAssetRequest request;
+                std::optional<core::compiled::ImageSampling> filter;
+                if (image != demand.images.end()) {
+                    request.path = image->second.path;
+                    filter = image->second.sampler == MaterialTextureSampler::ClampNearest
+                                 ? core::compiled::ImageSampling::Nearest
+                                 : core::compiled::ImageSampling::Linear;
+                } else {
+                    const auto& image_info = asset.model.images[slot->image];
+                    request.path =
+                        asset.path.substr(0, asset.path.rfind('/') + 1) +
+                        core::prepared_model_image_filename(slot->image, image_info.mime_type);
+                }
+                const auto color_space = channel == core::ModelTextureChannel::BaseColor ||
+                                                 channel == core::ModelTextureChannel::Emissive
+                                             ? TextureColorSpace::Srgb
+                                             : TextureColorSpace::Linear;
+                request.model_sampling = model_texture_sampling(
+                    slot.value_or(core::PreparedModelTextureSlot{}), filter, color_space);
+                result.emplace(key, std::move(request));
             }
-            request.model_sampling = model_texture_sampling(*slot, filter);
-            result.emplace(index, std::move(request));
         }
     }
     for (const auto& [index, image] : demand.images)
@@ -1298,31 +1311,60 @@ model_texture_requests(const ModelAsset& asset, const ModelTextureDemand& demand
     return Output::success(std::move(result));
 }
 
-std::vector<TextureAssetRequest>
-model_override_texture_requests(const ModelAsset& asset, const ModelTextureDemand& demand,
-                                const std::map<std::uint32_t, TextureAssetRequest>& defaults)
+std::vector<TextureAssetRequest> model_override_texture_requests(
+    const ModelAsset& asset, const ModelTextureDemand& demand,
+    const std::map<core::ModelTextureKey, TextureAssetRequest>& defaults)
 {
     std::vector<TextureAssetRequest> result;
     if (demand.override_images.empty())
         return result;
-    // Overrides retain slot wrap modes and use the Image's physical filtering.
-    // Only distinct wrap pairs need variants, regardless of material count.
-    std::set<std::pair<core::ModelWrap, core::ModelWrap>> wraps;
-    for (const auto& [index, request] : defaults) {
-        (void)request;
-        const auto& slot = *asset.model.materials[index].base_color_texture;
-        wraps.emplace(slot.wrap_u, slot.wrap_v);
+    // Dynamic overrides can also fill a channel with no embedded image. Admit
+    // the distinct wrap/color-space variants needed by the selected geometry.
+    using Variant = std::tuple<core::ModelWrap, core::ModelWrap, TextureColorSpace>;
+    std::set<Variant> variants;
+    for (const auto& [key, request] : defaults) {
+        (void)key;
+        if (request.model_sampling)
+            variants.emplace(request.model_sampling->wrap_u, request.model_sampling->wrap_v,
+                             request.model_sampling->color_space);
+    }
+    const auto pose = core::evaluate_static_model_pose(asset.model, asset.mesh_bounds,
+                                                       demand.selection, core::identity_matrix);
+    if (!pose)
+        return result;
+    for (const auto& sample : pose.value().nodes) {
+        const auto mesh = asset.model.nodes[sample.node].mesh;
+        if (!mesh)
+            continue;
+        for (const auto& primitive : asset.model.meshes[*mesh].primitives) {
+            if (!primitive.material)
+                continue;
+            const auto& material = asset.model.materials[*primitive.material];
+            for (const auto channel : core::model_texture_channels) {
+                if (material.unlit && channel != core::ModelTextureChannel::BaseColor)
+                    continue;
+                const auto slot =
+                    material.texture(channel).value_or(core::PreparedModelTextureSlot{});
+                const auto color = channel == core::ModelTextureChannel::BaseColor ||
+                                           channel == core::ModelTextureChannel::Emissive
+                                       ? TextureColorSpace::Srgb
+                                       : TextureColorSpace::Linear;
+                variants.emplace(slot.wrap_u, slot.wrap_v, color);
+            }
+        }
     }
     for (const auto& image : demand.override_images)
-        for (const auto& [u, v] : wraps) {
+        for (const auto& [u, v, color] : variants) {
             core::PreparedModelTextureSlot slot{};
             slot.wrap_u = u;
             slot.wrap_v = v;
             TextureAssetRequest request{.path = image.path};
             request.model_sampling =
-                model_texture_sampling(slot, image.sampler == MaterialTextureSampler::ClampNearest
-                                                 ? core::compiled::ImageSampling::Nearest
-                                                 : core::compiled::ImageSampling::Linear);
+                model_texture_sampling(slot,
+                                       image.sampler == MaterialTextureSampler::ClampNearest
+                                           ? core::compiled::ImageSampling::Nearest
+                                           : core::compiled::ImageSampling::Linear,
+                                       color);
             result.push_back(std::move(request));
         }
     return result;
