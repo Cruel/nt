@@ -16,6 +16,47 @@ it('preserves the exact pre-Controller Save Contract for the unchanged golden', 
   expect(computeCompiledProjectSaveContract(baseline)).toBe('sc2:d10b8a2c1704d33e625412fc2e6cb69a');
 });
 
+it('strips default lighting fields from Save Contract but retains nondefaults', () => {
+  const baseline = parseCompiledProjectWire({
+    ...minimalGolden,
+    stages: [
+      ...minimalGolden.stages,
+      { id: 'world', space: 'world-3d', nodes: [{ id: 'box', mesh: { primitive: 'box' } }] },
+    ],
+  });
+  const hash = computeCompiledProjectSaveContract(baseline);
+  const stage = baseline.stages!.at(-1)!;
+  const existing = baseline.stages!.slice(0, -1);
+  const withFlags = parseCompiledProjectWire({
+    ...baseline,
+    stages: [
+      ...existing,
+      {
+        ...stage,
+        toneMapping: 'aces',
+        nodes: [{ id: 'box', mesh: { primitive: 'box', castShadows: true, receiveShadows: true } }],
+      },
+    ],
+  });
+  expect(computeCompiledProjectSaveContract(withFlags)).toBe(hash);
+  const noCast = parseCompiledProjectWire({
+    ...baseline,
+    stages: [
+      ...existing,
+      { ...stage, nodes: [{ id: 'box', mesh: { primitive: 'box', castShadows: false } }] },
+    ],
+  });
+  expect(computeCompiledProjectSaveContract(noCast)).not.toBe(hash);
+  const lit = parseCompiledProjectWire({
+    ...baseline,
+    stages: [
+      ...existing,
+      { ...stage, nodes: [...stage.nodes, { id: 'lamp', light: { kind: 'point' } }] },
+    ],
+  });
+  expect(computeCompiledProjectSaveContract(lit)).not.toBe(hash);
+});
+
 it('requires consistent Asset-wide Model metadata in every compiled placement', () => {
   const model = {
     asset: { kind: 'asset', id: 'prop' },

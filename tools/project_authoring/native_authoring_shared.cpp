@@ -2316,7 +2316,11 @@ Json lower_spatial_authoring_project(const Json& project, const NativeMessagePro
             if (!lower_model)
                 throw NativeCompileDiagnostic(path + "/model", "model.preparation_required",
                                               "Model requires pinned physical preparation.");
-            node["model"] = lower_model(node.at("model"), path + "/model");
+            auto lowered = lower_model(node.at("model"), path + "/model");
+            for (const auto* key : {"castShadows", "receiveShadows"})
+                if (node.at("model").contains(key))
+                    lowered[key] = node.at("model").at(key);
+            node["model"] = std::move(lowered);
         }
         if (node.contains("visual"))
             node["visual"] = visual(node.at("visual"));

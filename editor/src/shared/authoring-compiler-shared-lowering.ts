@@ -551,7 +551,17 @@ export function lowerSpatialAuthoringProject(
       throw new Error('Model attachments require the native physical compiler.');
     return {
       ...common,
-      ...(model && lowerModel ? { model: lowerModel(model) } : {}),
+      ...(model && lowerModel
+        ? {
+            model: {
+              ...lowerModel(model),
+              ...(model.castShadows !== undefined ? { castShadows: model.castShadows } : {}),
+              ...(model.receiveShadows !== undefined
+                ? { receiveShadows: model.receiveShadows }
+                : {}),
+            },
+          }
+        : {}),
       ...(controller
         ? {
             controller: (() => {

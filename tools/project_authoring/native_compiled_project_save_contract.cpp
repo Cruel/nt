@@ -203,9 +203,25 @@ std::string compiled_project_save_contract(const nlohmann::json& compiled_projec
         projection["motionTracks"] = compiled_project.at("motionTracks");
     if (compiled_project.contains("sessionStages") && !compiled_project.at("sessionStages").empty())
         projection["sessionStages"] = compiled_project.at("sessionStages");
+    const auto normalize_nodes = [](const auto& self, Json& nodes) -> void {
+        for (auto& node : nodes) {
+            if (node.contains("light") && node.at("light").empty())
+                node.erase("light");
+            for (const auto* kind : {"mesh", "model"})
+                if (node.contains(kind))
+                    for (const auto* key : {"castShadows", "receiveShadows"})
+                        if (node.at(kind).value(key, false))
+                            node.at(kind).erase(key);
+            if (node.contains("children"))
+                self(self, node.at("children"));
+        }
+    };
     for (const auto* field : {"stages", "compositions"})
         if (projection.contains(field))
             for (auto& record : projection[field]) {
+                if (record.value("toneMapping", "") == "aces")
+                    record.erase("toneMapping");
+                normalize_nodes(normalize_nodes, record.at("nodes"));
                 if (record.contains("motionTracks") && record.at("motionTracks").empty())
                     record.erase("motionTracks");
                 if (std::string_view(field) == "compositions") {

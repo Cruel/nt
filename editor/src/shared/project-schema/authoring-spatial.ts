@@ -106,6 +106,78 @@ const rect = z.object({ x: finite, y: finite, width: positive, height: positive 
 export const spatialVisualColorSchema = z
   .string()
   .regex(/^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/u);
+export const spatialToneMappingSchema = z.enum(['aces', 'reinhard', 'none']);
+const lightCommon = {
+  enabled: z.boolean().optional(),
+  intensity: nonnegative.optional(),
+};
+const lightColor = { color: spatialVisualColorSchema.optional() };
+const lightShadow = {
+  castShadows: z.boolean().optional(),
+  shadowNear: positive.optional(),
+  shadowResolution: z.union([z.literal(512), z.literal(1024), z.literal(2048)]).optional(),
+  shadowBias: nonnegative.optional(),
+  shadowNormalBias: nonnegative.optional(),
+};
+export const spatialLightSchema = nativeOperation(
+  'spatial.light-bounds',
+  z
+    .discriminatedUnion('kind', [
+      z
+        .object({
+          kind: z.literal('hemisphere'),
+          ...lightCommon,
+          skyColor: spatialVisualColorSchema.optional(),
+          groundColor: spatialVisualColorSchema.optional(),
+        })
+        .strict(),
+      z
+        .object({
+          kind: z.literal('directional'),
+          ...lightCommon,
+          ...lightColor,
+          ...lightShadow,
+          shadowExtent: positive.optional(),
+          shadowFar: positive.optional(),
+        })
+        .strict(),
+      z
+        .object({
+          kind: z.literal('point'),
+          ...lightCommon,
+          ...lightColor,
+          range: positive.optional(),
+        })
+        .strict(),
+      z
+        .object({
+          kind: z.literal('spot'),
+          ...lightCommon,
+          ...lightColor,
+          ...lightShadow,
+          range: positive.optional(),
+          innerConeAngleDeg: nonnegative.lt(90).optional(),
+          outerConeAngleDeg: nonnegative.lt(90).optional(),
+        })
+        .strict(),
+    ])
+    .superRefine((light, ctx) => {
+      const issue = (field: string, message: string) =>
+        ctx.addIssue({ code: 'custom', path: [field], message });
+      if (light.kind === 'directional' && (light.shadowFar ?? 40) <= (light.shadowNear ?? 0.1))
+        issue('shadowFar', 'Shadow far must exceed shadow near.');
+      if (light.kind === 'spot') {
+        const outer = light.outerConeAngleDeg ?? 45;
+        if ((light.innerConeAngleDeg ?? 0) > outer)
+          issue('innerConeAngleDeg', 'Inner cone must not exceed outer cone.');
+        if (light.castShadows && (outer <= 0 || (light.range ?? 10) <= (light.shadowNear ?? 0.1)))
+          issue(
+            'castShadows',
+            'Shadow-casting spot requires a positive outer cone and range beyond shadow near.',
+          );
+      }
+    }),
+);
 export const spatialTransformSchema = z
   .object({
     position: vec3.optional(),
@@ -151,6 +223,8 @@ const mesh = z
     texture: assetRefSchema.optional(),
     materialApplication: materialApplicationSchema.optional(),
     transparent: z.boolean().optional(),
+    castShadows: z.boolean().optional(),
+    receiveShadows: z.boolean().optional(),
   })
   .strict();
 // Binding keys take precedence over direct glTF names; a direct name need not
@@ -176,6 +250,8 @@ const modelInitialClipSchema = z
 export const modelAttachmentSchema = z
   .object({
     asset: assetRefSchema,
+    castShadows: z.boolean().optional(),
+    receiveShadows: z.boolean().optional(),
     scene: modelSelector.optional(),
     roots: z.array(modelSelector).min(1).max(512).optional(),
     rootTransformMode: z.enum(['model-owned', 'stage-owned']).optional(),
@@ -479,6 +555,7 @@ const nodeFields = z
     materialApplication: materialApplicationSchema.optional(),
     mesh: mesh.optional(),
     model: modelAttachmentSchema.optional(),
+    light: spatialLightSchema.optional(),
     camera: spatialCameraSchema.optional(),
     inputRegion: inputRegion.optional(),
     inputRegions: z.array(stageNamedInputRegionSchema).max(128).optional(),
@@ -544,12 +621,35 @@ export function validateActivityScope<T extends z.ZodType>(schema: T) {
   return nativeOperation(
     'spatial.activity-scope',
     schema.superRefine((raw, ctx) => {
-      type Node = { controller?: { activityContract?: unknown }; children?: Node[] };
-      const value = raw as { space?: string; nodes: Node[] };
+      type Node = {
+        controller?: { activityContract?: unknown };
+        light?: unknown;
+        mesh?: { transparent?: boolean; castShadows?: boolean };
+        children?: Node[];
+      };
+      const value = raw as { space?: string; toneMapping?: unknown; nodes: Node[] };
+      if (value.space === 'canvas-2d' && value.toneMapping !== undefined)
+        ctx.addIssue({
+          code: 'custom',
+          path: ['toneMapping'],
+          message: 'Tone mapping requires World3D.',
+        });
       let seen = false;
       const visit = (nodes: Node[], path: (string | number)[]) => {
         nodes.forEach((node, index) => {
           const nodePath = [...path, index];
+          if (value.space === 'canvas-2d' && node.light !== undefined)
+            ctx.addIssue({
+              code: 'custom',
+              path: [...nodePath, 'light'],
+              message: 'Light requires World3D.',
+            });
+          if (node.mesh?.transparent && node.mesh.castShadows)
+            ctx.addIssue({
+              code: 'custom',
+              path: [...nodePath, 'mesh', 'castShadows'],
+              message: 'Blend-only Mesh cannot cast shadows.',
+            });
           if (node.controller?.activityContract !== undefined) {
             if (!value.space || seen)
               ctx.addIssue({
@@ -571,6 +671,7 @@ const stageDataFields = z
   .object({
     kind: z.literal('stage'),
     space: z.enum(['canvas-2d', 'world-3d']),
+    toneMapping: spatialToneMappingSchema.optional(),
     continuity: z.enum(['room-local', 'continuous']).optional(),
     cast: z
       .array(
@@ -842,11 +943,38 @@ export function normalizeInlineStage(inline: InlineStageData): StageData {
   return result;
 }
 
-export function defaultStageData(space: StageData['space'] = 'canvas-2d'): StageData {
+export function seedDefaultStageLights(nodes: readonly StageNodeData[]): StageNodeData[] {
+  const ids = new Set(nodes.map((node) => node.id));
+  const unique = (base: string) => {
+    let id = base;
+    for (let suffix = 2; ids.has(id); ++suffix) id = `${base}-${suffix}`;
+    ids.add(id);
+    return id;
+  };
+  return [
+    ...nodes,
+    {
+      id: unique('default-ambient-light'),
+      light: { kind: 'hemisphere', skyColor: '#b8d0ff', groundColor: '#38322e', intensity: 0.65 },
+    },
+    {
+      id: unique('default-key-light'),
+      transform: { rotationDeg: [-35, -45, 0] },
+      light: { kind: 'directional', color: '#fff6e8', intensity: 1.8, castShadows: false },
+    },
+  ];
+}
+
+export function defaultStageData(
+  space: StageData['space'] = 'canvas-2d',
+  seedLights = true,
+): StageData {
   return {
     kind: 'stage',
     space,
-    nodes: [
+    nodes: (space === 'world-3d' && seedLights
+      ? seedDefaultStageLights
+      : (nodes: StageNodeData[]) => nodes)([
       space === 'world-3d'
         ? {
             id: 'camera',
@@ -854,7 +982,7 @@ export function defaultStageData(space: StageData['space'] = 'canvas-2d'): Stage
             camera: { projection: 'perspective-3d', fovDeg: 50, near: 0.1, far: 100 },
           }
         : { id: 'camera', camera: { projection: 'canvas-2d', referenceSize: [1920, 1080] } },
-    ],
+    ]),
     outputs: [
       { camera: { compositionInstances: [], terminal: ['camera'] }, target: { kind: 'viewport' } },
     ],

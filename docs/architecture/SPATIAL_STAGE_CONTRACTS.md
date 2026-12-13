@@ -13,6 +13,20 @@ outputs referencing Camera attachments. A Composition is a reusable node hierarc
 an independent output. Instancing a Composition nests its roots below the instance node.
 Sibling node IDs are unique within their parent; IDs need not be globally unique.
 
+The World3D lighting foundation (#796) adds a single optional Light per node,
+including nodes expanded from Compositions. Canvas2D rejects Light attachments.
+Light kinds are hemisphere, directional, point, and spot; colors are authored
+in sRGB, converted to linear RGB for evaluation, and multiplied by intensity.
+Direct light position and direction derive from the logical world transform
+(local -Z forward), never from a camera-dependent billboard matrix. Hemisphere
+sky and ground contributions sum within the mounted Stage only. Shadow budgets
+are one directional and two spot lights; demoted lights remain eligible for the
+eight-direct-light budget, ordered by shadow participation, directional priority,
+and stable authored traversal order. The evaluated lighting result exposes cap
+overflow for diagnostic publication by the runtime. Stage tone mapping defaults
+to ACES; explicit tone mapping is only legal for World3D. The lighting result
+is backend-neutral and does not itself implement GPU lighting or shadows.
+
 A Canvas group may opt into `flatten`, compositing its subtree through a color Render
 Surface. Its optional grid mesh specifies nonzero column/row subdivisions (at most
 65,536 addressable vertices), and its optional flatten Material applies to the composited

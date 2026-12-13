@@ -35,6 +35,8 @@ import {
   spatialGridMeshSchema,
   spatialOutputSchema,
   spatialTransformSchema,
+  spatialLightSchema,
+  spatialToneMappingSchema,
 } from './authoring-spatial';
 
 /**
@@ -3031,6 +3033,8 @@ const modelInitialClipWireSchema = strict({
   clock: z.enum(['gameplay', 'ambient']).optional(),
 });
 const modelWireSchema = strict({
+  castShadows: z.boolean().optional(),
+  receiveShadows: z.boolean().optional(),
   ozzClipCount: modelIndex.max(128),
   activeNodeCount: modelIndex.max(512).optional(),
   structureHash: z.string().regex(/^[a-f0-9]{64}$/u),
@@ -3165,8 +3169,11 @@ const stageNodeWireFields = strict({
     texture: assetReferenceSchema.optional(),
     materialApplication: spatialMaterialApplicationSchema.optional(),
     transparent: z.boolean().optional(),
+    castShadows: z.boolean().optional(),
+    receiveShadows: z.boolean().optional(),
   }).optional(),
   model: modelWireSchema.optional(),
+  light: spatialLightSchema.optional(),
   camera: spatialCameraSchema.optional(),
   inputRegion: spatialInputRegionSchema.optional(),
   inputRegions: z.array(spatialInputRegionSchema.extend({ id })).max(128).optional(),
@@ -3373,6 +3380,7 @@ export const compiledProjectWireSchema = strict({
         strict({
           id: spatialStageId,
           space: z.enum(['canvas-2d', 'world-3d']),
+          toneMapping: spatialToneMappingSchema.optional(),
           continuity: z.enum(['room-local', 'continuous']).optional(),
           cast: z
             .array(
@@ -3820,6 +3828,26 @@ export function computeCompiledProjectSaveContract(
   project: CompiledProjectWire,
   sourceRevisions?: Readonly<Record<string, string>>,
 ): `sc2:${string}` {
+  const normalizeShadowFlags = <T extends { castShadows?: boolean; receiveShadows?: boolean }>(
+    attachment: T,
+  ) => {
+    const { castShadows, receiveShadows, ...rest } = attachment;
+    return {
+      ...rest,
+      ...(castShadows === false ? { castShadows } : {}),
+      ...(receiveShadows === false ? { receiveShadows } : {}),
+    };
+  };
+  const normalizeNode = (node: StageNodeWire): CanonicalJson => {
+    const { light, mesh, model, children, ...rest } = node;
+    return {
+      ...rest,
+      ...(light && Object.keys(light).length ? { light } : {}),
+      ...(mesh ? { mesh: normalizeShadowFlags(mesh) } : {}),
+      ...(model ? { model: normalizeShadowFlags(model) } : {}),
+      ...(children ? { children: children.map(normalizeNode) } : {}),
+    } as CanonicalJson;
+  };
   // Shape-only compiler probes may omit physical evidence. Runnable
   // artifact preparation must provide an admitted revision inventory.
   const dropMaskRevisions: Record<string, CanonicalJson> = {};
@@ -3944,8 +3972,10 @@ export function computeCompiledProjectSaveContract(
       : {}),
     ...(project.stages !== undefined
       ? {
-          stages: project.stages.map(({ motionTracks, ...stage }) => ({
+          stages: project.stages.map(({ motionTracks, toneMapping, nodes, ...stage }) => ({
             ...stage,
+            nodes: nodes.map(normalizeNode),
+            ...(toneMapping && toneMapping !== 'aces' ? { toneMapping } : {}),
             ...(motionTracks?.length ? { motionTracks } : {}),
           })) as CanonicalJson,
         }
@@ -3953,8 +3983,9 @@ export function computeCompiledProjectSaveContract(
     ...(project.compositions !== undefined
       ? {
           compositions: project.compositions.map(
-            ({ motionTracks, inputs, signals, ...composition }) => ({
+            ({ motionTracks, inputs, signals, nodes, ...composition }) => ({
               ...composition,
+              nodes: nodes.map(normalizeNode),
               ...(motionTracks?.length ? { motionTracks } : {}),
               ...(inputs && Object.keys(inputs).length
                 ? {

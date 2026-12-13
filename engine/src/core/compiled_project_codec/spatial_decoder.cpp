@@ -89,6 +89,77 @@ std::optional<Color> visual_color(Decoder& decoder, const Json& value, const std
     return Color::from_rgba8(channels[0], channels[1], channels[2], channels[3]);
 }
 
+std::optional<Light> decode_light(Decoder& decoder, const Json& value, const std::string& path)
+{
+    if (!value.is_object()) {
+        decoder.error(k_code_type, "Expected a Light object.", path);
+        return std::nullopt;
+    }
+    const auto* kind_value = decoder.member(value, "kind", path);
+    if (!kind_value)
+        return std::nullopt;
+    const auto kind = decoder.enumeration<LightKind>(*kind_value, pointer_child(path, "kind"),
+                                                     {{"hemisphere", LightKind::Hemisphere},
+                                                      {"directional", LightKind::Directional},
+                                                      {"point", LightKind::Point},
+                                                      {"spot", LightKind::Spot}});
+    if (!kind)
+        return std::nullopt;
+    bool shape = false;
+    switch (*kind) {
+    case LightKind::Hemisphere:
+        shape = decoder.object(value, path,
+                               {"kind", "enabled", "intensity", "skyColor", "groundColor"});
+        break;
+    case LightKind::Directional:
+        shape = decoder.object(value, path,
+                               {"kind", "enabled", "intensity", "color", "castShadows",
+                                "shadowExtent", "shadowNear", "shadowFar", "shadowResolution",
+                                "shadowBias", "shadowNormalBias"});
+        break;
+    case LightKind::Point:
+        shape = decoder.object(value, path, {"kind", "enabled", "intensity", "color", "range"});
+        break;
+    case LightKind::Spot:
+        shape =
+            decoder.object(value, path,
+                           {"kind", "enabled", "intensity", "color", "range", "innerConeAngleDeg",
+                            "outerConeAngleDeg", "castShadows", "shadowNear", "shadowResolution",
+                            "shadowBias", "shadowNormalBias"});
+        break;
+    }
+    if (!shape)
+        return std::nullopt;
+    Light light{*kind};
+    light.enabled = boolean_field(decoder, value, path, "enabled", true);
+    const auto color_key = *kind == LightKind::Hemisphere ? "skyColor" : "color";
+    if (const auto* color = field(value, color_key))
+        light.color =
+            visual_color(decoder, *color, pointer_child(path, color_key)).value_or(Color{});
+    if (const auto* ground = field(value, "groundColor"))
+        light.ground_color = visual_color(decoder, *ground, pointer_child(path, "groundColor"));
+    light.intensity = number_field(decoder, value, path, "intensity", 1);
+    light.range = number_field(decoder, value, path, "range", 10);
+    light.inner_cone_angle_deg = number_field(decoder, value, path, "innerConeAngleDeg", 0);
+    light.outer_cone_angle_deg = number_field(decoder, value, path, "outerConeAngleDeg", 45);
+    light.cast_shadows = boolean_field(decoder, value, path, "castShadows", false);
+    light.shadow_extent = number_field(decoder, value, path, "shadowExtent", 10);
+    light.shadow_near = number_field(decoder, value, path, "shadowNear", .1f);
+    light.shadow_far = number_field(decoder, value, path, "shadowFar", 40);
+    light.shadow_bias = number_field(decoder, value, path, "shadowBias", .001f);
+    light.shadow_normal_bias = number_field(decoder, value, path, "shadowNormalBias", .02f);
+    if (const auto* resolution = field(value, "shadowResolution"))
+        light.shadow_resolution = decoder
+                                      .unsigned_integer<std::uint32_t>(
+                                          *resolution, pointer_child(path, "shadowResolution"))
+                                      .value_or(0);
+    if (!valid_light(light)) {
+        decoder.error(k_code_variant, "Invalid Light bounds or shadow parameters.", path);
+        return std::nullopt;
+    }
+    return light;
+}
+
 template<class Id>
 std::optional<Id> reference_field(Decoder& decoder, const Json& value, const std::string& path,
                                   std::string_view key, std::string_view kind,
@@ -104,7 +175,8 @@ std::optional<Model> decode_model(Decoder& decoder, const Json& value, const std
     if (!decoder.object(value, path,
                         {"asset", "scene", "roots", "rootTransformMode", "nodeOverrides",
                          "textures", "excludedClips", "ozzClipCount", "structureHash",
-                         "playbackCatalog", "clips", "clipKeys", "nodeKeys", "activeNodeCount"}))
+                         "playbackCatalog", "clips", "clipKeys", "nodeKeys", "activeNodeCount",
+                         "castShadows", "receiveShadows"}))
         return std::nullopt;
     auto asset = reference_field<AssetId>(decoder, value, path, "asset", "asset", true);
     const auto* scene_value = decoder.member(value, "scene", path);
@@ -114,6 +186,8 @@ std::optional<Model> decode_model(Decoder& decoder, const Json& value, const std
     if (!asset || !scene)
         return std::nullopt;
     Model result{*asset, {*scene, std::nullopt, false, {}}, {}, {}};
+    result.cast_shadows = boolean_field(decoder, value, path, "castShadows", true);
+    result.receive_shadows = boolean_field(decoder, value, path, "receiveShadows", true);
     if (const auto* count = field(value, "activeNodeCount")) {
         auto n =
             decoder.unsigned_integer<std::uint32_t>(*count, pointer_child(path, "activeNodeCount"));
@@ -1150,6 +1224,7 @@ std::optional<StageNode> node(Decoder& decoder, const Json& value, const std::st
                          "materialApplication",
                          "mesh",
                          "model",
+                         "light",
                          "camera",
                          "inputRegion",
                          "inputRegions",
@@ -1170,6 +1245,9 @@ std::optional<StageNode> node(Decoder& decoder, const Json& value, const std::st
     if (!id)
         return std::nullopt;
     StageNode result{*id};
+    if (const auto* item = field(value, "light"))
+        if (auto light = decode_light(decoder, *item, pointer_child(path, "light")))
+            result.attachments.emplace_back(std::move(*light));
     if (const auto* item = field(value, "controller"))
         if (auto decoded = stage_controller(decoder, *item, pointer_child(path, "controller")))
             result.attachments.emplace_back(std::move(*decoded));
@@ -1300,8 +1378,9 @@ std::optional<StageNode> node(Decoder& decoder, const Json& value, const std::st
     std::optional<Mesh> mesh;
     if (const auto* item = field(value, "mesh")) {
         const auto p = pointer_child(path, "mesh");
-        if (decoder.object(
-                *item, p, {"primitive", "size", "texture", "materialApplication", "transparent"})) {
+        if (decoder.object(*item, p,
+                           {"primitive", "size", "texture", "materialApplication", "transparent",
+                            "castShadows", "receiveShadows"})) {
             const auto* primitive = decoder.member(*item, "primitive", p);
             auto kind = primitive
                             ? decoder.enumeration<MeshPrimitive>(
@@ -1313,6 +1392,11 @@ std::optional<StageNode> node(Decoder& decoder, const Json& value, const std::st
                 mesh->texture = reference_field<AssetId>(decoder, *item, p, "texture", "asset");
                 mesh->material = material(decoder, *item, p);
                 mesh->transparent = boolean_field(decoder, *item, p, "transparent", false);
+                mesh->cast_shadows =
+                    boolean_field(decoder, *item, p, "castShadows", !mesh->transparent);
+                mesh->receive_shadows = boolean_field(decoder, *item, p, "receiveShadows", true);
+                if (mesh->transparent && mesh->cast_shadows)
+                    decoder.error(k_code_variant, "Blend-only Mesh cannot cast shadows.", p);
                 if (const auto* size = field(*item, "size"))
                     mesh->size = vector3(decoder, *size, pointer_child(p, "size"));
                 result.attachments.emplace_back(*mesh);
@@ -2360,9 +2444,9 @@ std::shared_ptr<const SpatialDefinitions> decode_spatial_definitions(Decoder& de
         auto stages = decoder.array<Stage>(
             *values, "/stages",
             [&](const Json& value, const std::string& path) -> std::optional<Stage> {
-                if (!decoder.object(
-                        value, path,
-                        {"id", "space", "nodes", "outputs", "motionTracks", "continuity", "cast"}))
+                if (!decoder.object(value, path,
+                                    {"id", "space", "nodes", "outputs", "motionTracks",
+                                     "continuity", "cast", "toneMapping"}))
                     return std::nullopt;
                 const auto* id_value = decoder.member(value, "id", path);
                 const auto* space_value = decoder.member(value, "space", path);
@@ -2381,6 +2465,18 @@ std::shared_ptr<const SpatialDefinitions> decode_spatial_definitions(Decoder& de
                             *space,
                             nodes(decoder, *node_values, pointer_child(path, "nodes"), 0, count),
                             {}};
+                if (const auto* tone = field(value, "toneMapping")) {
+                    if (*space == StageSpace::Canvas2D)
+                        decoder.error(k_code_variant, "Tone mapping requires World3D.",
+                                      pointer_child(path, "toneMapping"));
+                    stage.tone_mapping =
+                        decoder
+                            .enumeration<ToneMapping>(*tone, pointer_child(path, "toneMapping"),
+                                                      {{"aces", ToneMapping::Aces},
+                                                       {"reinhard", ToneMapping::Reinhard},
+                                                       {"none", ToneMapping::None}})
+                            .value_or(ToneMapping::Aces);
+                }
                 stage.motion_tracks = motion_tracks(decoder, value, path);
                 if (const auto* entries = field(value, "cast")) {
                     auto cast = decoder.array<StageCastEntry>(

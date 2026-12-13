@@ -19,6 +19,9 @@ import {
   stageDataSchema,
   compositionDataSchema,
   reactiveDriverSchema,
+  defaultStageData,
+  seedDefaultStageLights,
+  spatialLightSchema,
 } from '../../shared/project-schema/authoring-spatial';
 import { defaultMaterialData } from '../../shared/project-schema/authoring-materials';
 import { createAuthoringProject } from '../../shared/project-schema/authoring-project';
@@ -30,6 +33,54 @@ import {
   decodeSparseRecordYaml,
   encodeSparseRecordYaml,
 } from '../../shared/project-workspace/sparse-record-yaml-source';
+
+it('admits only kind-specific World3D Light fields and valid shadow bounds', () => {
+  expect(
+    spatialLightSchema.safeParse({ kind: 'spot', castShadows: true, outerConeAngleDeg: 0 }).success,
+  ).toBe(false);
+  expect(
+    spatialLightSchema.safeParse({ kind: 'spot', castShadows: true, range: 0.1 }).success,
+  ).toBe(false);
+  expect(
+    spatialLightSchema.safeParse({ kind: 'spot', innerConeAngleDeg: 45, outerConeAngleDeg: 30 })
+      .success,
+  ).toBe(false);
+  expect(spatialLightSchema.safeParse({ kind: 'point', castShadows: true }).success).toBe(false);
+  expect(spatialLightSchema.safeParse({ kind: 'directional', shadowFar: 0.1 }).success).toBe(false);
+  expect(spatialLightSchema.safeParse({ kind: 'directional', shadowResolution: 768 }).success).toBe(
+    false,
+  );
+  expect(
+    spatialLightSchema.safeParse({ kind: 'spot', innerConeAngleDeg: 20, outerConeAngleDeg: 20 })
+      .success,
+  ).toBe(true);
+  const nodes = [{ id: 'parent', children: [{ id: 'light', light: { kind: 'hemisphere' } }] }];
+  expect(stageDataSchema.safeParse({ kind: 'stage', space: 'world-3d', nodes }).success).toBe(true);
+  expect(stageDataSchema.safeParse({ kind: 'stage', space: 'canvas-2d', nodes }).success).toBe(
+    false,
+  );
+  expect(
+    stageDataSchema.safeParse({ kind: 'stage', space: 'canvas-2d', nodes: [], toneMapping: 'aces' })
+      .success,
+  ).toBe(false);
+  expect(compositionDataSchema.safeParse({ kind: 'composition', nodes }).success).toBe(true);
+});
+
+it('seeds new World3D templates without changing Canvas or opt-out templates', () => {
+  const seeded = stageDataSchema.parse(defaultStageData('world-3d'));
+  expect(seeded.nodes.map((node) => node.id)).toEqual([
+    'camera',
+    'default-ambient-light',
+    'default-key-light',
+  ]);
+  expect(defaultStageData('world-3d', false).nodes).toHaveLength(1);
+  expect(defaultStageData('canvas-2d').nodes).toHaveLength(1);
+  const collision = seedDefaultStageLights([
+    { id: 'default-ambient-light' },
+    { id: 'default-ambient-light-2' },
+  ]);
+  expect(collision[2]?.id).toBe('default-ambient-light-3');
+});
 
 const stageSource = `id: classroom-3d
 label: Classroom

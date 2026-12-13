@@ -107,6 +107,7 @@ const std::set<std::string> implemented_operations{"value.default",
                                                    "spatial.camera-id",
                                                    "spatial.controller",
                                                    "spatial.activity-scope",
+                                                   "spatial.light-bounds",
                                                    "layout.contract-input",
                                                    "layout.state-shape",
                                                    "profile.property-default",
@@ -864,15 +865,50 @@ class Validator {
                             }
                         }
                     }
+        } else if (id == "spatial.light-bounds") {
+            if (!value || !value->is_object())
+                return;
+            const auto kind = value->at("kind").as<std::string>();
+            const auto number = [&](const char* key, double fallback) {
+                return value->contains(key) ? value->at(key).as<double>() : fallback;
+            };
+            if (kind == "directional" && number("shadowFar", 40) <= number("shadowNear", .1))
+                issue(errors, path + "/shadowFar", "semantic." + id,
+                      "Shadow far must exceed shadow near.");
+            if (kind == "spot") {
+                const auto outer = number("outerConeAngleDeg", 45);
+                if (number("innerConeAngleDeg", 0) > outer)
+                    issue(errors, path + "/innerConeAngleDeg", "semantic." + id,
+                          "Inner cone must not exceed outer cone.");
+                if (value->contains("castShadows") && value->at("castShadows") == true &&
+                    (outer <= 0 || number("range", 10) <= number("shadowNear", .1)))
+                    issue(errors, path + "/castShadows", "semantic." + id,
+                          "Shadow-casting spot requires a positive outer cone and range beyond "
+                          "shadow near.");
+            }
         } else if (id == "spatial.activity-scope") {
             if (!value || !value->is_object() || !value->contains("nodes"))
                 return;
             bool seen = false;
+            const bool canvas = value->contains("space") && value->at("space") == "canvas-2d";
+            if (canvas && value->contains("toneMapping"))
+                issue(errors, path + "/toneMapping", "semantic." + id,
+                      "Tone mapping requires World3D.");
             const auto visit = [&](const auto& self, const Json& nodes,
                                    const std::string& base) -> void {
                 for (std::size_t i = 0; i < nodes.size(); ++i) {
                     const auto& node = nodes.at(i);
                     const auto location = base + "/" + std::to_string(i);
+                    if (canvas && node.contains("light"))
+                        issue(errors, location + "/light", "semantic." + id,
+                              "Light requires World3D.");
+                    if (node.contains("mesh")) {
+                        const auto& mesh = node.at("mesh");
+                        if (mesh.contains("transparent") && mesh.at("transparent") == true &&
+                            mesh.contains("castShadows") && mesh.at("castShadows") == true)
+                            issue(errors, location + "/mesh/castShadows", "semantic." + id,
+                                  "Blend-only Mesh cannot cast shadows.");
+                    }
                     if (node.contains("controller") &&
                         node.at("controller").contains("activityContract")) {
                         if (seen || !value->contains("space"))

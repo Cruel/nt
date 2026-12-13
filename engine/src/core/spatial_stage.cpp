@@ -15,6 +15,138 @@
 
 namespace noveltea::core {
 
+bool valid_light(const Light& light)
+{
+    const auto nonnegative = [](float n) { return std::isfinite(n) && n >= 0; };
+    const auto positive = [](float n) { return std::isfinite(n) && n > 0; };
+    const auto color = [&](const Color& c) {
+        return nonnegative(c.r) && c.r <= 1 && nonnegative(c.g) && c.g <= 1 && nonnegative(c.b) &&
+               c.b <= 1 && nonnegative(c.a) && c.a <= 1;
+    };
+    if (light.kind > LightKind::Spot || !color(light.color) || !nonnegative(light.intensity))
+        return false;
+    if (light.kind == LightKind::Hemisphere)
+        return !light.cast_shadows && (!light.ground_color || color(*light.ground_color));
+    if (light.ground_color)
+        return false;
+    if (light.kind == LightKind::Point)
+        return !light.cast_shadows && positive(light.range);
+    if (!positive(light.shadow_near) || !nonnegative(light.shadow_bias) ||
+        !nonnegative(light.shadow_normal_bias) ||
+        (light.shadow_resolution != 512 && light.shadow_resolution != 1024 &&
+         light.shadow_resolution != 2048))
+        return false;
+    if (light.kind == LightKind::Directional)
+        return positive(light.shadow_extent) && positive(light.shadow_far) &&
+               light.shadow_far > light.shadow_near;
+    return positive(light.range) && nonnegative(light.inner_cone_angle_deg) &&
+           nonnegative(light.outer_cone_angle_deg) &&
+           light.inner_cone_angle_deg <= light.outer_cone_angle_deg &&
+           light.outer_cone_angle_deg < 90 &&
+           (!light.cast_shadows ||
+            (light.outer_cone_angle_deg > 0 && light.range > light.shadow_near));
+}
+
+float light_range_attenuation(float distance, float range)
+{
+    if (!(range > 0) || !(distance >= 0) || distance >= range)
+        return 0;
+    const auto ratio = distance / range;
+    const auto squared = ratio * ratio;
+    const auto window = 1 - squared * squared;
+    return window * window / std::max(distance * distance, 1e-4f);
+}
+
+float light_spot_attenuation(float cosine, float inner_deg, float outer_deg)
+{
+    constexpr float radians = 0.01745329251994329577f;
+    const auto inner = std::cos(inner_deg * radians);
+    const auto outer = std::cos(outer_deg * radians);
+    if (inner <= outer)
+        return cosine >= outer ? 1.0f : 0.0f;
+    const auto t = std::clamp((cosine - outer) / (inner - outer), 0.0f, 1.0f);
+    return t * t * (3 - 2 * t);
+}
+
+StageLighting evaluate_stage_lighting(const MountedStage& stage,
+                                      std::span<const EvaluatedStageNode> transforms,
+                                      const std::map<StageOccurrenceId, bool>& visibility)
+{
+    StageLighting result;
+    if (stage.space != StageSpace::World3D)
+        return result;
+    const auto linear = [](float srgb) {
+        return srgb <= .04045f ? srgb / 12.92f : std::pow((srgb + .055f) / 1.055f, 2.4f);
+    };
+    const auto rgb = [&](const Color& color, float intensity) {
+        return Vec3{linear(color.r) * intensity, linear(color.g) * intensity,
+                    linear(color.b) * intensity};
+    };
+    const auto add = [](Vec3& a, Vec3 b) {
+        a.x += b.x;
+        a.y += b.y;
+        a.z += b.z;
+    };
+    std::map<StageOccurrenceId, const Mat4*> worlds;
+    for (const auto& node : transforms)
+        worlds.emplace(node.occurrence, &node.transform.world);
+    std::map<StageOccurrenceId, bool> visible;
+    unsigned directional_shadows = 0;
+    unsigned spot_shadows = 0;
+    for (const auto& node : stage.nodes) {
+        const auto sample = visibility.find(node.occurrence);
+        const bool shown = (sample == visibility.end() ? node.visible : sample->second) &&
+                           (!node.parent || visible[*node.parent]);
+        visible.emplace(node.occurrence, shown);
+        if (!shown)
+            continue;
+        for (const auto& attachment : node.attachments) {
+            const auto* light = std::get_if<Light>(&attachment);
+            if (!light || !light->enabled || !valid_light(*light))
+                continue;
+            if (light->kind == LightKind::Hemisphere) {
+                add(result.sky, rgb(light->color, light->intensity));
+                add(result.ground,
+                    rgb(light->ground_color.value_or(light->color), light->intensity));
+                continue;
+            }
+            const auto world = worlds.find(node.occurrence);
+            if (world == worlds.end())
+                continue;
+            auto direction = transform_vector(*world->second, {0, 0, -1});
+            const auto length = std::hypot(direction.x, direction.y, direction.z);
+            if (length > 0 && std::isfinite(length))
+                direction = {direction.x / length, direction.y / length, direction.z / length};
+            else
+                direction = {0, 0, -1};
+            auto effective = *light;
+            if (effective.cast_shadows) {
+                auto& count =
+                    effective.kind == LightKind::Directional ? directional_shadows : spot_shadows;
+                const unsigned limit = effective.kind == LightKind::Directional ? 1 : 2;
+                if (count >= limit) {
+                    effective.cast_shadows = false;
+                    result.cap_exceeded = true;
+                } else
+                    ++count;
+            }
+            result.direct.push_back({node.occurrence, effective,
+                                     rgb(light->color, light->intensity),
+                                     transform_point(*world->second, {}), direction});
+        }
+    }
+    std::stable_sort(result.direct.begin(), result.direct.end(), [](const auto& a, const auto& b) {
+        if (a.light.cast_shadows != b.light.cast_shadows)
+            return a.light.cast_shadows;
+        return (a.light.kind == LightKind::Directional) > (b.light.kind == LightKind::Directional);
+    });
+    if (result.direct.size() > 8) {
+        result.direct.erase(result.direct.begin() + 8, result.direct.end());
+        result.cap_exceeded = true;
+    }
+    return result;
+}
+
 const StageControllerAttachment* find_stage_activity_controller(const Stage& stage)
 {
     const StageControllerAttachment* primary = nullptr;
@@ -1125,6 +1257,7 @@ Result<void, Diagnostics> validate_stage_node(const StageNode& node,
         (canvas && node.transform.billboard != Billboard::None))
         return fail<void>("spatial.invalid_canvas_node", "Invalid Canvas placement or billboard");
     bool camera_seen = false;
+    bool light_seen = false;
     bool controller_seen = false;
     if (node.canvas_layout &&
         (space == StageSpace::World3D || (!node.canvas_layout->screen && !node.canvas_bounds)))
@@ -1161,6 +1294,11 @@ Result<void, Diagnostics> validate_stage_node(const StageNode& node,
                         "Containment requires a Canvas Camera and positive finite bounds");
             }
             camera_seen = true;
+        } else if (const auto* light = std::get_if<Light>(&attachment)) {
+            if (light_seen || canvas || !valid_light(*light))
+                return fail<void>("spatial.invalid_light",
+                                  "Duplicate, invalid, or cross-space Light");
+            light_seen = true;
         } else if (const auto* region = std::get_if<InputRegion>(&attachment)) {
             rectangular_regions &= std::holds_alternative<Rect>(region->shape) &&
                                    region->polygon.empty() && region->hit_tolerance_px == 0;
@@ -1397,6 +1535,9 @@ Result<void, Diagnostics> validate_stage_node(const StageNode& node,
 Result<void, Diagnostics> validate_stage_definition(const SpatialDefinitions& definitions,
                                                     const Stage& stage)
 {
+    if (stage.tone_mapping > ToneMapping::None ||
+        (stage.space == StageSpace::Canvas2D && stage.tone_mapping != ToneMapping::Aces))
+        return fail<void>("spatial.invalid_tone_mapping", "Tone mapping requires World3D");
     auto expanded = StageExpansion(definitions, stage.space).expand(stage);
     return expanded ? Result<void, Diagnostics>::success()
                     : Result<void, Diagnostics>::failure(std::move(expanded.error()));
@@ -1918,6 +2059,7 @@ Result<StageOccurrences, Diagnostics> StageOccurrences::prepare_with_composition
             return Result<StageOccurrences, Diagnostics>::failure(std::move(expanded.error()));
         MountedStage mounted{mount.key,           stage.id, stage.space, {}, stage.outputs,
                              stage.motion_tracks, {},       mount.reset};
+        mounted.tone_mapping = stage.tone_mapping;
         const auto prior = std::ranges::find(m_snapshot.stages, mount.key, &MountedStage::key);
         const bool retain_mount = prior != m_snapshot.stages.end() && prior->reset == mount.reset &&
                                   prior->stage == mount.stage;
@@ -2817,6 +2959,7 @@ evaluate_world_output(const MountedStage& stage, const StageOutputSnapshot& outp
     WorldStageOutputFrame frame{stage.key,  output.camera, target_viewport, admits_input,
                                 projection, camera_world,  *matrices,       {},
                                 {}};
+    frame.tone_mapping = stage.tone_mapping;
     if (!visible)
         return Result::success(std::move(frame));
     frame.evaluated_nodes = evaluated.value();
@@ -3064,6 +3207,8 @@ evaluate_world_output(const MountedStage& stage, const StageOutputSnapshot& outp
     frame.draws.reserve(unsorted.size());
     for (const auto index : sorted.value())
         frame.draws.push_back(std::move(unsorted[index]));
+    // Use logical world transforms, not the camera-dependent billboard matrices.
+    frame.lighting = evaluate_stage_lighting(stage, evaluated.value(), visibility);
     return Result::success(std::move(frame));
 }
 

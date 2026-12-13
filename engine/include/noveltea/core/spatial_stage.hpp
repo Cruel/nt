@@ -28,6 +28,39 @@ enum class StageSpace {
     World3D
 };
 
+enum class ToneMapping {
+    Aces,
+    Reinhard,
+    None
+};
+enum class LightKind {
+    Hemisphere,
+    Directional,
+    Point,
+    Spot
+};
+
+struct Light {
+    LightKind kind;
+    bool enabled = true;
+    Color color{};
+    std::optional<Color> ground_color = std::nullopt;
+    float intensity = 1;
+    float range = 10;
+    float inner_cone_angle_deg = 0;
+    float outer_cone_angle_deg = 45;
+    bool cast_shadows = false;
+    float shadow_extent = 10;
+    float shadow_near = .1f;
+    float shadow_far = 40;
+    std::uint32_t shadow_resolution = 1024;
+    float shadow_bias = .001f;
+    float shadow_normal_bias = .02f;
+    bool operator==(const Light&) const = default;
+};
+
+[[nodiscard]] bool valid_light(const Light& light);
+
 enum class StageContinuity {
     RoomLocal,
     Continuous
@@ -116,6 +149,8 @@ struct Mesh {
     std::optional<compiled::MaterialApplication> material = std::nullopt;
     bool transparent = false;
     Vec3 size{1, 1, 1};
+    bool cast_shadows = true;
+    bool receive_shadows = true;
     bool operator==(const Mesh&) const = default;
 };
 
@@ -136,6 +171,8 @@ struct Model {
     // Host-certified number of included glTF nodes, including empty/sheared
     // nodes. Missing denotes legacy compiled data, never valid for transient use.
     std::optional<std::uint32_t> active_node_count = std::nullopt;
+    bool cast_shadows = true;
+    bool receive_shadows = true;
 
     [[nodiscard]] ModelPlaybackCatalog effective_playback_catalog() const
     {
@@ -391,7 +428,7 @@ struct StageControllerAttachment {
 };
 
 using StageAttachment = std::variant<Visual, Mesh, Camera, InputRegion, LayoutSurface, StageText,
-                                     DropSurface, StageControllerAttachment, Model>;
+                                     DropSurface, StageControllerAttachment, Model, Light>;
 
 struct DropSurfaceClaim {
     StageMountSlotId mount;
@@ -533,6 +570,7 @@ struct Stage {
     std::vector<MotionTrack> motion_tracks = {};
     StageContinuity continuity = StageContinuity::RoomLocal;
     std::vector<StageCastEntry> cast = {};
+    ToneMapping tone_mapping = ToneMapping::Aces;
 };
 
 [[nodiscard]] inline bool valid_dynamic_stage_target(const Stage& stage)
@@ -647,6 +685,7 @@ struct MountedStage {
     std::vector<MotionTrack> motion_tracks = {};
     std::map<CompositionId, std::vector<MotionTrack>> composition_motion_tracks = {};
     std::optional<RoomVisitInstanceId> reset = std::nullopt;
+    ToneMapping tone_mapping = ToneMapping::Aces;
     bool operator==(const MountedStage&) const = default;
 };
 
@@ -654,6 +693,28 @@ struct EvaluatedStageNode {
     StageOccurrenceId occurrence;
     EvaluatedTransform transform;
 };
+
+struct EvaluatedDirectLight {
+    StageOccurrenceId occurrence;
+    Light light;
+    Vec3 linear_rgb;
+    Vec3 position;
+    Vec3 direction;
+};
+
+struct StageLighting {
+    Vec3 sky{};
+    Vec3 ground{};
+    std::vector<EvaluatedDirectLight> direct;
+    bool cap_exceeded = false;
+};
+
+// Evaluation is Stage-local; callers publish cap diagnostics once per Stage revision.
+[[nodiscard]] StageLighting
+evaluate_stage_lighting(const MountedStage& stage, std::span<const EvaluatedStageNode> transforms,
+                        const std::map<StageOccurrenceId, bool>& visibility = {});
+[[nodiscard]] float light_range_attenuation(float distance, float range);
+[[nodiscard]] float light_spot_attenuation(float cosine, float inner_deg, float outer_deg);
 
 struct SpatialHitResult {
     StageOccurrenceId node;
@@ -981,6 +1042,8 @@ struct WorldStageOutputFrame {
     std::vector<WorldInputTarget> regions;
     std::vector<EvaluatedStageNode> evaluated_nodes = {};
     std::map<StageOccurrenceId, PreparedModelStaticPose> model_poses = {};
+    StageLighting lighting = {};
+    ToneMapping tone_mapping = ToneMapping::Aces;
 };
 
 [[nodiscard]] Result<WorldStageOutputFrame, Diagnostics>

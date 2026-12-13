@@ -43,6 +43,7 @@ export const nativeOperationCatalog = {
   'spatial.camera-id': 'refinement',
   'spatial.controller': 'refinement',
   'spatial.activity-scope': 'refinement',
+  'spatial.light-bounds': 'refinement',
   'string.trim': 'overwrite',
   'string.utf16-length': 'refinement',
   'trait.definition': 'refinement',

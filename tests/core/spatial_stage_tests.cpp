@@ -131,6 +131,87 @@ CompiledProject scene_project(bool composition_mounts = false, bool composition_
 
 } // namespace
 
+TEST_CASE("World lights arbitrate shadow and direct caps in authored order", "[spatial][lighting]")
+{
+    SpatialDefinitions source;
+    const auto stage_id = id<StageId>("world");
+    auto camera = node("camera");
+    camera.attachments.emplace_back(Camera{Perspective3D{}});
+    Stage stage{stage_id, StageSpace::World3D, {camera}, {{address({"camera"}), ViewportOutput{}}}};
+    const auto append = [&](const char* name, Light light) {
+        auto light_node = node(name);
+        light_node.attachments.emplace_back(light);
+        stage.nodes.push_back(std::move(light_node));
+    };
+    append("ambient-a",
+           Light{.kind = LightKind::Hemisphere, .color = Color{.5f, 0, 0}, .intensity = 2});
+    append("ambient-b", Light{.kind = LightKind::Hemisphere,
+                              .color = Color{0, 1, 0},
+                              .ground_color = Color{0, 0, 1}});
+    append("point-a", Light{.kind = LightKind::Point});
+    append("directional-a", Light{.kind = LightKind::Directional, .cast_shadows = true});
+    append("spot-a", Light{.kind = LightKind::Spot, .cast_shadows = true});
+    append("directional-b", Light{.kind = LightKind::Directional, .cast_shadows = true});
+    append("spot-b", Light{.kind = LightKind::Spot, .cast_shadows = true});
+    append("spot-c", Light{.kind = LightKind::Spot, .cast_shadows = true});
+    append("point-b", Light{.kind = LightKind::Point});
+    append("point-c", Light{.kind = LightKind::Point});
+    append("point-d", Light{.kind = LightKind::Point});
+    append("disabled", Light{.kind = LightKind::Point, .enabled = false});
+    stage.nodes[3].transform.position = {2, 3, 4};
+    source.stages.emplace(stage_id, stage);
+    StageOccurrences occurrences;
+    const auto mounting = mount(shell(), "main", "world");
+    REQUIRE(occurrences.recompose(source, {mounting}));
+    const auto& mounted = occurrences.snapshot().stages.front();
+    auto transforms = evaluate_stage(mounted, {}, {}, {});
+    REQUIRE(transforms);
+    const auto lighting = evaluate_stage_lighting(mounted, transforms.value());
+    CHECK(lighting.sky.x == Approx(0.4280823f));
+    CHECK(lighting.sky.y == Approx(1));
+    CHECK(lighting.ground.z == Approx(1));
+    CHECK(lighting.cap_exceeded);
+    REQUIRE(lighting.direct.size() == 8);
+    const auto occurrence = [&](const char* name) {
+        return occurrences.resolve({mounting.key, address({name})})->occurrence;
+    };
+    CHECK(lighting.direct[0].occurrence == occurrence("directional-a"));
+    CHECK(lighting.direct[1].occurrence == occurrence("spot-a"));
+    CHECK(lighting.direct[2].occurrence == occurrence("spot-b"));
+    CHECK(lighting.direct[3].occurrence == occurrence("directional-b"));
+    CHECK_FALSE(lighting.direct[3].light.cast_shadows);
+    CHECK(lighting.direct[4].occurrence == occurrence("point-a"));
+    CHECK(lighting.direct[4].position == Vec3{2, 3, 4});
+    CHECK(lighting.direct[5].occurrence == occurrence("spot-c"));
+    CHECK_FALSE(lighting.direct[5].light.cast_shadows);
+    CHECK(lighting.direct[7].occurrence == occurrence("point-c"));
+    CHECK(lighting.direct[0].direction == Vec3{0, 0, -1});
+    CHECK(light_range_attenuation(10, 10) == 0);
+    CHECK(light_range_attenuation(5, 10) == Approx(.03515625f));
+    CHECK(light_spot_attenuation(1, 20, 20) == 1);
+    CHECK(light_spot_attenuation(0, 20, 20) == 0);
+}
+
+TEST_CASE("Light validation rejects Canvas, duplicates, and degenerate shadow frusta",
+          "[spatial][lighting]")
+{
+    auto lamp = node("lamp");
+    lamp.attachments.emplace_back(Light{.kind = LightKind::Spot});
+    REQUIRE(validate_stage_node(lamp, StageSpace::World3D));
+    CHECK_FALSE(validate_stage_node(lamp, StageSpace::Canvas2D));
+    auto& spot = std::get<Light>(lamp.attachments.front());
+    spot.cast_shadows = true;
+    spot.outer_cone_angle_deg = 0;
+    CHECK_FALSE(validate_stage_node(lamp, StageSpace::World3D));
+    spot.outer_cone_angle_deg = 45;
+    spot.range = spot.shadow_near;
+    CHECK_FALSE(validate_stage_node(lamp, StageSpace::World3D));
+    spot.range = 10;
+    REQUIRE(validate_stage_node(lamp, StageSpace::World3D));
+    lamp.attachments.emplace_back(Light{.kind = LightKind::Point});
+    CHECK_FALSE(validate_stage_node(lamp, StageSpace::World3D));
+}
+
 TEST_CASE("Inline Stage lowering reserves Room-qualified identities", "[spatial]")
 {
     auto spatial = definitions();
