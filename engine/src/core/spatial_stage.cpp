@@ -4002,10 +4002,13 @@ evaluate_sampled_model_morphs(const Model& model, StageOccurrenceId occurrence,
             }
         }
         for (const auto& [channel, delta] : deltas) {
-            const auto value = pose.at(channel) + delta;
+            const auto current = pose.find(channel);
+            if (current == pose.end())
+                return false;
+            const auto value = current->second + delta;
             if (!std::isfinite(value))
                 return false;
-            pose.at(channel) = static_cast<float>(std::clamp(value, -4.0, 4.0));
+            current->second = static_cast<float>(std::clamp(value, -4.0, 4.0));
         }
         return true;
     };
