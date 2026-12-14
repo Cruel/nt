@@ -41,6 +41,7 @@ export function ModelStageImportDialog({ session, revision, assetId, model, scen
   const [selected, setSelected] = useState<number[]>([]);
   const [excluded, setExcluded] = useState<number[]>([]);
   const [importCameras, setImportCameras] = useState(true);
+  const [seedDefaultLights, setSeedDefaultLights] = useState(true);
   const [plan, setPlan] = useState<ModelStageImportPlan | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -87,6 +88,7 @@ export function ModelStageImportDialog({ session, revision, assetId, model, scen
         selectedNodes: mode === 'selected' ? selected : [],
         excludedClips: excluded,
         importCameras,
+        seedDefaultLights,
       };
       // Re-plan before publication: physical model bytes may have changed
       // since the user reviewed the diagnostic and grouping summary.
@@ -210,6 +212,17 @@ export function ModelStageImportDialog({ session, revision, assetId, model, scen
                 }}
               />
               {t('modelInspector.importCameras')}
+            </label>
+            <label className="flex items-center gap-2">
+              <input
+                type="checkbox"
+                checked={seedDefaultLights}
+                onChange={(event) => {
+                  setSeedDefaultLights(event.currentTarget.checked);
+                  resetPlan();
+                }}
+              />
+              {t('lighting.seedDefaultLights')}
             </label>
             {clips.length > 0 && (
               <div className="space-y-1">

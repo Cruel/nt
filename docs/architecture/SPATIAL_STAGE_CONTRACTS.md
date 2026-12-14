@@ -27,6 +27,10 @@ and stable authored traversal order. The presentation backend publishes
 Stage tone mapping defaults
 to ACES; explicit tone mapping is only legal for World3D. The lighting result
 is backend-neutral and does not itself implement GPU lighting or shadows.
+The World3D Stage workbench exposes tone mapping and kind-specific Light
+fields, including expandable shadow settings for directional and spot lights.
+Mesh and Model shadow flags and Mesh Engine3D Material selection are authored
+through the owning Stage or Composition save unit and support Undo/Redo.
 Evaluated World draw primitives carry effective shadow participation separately
 from authored attachment flags. Blend geometry never casts; unlit Model slots
 neither cast nor receive; unlit opaque primitive Meshes may still cast. Explicit

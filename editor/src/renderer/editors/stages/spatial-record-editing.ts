@@ -211,7 +211,14 @@ export function commitSpatialReactiveDrivers(
 }
 
 export function commitSpatialNodeField<
-  K extends 'controller' | 'reactiveDrivers' | 'model' | 'inputRegion' | 'inputRegions',
+  K extends
+    | 'controller'
+    | 'reactiveDrivers'
+    | 'model'
+    | 'mesh'
+    | 'light'
+    | 'inputRegion'
+    | 'inputRegions',
 >(
   collection: 'stages' | 'compositions',
   id: string,
@@ -257,12 +264,16 @@ export function commitSpatialNodeField<
     )
       throw new Error('Model is exclusive with other primary drawables.');
     const path = buildJsonPointer([...pathParts, field]);
+    // Optional authored fields are absent, not JSON null. In particular,
+    // removing the last Model slot override must remove its enclosing map.
+    const nextValue =
+      after === undefined ? undefined : toJsonValue(JSON.parse(JSON.stringify(after)));
     const patches =
-      after === undefined
+      nextValue === undefined
         ? [{ op: 'remove' as const, path }]
         : before === undefined
-          ? [{ op: 'add' as const, path, value: toJsonValue(after) }]
-          : nativeFieldJsonPatches(toJsonValue(before), toJsonValue(after), path);
+          ? [{ op: 'add' as const, path, value: nextValue }]
+          : nativeFieldJsonPatches(toJsonValue(before), nextValue, path);
     if (pairedTransform) {
       if (
         field !== 'model' ||
@@ -283,6 +294,34 @@ export function commitSpatialNodeField<
       originSaveUnitId: owner.saveUnitId,
       persistencePolicy: 'manual-save' as const,
     };
+  });
+}
+
+export function commitStageToneMapping(
+  stageId: string,
+  before: StageData['toneMapping'],
+  after: NonNullable<StageData['toneMapping']>,
+) {
+  const projectId = useProjectStore.getState().projectInstanceId;
+  return projectEdits.execute(() => {
+    const latest = useProjectStore.getState();
+    const owner = spatialEditOwner(latest.admittedProject, 'stages', stageId);
+    if (
+      latest.projectInstanceId !== projectId ||
+      !owner ||
+      owner.record.data.kind !== 'stage' ||
+      owner.record.data.space !== 'world-3d' ||
+      owner.record.data.toneMapping !== before
+    )
+      throw new Error('Stage tone mapping changed before this edit was applied.');
+    return defaultProjectFieldCommand(
+      {
+        path: buildJsonPointer([...owner.dataPath, 'toneMapping']),
+        saveUnitId: owner.saveUnitId,
+        label: 'Set Stage tone mapping',
+      },
+      toJsonValue(after),
+    );
   });
 }
 

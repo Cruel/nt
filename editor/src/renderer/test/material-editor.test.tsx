@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vite-plus/test';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MaterialEditor } from '@/editors/materials/MaterialEditor';
 import { useProjectStore } from '@/project/project-store';
+import { useCommandStore } from '@/commands/command-store';
 import { useProjectSourceStore } from '@/project/project-source-store';
 import { useWorkbenchStore } from '@/workbench/workbench-store';
 import { createAuthoringProject } from '../../shared/project-schema/authoring-project';
@@ -54,6 +55,43 @@ beforeEach(() => {
 });
 
 describe('focused Material editor', () => {
+  it('edits sparse Engine3D pipeline fields and resets them through native history', async () => {
+    const project = createAuthoringProject();
+    project.materials.base = {
+      id: 'base',
+      label: 'Base',
+      data: {
+        ...defaultMaterialData('Base', 'engine-3d-pbr'),
+        alphaMode: 'mask',
+        doubleSided: true,
+      },
+    };
+    project.materials.child = {
+      id: 'child',
+      label: 'Child',
+      data: {
+        ...defaultMaterialData('Child'),
+        base: { kind: 'material', material: { $ref: { collection: 'materials', id: 'base' } } },
+      },
+    };
+    admitNativeRendererCommandFixture(project);
+    render(<MaterialEditor tab={materialTab('child')} />);
+    const read = () => useProjectStore.getState().admittedProject!.materials.child!.data;
+    expect(screen.getByLabelText('Alpha mode')).toHaveValue('');
+    fireEvent.change(screen.getByLabelText('Alpha mode'), { target: { value: 'opaque' } });
+    await waitFor(() => expect(read().alphaMode).toBe('opaque'));
+    fireEvent.change(screen.getByLabelText('Double sided'), { target: { value: 'false' } });
+    await waitFor(() => expect(read().doubleSided).toBe(false));
+    fireEvent.change(screen.getByLabelText('Alpha cutoff'), { target: { value: '0.25' } });
+    fireEvent.blur(screen.getByLabelText('Alpha cutoff'));
+    await waitFor(() => expect(read().alphaCutoff).toBe(0.25));
+    fireEvent.change(screen.getByLabelText('Alpha mode'), { target: { value: '' } });
+    await waitFor(() => expect(read().alphaMode).toBeUndefined());
+    await act(async () => expect((await useCommandStore.getState().undoAsync()).ok).toBe(true));
+    expect(read().alphaMode).toBe('opaque');
+    await act(async () => expect((await useCommandStore.getState().redoAsync()).ok).toBe(true));
+    expect(read().alphaMode).toBeUndefined();
+  });
   it('routes inherited Engine3D Materials to native cube and plane swatches, retaining 2D previews', () => {
     const project = createAuthoringProject();
     project.materials.base = {

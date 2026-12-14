@@ -44,9 +44,14 @@ export const nativeOperationCatalog = {
   'spatial.model-node-visibility-count': 'refinement',
   'spatial.model-playback-command': 'refinement',
   'spatial.controller': 'refinement',
+  // World3D Light and Stage tone-mapping scope share the existing activity-scope
+  // check; Light bounds and runtime patches have separate native refinements.
   'spatial.activity-scope': 'refinement',
   'spatial.light-bounds': 'refinement',
   'spatial.light-patch': 'refinement',
+  // Engine3D pipeline and Model material-override fields use structural schemas.
+  // Their cross-record compatibility is checked by native material/Model semantics,
+  // rather than registering operations with no corresponding Zod checks.
   'string.trim': 'overwrite',
   'string.utf16-length': 'refinement',
   'trait.definition': 'refinement',

@@ -6,6 +6,7 @@ import type { ModelAssetInspection } from '../../../shared/model-asset-inspectio
 import type { AuthoringProject } from '../../../shared/project-schema/authoring-project';
 import type { StageNodeData } from '../../../shared/project-schema/authoring-spatial';
 import { modelTextureChannelValues } from '../../../shared/project-schema/authoring-assets';
+import { resolveMaterialData } from '../../../shared/project-schema/authoring-materials';
 import {
   modelDrawableConflict,
   modelSceneIndex,
@@ -22,6 +23,7 @@ const button = 'rounded px-2 py-1 hover:bg-accent disabled:opacity-50';
 const ref = (id: string) => ({ $ref: { collection: 'assets' as const, id } });
 type Override = NonNullable<ModelAttachment['nodeOverrides']>[string];
 type Clip = NonNullable<ModelAttachment['clips']>[number];
+type SlotOverride = NonNullable<ModelAttachment['materialOverrides']>[string];
 
 function Selector({
   label,
@@ -228,6 +230,17 @@ export function StageModelInspector({
   const edit = (change: Partial<ModelAttachment>) => {
     if (model) void commit({ ...model, ...change });
   };
+  const setMaterialOverride = (key: string, patch: Partial<SlotOverride>) => {
+    if (!model) return;
+    const overrides = { ...model.materialOverrides };
+    const next = { ...overrides[key], ...patch };
+    for (const field of Object.keys(next) as (keyof SlotOverride)[]) {
+      if (next[field] === undefined) delete next[field];
+    }
+    if (Object.keys(next).length) overrides[key] = next;
+    else delete overrides[key];
+    edit({ materialOverrides: Object.keys(overrides).length ? overrides : undefined });
+  };
   const setOverride = (key: string, next?: Override) => {
     if (!model) return;
     const values = { ...model.nodeOverrides };
@@ -387,7 +400,9 @@ export function StageModelInspector({
                 <summary>{t('stageModel.textures')}</summary>
                 {(
                   resolved?.textures ??
-                  options.textures.filter(({ key }) => model.textureOverrides?.[key])
+                  options.textures.filter(
+                    ({ key }) => model.textureOverrides?.[key] || model.materialOverrides?.[key],
+                  )
                 )
                   .filter(
                     ({ key, index }) =>
@@ -400,39 +415,184 @@ export function StageModelInspector({
                             model.materialOverrides?.[other.key]),
                       ),
                   )
-                  .flatMap(({ key, label, index }) =>
-                    modelTextureChannelValues
-                      .filter(
-                        (channel) => channel === 'baseColor' || !metadata?.materials[index]?.unlit,
-                      )
-                      .map((channel) => (
+                  .filter(
+                    ({ key, index }, i, all) =>
+                      model.materialOverrides?.[key] ||
+                      model.textureOverrides?.[key] ||
+                      all.findIndex((item) => item.index === index) === i,
+                  )
+                  .map(({ key, label, index }) => {
+                    const override = model.materialOverrides?.[key];
+                    const bound = bindings.find(
+                      (binding) =>
+                        binding.kind === 'material' &&
+                        binding.material &&
+                        metadata?.bindings.some(
+                          (item) =>
+                            item.bindingKey === binding.bindingKey && item.resolvedIndex === index,
+                        ),
+                    );
+                    const inheritedMaterial =
+                      bound?.kind === 'material' ? bound.material?.$ref.id : undefined;
+                    const materialId = override?.material?.$ref.id ?? inheritedMaterial;
+                    const inheritedAlpha =
+                      metadata?.materials[index]?.alphaMode.toLowerCase() ?? 'opaque';
+                    const inheritedSidedness = metadata?.materials[index]?.doubleSided ?? false;
+                    return (
+                      <fieldset key={key} className="space-y-1">
+                        <legend>{label}</legend>
                         <Selector
-                          key={`${key}:${channel}`}
-                          label={`${label} · ${channel}`}
-                          value={
-                            model.textureOverrides?.[key]?.[channel]?.$ref.id ??
-                            model.materialOverrides?.[key]?.textureOverrides?.[channel]?.$ref.id ??
-                            ''
-                          }
+                          label={t('lighting.material')}
+                          value={override?.material?.$ref.id ?? ''}
                           disabled={!writable}
-                          options={Object.values(project.assets)
-                            .filter((item) => item.data.kind === 'image')
-                            .map((item, index) => ({ key: item.id, index, label: item.label }))}
-                          empty={t('modelInspector.embedded')}
-                          onChange={(id) => {
-                            const values = { ...model.textureOverrides };
-                            const channels = { ...values[key] };
-                            if (id) channels[channel] = ref(id);
-                            else delete channels[channel];
-                            if (Object.keys(channels).length) values[key] = channels;
-                            else delete values[key];
-                            edit({
-                              textureOverrides: Object.keys(values).length ? values : undefined,
-                            });
-                          }}
+                          empty={`${t('lighting.inherit')}${inheritedMaterial ? ` (${project.materials[inheritedMaterial]?.label ?? inheritedMaterial})` : ''}`}
+                          options={Object.values(project.materials)
+                            .filter(
+                              (record) =>
+                                resolveMaterialData(project, record.id).data?.role === 'engine-3d',
+                            )
+                            .map((record, index) => ({
+                              key: record.id,
+                              label: record.label,
+                              index,
+                            }))}
+                          onChange={(id) =>
+                            setMaterialOverride(key, {
+                              material: id ? { $ref: { collection: 'materials', id } } : undefined,
+                            })
+                          }
                         />
-                      )),
-                  )}
+                        <label className="block">
+                          {t('lighting.alphaMode')}
+                          <select
+                            className={field}
+                            value={override?.alphaMode ?? ''}
+                            disabled={!writable}
+                            onChange={(e) =>
+                              setMaterialOverride(key, {
+                                alphaMode: (e.currentTarget.value ||
+                                  undefined) as SlotOverride['alphaMode'],
+                              })
+                            }
+                          >
+                            <option value="">
+                              {t('lighting.inherit')} ({inheritedAlpha})
+                            </option>
+                            {(['opaque', 'mask', 'blend'] as const).map((mode) => (
+                              <option key={mode} value={mode}>
+                                {t(`lighting.${mode}`)}
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+                        <label className="block">
+                          {t('lighting.alphaCutoff')}
+                          <input
+                            className={field}
+                            type="number"
+                            min={0}
+                            max={1}
+                            step={0.01}
+                            disabled={!writable}
+                            key={override?.alphaCutoff ?? 'inherit'}
+                            defaultValue={override?.alphaCutoff ?? ''}
+                            placeholder={t('lighting.inherit')}
+                            onBlur={(e) => {
+                              const value = e.currentTarget.valueAsNumber;
+                              if (!e.currentTarget.value && override?.alphaCutoff !== undefined)
+                                setMaterialOverride(key, { alphaCutoff: undefined });
+                              else if (
+                                Number.isFinite(value) &&
+                                value >= 0 &&
+                                value <= 1 &&
+                                value !== override?.alphaCutoff
+                              )
+                                setMaterialOverride(key, { alphaCutoff: value });
+                              else
+                                e.currentTarget.value =
+                                  override?.alphaCutoff === undefined
+                                    ? ''
+                                    : String(override.alphaCutoff);
+                            }}
+                          />
+                        </label>
+                        <label className="block">
+                          {t('lighting.doubleSided')}
+                          <select
+                            className={field}
+                            value={
+                              override?.doubleSided === undefined
+                                ? ''
+                                : String(override.doubleSided)
+                            }
+                            disabled={!writable}
+                            onChange={(e) =>
+                              setMaterialOverride(key, {
+                                doubleSided: e.currentTarget.value
+                                  ? e.currentTarget.value === 'true'
+                                  : undefined,
+                              })
+                            }
+                          >
+                            <option value="">
+                              {t('lighting.inherit')} (
+                              {t(inheritedSidedness ? 'lighting.yes' : 'lighting.no')})
+                            </option>
+                            <option value="true">{t('lighting.yes')}</option>
+                            <option value="false">{t('lighting.no')}</option>
+                          </select>
+                        </label>
+                        {modelTextureChannelValues
+                          .filter(
+                            (channel) =>
+                              channel === 'baseColor' ||
+                              !!materialId ||
+                              !metadata?.materials[index]?.unlit,
+                          )
+                          .map((channel) => (
+                            <Selector
+                              key={`${key}:${channel}`}
+                              label={`${label} · ${channel}`}
+                              value={
+                                model.textureOverrides?.[key]?.[channel]?.$ref.id ??
+                                model.materialOverrides?.[key]?.textureOverrides?.[channel]?.$ref
+                                  .id ??
+                                ''
+                              }
+                              disabled={!writable}
+                              options={Object.values(project.assets)
+                                .filter((item) => item.data.kind === 'image')
+                                .map((item, index) => ({ key: item.id, index, label: item.label }))}
+                              empty={t('modelInspector.embedded')}
+                              onChange={(id) => {
+                                if (!model.textureOverrides?.[key]?.[channel]) {
+                                  const channels = {
+                                    ...model.materialOverrides?.[key]?.textureOverrides,
+                                  };
+                                  if (id) channels[channel] = ref(id);
+                                  else delete channels[channel];
+                                  setMaterialOverride(key, {
+                                    textureOverrides: Object.keys(channels).length
+                                      ? channels
+                                      : undefined,
+                                  });
+                                  return;
+                                }
+                                const values = { ...model.textureOverrides };
+                                const channels = { ...values[key] };
+                                if (id) channels[channel] = ref(id);
+                                else delete channels[channel];
+                                if (Object.keys(channels).length) values[key] = channels;
+                                else delete values[key];
+                                edit({
+                                  textureOverrides: Object.keys(values).length ? values : undefined,
+                                });
+                              }}
+                            />
+                          ))}
+                      </fieldset>
+                    );
+                  })}
               </details>
               <details open>
                 <summary>{t('stageModel.nodes')}</summary>

@@ -271,6 +271,11 @@ source bytes cause a stale-binding diagnostic rather than silently retargeting t
 Material bindings may carry ordinary Image Asset references in a sparse `textureOverrides`
 mapping keyed by `baseColor`, `metallicRoughness`, `normal`, `occlusion`, and `emissive`.
 An optional `material` reference selects an Engine3D Material for that slot.
+The Model Asset inspector edits the Material and all five Image channels in
+one binding transaction. The Model occurrence inspector can specialize the
+slot's Material, texture channels, alpha mode, cutoff and sidedness; clearing
+an override restores inheritance. Model Stage import includes the same
+default-light opt-out as new World3D Stage creation.
 These bindings can address texture-free materials as well. Model Assets
 themselves are not localizable.
 

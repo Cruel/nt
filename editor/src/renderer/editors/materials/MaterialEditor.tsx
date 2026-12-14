@@ -69,6 +69,9 @@ const MATERIAL_FIELDS = [
   'parameters',
   'textures',
   'preview',
+  'alphaMode',
+  'alphaCutoff',
+  'doubleSided',
 ] as const;
 
 function parseParameterValue(type: ShaderUniformType, text: string): ShaderUniformValue {
@@ -498,6 +501,77 @@ export function MaterialEditor({ tab }: WorkbenchEditorProps) {
               </div>
             </div>
           </section>
+
+          {effective?.role === 'engine-3d' && (
+            <section className="grid gap-2 rounded border p-2.5 @3xl:grid-cols-2">
+              <label className="space-y-1">
+                {t('lighting.alphaMode')}
+                <select
+                  className="block w-full rounded border bg-background"
+                  value={data.alphaMode ?? ''}
+                  onChange={(event) =>
+                    commit({
+                      ...data,
+                      alphaMode: (event.currentTarget.value ||
+                        undefined) as MaterialData['alphaMode'],
+                    })
+                  }
+                >
+                  <option value="">
+                    {t('lighting.inherit')} ({effective.alphaMode})
+                  </option>
+                  {(['opaque', 'mask', 'blend'] as const).map((mode) => (
+                    <option key={mode} value={mode}>
+                      {t(`lighting.${mode}`)}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="space-y-1">
+                {t('lighting.alphaCutoff')}
+                <Input
+                  key={data.alphaCutoff ?? 'inherited'}
+                  type="number"
+                  min={0}
+                  max={1}
+                  step={0.01}
+                  defaultValue={data.alphaCutoff ?? ''}
+                  placeholder={String(effective.alphaCutoff ?? 0.5)}
+                  onBlur={(event) => {
+                    const value = event.currentTarget.valueAsNumber;
+                    if (!event.currentTarget.value) commit({ ...data, alphaCutoff: undefined });
+                    else if (Number.isFinite(value) && value >= 0 && value <= 1)
+                      commit({ ...data, alphaCutoff: value });
+                    else
+                      event.currentTarget.value =
+                        data.alphaCutoff === undefined ? '' : String(data.alphaCutoff);
+                  }}
+                />
+              </label>
+              <label className="space-y-1">
+                {t('lighting.doubleSided')}
+                <select
+                  className="block w-full rounded border bg-background"
+                  value={data.doubleSided === undefined ? '' : String(data.doubleSided)}
+                  onChange={(event) =>
+                    commit({
+                      ...data,
+                      doubleSided: event.currentTarget.value
+                        ? event.currentTarget.value === 'true'
+                        : undefined,
+                    })
+                  }
+                >
+                  <option value="">
+                    {t('lighting.inherit')} (
+                    {t(effective.doubleSided ? 'lighting.yes' : 'lighting.no')})
+                  </option>
+                  <option value="true">{t('lighting.yes')}</option>
+                  <option value="false">{t('lighting.no')}</option>
+                </select>
+              </label>
+            </section>
+          )}
 
           <section
             className="space-y-2 rounded border p-2.5"

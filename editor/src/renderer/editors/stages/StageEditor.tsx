@@ -32,6 +32,7 @@ import {
   commitMountedCompositionInput,
   commitSpatialNodes,
   commitSpatialNodeField,
+  commitStageToneMapping,
   commitSpatialController,
   commitSpatialReactiveDrivers,
   editSpatialChildren,
@@ -744,6 +745,40 @@ export function StageEditor({
           ) : (
             <span className="text-xs text-muted-foreground">{space}</span>
           )}
+          {!composition && stage.data.kind === 'stage' && space === 'world-3d' && (
+            <label className="flex items-center gap-1">
+              {t('lighting.toneMapping')}
+              <select
+                className="rounded bg-background px-1 py-1"
+                disabled={!edit}
+                value={stage.data.toneMapping ?? 'aces'}
+                onChange={(event) => {
+                  if (stage.data.kind !== 'stage') return;
+                  void commitStageToneMapping(
+                    stageId,
+                    stage.data.toneMapping,
+                    event.currentTarget.value as 'aces' | 'reinhard' | 'none',
+                  )
+                    .then((result) =>
+                      setError(
+                        result.ok
+                          ? null
+                          : (result.diagnostics[0]?.message ?? t('stageAttachments.rejected')),
+                      ),
+                    )
+                    .catch((reason: unknown) =>
+                      setError(reason instanceof Error ? reason.message : String(reason)),
+                    );
+                }}
+              >
+                {(['aces', 'reinhard', 'none'] as const).map((mode) => (
+                  <option key={mode} value={mode}>
+                    {t(`lighting.${mode}`)}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
           {edit && (
             <>
               {space === 'world-3d' && (
@@ -1200,7 +1235,7 @@ export function StageEditor({
                     }}
                   />
                 )}
-              {!composition && !selection.compositionId && project && (
+              {!selection.compositionId && project && (
                 <StageAttachmentInspector
                   key={`attachments:${selection.key}`}
                   node={selection.node}
@@ -1208,7 +1243,30 @@ export function StageEditor({
                   roots={stage.data.nodes}
                   space={space}
                   project={project}
+                  lightingOnly={!!composition}
                   disabled={!edit || selectedKeys.length !== 1}
+                  onWorldField={(field, value) => {
+                    const path = JSON.parse(selection.key) as string[];
+                    void commitSpatialNodeField(
+                      collection,
+                      stageId,
+                      path,
+                      field,
+                      selection.node[field],
+                      value,
+                      t('stageAttachments.edit'),
+                    )
+                      .then((result) =>
+                        setError(
+                          result.ok
+                            ? null
+                            : (result.diagnostics[0]?.message ?? t('stageAttachments.rejected')),
+                        ),
+                      )
+                      .catch((reason: unknown) =>
+                        setError(reason instanceof Error ? reason.message : String(reason)),
+                      );
+                  }}
                   onChange={(change) => {
                     const path = JSON.parse(selection.key) as string[];
                     void commitSpatialNodes(

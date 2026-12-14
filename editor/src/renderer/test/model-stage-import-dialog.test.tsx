@@ -69,7 +69,7 @@ describe('Model Stage import review', () => {
     };
     const fixture = admitNativeRendererCommandFixture(project);
     const session = useProjectStore.getState().projectSessionId!;
-    const stage = defaultStageData('world-3d');
+    const stage = defaultStageData('world-3d', false);
     stage.nodes.push({
       id: 'door',
       model: {
@@ -132,6 +132,11 @@ describe('Model Stage import review', () => {
     expect(fixture.patch).not.toHaveBeenCalled();
     await user.click(screen.getByRole('button', { name: 'Import as Stage' }));
     dialog = within(await screen.findByRole('dialog'));
+    const seedLights = dialog.getByRole('checkbox', {
+      name: 'Add default hemisphere and directional lights',
+    });
+    expect(seedLights).toBeChecked();
+    await user.click(seedLights);
     fireEvent.click(dialog.getByRole('checkbox', { name: 'Coupled [1]' }));
     await user.click(dialog.getByRole('button', { name: 'Review import' }));
     expect(await dialog.findByText('Stage import plan')).toBeInTheDocument();
@@ -143,6 +148,7 @@ describe('Model Stage import review', () => {
       scene: 'Main',
       selectedNodes: [0],
       excludedClips: [0],
+      seedDefaultLights: false,
       sourceRevision,
     });
     await waitFor(() =>

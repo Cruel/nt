@@ -87,7 +87,7 @@ Hotspot overlay presets use the same strict contract machinery as the other Mate
 
 Material inheritance is single-parent. A Material's immediate base may be a preset or another Material, but every valid chain must terminate at a built-in preset. Cycles and missing bases are errors.
 
-Inheritance uses sparse overrides. Parameter and texture slots are keyed by stable semantic names rather than array position. Shader-stage and preview overrides are likewise sparse. Pipeline blend/output-alpha policy belongs to the canonical role contract and is not authorable Material state. Effective resolution records provenance so the editor can distinguish preset, inherited Material, and current-Material values. Resetting an override reveals the inherited value again. Postprocess scope is not Material state; each Postprocess Effect occurrence owns its `world` or `full-game-viewport` scope independently.
+Inheritance uses sparse overrides. Parameter and texture slots are keyed by stable semantic names rather than array position. Shader-stage and preview overrides are likewise sparse. Pipeline blend/output-alpha policy belongs to the canonical role contract; Engine3D additionally supports sparse `alphaMode`, `alphaCutoff`, and `doubleSided` overrides. Effective resolution records provenance so the editor can distinguish preset, inherited Material, and current-Material values. Resetting an override reveals the inherited value again. Postprocess scope is not Material state; each Postprocess Effect occurrence owns its `world` or `full-game-viewport` scope independently.
 
 A representative parameter override is:
 
@@ -205,6 +205,11 @@ Project-backed shader rows open normal source tabs and seed the originating Mate
 Shader source preview compilation consumes the current dirty shader-buffer overlay, including dirty included files, without requiring a save. It compiles only browser variants for programs required by the attached preview set. Failed recompiles keep the last successful browser program visibly stale while reporting current diagnostics; shader source saving itself does not require a successful preview compile.
 
 Material authoring previews use the lightweight workbench-group renderer described in `docs/editor/preview/MATERIAL_PREVIEW_RENDERER.md`, not a dedicated engine-preview iframe. Project-scoped CPU resources resolve effective Material data, reflected interfaces, browser shader payloads, and decoded image textures once per Project generation; each workbench group owns one shared WebGL2 renderer/context for all of its visible Material preview surfaces.
+
+The focused Engine3D Material workbench instead uses the native Material swatch
+with a local cube/plane selector. Its pipeline controls author and reset sparse
+fields through the Material save unit; changing the swatch shape does not
+modify the authored Material.
 
 Transition previews supply distinct renderer-owned source and target colors and animate the
 standard transition progress semantic, while leaving author-owned mask textures editable.

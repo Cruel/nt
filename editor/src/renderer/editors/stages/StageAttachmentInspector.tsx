@@ -2,6 +2,9 @@ import { useTranslation } from 'react-i18next';
 import type { StageData, StageNodeData } from '../../../shared/project-schema/authoring-spatial';
 import type { AuthoringProject } from '../../../shared/project-schema/authoring-project';
 import { uniqueSpatialId } from './spatial-record-editing';
+import { spatialLightSchema } from '../../../shared/project-schema/authoring-spatial';
+import { resolveMaterialData } from '../../../shared/project-schema/authoring-materials';
+import { emptyMaterialApplication } from '../../../shared/project-schema/authoring-material-applications';
 
 type Region = NonNullable<StageNodeData['inputRegions']>[number];
 type Drop = NonNullable<StageNodeData['dropSurface']>;
@@ -150,6 +153,8 @@ export function StageAttachmentInspector({
   project,
   disabled,
   onChange,
+  lightingOnly = false,
+  onWorldField,
 }: {
   node: StageNodeData;
   nodePath: string[];
@@ -158,6 +163,8 @@ export function StageAttachmentInspector({
   project: AuthoringProject;
   disabled: boolean;
   onChange: (edit: (current: StageNodeData) => StageNodeData) => void;
+  lightingOnly?: boolean;
+  onWorldField?: <K extends 'light' | 'mesh' | 'model'>(field: K, value: StageNodeData[K]) => void;
 }) {
   const { t } = useTranslation('workspace');
   const world = space === 'world-3d';
@@ -191,8 +198,25 @@ export function StageAttachmentInspector({
       return value ? { ...rest, dropSurface: value } : rest;
     });
   const buttonClass = 'rounded border px-2 py-1 disabled:opacity-50';
+  if (lightingOnly)
+    return world && onWorldField ? (
+      <WorldLightingFields
+        node={node}
+        project={project}
+        disabled={disabled}
+        onChange={onWorldField}
+      />
+    ) : null;
   return (
     <div className="mt-4 space-y-4">
+      {world && onWorldField && (
+        <WorldLightingFields
+          node={node}
+          project={project}
+          disabled={disabled}
+          onChange={onWorldField}
+        />
+      )}
       <section className="space-y-2">
         <h3 className="font-medium">{t('stageAttachments.regions')}</h3>
         {node.inputRegion ? (
@@ -528,5 +552,193 @@ export function StageAttachmentInspector({
         )}
       </section>
     </div>
+  );
+}
+
+type Light = NonNullable<StageNodeData['light']>;
+
+function WorldLightingFields({
+  node,
+  project,
+  disabled,
+  onChange,
+}: {
+  node: StageNodeData;
+  project: AuthoringProject;
+  disabled: boolean;
+  onChange: <K extends 'light' | 'mesh' | 'model'>(field: K, value: StageNodeData[K]) => void;
+}) {
+  const { t } = useTranslation('workspace');
+  const light = node.light;
+  const setLight = (patch: Partial<Light>) => {
+    if (light) onChange('light', { ...light, ...patch } as Light);
+  };
+  const number = (key: string, value: number) => (
+    <NumberField
+      key={key}
+      label={t(`lighting.${key}`)}
+      value={value}
+      disabled={disabled}
+      onChange={(next) => setLight({ [key]: next })}
+    />
+  );
+  const color = (key: 'color' | 'skyColor' | 'groundColor', value: string) => (
+    <label className="flex items-center justify-between gap-2">
+      {t(`lighting.${key}`)}
+      <input
+        key={value}
+        defaultValue={value}
+        disabled={disabled}
+        className="w-24 rounded border bg-background px-1"
+        onBlur={(event) => {
+          const next = event.currentTarget.value;
+          if (next !== value) setLight({ [key]: next });
+          event.currentTarget.value = value;
+        }}
+      />
+    </label>
+  );
+  const toggle = (key: string, checked: boolean, update: (checked: boolean) => void) => (
+    <label className="flex items-center gap-2">
+      <input
+        type="checkbox"
+        checked={checked}
+        disabled={disabled}
+        onChange={(e) => update(e.currentTarget.checked)}
+      />
+      {t(`lighting.${key}`)}
+    </label>
+  );
+  return (
+    <section className="space-y-2">
+      <h3 className="font-medium">{t('lighting.light')}</h3>
+      <label className="block">
+        {t('lighting.kind')}
+        <select
+          className="block w-full rounded border bg-background"
+          disabled={disabled}
+          value={light?.kind ?? ''}
+          onChange={(e) => {
+            const kind = e.currentTarget.value;
+            if (!kind) {
+              onChange('light', undefined);
+              return;
+            }
+            const next = spatialLightSchema.parse({
+              kind,
+              ...(light?.enabled !== undefined ? { enabled: light.enabled } : {}),
+              ...(light?.intensity !== undefined ? { intensity: light.intensity } : {}),
+            });
+            onChange('light', next);
+          }}
+        >
+          <option value="">{t('lighting.none')}</option>
+          {(['hemisphere', 'directional', 'point', 'spot'] as const).map((kind) => (
+            <option key={kind} value={kind}>
+              {t(`lighting.${kind}`)}
+            </option>
+          ))}
+        </select>
+      </label>
+      {light && (
+        <>
+          {toggle('enabled', light.enabled ?? true, (enabled) => setLight({ enabled }))}
+          {light.kind === 'hemisphere' ? (
+            <>
+              {color('skyColor', light.skyColor ?? '#ffffff')}
+              {color('groundColor', light.groundColor ?? light.skyColor ?? '#ffffff')}
+            </>
+          ) : (
+            color('color', light.color ?? '#ffffff')
+          )}
+          {number('intensity', light.intensity ?? 1)}
+          {(light.kind === 'point' || light.kind === 'spot') && number('range', light.range ?? 10)}
+          {light.kind === 'spot' && (
+            <>
+              {number('innerConeAngleDeg', light.innerConeAngleDeg ?? 0)}
+              {number('outerConeAngleDeg', light.outerConeAngleDeg ?? 45)}
+            </>
+          )}
+          {(light.kind === 'directional' || light.kind === 'spot') && (
+            <details>
+              <summary>{t('lighting.castShadows')}</summary>
+              {toggle('castShadows', light.castShadows ?? false, (castShadows) =>
+                setLight({ castShadows }),
+              )}
+              {light.kind === 'directional' && number('shadowExtent', light.shadowExtent ?? 10)}
+              {number('shadowNear', light.shadowNear ?? 0.1)}
+              {light.kind === 'directional' && number('shadowFar', light.shadowFar ?? 40)}
+              <label className="flex items-center justify-between gap-2">
+                {t('lighting.shadowResolution')}
+                <select
+                  value={light.shadowResolution ?? 1024}
+                  disabled={disabled}
+                  onChange={(e) =>
+                    setLight({
+                      shadowResolution: Number(e.currentTarget.value) as 512 | 1024 | 2048,
+                    })
+                  }
+                >
+                  {[512, 1024, 2048].map((size) => (
+                    <option key={size} value={size}>
+                      {size}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              {number('shadowBias', light.shadowBias ?? 0.001)}
+              {number('shadowNormalBias', light.shadowNormalBias ?? 0.02)}
+            </details>
+          )}
+        </>
+      )}
+      {node.mesh && (
+        <>
+          <label className="block">
+            {t('lighting.material')}
+            <select
+              className="block w-full rounded border bg-background"
+              disabled={disabled}
+              value={node.mesh.materialApplication?.material?.$ref.id ?? ''}
+              onChange={(e) => {
+                const id = e.currentTarget.value;
+                const { materialApplication: _, ...mesh } = node.mesh!;
+                if (id) {
+                  const { transparent: _transparent, ...rest } = mesh;
+                  onChange('mesh', { ...rest, materialApplication: emptyMaterialApplication(id) });
+                } else onChange('mesh', mesh);
+              }}
+            >
+              <option value="">{t('lighting.inherit')}</option>
+              {Object.values(project.materials)
+                .filter(
+                  (record) => resolveMaterialData(project, record.id).data?.role === 'engine-3d',
+                )
+                .map((record) => (
+                  <option key={record.id} value={record.id}>
+                    {record.label}
+                  </option>
+                ))}
+            </select>
+          </label>
+          {toggle('castShadows', node.mesh.castShadows ?? true, (castShadows) =>
+            onChange('mesh', { ...node.mesh!, castShadows }),
+          )}
+          {toggle('receiveShadows', node.mesh.receiveShadows ?? true, (receiveShadows) =>
+            onChange('mesh', { ...node.mesh!, receiveShadows }),
+          )}
+        </>
+      )}
+      {node.model && (
+        <>
+          {toggle('castShadows', node.model.castShadows ?? true, (castShadows) =>
+            onChange('model', { ...node.model!, castShadows }),
+          )}
+          {toggle('receiveShadows', node.model.receiveShadows ?? true, (receiveShadows) =>
+            onChange('model', { ...node.model!, receiveShadows }),
+          )}
+        </>
+      )}
+    </section>
   );
 }

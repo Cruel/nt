@@ -23,6 +23,8 @@ import {
 import type { ModelAssetInspection } from '../../../shared/model-asset-inspection';
 import {
   parseAssetData,
+  modelTextureChannelValues,
+  type ModelTextureChannel,
   type AssetData,
   type ModelBinding,
 } from '../../../shared/project-schema/authoring-assets';
@@ -34,6 +36,7 @@ import type { PreviewHostLease } from '@/preview/preview-host-pool';
 import { FocusedPreviewPlayhead } from '../stages/FocusedPreviewPlayhead';
 import { FocusedControllerControls } from '../stages/FocusedControllerControls';
 import { entityIdPattern } from '../../../shared/project-schema/authoring-common';
+import { resolveMaterialData } from '../../../shared/project-schema/authoring-materials';
 
 interface Props {
   assetId: string;
@@ -447,17 +450,23 @@ export function ModelAssetInspector({ assetId, data, ownerTabId, graphRevision }
               // Image binding so a per-slot edit never creates a second override.
               const bound =
                 slotBindings.find((binding) => binding.textureOverrides?.baseColor) ??
+                slotBindings.find(
+                  (binding) =>
+                    binding.material || Object.keys(binding.textureOverrides ?? {}).length > 0,
+                ) ??
                 slotBindings[0];
               return (
                 <div key={index} className="space-y-1 py-2 text-xs">
                   <div>
                     {material.name || t('modelInspector.unnamed')} · {material.alphaMode}
                   </div>
-                  {slot && (
+                  {
                     <div className="flex items-center justify-between gap-2">
                       <span>
                         {t('modelInspector.baseColor')} ·{' '}
-                        {image?.name || image?.mimeType || `#${slot.image}`}
+                        {slot
+                          ? image?.name || image?.mimeType || `#${slot.image}`
+                          : t('modelInspector.embedded')}
                         {bound?.textureOverrides?.baseColor && (
                           <span className="block text-muted-foreground">
                             {t('modelInspector.image')}:{' '}
@@ -480,7 +489,7 @@ export function ModelAssetInspector({ assetId, data, ownerTabId, graphRevision }
                       >
                         {t('modelInspector.bindImage')}
                       </Button>
-                      {image?.dependency === null && (
+                      {slot && image?.dependency === null && (
                         <Button
                           size="sm"
                           variant="outline"
@@ -491,7 +500,7 @@ export function ModelAssetInspector({ assetId, data, ownerTabId, graphRevision }
                         </Button>
                       )}
                     </div>
-                  )}
+                  }
                 </div>
               );
             })}
@@ -578,6 +587,14 @@ export function ModelAssetInspector({ assetId, data, ownerTabId, graphRevision }
               targets={targets}
               bindings={bindings}
               images={imageAssets}
+              materials={
+                isAuthoringProjectView(project)
+                  ? Object.values(project.materials).filter(
+                      (record) =>
+                        resolveMaterialData(project, record.id).data?.role === 'engine-3d',
+                    )
+                  : []
+              }
               sourceRevision={model.sourceRevision}
               onCancel={() => setEditing(null)}
               onCommit={commit}
@@ -595,6 +612,7 @@ function BindingEditor({
   targets,
   bindings,
   images,
+  materials,
   sourceRevision,
   onCancel,
   onCommit,
@@ -604,6 +622,7 @@ function BindingEditor({
   targets: ModelBindingTarget[];
   bindings: ModelBinding[];
   images: AuthoringProject['assets'][string][];
+  materials: AuthoringProject['materials'][string][];
   sourceRevision: string;
   onCancel: () => void;
   onCommit: (key: string, binding: ModelBinding) => Promise<boolean>;
@@ -611,8 +630,18 @@ function BindingEditor({
   const { t } = useTranslation('workspace');
   const [key, setKey] = useState(existing?.bindingKey ?? '');
   const [targetId, setTargetId] = useState<string | null>(initialTarget ?? null);
-  const [imageId, setImageId] = useState<string | null>(
-    existing?.kind === 'material' ? (existing.textureOverrides?.baseColor?.$ref.id ?? null) : null,
+  const [channelIds, setChannelIds] = useState<Partial<Record<ModelTextureChannel, string>>>(
+    existing?.kind === 'material'
+      ? Object.fromEntries(
+          modelTextureChannelValues.flatMap((channel) => {
+            const id = existing.textureOverrides?.[channel]?.$ref.id;
+            return id ? [[channel, id]] : [];
+          }),
+        )
+      : {},
+  );
+  const [materialId, setMaterialId] = useState(
+    existing?.kind === 'material' ? (existing.material?.$ref.id ?? '') : '',
   );
   const [busy, setBusy] = useState(false);
   const target = targets.find((item) => item.id === targetId);
@@ -653,8 +682,10 @@ function BindingEditor({
         <>
           <Label>{t('modelInspector.image')}</Label>
           <Select
-            value={imageId}
-            onValueChange={setImageId}
+            value={channelIds.baseColor ?? null}
+            onValueChange={(id) =>
+              setChannelIds((current) => ({ ...current, baseColor: id ?? undefined }))
+            }
             placeholderItem={t('modelInspector.embedded')}
           >
             {images.map((image) => (
@@ -663,6 +694,45 @@ function BindingEditor({
               </SelectItem>
             ))}
           </Select>
+          {modelTextureChannelValues
+            .filter((channel) => channel !== 'baseColor')
+            .map((channel) => (
+              <label key={channel} className="block space-y-1">
+                {t(`lighting.${channel}`)}
+                <select
+                  className="block w-full rounded border bg-background"
+                  disabled={busy}
+                  value={channelIds[channel] ?? ''}
+                  onChange={(event) => {
+                    const id = event.currentTarget.value;
+                    setChannelIds((current) => ({ ...current, [channel]: id || undefined }));
+                  }}
+                >
+                  <option value="">{t('modelInspector.embedded')}</option>
+                  {images.map((image) => (
+                    <option key={image.id} value={image.id}>
+                      {image.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            ))}
+          <label className="block space-y-1">
+            {t('lighting.material')}
+            <select
+              className="block w-full rounded border bg-background"
+              disabled={busy}
+              value={materialId}
+              onChange={(event) => setMaterialId(event.currentTarget.value)}
+            >
+              <option value="">{t('lighting.inherit')}</option>
+              {materials.map((material) => (
+                <option key={material.id} value={material.id}>
+                  {material.label}
+                </option>
+              ))}
+            </select>
+          </label>
         </>
       )}
       <div className="flex justify-end gap-2">
@@ -676,11 +746,16 @@ function BindingEditor({
             if (!target) return;
             setBusy(true);
             try {
-              const next = bindingForTarget(target, key, sourceRevision, imageId ?? undefined);
-              if (next.kind === 'material' && existing?.kind === 'material') {
-                if (existing.material) next.material = existing.material;
-                const channels = { ...existing.textureOverrides, ...next.textureOverrides };
-                if (!imageId) delete channels.baseColor;
+              const next = bindingForTarget(target, key, sourceRevision);
+              if (next.kind === 'material') {
+                if (materialId)
+                  next.material = { $ref: { collection: 'materials', id: materialId } };
+                const channels = Object.fromEntries(
+                  modelTextureChannelValues.flatMap((channel) => {
+                    const id = channelIds[channel];
+                    return id ? [[channel, { $ref: { collection: 'assets' as const, id } }]] : [];
+                  }),
+                );
                 next.textureOverrides = Object.keys(channels).length ? channels : undefined;
               }
               await onCommit(key, next);

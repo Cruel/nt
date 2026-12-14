@@ -119,6 +119,33 @@ const tab = {
 };
 
 describe('Stage editor viewport command boundary', () => {
+  it('authors World3D tone mapping and kind-specific Light fields in native history', async () => {
+    const project = createAuthoringProject();
+    project.stages.hall = {
+      id: 'hall',
+      label: 'Hall',
+      data: { kind: 'stage', space: 'world-3d', nodes: [{ id: 'sprite' }, { id: 'other' }] },
+    };
+    admitNativeRendererCommandFixture(project);
+    render(<StageEditor tab={tab} />);
+    const read = () => useProjectStore.getState().admittedProject!.stages.hall!.data;
+    fireEvent.change(screen.getByLabelText('Tone mapping'), { target: { value: 'reinhard' } });
+    await waitFor(() => expect(read().toneMapping).toBe('reinhard'));
+    fireEvent.click(screen.getByRole('button', { name: 'sprite' }));
+    fireEvent.change(screen.getByLabelText('Light kind'), { target: { value: 'spot' } });
+    await waitFor(() => expect(read().nodes[0]?.light?.kind).toBe('spot'));
+    fireEvent.change(screen.getByLabelText('Intensity'), { target: { value: '2.5' } });
+    fireEvent.blur(screen.getByLabelText('Intensity'));
+    await waitFor(() => expect(read().nodes[0]?.light?.intensity).toBe(2.5));
+    fireEvent.change(screen.getByLabelText('Light kind'), { target: { value: 'hemisphere' } });
+    await waitFor(() => expect(read().nodes[0]?.light?.kind).toBe('hemisphere'));
+    expect(screen.queryByLabelText('Range')).not.toBeInTheDocument();
+    await act(async () => expect((await useCommandStore.getState().undoAsync()).ok).toBe(true));
+    expect(read().nodes[0]?.light?.kind).toBe('spot');
+    await act(async () => expect((await useCommandStore.getState().redoAsync()).ok).toBe(true));
+    expect(read().nodes[0]?.light?.kind).toBe('hemisphere');
+    expect(read().nodes[1]).toEqual({ id: 'other' });
+  });
   beforeEach(() => {
     host.configure.mockClear();
     host.finish.mockClear();
@@ -619,14 +646,14 @@ describe('Stage editor viewport command boundary', () => {
             name: 'Door',
             children: [],
             mesh: 0,
-            textureMaterials: [],
+            textureMaterials: [0],
             camera: null,
             decomposable: true,
           },
         ],
         clips: [],
         cameras: [],
-        materials: [],
+        materials: [{ name: 'Wood', alphaMode: 'opaque', doubleSided: false }],
         images: [],
         dependencies: [],
         bindings: [],
@@ -666,6 +693,18 @@ describe('Stage editor viewport command boundary', () => {
       await act(async () => expect((await useCommandStore.getState().undoAsync()).ok).toBe(true));
       expect(read().model?.nodeOverrides?.Door?.position).toEqual([1, 0, 0]);
       await act(async () => expect((await useCommandStore.getState().redoAsync()).ok).toBe(true));
+      expect(read().model?.nodeOverrides?.Door?.position).toEqual([3, 0, 0]);
+      fireEvent.click(screen.getByText('Texture overrides'));
+      await waitFor(() => expect(screen.getByLabelText('Alpha mode')).toBeEnabled());
+      fireEvent.change(screen.getByLabelText('Alpha mode'), { target: { value: 'mask' } });
+      await waitFor(() =>
+        expect(read().model?.materialOverrides?.Wood).toEqual({ alphaMode: 'mask' }),
+      );
+      await waitFor(() => expect(screen.getByLabelText('Alpha mode')).toBeEnabled());
+      fireEvent.change(screen.getByLabelText('Alpha mode'), { target: { value: '' } });
+      await waitFor(() => expect(read().model?.materialOverrides).toBeUndefined());
+      await act(async () => expect((await useCommandStore.getState().undoAsync()).ok).toBe(true));
+      expect(read().model?.materialOverrides?.Wood).toEqual({ alphaMode: 'mask' });
       expect(read().model?.nodeOverrides?.Door?.position).toEqual([3, 0, 0]);
     } finally {
       Reflect.deleteProperty(window.noveltea, 'nativeProjectInspectModelAsset');

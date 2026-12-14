@@ -207,7 +207,10 @@ describe('Model Asset Inspector', () => {
     await user.click(screen.getByRole('button', { name: 'Bind image' }));
     expect(screen.getByDisplayValue('wood-image')).toBeDisabled();
     await user.click(screen.getAllByRole('combobox')[2]!);
-    await user.click(screen.getByRole('option', { name: 'Paint Image' }));
+    await user.click(
+      within(screen.getByRole('listbox')).getByRole('option', { name: 'Paint Image' }),
+    );
+    await user.selectOptions(screen.getByLabelText('Normal'), 'grain');
     await user.click(screen.getByRole('button', { name: 'Apply / confirm' }));
     await waitFor(() => expect(fixture.patch).toHaveBeenCalledTimes(1));
     await waitFor(() =>
@@ -219,7 +222,10 @@ describe('Model Asset Inspector', () => {
                 alias,
                 {
                   ...imageBinding,
-                  textureOverrides: { baseColor: { $ref: { collection: 'assets', id: 'paint' } } },
+                  textureOverrides: {
+                    baseColor: { $ref: { collection: 'assets', id: 'paint' } },
+                    normal: { $ref: { collection: 'assets', id: 'grain' } },
+                  },
                 },
               ],
             },
@@ -232,6 +238,10 @@ describe('Model Asset Inspector', () => {
       expect((await useCommandStore.getState().undoAsync()).ok).toBe(true);
     });
     expect(await screen.findByText('Image Asset: Grain Image')).toBeInTheDocument();
+    await act(async () => {
+      expect((await useCommandStore.getState().redoAsync()).ok).toBe(true);
+    });
+    expect(await screen.findByText('Image Asset: Paint Image')).toBeInTheDocument();
   });
 
   it('switches scenes without a command and explicitly reconfirms an ordinal without changing its public key', async () => {
