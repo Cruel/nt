@@ -530,7 +530,8 @@ void synthesize_tangents(PreparedModelPrimitive& primitive, bool has_uv,
     for (std::size_t i = 0; i < primitive.vertices.size(); ++i) {
         auto& vertex = primitive.vertices[i];
         const auto direction = tangent_direction(vertex_normal(vertex), sums[i]);
-        std::copy(direction.begin(), direction.end(), vertex.tangent.begin());
+        for (std::size_t axis = 0; axis < direction.size(); ++axis)
+            vertex.tangent[axis] = static_cast<float>(direction[axis]);
     }
 }
 

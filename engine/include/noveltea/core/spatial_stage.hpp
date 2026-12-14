@@ -271,7 +271,7 @@ using NamedModelMaterials = std::map<std::string, ModelSpawnMaterialOverride>;
 
 [[nodiscard]] Result<void, Diagnostics>
 validate_model_slot_application(const Model& model, std::uint32_t slot,
-                                const compiled::MaterialInterfaceResource* interface);
+                                const compiled::MaterialInterfaceResource* material_interface);
 
 [[nodiscard]] Result<Model, Diagnostics>
 select_spawn_model(const ModelSpawnCatalog& catalog, std::optional<std::string_view> scene,

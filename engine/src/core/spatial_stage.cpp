@@ -2762,19 +2762,19 @@ StageOccurrences::bind_desired_motion(const StageMotionState& desired_motion)
 
 Result<void, Diagnostics>
 validate_model_slot_application(const Model& model, std::uint32_t slot,
-                                const compiled::MaterialInterfaceResource* interface)
+                                const compiled::MaterialInterfaceResource* material_interface)
 {
     const auto found = model.material_overrides.find(slot);
     if (found == model.material_overrides.end() || !found->second.application)
         return Result<void, Diagnostics>::success();
     const auto& app = *found->second.application;
-    if (!interface || interface->role != compiled::MaterialRole::Engine3D ||
-        interface->id != app.material)
+    if (!material_interface || material_interface->role != compiled::MaterialRole::Engine3D ||
+        material_interface->id != app.material)
         return fail<void>("model.material_role", "Model slot requires an Engine3D Material.");
     const auto accepts = [&](ModelTextureChannel channel) {
-        return !interface->model_texture_channels ||
-               std::ranges::find(*interface->model_texture_channels, channel) !=
-                   interface->model_texture_channels->end();
+        return !material_interface->model_texture_channels ||
+               std::ranges::find(*material_interface->model_texture_channels, channel) !=
+                   material_interface->model_texture_channels->end();
     };
     for (const auto& [key, image] : model.textures) {
         (void)image;
@@ -2793,11 +2793,11 @@ validate_model_slot_application(const Model& model, std::uint32_t slot,
         }
     std::set<std::string> parameters;
     for (const auto& parameter : app.parameters) {
-        const auto declaration = std::ranges::find(interface->parameters, parameter.name,
+        const auto declaration = std::ranges::find(material_interface->parameters, parameter.name,
                                                    &compiled::MaterialParameterDeclaration::name);
         if (!parameters.insert(parameter.name).second ||
-            declaration == interface->parameters.end() || declaration->type != parameter.type ||
-            declaration->renderer_binding ||
+            declaration == material_interface->parameters.end() ||
+            declaration->type != parameter.type || declaration->renderer_binding ||
             std::holds_alternative<compiled::MaterialApplicationPropertySource>(parameter.source) ||
             (std::holds_alternative<compiled::MaterialApplicationStandardFacetSource>(
                  parameter.source) &&
