@@ -2134,7 +2134,12 @@ TEST_CASE("Model material channels select independent color spaces and overrides
             CHECK(request.path == "assets/normal.png");
     }
     asset.model.materials[0].unlit = true;
-    CHECK_FALSE(assets::model_texture_requests(asset, demand));
+    // A declared binding may be used by an effective lit Material override
+    // even when the embedded glTF material is unlit.
+    const auto overridden = assets::model_texture_requests(asset, demand);
+    REQUIRE(overridden);
+    REQUIRE(overridden.value().size() == 2);
+    CHECK(overridden.value().at({0, Channel::Normal}).path == "assets/normal.png");
     demand.images.clear();
     const auto unlit = assets::model_texture_requests(asset, demand);
     REQUIRE(unlit);
@@ -2156,8 +2161,8 @@ TEST_CASE("Model geometry participates in mounted readiness and speculative pref
     document["stages"] = nlohmann::json::parse(R"([
       {"id":"world","space":"world-3d","nodes":[
         {"id":"cam","camera":{"projection":"perspective-3d"}},
-        {"id":"first","model":{"asset":{"kind":"asset","id":"prop"},"scene":0}},
-        {"id":"second","model":{"asset":{"kind":"asset","id":"prop"},"scene":1}}
+        {"id":"first","model":{"asset":{"kind":"asset","id":"prop"},"scene":0,"ozzClipCount":0}},
+        {"id":"second","model":{"asset":{"kind":"asset","id":"prop"},"scene":1,"ozzClipCount":0}}
       ]}
     ])");
     auto package = package_from_document(std::move(document), "model-admission.json");

@@ -63,7 +63,18 @@ describe('optional Story-to-implementation narrative references', () => {
     ] as const) {
       const yaml = encodeSparseRecordYaml(family, record);
       const reloaded = schema.parse(decodeSparseRecordYaml(family, yaml));
-      expect(reloaded).toEqual(schema.parse(record));
+      // Sparse Character YAML intentionally expands the implicit layered
+      // Profile discriminator when decoding (ADR 0016).
+      const expected = schema.parse(record);
+      if (family === 'characters') {
+        const normalized = characterRecordSchema.parse(expected);
+        for (const profile of normalized.data.profiles) {
+          if (profile.kind === undefined) profile.kind = 'layered-2d';
+        }
+        expect(reloaded).toEqual(normalized);
+      } else {
+        expect(reloaded).toEqual(expected);
+      }
       expect(encodeSparseRecordYaml(family, reloaded, yaml)).toEqual(yaml);
     }
     expect(scene.data.events[0]!.id).toBeTruthy();

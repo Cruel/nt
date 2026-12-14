@@ -1399,9 +1399,10 @@ TEST_CASE("Prepared Model leases share geometry and preserve the published sampl
 {
     jobs::InlineJobExecutor executor;
     auto budget = generous_budget();
-    // Three float vertices (48 bytes each) and three uint16 indices (6 bytes).
+    // Three vertices of the current Prepared Model ABI and three uint16 indices.
     // A second small Model cannot fit with the original lease pinned.
-    constexpr std::uint64_t triangle_gpu = 150;
+    constexpr std::uint64_t triangle_gpu =
+        3 * sizeof(core::PreparedModelVertex) + 3 * sizeof(std::uint16_t);
     budget.gpu_bytes = 2 * triangle_gpu - 1;
     budget.warm_gpu_bytes = budget.gpu_bytes;
     auto residency = std::make_shared<assets::AssetResidencyManager>(budget);
@@ -1566,7 +1567,8 @@ TEST_CASE("Prepared Model upload creates shared immutable bgfx handles", "[model
         CHECK(bgfx::isValid(bgfx::IndexBufferHandle{buffers.indices}));
         CHECK(buffers.vertices == (*b)->buffers[0][0].vertices);
         CHECK(buffers.indices == (*b)->buffers[0][0].indices);
-        CHECK(residency->accounting_on_owner().current.gpu_bytes == 150);
+        CHECK(residency->accounting_on_owner().current.gpu_bytes ==
+              3 * sizeof(core::PreparedModelVertex) + 3 * sizeof(std::uint16_t));
         const auto key = a->cache_key();
         a.reset();
         b.reset();
