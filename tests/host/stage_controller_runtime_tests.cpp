@@ -16,10 +16,18 @@ TEST_CASE("Controller Model channel arbitration follows owner merge order", "[mo
     parent[occurrence].model_nodes[0].position = Vec3{1, 0, 0};
     parent[occurrence].model_nodes[0].scale = Vec3{2, 2, 2};
     child[occurrence].model_clip_nodes[0].position = Vec3{3, 0, 0};
+    parent[occurrence].model_clip_morphs = {{{0, 0}, .5f}, {{1, 0}, .5f}};
+    child[occurrence].model_clip_morphs = {{{1, 0}, -.25f}};
+    parent[occurrence].model_node_visibility = {{0, false}, {1, false}};
+    child[occurrence].model_node_visibility = {{1, true}};
     script::merge_controller_samples(merged, parent);
     script::merge_controller_samples(merged, child);
     CHECK(merged.at(occurrence).model_nodes.at(0).position == Vec3{3, 0, 0});
     CHECK(merged.at(occurrence).model_nodes.at(0).scale == Vec3{2, 2, 2});
+    CHECK(merged.at(occurrence).model_clip_morphs ==
+          core::ModelMorphPose{{{0, 0}, .5f}, {{1, 0}, -.25f}});
+    CHECK_FALSE(merged.at(occurrence).model_node_visibility.at(0));
+    CHECK(merged.at(occurrence).model_node_visibility.at(1));
     child[occurrence].model_nodes[0].position = Vec3{4, 0, 0};
     merged.clear();
     script::merge_controller_samples(merged, parent);

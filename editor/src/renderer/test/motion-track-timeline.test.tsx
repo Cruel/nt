@@ -85,6 +85,32 @@ describe('canonical Motion Track edits', () => {
     ).toThrow(/Model Node lanes/);
   });
 
+  it('requires a logical morph selector and scalar keyframes for Model morph lanes', () => {
+    const track = createInlineTrack('expression', ['hero']);
+    const root = track.root;
+    if (root.type !== 'keyframes') throw new Error('Expected keyframes');
+    const morph = {
+      ...root,
+      property: 'model-morph-weight' as const,
+      modelMorph: 'smile',
+      frames: [
+        { timeMs: 0, value: 0 },
+        { timeMs: root.durationMs, value: 4.5 },
+      ],
+    };
+    expect(initialFrameValue('model-morph-weight')).toBe(0);
+    expect(normalizeTrack({ ...track, root: morph })).toBeDefined();
+    expect(normalizeTrack({ ...track, root: morph, blend: 'additive' })).toBeDefined();
+    expect(() => normalizeTrack({ ...track, root: { ...morph, modelMorph: undefined } })).toThrow();
+    expect(() => normalizeTrack({ ...track, root: { ...morph, modelNode: 'door' } })).toThrow();
+    expect(() =>
+      normalizeTrack({
+        ...track,
+        root: { ...morph, frames: [{ timeMs: 0, value: [0, 0, 0] }] },
+      }),
+    ).toThrow();
+  });
+
   it('retimes a frame in sorted order and rejects collisions without mutating the track', () => {
     const track = createInlineTrack('move', ['hero']);
     const root = track.root;

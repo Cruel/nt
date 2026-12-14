@@ -7536,29 +7536,33 @@ const core::ModelPlayback& playback_at(const TypedRuntimeSession& session, std::
     return found->second;
 }
 
-void bind_test_model_pose_source(FakePresentationRuntime& presentation)
+void bind_test_model_pose_source(FakePresentationRuntime& presentation,
+                                 core::ModelMorphPose defaults = {})
 {
     auto model = std::make_shared<core::PreparedModel>();
     model->nodes.resize(1);
     model->scenes = {{"world", {0}}};
     model->clips.resize(2);
     const auto bounds = std::make_shared<std::vector<std::optional<core::PreparedModelBounds>>>();
-    presentation.model_pose_source = [model, bounds](const core::StageSnapshot& snapshot) {
-        core::ModelPoseInputMap result;
-        for (const auto& stage : snapshot.stages)
-            for (const auto& node : stage.nodes)
-                if (std::ranges::any_of(node.attachments, [](const auto& attachment) {
-                        return std::holds_alternative<core::Model>(attachment);
-                    })) {
-                    auto pose = core::sample_model_pose_inputs(
-                        snapshot, node, model, bounds, [](auto, auto, float seconds) {
-                            return core::ModelClipPose{{.position = Vec3{seconds, 0, 0}}};
-                        });
-                    REQUIRE(pose);
-                    result.emplace(node.occurrence, std::move(pose).value());
-                }
-        return result;
-    };
+    presentation.model_pose_source =
+        [model, bounds, defaults = std::move(defaults)](const core::StageSnapshot& snapshot) {
+            core::ModelPoseInputMap result;
+            for (const auto& stage : snapshot.stages)
+                for (const auto& node : stage.nodes)
+                    if (std::ranges::any_of(node.attachments, [](const auto& attachment) {
+                            return std::holds_alternative<core::Model>(attachment);
+                        })) {
+                        auto pose = core::sample_model_pose_inputs(
+                            snapshot, node, model, bounds,
+                            [](auto, auto, float seconds) {
+                                return core::ModelClipPose{{.position = Vec3{seconds, 0, 0}}};
+                            },
+                            {}, defaults);
+                        REQUIRE(pose);
+                        result.emplace(node.occurrence, std::move(pose).value());
+                    }
+            return result;
+        };
 }
 } // namespace
 
@@ -7677,7 +7681,8 @@ TEST_CASE("Stage Controller Model queries and commits preserve callback and dura
         document["sessionStages"] = model_playback_mounts();
         auto& prop = document["stages"].back()["nodes"].front();
         auto& catalog = prop["model"]["playbackCatalog"];
-        catalog["morphChannels"] = nlohmann::json::array({{{"mesh", 0}, {"target", 0}}});
+        catalog["morphChannels"] =
+            nlohmann::json::array({{{"mesh", 0}, {"target", 0}}, {{"mesh", 1}, {"target", 0}}});
         catalog["morphKeys"]["smile"] = catalog["morphChannels"];
         prop["controller"] = {{"script", {{"kind", "script"}, {"id", "controller"}}}};
         document["resources"]["scripts"].push_back(
@@ -7718,7 +7723,7 @@ TEST_CASE("Stage Controller Model queries and commits preserve callback and dura
                                       pose[0].position = Vec3{6 + time, 0, 0};
                                       return std::optional{pose};
                                   }});
-        input->morph_defaults = {{{0, 0}, .25f}};
+        input->morph_defaults = {{{0, 0}, .25f}, {{1, 0}, .125f}};
         samples.model_pose_inputs[target->occurrence] = std::move(input);
     }
     auto& gateway = fixture.session->gateway();
@@ -7743,8 +7748,11 @@ TEST_CASE("Stage Controller Model queries and commits preserve callback and dura
             assert(ok == false and type(why) == "string")
             assert(root:set_morph_weight("smile", 0.5))
             assert(root:morph_weight("smile") == 0.5)
+            assert(root:set_morph_weight("missing", 0) == false)
             assert(root:set_node_visibility("door", false))
             assert(root:node_visibility("door") == false)
+            assert(root:set_node_visibility("door", "false") == false)
+            assert(root:set_node_visibility("missing", false) == false)
             assert(root:commit_morph_weight("smile", 0.75))
             assert(root:commit_node_visibility("door", false))
             assert(door:local_matrix()[13] == 2)
@@ -7776,6 +7784,8 @@ TEST_CASE("Stage Controller Model queries and commits preserve callback and dura
     REQUIRE(invoked.value().batch);
     CHECK(invoked.value().batch->commands.size() == 5);
     CHECK_FALSE(context->model_pose(left->occurrence, 0)); // Outside callback.
+    CHECK(context->samples().at(left->occurrence).model_clip_morphs ==
+          core::ModelMorphPose{{{0, 0}, .5f}, {{1, 0}, .5f}});
     const auto before = fixture.session->presentation_state().model_playback_state();
     CHECK(before.at(left->key).overrides().empty());
     CHECK(before.at(left->key).morph_weights().empty());
@@ -7792,6 +7802,23 @@ TEST_CASE("Stage Controller Model queries and commits preserve callback and dura
     CHECK(second->model_pose(left->occurrence, 0)->world[12] == 14);
     CHECK_FALSE(second->commit_model_node(left->occurrence, 0));
     second->end();
+    const auto read_only = controllers.invoke_controller_callback(
+        environment.value(),
+        {.source = R"(
+            local root = assert(__nt_controller_ctx:root())
+            assert(root:commit_morph_weight("smile", 1) == false)
+            assert(root:commit_node_visibility("door", true) == false)
+            assert(root:set_morph_weight("smile", -0.5))
+            assert(root:morph_weight("smile") == -0.5)
+            assert(root:set_node_visibility("door", true))
+            assert(root:node_visibility("door") == true)
+        )",
+         .chunk_name = "controller-model-read-only"},
+        issuer, std::nullopt, second, snapshot.get(), &samples);
+    if (!read_only)
+        UNSCOPED_INFO(read_only.error().message);
+    REQUIRE(read_only);
+    CHECK_FALSE(read_only.value().batch);
     auto accepted = dispatch_settled(*fixture.session, *invoked.value().batch);
     REQUIRE(accepted.diagnostics.empty());
     const auto& committed = fixture.session->presentation_state().model_playback_state();
@@ -8689,15 +8716,25 @@ TEST_CASE(
         auto& prop = document["stages"].back()["nodes"][0];
         prop["transform"] = {{"position", {0, 0, -6}}};
         prop["model"]["playbackCatalog"]["nodeParents"] = {nullptr};
+        const auto targets =
+            nlohmann::json::array({{{"mesh", 0}, {"target", 0}}, {{"mesh", 1}, {"target", 0}}});
+        prop["model"]["playbackCatalog"]["morphChannels"] = targets;
+        prop["model"]["playbackCatalog"]["morphKeys"]["smile"] = targets;
+        prop["model"]["morphWeights"]["smile"] = .25;
         prop["inputRegions"] = nlohmann::json::parse(R"([
             {"id":"handle","modelNode":"door","shape":"rect",
              "rect":{"x":-0.25,"y":-0.25,"width":0.5,"height":0.5}}
         ])");
         document["motionTracks"] = nlohmann::json::parse(R"([
             {"id":"nudge-door","durationMs":1000,"loop":"once","clock":"gameplay","blend":"additive",
-             "root":{"type":"keyframes","durationMs":1000,"target":"self","modelNode":"door",
-                      "property":"position","frames":[{"timeMs":0,"value":[0,0,0]},
-                                                     {"timeMs":1000,"value":[1,0,0]}]}}
+             "root":{"type":"parallel","durationMs":1000,"children":[
+                 {"type":"keyframes","durationMs":1000,"target":"self","modelNode":"door",
+                  "property":"position","frames":[{"timeMs":0,"value":[0,0,0]},
+                                                 {"timeMs":1000,"value":[1,0,0]}]},
+                 {"type":"keyframes","durationMs":1000,"target":"self","modelMorph":"smile",
+                  "property":"model-morph-weight","frames":[{"timeMs":0,"value":0},
+                                                           {"timeMs":1000,"value":0.5}]}
+             ]}}
         ])");
         auto& mounts = document["roomStageMounts"]["start"];
         for (const auto& mount : model_playback_mounts())
@@ -8755,7 +8792,8 @@ TEST_CASE(
             UNSCOPED_INFO(diagnostic.code + ": " + diagnostic.message);
         REQUIRE(result.diagnostics.empty());
     };
-    bind_test_model_pose_source(fixture.presentation);
+    const core::ModelMorphPose defaults{{{0, 0}, 0}, {{1, 0}, 0}};
+    bind_test_model_pose_source(fixture.presentation, defaults);
     const auto hit_geometry = [](const FakePresentationRuntime& port) {
         REQUIRE_FALSE(port.reconciled_snapshots.empty());
         const auto& snapshot = *port.reconciled_snapshots.back().stages;
@@ -8814,6 +8852,7 @@ TEST_CASE(
     REQUIRE(terminal.overrides.contains(0));
     CHECK(terminal.overrides.at(0).additive);
     CHECK(terminal.overrides.at(0).transform.position == Vec3{1, 0, 0});
+    CHECK(terminal.morph_weights.at("smile") == .75);
     const auto terminal_hit = hit_geometry(fixture.presentation);
     CHECK(terminal_hit[12] == Catch::Approx(3));
     check(dispatch_settled(*fixture.session, core::ContinueInput{}));
@@ -8829,7 +8868,7 @@ TEST_CASE(
     prepare_staged_room_scripts(rollback_runtime);
     RecordingScriptPort rollback_scripts{rollback_runtime};
     FakePresentationRuntime rollback_presentation;
-    bind_test_model_pose_source(rollback_presentation);
+    bind_test_model_pose_source(rollback_presentation, defaults);
     auto rewound = fixture.session->prepare_rollback_candidate(
         target->id, rollback_scripts, rollback_presentation, fixture.saves);
     REQUIRE(rewound);
@@ -8842,7 +8881,7 @@ TEST_CASE(
     prepare_staged_room_scripts(forward_runtime);
     RecordingScriptPort forward_scripts{forward_runtime};
     FakePresentationRuntime forward_presentation;
-    bind_test_model_pose_source(forward_presentation);
+    bind_test_model_pose_source(forward_presentation, defaults);
     auto forwarded = rewound.value()->prepare_rollback_candidate(
         future->id, forward_scripts, forward_presentation, fixture.saves);
     REQUIRE(forwarded);

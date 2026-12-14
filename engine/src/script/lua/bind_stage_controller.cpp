@@ -1944,6 +1944,9 @@ void merge_controller_samples(ControllerSamples& target, const ControllerSamples
             merge_transform(destination.model_nodes[node], transform);
         for (const auto& [node, visible] : value.model_node_visibility)
             destination.model_node_visibility.insert_or_assign(node, visible);
+        // Each Controller's logical morph overrides have already been resolved
+        // into its physical sample. Merge the resolved channels in owner order
+        // so aliases and overlapping multi-mesh bindings arbitrate per target.
         for (const auto& [channel, weight] : value.model_clip_morphs)
             destination.model_clip_morphs.insert_or_assign(channel, weight);
         destination.model_activity_local |= value.model_activity_local;
@@ -2839,12 +2842,18 @@ bool StageControllerContext::disposable_model_command(core::StageOccurrenceId id
             merge_transform(channels[index], transform);
     auto samples = *m_base_samples;
     samples.model_pose_inputs.insert_or_assign(id, input);
-    if (!core::evaluate_sampled_model_pose(*model, id, samples, core::identity_matrix, channels))
+    auto& candidate_sample = samples.controllers[id];
+    for (const auto& [channel, weight] : *morphs)
+        candidate_sample.model_clip_morphs.insert_or_assign(channel, weight);
+    if (!core::evaluate_sampled_model_pose(*model, id, samples, core::identity_matrix, channels,
+                                           true))
         return false;
     m_model_clips.insert_or_assign(id, std::move(candidate).value());
     m_writes[id].model_clip_nodes = std::move(*sample);
     m_writes[id].model_node_visibility = m_model_clips.find(id)->second.node_visibility();
-    m_writes[id].model_morph_weights = m_model_clips.find(id)->second.morph_weights();
+    // The physical sample includes the logical overrides, including fan-out.
+    // Retain only that sample in Controller arbitration, not a second writer.
+    m_writes[id].model_morph_weights.clear();
     m_writes[id].model_clip_morphs = std::move(*morphs);
     m_writes[id].model_activity_local = activity;
     return true;

@@ -186,6 +186,19 @@ unique names, or zero-based indices; excluded clips fail closed. Disposable Mode
 cannot change authored tracked-region hit geometry. Durable commands are unavailable to
 preview Controllers and modal Stage Activities.
 
+Use `node:morph_weight(key)` and `node:node_visibility(key)` to read the
+current sampled Model values, including earlier Controller samples and the
+caller's writes. Morph keys can address multiple selected meshes; a scalar
+read returns the first physical channel in canonical mesh/target order.
+`node:set_morph_weight(key, value)` and `node:set_node_visibility(key, visible)`
+write disposable overrides. Weight must be finite and within [-4, 4]; visibility
+must be a boolean. Unknown keys and non-Model targets reject. Queries return
+`nil, error` on rejection; writes return `false, error`. The corresponding
+`commit_morph_weight(key, value)` and `commit_node_visibility(key, visible)`
+queue durable commands in the atomic Ambient Controller batch. Preview,
+Activity and transient nodes cannot commit. Hiding a Model Node hides its
+drawable subtree without removing joint transforms or explicit hit geometry.
+
 `ctx:spawn_model({asset="door", scene="Main", roots={"door-node"},
 textureOverrides={paint={baseColor="blue"}}})` instantiates a pinned Model Asset in a World Stage.
 Omit `scene` and `sceneOrdinal` to use the default or sole scene; omit `roots` to include the whole scene.

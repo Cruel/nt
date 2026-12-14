@@ -50,6 +50,11 @@ define the typed domain boundary.
   samples are local to the Model Node. Locked promoted roots and sheared rest
   matrices cannot be animated. A binding and name that resolve to the same node
   share one timeline channel, including overlap validation and terminal holds.
+  Model morph lanes use `property: model-morph-weight` and the required
+  `modelMorph` string selector instead of `modelNode`. Numeric samples address
+  a logical morph binding or unambiguous imported target name and fan out to
+  all its selected meshes. Replacement and additive lanes compose before
+  disposable Controller writes, with the final weight clamped to [-4, 4].
   Light lanes target a local World3D Light attachment. `lightColor` and
   `lightGroundColor` take `#rrggbb` values, decoded and interpolated in linear
   RGB. `lightIntensity`, `lightRange`, `lightInnerConeAngle` and

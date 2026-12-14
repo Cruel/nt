@@ -122,7 +122,7 @@ function ScheduledLane({
   const label =
     segment.type === 'oscillate'
       ? `${targetName(target)} · ${segment.kind} oscillation`
-      : `${targetName(target)}${segment.modelNode ? ` / ${segment.modelNode}` : ''} · ${segment.property}${segment.parameter ? ` / ${segment.parameter}` : ''}`;
+      : `${targetName(target)}${segment.modelMorph || segment.modelNode ? ` / ${segment.modelMorph ?? segment.modelNode}` : ''} · ${segment.property}${segment.parameter ? ` / ${segment.parameter}` : ''}`;
   return (
     <div className="grid grid-cols-[minmax(100px,1fr)_3fr] items-center gap-3" title={label}>
       <span className="truncate text-xs">{label}</span>
@@ -538,22 +538,38 @@ function SegmentRows({
         )}
         {segment.type === 'keyframes' && (
           <>
+            {segment.property !== 'model-morph-weight' && (
+              <Field
+                label="Model Node binding or name"
+                value={segment.modelNode ?? ''}
+                disabled={disabled}
+                onValue={(value) =>
+                  change((old) => {
+                    if (old.type !== 'keyframes') return old;
+                    const { modelNode: _, ...rest } = old;
+                    const modelNode = value.trim();
+                    return modelNode ? { ...rest, modelNode } : rest;
+                  })
+                }
+              />
+            )}
             <Field
-              label={
-                segment.property === 'model-morph-weight'
-                  ? 'Model morph binding or name'
-                  : 'Model Node binding or name'
-              }
-              value={segment.modelMorph ?? segment.modelNode ?? ''}
+              label="Model morph binding or name"
+              value={segment.modelMorph ?? ''}
               disabled={disabled}
               onValue={(value) =>
                 change((old) => {
                   if (old.type !== 'keyframes') return old;
-                  if (old.property === 'model-morph-weight')
-                    return { ...old, modelMorph: value.trim() };
-                  const { modelNode: _, ...rest } = old;
-                  const modelNode = value.trim();
-                  return modelNode ? { ...rest, modelNode } : rest;
+                  const modelMorph = value.trim();
+                  if (!modelMorph) throw new Error('Enter a Model morph binding or name.');
+                  if (old.property === 'model-morph-weight') return { ...old, modelMorph };
+                  const { modelNode: _node, parameter: _parameter, ...rest } = old;
+                  return {
+                    ...rest,
+                    property: 'model-morph-weight',
+                    modelMorph,
+                    frames: old.frames.map((item) => ({ ...item, value: 0 })),
+                  };
                 })
               }
             />
