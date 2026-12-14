@@ -1161,7 +1161,8 @@ std::optional<CharacterDefinition> decode_character(Decoder& decoder, const nloh
                   *profiles_value, pointer_child(pointer, "profiles"),
                   [&](const nlohmann::json& profile, const std::string& profile_pointer)
                       -> std::optional<CharacterPresentationProfile> {
-                      if (json_access::member(profile, "kind") && profile.at("kind") == "model-3d")
+                      if (const auto* kind = json_access::member(profile, "kind");
+                          kind && *kind == "model-3d")
                           return decode_character_model_profile(decoder, profile, profile_pointer);
                       if (!decoder.object(profile, profile_pointer,
                                           {"animationClips", "automaticAnimations", "defaultPoseId",

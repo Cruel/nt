@@ -57,7 +57,7 @@ CharacterBlinkSample step_character_blink(CharacterBlinkSchedule& state,
         state.duration_ms = duration_ms;
         wait_for_primary(state);
     }
-    // Automatic motion is disposable: bound catch-up after an extreme host hitch.
+    // Automatic motion is disposable: bound elapsed time after an extreme host hitch.
     auto remaining = std::min(nonnegative_delta(dt), 60.0) * 1000;
     using Phase = CharacterBlinkSchedule::Phase;
     while (remaining >= state.remaining_ms) {

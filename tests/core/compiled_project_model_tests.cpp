@@ -208,14 +208,17 @@ TEST_CASE("Model Character profiles validate prepared selectors and declare Mode
                              {{0, 0}},
                              {{"smile", {{0, 0}}}}};
     model.ozz_clip_count = 1;
+    model.structure_hash = std::string(64, 'a');
     model.clip_keys.emplace("Idle", 0);
     model.node_keys.emplace("Root", 0);
     model.active_node_count = 1;
     auto spawn = std::make_shared<ModelSpawnCatalog>(
-        ModelSpawnCatalog{0, {{"Scene", model, {0}, {{0, {}}}, {}, {{"Root", 0}}}}, "revision"});
+        ModelSpawnCatalog{0,
+                          {{"Scene", model, {0}, {{0, {}}}, {}, {{"Root", 0}}}},
+                          "sha256:" + std::string(64, 'b')});
     input.assets.push_back({asset_id,
                             compiled::AssetKind::Model,
-                            "assets/hero.glb",
+                            "assets/.prepared-models/hero-model/model.ntpm",
                             {},
                             std::nullopt,
                             std::nullopt,

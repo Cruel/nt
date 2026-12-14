@@ -3252,11 +3252,15 @@ private:
 
     void validate_characters()
     {
-        for (std::size_t index = 0; index < m_input.characters.size(); ++index) {
-            const auto& character = m_input.characters[index];
-            const auto path = item("/definitions/characters", index);
-            validate_assignments(character, PropertyOwnerKind::Character, path);
-            validate_inventories(character.inventories, path + "/inventories");
+        // Archetype configurations can introduce Model Profiles even when no
+        // declared Character currently instantiates them. Validate their
+        // presentation references before admitting their resource closure.
+        const auto validate = [&](const CharacterDefinition& character, const std::string& path,
+                                  bool archetype) {
+            if (!archetype) {
+                validate_assignments(character, PropertyOwnerKind::Character, path);
+                validate_inventories(character.inventories, path + "/inventories");
+            }
             std::unordered_set<CharacterPresentationProfileId> profiles;
             std::unordered_set<CharacterExpressionId> expressions;
             std::unordered_set<CharacterAppearanceId> appearances;
@@ -3652,9 +3656,19 @@ private:
             if (character.defaults.idle_id && !idles.contains(*character.defaults.idle_id))
                 error("compiled_project.unresolved_nested_reference", "Default idle is missing.",
                       path + "/defaults/idleId");
-            validate_character_location(character.initial_world_state.location,
-                                        path + "/initialWorldState/location");
-        }
+            if (!archetype)
+                validate_character_location(character.initial_world_state.location,
+                                            path + "/initialWorldState/location");
+        };
+        for (std::size_t index = 0; index < m_input.characters.size(); ++index)
+            validate(m_input.characters[index], item("/definitions/characters", index), false);
+        for (std::size_t index = 0; index < m_input.archetypes.size(); ++index)
+            if (const auto* character =
+                    std::get_if<CharacterDefinition>(&m_input.archetypes[index].configuration);
+                character && std::ranges::any_of(character->profiles, [](const auto& profile) {
+                    return profile.model.has_value();
+                }))
+                validate(*character, item("/archetypes", index) + "/configuration", true);
     }
 
     void validate_rooms()

@@ -49,7 +49,7 @@ void collect_material_ids(const CompiledProject& project, std::unordered_set<std
     for (const auto& layout : project.layouts())
         for (const auto& application : layout.dependencies.materials)
             ids.insert(application.material.text());
-    for (const auto& character : project.characters()) {
+    const auto add_character = [&](const compiled::CharacterDefinition& character) {
         for (const auto& profile : character.profiles) {
             if (profile.model)
                 for (const auto& [slot, application] : profile.model->material_overrides) {
@@ -76,7 +76,16 @@ void collect_material_ids(const CompiledProject& project, std::unordered_set<std
             add_overrides(expression);
         for (const auto& appearance : character.appearances)
             add_overrides(appearance);
-    }
+    };
+    for (const auto& character : project.characters())
+        add_character(character);
+    for (const auto& archetype : project.archetypes())
+        if (const auto* character =
+                std::get_if<compiled::CharacterDefinition>(&archetype.configuration);
+            character && std::ranges::any_of(character->profiles, [](const auto& profile) {
+                return profile.model.has_value();
+            }))
+            add_character(*character);
     add(project.settings().room_navigation_transition.material);
     for (const auto& room : project.rooms()) {
         add(room.background.material);

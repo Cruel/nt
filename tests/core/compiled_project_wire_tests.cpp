@@ -876,6 +876,90 @@ TEST_CASE("Explicit Input Region highlight masks have tolerance-independent grap
     CHECK_FALSE(decode_compiled_project(document));
 }
 
+TEST_CASE(
+    "Compiled Model Character Profiles decode sparse semantic axes and reject invalid targets",
+    "[character][model]")
+{
+    auto document = fixture("scene-program");
+    document["resources"]["assets"].push_back(nlohmann::json::parse(R"({
+      "id":"hero-model","kind":"model","path":"assets/.prepared-models/hero-model/model.ntpm",
+      "aliases":[],
+      "modelSpawn":{
+        "sourceRevision":"sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "defaultScene":0,"scenes":[{
+          "name":"Scene","roots":[0],"nodeMaterials":[{"node":0,"slots":[]}],
+          "rootKeys":{"Root":0},"textureKeys":{},"unlitMaterials":[],
+          "model":{
+            "asset":{"kind":"asset","id":"hero-model"},"scene":0,"activeNodeCount":1,
+            "ozzClipCount":1,
+            "structureHash":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "clipKeys":{"Idle":0},"nodeKeys":{"Root":0},
+            "playbackCatalog":{"nodeCount":1,"writableNodes":[0],"nodeParents":[null],
+              "morphChannels":[{"mesh":0,"target":0}],
+              "morphKeys":{"Smile":[{"mesh":0,"target":0}]},
+              "clips":[{"duration":1,"channels":[],"morphChannels":[{"mesh":0,"target":0}]}]
+            }
+          }
+        }]
+      }
+    })"));
+    auto& hero = document["definitions"]["characters"][0];
+    hero["profiles"].push_back(nlohmann::json::parse(R"({
+      "id":"world","kind":"model-3d","asset":{"kind":"asset","id":"hero-model"},
+      "scene":"Scene","roots":["Root"],"layerMasks":{"face":["Root"]},
+      "defaultPoseId":"idle","poses":[{"id":"idle","clip":"Idle","morphWeights":{"Smile":0.5}}],
+      "automaticAnimations":{
+        "blink":{"mode":"random-range","minIntervalMs":1000,"maxIntervalMs":2000,
+          "morphWeights":{"Smile":1}},
+        "speaking":{"clip":"Idle","layerMask":"face"}
+      }
+    })"));
+    hero["expressions"][0]["profiles"].push_back(nlohmann::json::parse(
+        R"({"profileId":"world","morphWeights":{"Smile":0.25},"fadeMs":100})"));
+    const auto decoded = decode_compiled_project(document);
+    if (!decoded)
+        for (const auto& diagnostic : decoded.error())
+            WARN(diagnostic.code << ": " << diagnostic.message << " at "
+                                 << diagnostic.json_pointer);
+    REQUIRE(decoded);
+    const auto* character = decoded.value().find_character(CharacterId::create("hero").value());
+    REQUIRE(character);
+    const auto& profile = character->profiles.back();
+    REQUIRE(profile.model);
+    CHECK(profile.kind() == CharacterProfileKind::Model3D);
+    CHECK(profile.model->cast_shadows);
+    CHECK(profile.model->receive_shadows);
+    REQUIRE(profile.model->blink);
+    CHECK(profile.model->blink->close_ms == 70);
+    CHECK(profile.model->blink->hold_ms == 50);
+    CHECK(profile.model->blink->open_ms == 90);
+    CHECK(profile.model->blink->timing.mode == CharacterBlinkMode::RandomRange);
+    REQUIRE(profile.model->speaking);
+    CHECK(profile.model->speaking->sync_mode == SpeechSyncMode::Auto);
+    REQUIRE(profile.poses.front().model);
+    CHECK(profile.poses.front().model->rate == 1);
+    REQUIRE(character->expressions.front().profiles.back().model);
+    CHECK(character->expressions.front().profiles.back().model->fade_ms == 100);
+    auto& wire_profile = hero["profiles"].back();
+    SECTION("Mixed blink targets")
+    {
+        wire_profile["automaticAnimations"]["blink"]["clip"] = "Idle";
+    }
+    SECTION("Unknown expression morph")
+    {
+        hero["expressions"][0]["profiles"].back()["morphWeights"]["Missing"] = 1;
+    }
+    SECTION("Invalid speech mask")
+    {
+        wire_profile["automaticAnimations"]["speaking"]["layerMask"] = "missing";
+    }
+    SECTION("Layered fields in a Model Profile")
+    {
+        wire_profile["layers"] = nlohmann::json::array();
+    }
+    CHECK_FALSE(decode_compiled_project(document));
+}
+
 TEST_CASE("Compiled Model attachments validate references and declare only reachable features",
           "[model][model-ozz]")
 {
