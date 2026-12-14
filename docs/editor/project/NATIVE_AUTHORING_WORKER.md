@@ -46,6 +46,9 @@ Idle semantic maintenance cannot advance this proof. Only an exact generation ma
 proved label-only change may retain those external inputs. Older ledgers without the proof
 rebuild those inputs while independently keyed font and shader evidence remains eligible for reuse.
 
+See the [#828 pre-cutover transport baseline](../performance/WORKING_VALIDATION_TRANSPORT_BASELINE_828.md)
+for measured behavior and limitations of this protocol.
+
 The native working-validation seam is the production validation route:
 `workingValidationProjection` on the authoring addon publishes an acknowledged,
 source-fenced projection with independently identified complete-Project, source-revision,

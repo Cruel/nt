@@ -1,0 +1,319 @@
+#!/usr/bin/env node
+// Pre-cutover transport witness for #817. Run from the baseline checkout,
+// not against the replacement protocol after the cutover.
+import assert from 'node:assert/strict';
+import { spawn, execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { once } from 'node:events';
+import { createReadStream, readFileSync } from 'node:fs';
+import { cp, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
+import { createRequire } from 'node:module';
+import { tmpdir, hostname, cpus, totalmem, release } from 'node:os';
+import path from 'node:path';
+import { performance } from 'node:perf_hooks';
+import {
+  WORKING_VALIDATION_MAX_REQUEST_BYTES,
+  workingValidationRequest,
+} from '../src/shared/working-validation-worker-contract.ts';
+
+const [cliArg, addonArg, fixtureArg, selected = 'all', mode = 'transport', repeatArg = '50'] =
+  process.argv.slice(2);
+assert.ok(
+  cliArg && addonArg && fixtureArg,
+  'Expected <cli> <addon> <Feature Lab> [workload] [transport|admission] [paragraph repeats]',
+);
+assert.ok(mode === 'transport' || mode === 'admission', 'Unknown measurement mode');
+const paragraphRepeats = Number(repeatArg);
+assert.ok(Number.isSafeInteger(paragraphRepeats) && paragraphRepeats > 0);
+const [cli, addon, fixture] = [cliArg, addonArg, fixtureArg].map((file) => path.resolve(file));
+const native = createRequire(import.meta.url)(addon);
+const workloads = [
+  { name: 'fixture-smoke', records: 312, bytes: 106000 },
+  { name: '500-10m-short-lines', records: 500, bytes: 10_000_000, fixedRepeats: 5 },
+  { name: 'feature-lab', records: 0, bytes: 0 },
+  { name: '500-10m', records: 500, bytes: 10_000_000 },
+  { name: '5000-10m', records: 5000, bytes: 10_000_000 },
+  { name: '5000-50m', records: 5000, bytes: 50_000_000 },
+];
+const log = (value) => console.log(JSON.stringify(value));
+const ms = (start) => Math.round((performance.now() - start) * 100) / 100;
+
+async function sha256(file) {
+  const hash = createHash('sha256');
+  for await (const chunk of createReadStream(file)) hash.update(chunk);
+  return hash.digest('hex');
+}
+
+function memory(pid) {
+  try {
+    const status = readFileSync(`/proc/${pid}/status`, 'utf8');
+    return Number(status.match(/^VmHWM:\s+(\d+)/m)?.[1] ?? 0) * 1024;
+  } catch {
+    return null;
+  }
+}
+
+async function prepare(root, workload) {
+  await cp(fixture, root, { recursive: true });
+  await rm(path.join(root, '.noveltea'), { recursive: true, force: true });
+  const files = await readdir(path.join(root, 'records'), { recursive: true });
+  const existing = files.filter((file) => file.endsWith('.yaml')).length;
+  const added = Math.max(0, workload.records - existing);
+  let textBytes = 0;
+  for (let index = 0; index < added; index++) {
+    const id = `transport-dialogue-${index}`;
+    // Actual authored lines, formatted text, existing Character dependency and
+    // named localized message. Do not inflate the Project with inert metadata.
+    const target = Math.ceil(workload.bytes / added);
+    let lines = '';
+    let current = 0;
+    for (let line = 0; current < target; line++) {
+      const paragraph = (
+        `Chapter ${index + 1}, exchange ${line + 1}. [b]The letter[/b] arrived before dawn. ` +
+        'The guide waits by the window, considering the reply. [i]Read it carefully.[/i] '
+      ).repeat(
+        workload.fixedRepeats ?? Math.min(paragraphRepeats, Math.ceil((target - current) / 140)),
+      );
+      const bytes = Buffer.byteLength(paragraph);
+      textBytes += bytes;
+      current += bytes;
+      lines +=
+        `        - id: line-${line}\n          type: line\n          text:\n` +
+        `            text: ${JSON.stringify(paragraph)}\n            markup: active-text\n`;
+    }
+    lines +=
+      '        - id: localized\n          type: line\n          text:\n            localized: lab.read\n';
+    await writeFile(
+      path.join(root, 'records', 'dialogues', `${id}.yaml`),
+      `id: ${id}\nlabel: Transport dialogue ${index}\ndata:\n  displayName: Transport dialogue ${index}\n` +
+        '  defaultSpeaker: pilot-guide\n  entryBlockId: intro\n  blocks:\n' +
+        '    - id: intro\n      type: sequence\n      segments:\n' +
+        lines +
+        '  edges: []\n  completion:\n    kind: scene\n    id: interview-completion\n',
+    );
+  }
+  return {
+    records: existing + added,
+    textBytes,
+    fixedParagraphRepeats: workload.fixedRepeats,
+    id: added ? 'transport-dialogue-0' : 'interview-hidden',
+  };
+}
+
+async function* replies(stdout) {
+  let buffer = Buffer.alloc(0);
+  for await (const chunk of stdout) {
+    buffer = Buffer.concat([buffer, chunk]);
+    while (buffer.length >= 4) {
+      const length = buffer.readUInt32BE();
+      if (buffer.length < length + 4) break;
+      yield { value: JSON.parse(buffer.subarray(4, length + 4)), bytes: length + 4 };
+      buffer = buffer.subarray(length + 4);
+    }
+  }
+  assert.equal(buffer.length, 0);
+}
+
+async function measure(workload) {
+  const temp = await mkdtemp(path.join(tmpdir(), 'nt-828-baseline-'));
+  const root = path.join(temp, 'project');
+  let handle;
+  let child;
+  let exited;
+  try {
+    const dataset = await prepare(root, workload);
+    log({ workload: workload.name, ...dataset });
+    const started = performance.now();
+    handle = native.open(root);
+    let revision = JSON.parse(native.snapshot(handle)).workingRevision;
+    log({ state: 'open', ms: ms(started), addonPeakRss: memory(process.pid) });
+    if (mode === 'admission') {
+      const start = performance.now();
+      const validated = JSON.parse(native.validateWorking(handle, revision));
+      log({
+        state: 'admission-only',
+        semanticValid: validated.semanticValid,
+        ms: ms(start),
+        diagnostics: validated.diagnostics.filter((item) => item.severity === 'error').slice(0, 10),
+        work: validated.work,
+        addonPeakRss: memory(process.pid),
+      });
+      return;
+    }
+    child = spawn(cli, ['__editor-native', 'working-validation-worker'], {
+      stdio: ['pipe', 'pipe', 'pipe'],
+    });
+    exited = once(child, 'close');
+    child.stderr.pipe(process.stderr);
+    const response = replies(child.stdout);
+    let acknowledged = null;
+    let knownDiagnosticsId = null;
+    const send = async (request) => {
+      const body = Buffer.from(JSON.stringify(request));
+      if (request.type === 'validate')
+        log({
+          state: 'request-start',
+          requestId: request.requestId,
+          attemptedBytes: body.length + 4,
+          completeDomain: request.domains.completeProject !== 'unchanged',
+          frameLimitExceeded: body.length > WORKING_VALIDATION_MAX_REQUEST_BYTES,
+        });
+      if (body.length > WORKING_VALIDATION_MAX_REQUEST_BYTES)
+        return { status: 'unsupported-frame-limit', attemptedBytes: body.length + 4, sentBytes: 0 };
+      const header = Buffer.alloc(4);
+      header.writeUInt32BE(body.length);
+      child.stdin.write(header);
+      child.stdin.write(body);
+      const next = await response.next();
+      assert.equal(next.done, false, 'Worker closed before acknowledgment');
+      return { ...next.value.value, sentBytes: body.length + 4, receivedBytes: next.value.bytes };
+    };
+    assert.equal(
+      (await send({ protocolVersion: 1, type: 'init', projectRoot: root, sessionId: 'baseline' }))
+        .status,
+      'ok',
+    );
+    const observe = async (state) => {
+      const start = performance.now();
+      const validated = JSON.parse(native.validateWorking(handle, revision));
+      const stage1Ms = ms(start);
+      if (!validated.semanticValid) {
+        log({
+          state,
+          stage1Ms,
+          semanticValid: false,
+          sentBytes: 0,
+          diagnosticCount: validated.diagnostics.length,
+          diagnostics: validated.diagnostics
+            .filter((item) => item.severity === 'error')
+            .slice(0, 5),
+          work: validated.work,
+          addonPeakRss: memory(process.pid),
+        });
+        return 'invalid';
+      }
+      const projectionStart = performance.now();
+      const raw = native.workingValidationProjection(handle, revision);
+      const target = JSON.parse(raw);
+      const projectionMs = ms(projectionStart);
+      const request = workingValidationRequest(
+        state,
+        target,
+        acknowledged,
+        true,
+        knownDiagnosticsId,
+      );
+      const exchangeStart = performance.now();
+      const ack = await send(request);
+      const workerMs = ms(exchangeStart);
+      if (ack.status === 'ok') {
+        acknowledged = target;
+        knownDiagnosticsId = ack.diagnosticsId ?? null;
+      }
+      log({
+        state,
+        status: ack.status,
+        error: ack.error,
+        semanticValid: true,
+        stage1Ms,
+        projectionMs,
+        workerMs,
+        totalMs: ms(start),
+        addonJsonBytes: Buffer.byteLength(raw),
+        completeDomainTransfers: Number(
+          request.domains.completeProject !== 'unchanged' && ack.sentBytes > 0,
+        ),
+        sentBytes: ack.sentBytes,
+        receivedBytes: ack.receivedBytes,
+        attemptedBytes: ack.attemptedBytes,
+        diagnosticCount: ack.diagnostics?.length,
+        diagnosticReuse: ack.diagnosticsUnchanged,
+        stage1Work: validated.work,
+        downstreamWork: ack.work,
+        addonPeakRss: memory(process.pid),
+        workerPeakRss: memory(child.pid),
+      });
+      return ack.status;
+    };
+    const patch = (operation, pointer, value) => {
+      const start = performance.now();
+      const result = JSON.parse(
+        native.patch(handle, revision, JSON.stringify([{ operation, path: pointer, value }])),
+      );
+      assert.equal(result.accepted, true, JSON.stringify(result).slice(0, 1500));
+      revision = result.workingRevision;
+      log({ state: 'patch', pointer, ms: ms(start), addonPeakRss: memory(process.pid) });
+    };
+    const first = await observe('cold-saved');
+    if (first !== 'ok') return;
+    assert.equal(await observe('warm-saved'), 'ok');
+    const prefix = `/dialogues/${dataset.id}`;
+    // Replace the actual line rather than edit only its label.
+    const text =
+      dataset.id === 'interview-hidden'
+        ? 'Continue to the completion tour.'
+        : 'A revised [b]letter[/b].';
+    patch('replace', `${prefix}/data/blocks/0/segments/0/text`, text);
+    assert.equal(await observe('dirty-edit'), 'ok');
+    assert.equal(await observe('warm-dirty'), 'ok');
+    patch('replace', `${prefix}/data/defaultSpeaker`, 'transport-missing-character');
+    assert.equal(await observe('invalid'), 'invalid');
+    patch('replace', `${prefix}/data/defaultSpeaker`, 'pilot-guide');
+    assert.equal(await observe('repair'), 'ok');
+    const startSave = performance.now();
+    const saved = JSON.parse(
+      native.saveOwners(
+        handle,
+        revision,
+        JSON.stringify([`dialogues/${dataset.id}`]),
+        false,
+        'keep',
+      ),
+    );
+    assert.equal(saved.accepted, true, JSON.stringify(saved).slice(0, 1500));
+    revision = saved.snapshot.workingRevision;
+    log({ state: 'save', ms: ms(startSave) });
+    assert.equal(await observe('saved-after-edit'), 'ok');
+  } finally {
+    if (child) {
+      child.stdin.end();
+      await exited;
+    }
+    if (handle) native.close(handle);
+    await rm(temp, { recursive: true, force: true });
+  }
+}
+
+log({
+  revision: execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim(),
+  cli,
+  cliSha256: await sha256(cli),
+  addon,
+  addonSha256: await sha256(addon),
+  host: hostname(),
+  kernel: release(),
+  node: process.version,
+  cpu: cpus()[0]?.model,
+  cpuCount: cpus().length,
+  ramBytes: totalmem(),
+  frameLimit: WORKING_VALIDATION_MAX_REQUEST_BYTES,
+  paragraphRepeats,
+  methodology:
+    'real addon and persistent worker; synchronous addon call duration is a command-lane latency proxy, not renderer input latency; Linux VmHWM is per-process lifetime peak',
+});
+assert.ok(
+  selected === 'all' || workloads.some(({ name }) => name === selected),
+  'Unknown workload',
+);
+for (const workload of workloads.filter(
+  ({ name }) =>
+    (selected === 'all' && name !== 'fixture-smoke' && name !== '500-10m-short-lines') ||
+    selected === name,
+)) {
+  try {
+    await measure(workload);
+  } catch (error) {
+    log({ workload: workload.name, error: String(error) });
+    process.exitCode = 1;
+  }
+}
