@@ -666,10 +666,10 @@ AssetWorldPresentationResourceResolver::resolve_model(const core::Model& model)
     lease->mark_used_on_owner();
     PreparedStageModel resource{*lease, {}};
     resource.overrides = model.material_overrides;
-    for (const auto& [slot, override] : model.material_overrides) {
-        if (!override.application)
+    for (auto& [slot, pipeline] : resource.overrides) {
+        if (!pipeline.application)
             continue;
-        const auto& app = *override.application;
+        const auto& app = *pipeline.application;
         auto resolved = resolve_world_mesh(std::nullopt, app.material, "Model material slot");
         if (!resolved)
             return Result::failure(std::move(resolved).error());
@@ -677,7 +677,6 @@ AssetWorldPresentationResourceResolver::resolve_model(const core::Model& model)
             return Result::failure(
                 {{"model.material_missing", "Model slot Material lease missing."}});
         PreparedModelSlotMaterial prepared{app, *resolved.value().material_lease, {}, {}};
-        auto& pipeline = resource.overrides.at(slot);
         const auto* definition = prepared.material.asset().definition;
         if (definition) {
             if (!pipeline.alpha_mode && definition->alpha_mode_authored)
