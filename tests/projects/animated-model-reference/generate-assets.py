@@ -1,0 +1,97 @@
+#!/usr/bin/env python3
+"""Deterministic 256-joint, sparse morph and scalar curve witness source."""
+import argparse
+import runpy
+import struct
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent
+helpers = runpy.run_path(str(ROOT.parent / "model-reference/generate-assets.py"))
+Model = helpers["Model"]
+
+
+def animated_model(masked=False):
+    m = Model()
+    m.document["asset"]["generator"] = "NovelTea Animated Model Reference"
+    m.document["extensionsUsed"] = ["KHR_materials_unlit"]
+    root = m.node("Rig")
+    joints = [m.node(f"Joint{i:03}") for i in range(256)]
+    m.document["nodes"][root]["children"] = joints
+    skin = m.add("skins", {"name": "FullPalette", "skeleton": root, "joints": joints})
+    mesh_nodes = []
+    for name, x, color in (("Left", -2, [1, 0, 0, 1]), ("Right", 2, [0, 1, 0, 1])):
+        if masked and name == "Right":
+            texture = m.texture(helpers["stripes"]((255, 255, 255, 0),
+                                                    (255, 255, 255, 255), True), 33071)
+            material = m.material(name, color, alpha="MASK", cutoff=.5,
+                                  texture=texture, double_sided=True)
+        else:
+            material = m.material(name, color, double_sided=True)
+        positions = [x - .5, -.5, 0, x + .5, -.5, 0, x + .5, .5, 0,
+                     x - .5, -.5, 0, x + .5, .5, 0, x - .5, .5, 0]
+        attrs = {
+            "POSITION": m.floats(positions, "VEC3", [x - .5, -.5, 0], [x + .5, .5, 0]),
+            "NORMAL": m.floats([0, 0, 1] * 6, "VEC3"),
+            "TANGENT": m.floats([1, 0, 0, 1] * 6, "VEC4"),
+            "TEXCOORD_0": m.floats([0, 1, 1, 1, 1, 0, 0, 1, 1, 0, 0, 0], "VEC2"),
+            "JOINTS_0": m.add("accessors", {
+                "bufferView": m.view(bytes([255, 0, 0, 0] * 6)),
+                "componentType": 5121, "count": 6, "type": "VEC4"}),
+            "WEIGHTS_0": m.floats([1, 0, 0, 0] * 6, "VEC4"),
+        }
+        # Only the upper edge is displaced; the lower edge must stay fixed.
+        # Use genuinely sparse glTF accessors without a dense base buffer.
+        indices = m.view(bytes([2, 4, 5]))
+        targets = {}
+        for semantic, delta in (("POSITION", [0, 1, 0]), ("NORMAL", [0, .25, 0]),
+                                ("TANGENT", [0, .125, 0])):
+            accessor = {"componentType": 5126, "count": 6, "type": "VEC3",
+                        "sparse": {"count": 3,
+                                   "indices": {"bufferView": indices, "componentType": 5121},
+                                   "values": {"bufferView": m.view(struct.pack("<9f", *(delta * 3)))}}}
+            if semantic == "POSITION":
+                accessor.update(min=[0, 0, 0], max=[0, 1, 0])
+            targets[semantic] = m.add("accessors", accessor)
+        mesh = m.add("meshes", {"name": name, "weights": [0],
+                               "extras": {"targetNames": ["stretch"]},
+                               "primitives": [{"attributes": attrs, "material": material,
+                                               "targets": [targets]}]})
+        mesh_nodes.append(m.node(name, mesh, skin=skin))
+    m.add("scenes", {"name": "Main", "nodes": [root, *mesh_nodes]})
+    m.document["scene"] = 0
+    m.clip("Slide", [joints[-1]], "translation", [0, 0, 0, 2, 0, 0])
+    m.clip("MirrorScale", [joints[-1]], "scale", [-1, .5, 1, -1, .5, 1])
+    time = m.floats([0, 1, 2], "SCALAR", [0], [2])
+    for name, interpolation, values in (
+        ("Step", "STEP", [0, 1, 0]),
+        ("Linear", "LINEAR", [0, 1, 0]),
+        # Three scalars per key: in tangent, value, out tangent.
+        ("Cubic", "CUBICSPLINE", [0, 0, 0, 0, 1, 0, 0, 0, 0]),
+    ):
+        output = m.floats(values, "SCALAR")
+        m.add("animations", {
+            "name": name,
+            "samplers": [{"input": time, "output": output, "interpolation": interpolation}],
+            "channels": [{"sampler": 0, "target": {"node": node, "path": "weights"}}
+                         for node in mesh_nodes],
+        })
+    return m.glb()
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--check", action="store_true")
+    args = parser.parse_args()
+    for name, masked in (("animated", False), ("shadow-casters", True)):
+        destination = ROOT / f"assets/models/{name}.glb"
+        expected = animated_model(masked)
+        if args.check:
+            if not destination.is_file() or destination.read_bytes() != expected:
+                raise SystemExit(f"Generated asset differs: {destination}")
+        else:
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            destination.write_bytes(expected)
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,8 @@
+id: deformation
+label: Deformation
+data:
+  displayName: Deformation
+  stages:
+    - {slotId: model, stage: deformation}
+  features:
+    - {id: tracked-joint, label: Tracked joint, traits: [], localProperties: [], defaultProperties: [], inventories: []}

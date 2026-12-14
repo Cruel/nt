@@ -1,0 +1,8 @@
+id: shadow-casters
+label: Opaque and masked animated shadow casters
+data:
+  kind: model
+  source: {type: project-file, path: assets/models/shadow-casters.glb}
+  mimeType: model/gltf-binary
+  extension: .glb
+  imageMetadata: null

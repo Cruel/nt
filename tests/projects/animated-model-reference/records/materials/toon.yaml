@@ -1,0 +1,9 @@
+id: toon
+label: Cel and rim
+data:
+  base: {kind: preset, preset: engine-3d-toon}
+  parameters:
+    u_baseColorFactor: {value: [0.2, 0.6, 0.9, 1]}
+    u_toonBands: {value: [3, 0.5, 0.05, 0.25]}
+    u_toonSpecRim: {value: [32, 3, 0.4, 1]}
+    u_rimColor: {value: [1, 0.2, 0.1, 1]}

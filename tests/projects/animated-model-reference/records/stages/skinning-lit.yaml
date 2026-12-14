@@ -1,0 +1,52 @@
+id: skinning-lit
+label: Skinning through all four Engine3D Material paths
+data:
+  space: world-3d
+  toneMapping: none
+  nodes:
+    - id: camera
+      transform: {position: [0, 0, 10]}
+      camera: {projection: orthographic-3d, verticalSize: 9, near: 0.1, far: 100}
+    - id: fill
+      light: {kind: hemisphere, intensity: 0.35}
+    - id: key
+      transform: {rotationDeg: [25, -35, 0]}
+      light: {kind: directional, intensity: 1.2}
+    - id: unlit
+      transform: {position: [0, 3, 0], scale: [0.7, 0.7, 0.7]}
+      model:
+        asset: animated
+        scene: Main
+        clips:
+          - {clip: Slide, layer: 0, clock: gameplay, loopMode: once}
+          - {clip: Linear, layer: 1, clock: gameplay, loopMode: once}
+    - id: pbr
+      transform: {position: [0, 1, 0], scale: [0.7, 0.7, 0.7]}
+      model:
+        asset: animated
+        scene: Main
+        materialOverrides: {left-material: {material: pbr}, right-material: {material: pbr}}
+        clips:
+          - {clip: Slide, layer: 0, clock: gameplay, loopMode: once}
+          - {clip: Linear, layer: 1, clock: gameplay, loopMode: once}
+    - id: toon
+      transform: {position: [0, -1, 0], scale: [0.7, 0.7, 0.7]}
+      model:
+        asset: animated
+        scene: Main
+        materialOverrides: {left-material: {material: toon}, right-material: {material: toon}}
+        clips:
+          - {clip: MirrorScale, layer: 0, clock: gameplay, loopMode: once}
+          - {clip: Linear, layer: 1, clock: gameplay, loopMode: once}
+    - id: custom
+      transform: {position: [0, -3, 0], scale: [0.7, 0.7, 0.7]}
+      model:
+        asset: animated
+        scene: Main
+        materialOverrides: {left-material: {material: custom}, right-material: {material: custom}}
+        clips:
+          - {clip: Slide, layer: 0, clock: gameplay, loopMode: once}
+          - {clip: Linear, layer: 1, clock: gameplay, loopMode: once}
+  outputs:
+    - camera: {compositionInstances: [], terminal: [camera]}
+      target: {kind: viewport}

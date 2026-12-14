@@ -1,0 +1,41 @@
+# Animated Models V2 certification (#815)
+
+**Status: in progress (2026-12-14).** The initial permanent fixture and
+native witness are implemented. ADR 0016 remains proposed; neither V2
+acceptance nor V3 release qualification is claimed.
+
+Development base: `b325956dcfc5c688ca169bcf1160433f8f464fb7`.
+The Linux Debug native CLI, engine worker and focused preparation helper were
+built in the isolated checkout with `NOVELTEA_ENABLE_MODEL_3D=ON` and
+`NOVELTEA_ENABLE_OZZ_ANIMATION=ON`; worker shaders were staged using
+`noveltea-stage-engine-worker`. CLI SHA-256:
+`640d845c8ef1ae319587f169159f3216f918fc7ce2e31df6cc7cf4434f674c85`.
+These are development results, not a complete clean-revision V2 matrix.
+
+## Evidence and remaining gates
+
+| Gate | Disposition |
+| --- | --- |
+| Procedural fixture | Generated GLB byte check passed. Two meshes, joint 255 of a 256-joint skin, sparse position/normal/tangent deltas, all three scalar interpolation types, lit and shadow Stage records, and a 3D Character profile. |
+| Native admission and deformation | `animated_model_reference_native` passed (90.04 s): asset inspection, multi-mesh morph binding, pinned binding rejection, analytical position and silhouette checks, eight layers with masked additive contributions, STEP/LINEAR/CUBICSPLINE, mirrored and non-uniform skin transforms, mesh visibility, repeated scrub, focused Model and Character pose/appearance renders. |
+| Lit and shadow Stages | Native 1280×720 software OpenGL/llvmpipe smoke renders at 500 ms succeeded for both records. The custom vertex material emitted the expected cannot-cast-shadows warning. Independent lit normal/tangent, shadow counterfactual and zero-scale checks are still required. |
+| Editor WebGL2 | Comparator registered for deformation and layered-blend at 500 and 1200 ms with 3/255 channel and 99.5% matching thresholds, plus independent native/Web geometry expectations. CTest skipped because the isolated checkout has no built Web artifact. The full five named regions are not yet covered. |
+| Renderer lifetime/counters | Rest morph allocation and Transition Material dual-revision buffer isolation not yet certified. |
+| Runtime Model semantics | Crossfade interruption, Composition morph bindings, dynamic bounds and authoritative joint-tracked input interaction remain to be certified. |
+| Character semantics | Focused CLI pose/appearance verified; Room cast, Scene/Dialogue cues, semantic layer ordering, Gesture/SFX, shared blink PRNG, Voice and ActiveText speech require the integrated live witness. |
+| Six-axis and tooling | Static scrub tested; Save/Load, Rollback, Semantic Skip, Replay, Pause, feature gating, graphics-free link closure, release symbol exclusion and editor viewport raycasting remain to be certified. |
+| Feature Lab applicability | Dedicated animated Model certification belongs here. Feature Lab must pass all authored 2D regression tests with unchanged `sc2:` Save Contract hashes; not yet run. |
+| Matched #653 baseline | Two-leg matched `--check-phase4-gates` report not yet produced. |
+| Remaining build and policy matrix | Full native CTest, Web Debug and Editor Preview builds, release-player build, editor checks/tests, formatting and repository policies remain open. Android debug build/policy is also open: no Java executable or configured ANDROID_HOME was found on this host. No waiver is assumed. |
+
+An initial probe against the older CLI showed correct morph stretching but
+no joint-255 translation. That binary predated the normalized joint attribute
+correction in #813. The fresh native build passed the independent geometric
+oracle without weakening its expected positions. The old-binary result is
+not a failure of the development revision above.
+
+## Acceptance
+
+Complete the remaining fixture witnesses and retain exact-revision evidence
+for all #815 acceptance gates. Do not promote ADR 0016 or close the
+certification ticket based on partial or skipped results.

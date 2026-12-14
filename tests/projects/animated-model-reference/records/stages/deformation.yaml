@@ -1,0 +1,25 @@
+id: deformation
+label: Sparse morph and full skin palette
+data:
+  space: world-3d
+  nodes:
+    - id: camera
+      transform: {position: [0, 0, 10]}
+      camera: {projection: orthographic-3d, verticalSize: 9, near: 0.1, far: 100}
+    - id: model
+      model:
+        asset: animated
+        scene: Main
+        clips:
+          - {clip: Slide, layer: 0, clock: gameplay, loopMode: once}
+          - {clip: Linear, layer: 1, clock: gameplay, loopMode: once}
+      inputRegions:
+        - id: tracked-joint
+          shape: box
+          modelNode: driven-joint
+          minimum: [-0.1, -0.1, -0.1]
+          maximum: [0.1, 0.1, 0.1]
+          target: {kind: feature, room: deformation, feature: tracked-joint}
+  outputs:
+    - camera: {compositionInstances: [], terminal: [camera]}
+      target: {kind: viewport}
