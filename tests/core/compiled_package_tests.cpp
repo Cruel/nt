@@ -12,6 +12,7 @@
 
 #include <nlohmann/json.hpp>
 
+#include <algorithm>
 #include <fstream>
 #include <iterator>
 #include <string>
@@ -295,8 +296,10 @@ TEST_CASE("strict package shader manifest admits only valid Engine3D pipeline fi
     REQUIRE(decoded.has_value());
     const auto& materials = decoded.value().materials;
     REQUIRE(materials.size() == 4);
-    const auto& world = materials.back();
-    REQUIRE(world.id.string() == "world");
+    const auto it = std::ranges::find_if(
+        materials, [](const auto& material) { return material.id.string() == "world"; });
+    REQUIRE(it != materials.end());
+    const auto& world = *it;
     CHECK(world.alpha_mode == MaterialAlphaMode::Mask);
     CHECK(world.alpha_cutoff == 0.25f);
     CHECK(world.double_sided);
