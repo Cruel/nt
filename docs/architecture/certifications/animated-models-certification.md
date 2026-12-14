@@ -19,14 +19,14 @@ These are development results, not a complete clean-revision V2 matrix.
 | Procedural fixture | Generated GLB byte check passed. Two meshes, joint 255 of a 256-joint skin, sparse position/normal/tangent deltas, all three scalar interpolation types, lit and shadow Stage records, a singular weighted-skin-basis asset, and a semantic 3D Character Room. |
 | Native admission and deformation | `animated_model_reference_native` passed (90.04 s): asset inspection, multi-mesh morph binding, pinned binding rejection, analytical position and silhouette checks, eight layers with masked additive contributions, STEP/LINEAR/CUBICSPLINE, mirrored and non-uniform skin transforms, mesh visibility, repeated scrub, focused Model and Character pose/appearance renders. |
 | Lit and shadow Stages | Expanded native CTest passed (309.10 s). Independent normal/tangent encoding, mirrored/nonuniform skinning and singular weighted-basis fallback passed. Lit opaque and masked shadows passed; disabling casting or removing the silhouette morph removed the corresponding shadow. |
-| Editor WebGL2 | Fresh `web-editor-preview` build and `cxx-policy` passed. Aggregate native/Web readbacks at clean checkout `4b1eb55b3` passed all 70 compared regions, with 100% matching pixels and zero maximum channel error (thresholds: 99.5%, 3/255); six Stages, 500 and 1200 ms, repeated scrub. Rebuild the Web artifact and rerun on the final acceptance revision. |
+| Editor WebGL2 | Fresh `web-editor-preview` build and `cxx-policy` passed earlier. Aggregate native/Web readbacks at clean checkout `5f99b4fa6` passed all 70 compared regions, with 100% matching pixels and zero maximum channel error (thresholds: 99.5%, 3/255); six Stages, 500 and 1200 ms, repeated scrub. The retained Web artifact predates observer-only native changes; rebuild it and rerun on the final acceptance revision. |
 | Renderer lifetime/counters | Actual Debug-player rest witness passed: zero dynamic morph vertex-buffer allocations across 11 observed frames with two independent zero-weight Model occurrences. Transition Material dual-revision buffer isolation remains open. |
 | Runtime Model semantics | Actual Debug-player two-mesh Composition morph binding, analytically expanded dynamic bounds and authoritative joint-tracked input region hit passed at 500 and 1200 ms. Recorded durable morph override replay passed. Live interrupted TRS and scalar crossfades passed 97 samples, preserving the visual result at both admission cuts while gameplay picking follows the incoming pose; Save/Load and Semantic Skip settle the incoming writers. The broader blocked-tracking negative witness remains open. |
 | Character semantics | Focused CLI pose/appearance and native plus interactive Web Room cast readbacks at 500 and 1200 ms passed independent position, Idle additive translation, Expression morph and Appearance visibility expectations. Live Scene actor Pose, Dialogue text-driven mouth morph with locked pause and input wait, finite Gesture, appearance hiding and return to Rest passed. Live fixed interval, independent random double-blink streams, Save preservation and Load reset passed 220 samples across three model-3d cast occurrences. Gesture SFX, Voice RMS, looping speech clip, separate non-mouth expression preservation, layered-2d random blink and further automatic clock history checks remain open. |
 | Six-axis and tooling | Permanent six-axis Stage with a two-mesh Composition morph binding passed targeted native/Web parity (eight exact region matches). Actual Debug-player Save/Load, Rollback, Semantic Skip, Replay and Pause passed, with independent static-scrub and live 30/60 Hz cadence oracles at 500 and 1200 ms. Feature gating, graphics-free link closure, release symbol exclusion and editor viewport raycasting remain to be certified. |
-| Feature Lab applicability | Dedicated animated Model certification belongs here. Feature Lab must pass all authored 2D regression tests with unchanged `sc2:` Save Contract hashes; not yet run. |
+| Feature Lab applicability | Dedicated animated Model certification belongs here. At `5f99b4fa6`, all 44 authored Feature Lab tests passed; independent package exports using the historical #805 and current identity-bound CLIs yielded the identical `sc2:9f3ce26570183f77a2a144b5d6c8aaeb` Save Contract. |
 | Matched #653 baseline | Two-leg matched `--check-phase4-gates` report not yet produced. |
-| Remaining build and policy matrix | Editor Preview build and Web C++ policy passed; full native CTest, Web Debug, release-player build, editor checks/tests and remaining repository policies remain open. Android debug build/policy is also open: no Java executable or configured ANDROID_HOME was found on this host. No waiver is assumed. |
+| Remaining build and policy matrix | Linux Debug targeted builds, C++ formatting, compiler/dependency policy, module boundaries, schema policy and editor checks passed. Full editor suite initially had four failures; all 33 tests in the three affected files passed on targeted rerun after staging the CLI and reducing concurrency. Full green editor rerun, full native CTest, final Web builds, and release-player build remain open. Android debug build/policy is also open: no Java executable or configured ANDROID_HOME was found on this host. No waiver is assumed. |
 
 An initial probe against the older CLI showed correct morph stretching but
 no joint-255 translation. That binary predated the normalized joint attribute
@@ -101,8 +101,44 @@ Expanded live development evidence (CLI and player from the identity-bound
   not voice or layered-2d blink certification.
 
 All three development evidence directories are beneath
-`build/linux-debug/reports/animated-model-reference/`. The expanded
-registered player test must be rerun on the clean checkout.
+`build/linux-debug/reports/animated-model-reference/`.
+
+## Clean implementation revision `5f99b4fa6`
+
+The identity-bound Linux Debug CLI, player and preparation helper were rebuilt
+at this clean implementation revision. All three registered animated-model
+CTests passed: native (238.29 s), Web (99.51 s), and actual Debug player
+(279.64 s). The player passed 13 witness groups, including interrupted fades,
+Character cues and blink clocks. Retained evidence beneath
+`build/linux-debug/reports/animated-model-reference/`:
+
+- `run-kxq60vbj/report.json`: 70 exact native/Web region matches, clean
+  checkout; earlier Web artifact identity is recorded separately.
+- `player-5gysgpxo/witness/player/report.json`: clean checkout, all 13 groups.
+- `feature-lab-5f99b4fa6/test.json`: 44/44 passed, zero blocked, failed or error.
+- `feature-lab-5f99b4fa6/save-contract-comparison.json`: identical Save Contract
+  from independently exported packages of the unchanged Feature Lab project,
+  using historical #805 compiler `9d0881c56773e8ddfc58dbdcfa57b2494f2f4fc0`
+  and current compiler `5f99b4fa65c6e916bb013f6254daabb0054eb17d`, with the same
+  pinned FFmpeg. Both compiler digests and packages are retained.
+- `policy-5f99b4fa6.log`: successful formatting, C++ compiler/dependency,
+  module-boundary and schema-version policy targets.
+- `editor-check-5f99b4fa6.log`: successful editor checks.
+- `editor-test-5f99b4fa6.log`: full editor run, 2847 passed, 291 skipped,
+  four failed across three files. The CLI wrapper expected a staged CLI;
+  candidate revalidation timed out, Interactable creation timed out and Room
+  entrypoint selection did not reach the expected state. This run overlapped
+  native certification and package exports on a heavily loaded host.
+- `editor-failed-files-retest-5f99b4fa6.log`: all 33 tests in the three affected
+  files passed, with two workers and the current native CLI exposed at the
+  expected ignored build path via a symlink. This is a targeted rerun, not a
+  green full editor suite or production CLI packaging attestation. The other
+  failures did not reproduce under reduced concurrency; their exact causes
+  are not established.
+
+These results qualify the recorded implementation revision only. This
+documentation update does not change the implementation. Rebuild and retain
+the complete final matrix after the remaining witness work.
 
 ## Acceptance
 
