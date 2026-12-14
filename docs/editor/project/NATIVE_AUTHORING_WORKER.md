@@ -30,7 +30,8 @@ locations survive main classification and can navigate to the source-file editor
 
 Automatic editor validation and explicit Validate share the native semantic stage and a
 session-owned persistent downstream validation worker. Automatic downstream passes settle for
-250 ms and coalesce pending edits before constructing the full detached projection; explicit Validate skips that delay. No working Project
+250 ms and coalesce pending edits before preparing the acknowledged native generation delta;
+explicit Validate skips that delay. No working Project
 copy or temporary Save is required. The source generation and Project identity are rechecked
 before publication. Pre-admission Project Candidate repair instead uses the saved CLI validation
 adapter in `native-saved-cli-validation.ts`. Candidate Repair does not create a working-validation
@@ -49,10 +50,11 @@ rebuild those inputs while independently keyed font and shader evidence remains 
 See the [#828 pre-cutover transport baseline](../performance/WORKING_VALIDATION_TRANSPORT_BASELINE_828.md)
 for measured behavior and limitations of this protocol.
 
-### #828 native generation foundation (cutover incomplete)
+### Native acknowledged generation transport (#828)
 
-The native ProjectSession now has an internal `working_validation_generation`
-producer. Its session-scoped index retains acknowledged and offered entry
+The native ProjectSession's `working_validation_generation` producer is exposed
+as `workingValidationGeneration(handle, revision, baseProjectionId)` by the
+Node-API addon. Its session-scoped index retains acknowledged and offered entry
 identities, not a second Project tree. It emits replacements and removals
 relative to the acknowledged generation; unknown bases require explicit full
 resynchronization. Record values use the shared complete-preparation record
@@ -67,23 +69,29 @@ The native certification tests `native_authoring_working_generation` and
 `native_authoring_working_generation_feature_lab` reconstruct these fragments
 and compare the result with the existing complete native preparation. They
 assert zero complete-Project preparations and serializations in generation
-capture. Feature Lab's Debug witness emitted 1,512,102 bytes initially,
-201 bytes unchanged, and 3,570 bytes after one Dialogue edit. These are
-native serialized payload sizes, not measured downstream wire traffic.
+capture. The addon returns small JSON metadata plus a dedicated Uint8Array
+of native-serialized replacements/removals. The authoring worker transfers
+its ArrayBuffer to the main process. Main serializes only the small request
+envelope and frames the opaque bytes; it does not reconstruct the Project.
+The native CLI worker applies the changed record/manifest/source fragments
+to its retained compilation projection, checks changed source proofs, and
+evaluates unchanged and label-only semantics from the actual changed records.
+An unknown base forces a fresh native full offer. A source conflict before
+dispatch leaves the already acknowledged worker generation intact.
 
-The new producer is not yet exposed through the Node-API or used by the
-production worker. The remaining cutover must carry its bytes opaquely,
-replace the current domain contract and apply acknowledged fragments on the
-worker side. Changed localization generations still index the effective
-localization aggregate; source-overlay capture also retains its current
-per-source hashing behavior. Large text-heavy end-to-end measurements and
-the full contract/behavioral verification remain outstanding.
+See [#828 cutover transport evidence](../performance/WORKING_VALIDATION_TRANSPORT_CUTOVER_828.md)
+for measured wire traffic and current limitations.
 
 The native working-validation seam is the production validation route:
-`workingValidationProjection` on the authoring addon publishes an acknowledged,
-source-fenced projection with independently identified complete-Project, source-revision,
-overlay, and deletion domains. `noveltea __editor-native working-validation-worker` accepts
-those domains through protocol v1 (four-byte big-endian frame header plus UTF-8 JSON).
+`noveltea __editor-native working-validation-worker` accepts only the current
+protocol v1 validate envelope with `changes: { replacements, removals }`.
+Both are keyed by canonical fragment paths: `/project/<manifest-field>`,
+`/project/<collection>/<record-id>`, independently keyed localization entries,
+and `/sourceRevisions/<path>`, `/overlays/<path>`, `/deletions/<path>`.
+Source paths are encoded as single RFC 6901 tokens. Replacements carry
+complete native record/fragment values; removals are explicit. The previous
+whole-domain digest/data contract is rejected, not a compatibility reader.
+Protocol v1 uses a four-byte big-endian frame header plus UTF-8 JSON.
 Request frames use the high bit as a continuation flag and the remaining 31 bits as
 the length, with a nonzero length of at most 32 MiB per frame. Concatenated request
 payloads form one JSON message; no request is admitted before the final frame. This
@@ -105,8 +113,11 @@ findings and the final source-generation admission proof return to the serialize
 owner; the potentially large downstream diagnostic batch does not. Stage 1 resolves dirty YAML
 origins inside its own source-generation fence, including rejected semantic projections; it does
 not need an admitted downstream projection. The validation child uses below-normal process
-priority where supported, and a superseded running downstream exchange is terminated before
-the latest projection is dispatched. Changed-revision Stage 1 semantic validation runs on a read-only native fork
+priority where supported. Supersession immediately revokes publication of the
+obsolete result, but an already dispatched healthy exchange may finish and
+acknowledge its generation; the newest pending job synchronizes against that
+base. A crashed or timed-out connection is terminated and readmitted.
+Changed-revision Stage 1 semantic validation runs on a read-only native fork
 with independently armed source watches, outside the serialized authoring
 lane. The live owner captures the working revision and admitted sources;
 only that owner may adopt derived validation caches after rechecking both
@@ -116,9 +127,10 @@ results are rejected. The detached operation is serialized with other
 semantic validations, but ordinary command responses may overtake it.
 If independent watcher authority is unavailable, the exact serialized
 validation path remains the correctness fallback. Projection capture still
-runs on the native owner, with cached dirty YAML and contributor assembly. An unchanged working revision can reuse the
-last admitted projection and Stage 1 findings after a fresh native exact-source and watcher
-proof; revoked admission falls back to fresh Stage 1 and projection capture. The downstream
+runs on the native owner, with cached dirty YAML and contributor identities.
+An unchanged working revision can reuse Stage 1 findings after a fresh native
+exact-source and watcher proof, and generates an empty native delta against the
+acknowledged base. Revoked admission requires fresh Stage 1 and generation capture. The downstream
 worker still validates its external dependencies. When the exact projection and downstream
 findings match a batch acknowledged by the main process, the worker returns its diagnostic
 identity instead of retransmitting the findings. Across changed projections, reuse additionally

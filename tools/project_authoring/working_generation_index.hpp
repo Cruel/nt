@@ -48,7 +48,7 @@ public:
         std::shared_ptr<const Generation> target;
         if (origin && origin->identities == current)
             target = origin;
-        else if (offered_ && offered_->identities == current)
+        else if (origin && offered_ && offered_->identities == current)
             target = offered_;
         else {
             if (sequence_ == std::numeric_limits<std::uint64_t>::max())

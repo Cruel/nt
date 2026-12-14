@@ -1,6 +1,6 @@
 #!/usr/bin/env node
-// Pre-cutover transport witness for #817. Run from the baseline checkout,
-// not against the replacement protocol after the cutover.
+// Current native-generation transport witness for #817. The pre-cutover
+// implementation and its results remain available at commit 111be1c4b.
 import assert from 'node:assert/strict';
 import { spawn, execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -13,7 +13,8 @@ import path from 'node:path';
 import { performance } from 'node:perf_hooks';
 import {
   WORKING_VALIDATION_MAX_REQUEST_BYTES,
-  workingValidationRequest,
+  WORKING_VALIDATION_REQUEST_CONTINUATION,
+  workingValidationRequestParts,
 } from '../src/shared/working-validation-worker-contract.ts';
 
 const [cliArg, addonArg, fixtureArg, selected = 'all', mode = 'transport', repeatArg = '50'] =
@@ -34,6 +35,7 @@ const workloads = [
   { name: '500-10m', records: 500, bytes: 10_000_000 },
   { name: '5000-10m', records: 5000, bytes: 10_000_000 },
   { name: '5000-50m', records: 5000, bytes: 50_000_000 },
+  { name: '500-50m-long', records: 500, bytes: 50_000_000, fixedRepeats: 2000 },
 ];
 const log = (value) => console.log(JSON.stringify(value));
 const ms = (start) => Math.round((performance.now() - start) * 100) / 100;
@@ -115,7 +117,7 @@ async function* replies(stdout) {
 }
 
 async function measure(workload) {
-  const temp = await mkdtemp(path.join(tmpdir(), 'nt-828-baseline-'));
+  const temp = await mkdtemp(path.join(tmpdir(), 'nt-828-generation-'));
   const root = path.join(temp, 'project');
   let handle;
   let child;
@@ -148,28 +150,35 @@ async function measure(workload) {
     const response = replies(child.stdout);
     let acknowledged = null;
     let knownDiagnosticsId = null;
-    const send = async (request) => {
-      const body = Buffer.from(JSON.stringify(request));
-      if (request.type === 'validate')
-        log({
-          state: 'request-start',
-          requestId: request.requestId,
-          attemptedBytes: body.length + 4,
-          completeDomain: request.domains.completeProject !== 'unchanged',
-          frameLimitExceeded: body.length > WORKING_VALIDATION_MAX_REQUEST_BYTES,
-        });
-      if (body.length > WORKING_VALIDATION_MAX_REQUEST_BYTES)
-        return { status: 'unsupported-frame-limit', attemptedBytes: body.length + 4, sentBytes: 0 };
-      const header = Buffer.alloc(4);
-      header.writeUInt32BE(body.length);
-      child.stdin.write(header);
-      child.stdin.write(body);
+    const send = async (request, state) => {
+      const parts = Array.isArray(request) ? request : [Buffer.from(JSON.stringify(request))];
+      let sentBytes = 0;
+      let frames = 0;
+      for (const [index, part] of parts.entries()) {
+        for (let offset = 0; offset < part.length;) {
+          const size = Math.min(WORKING_VALIDATION_MAX_REQUEST_BYTES, part.length - offset);
+          const end = offset + size;
+          const header = Buffer.alloc(4);
+          header.writeUInt32BE(
+            size +
+              (end < part.length || index + 1 < parts.length
+                ? WORKING_VALIDATION_REQUEST_CONTINUATION
+                : 0),
+          );
+          child.stdin.write(header);
+          if (!child.stdin.write(part.subarray(offset, end))) await once(child.stdin, 'drain');
+          sentBytes += size + 4;
+          frames++;
+          offset = end;
+        }
+      }
+      if (state) log({ state: 'request-sent', requestId: state, sentBytes, frames });
       const next = await response.next();
       assert.equal(next.done, false, 'Worker closed before acknowledgment');
-      return { ...next.value.value, sentBytes: body.length + 4, receivedBytes: next.value.bytes };
+      return { ...next.value.value, sentBytes, frames, receivedBytes: next.value.bytes };
     };
     assert.equal(
-      (await send({ protocolVersion: 1, type: 'init', projectRoot: root, sessionId: 'baseline' }))
+      (await send({ protocolVersion: 1, type: 'init', projectRoot: root, sessionId: 'generation' }))
         .status,
       'ok',
     );
@@ -193,21 +202,17 @@ async function measure(workload) {
         return 'invalid';
       }
       const projectionStart = performance.now();
-      const raw = native.workingValidationProjection(handle, revision);
-      const target = JSON.parse(raw);
+      const raw = native.workingValidationGeneration(handle, revision, acknowledged);
+      const target = { ...JSON.parse(raw.metadata), payload: raw.payload };
+      assert.equal(target.status, 'ok', raw.metadata);
       const projectionMs = ms(projectionStart);
-      const request = workingValidationRequest(
-        state,
-        target,
-        acknowledged,
-        true,
-        knownDiagnosticsId,
-      );
+      const request = workingValidationRequestParts(state, target, true, knownDiagnosticsId);
       const exchangeStart = performance.now();
-      const ack = await send(request);
+      const ack = await send(request, state);
       const workerMs = ms(exchangeStart);
       if (ack.status === 'ok') {
-        acknowledged = target;
+        assert.equal(ack.acknowledgedProjectionId, target.projectionId);
+        acknowledged = target.projectionId;
         knownDiagnosticsId = ack.diagnosticsId ?? null;
       }
       log({
@@ -219,10 +224,9 @@ async function measure(workload) {
         projectionMs,
         workerMs,
         totalMs: ms(start),
-        addonJsonBytes: Buffer.byteLength(raw),
-        completeDomainTransfers: Number(
-          request.domains.completeProject !== 'unchanged' && ack.sentBytes > 0,
-        ),
+        addonJsonBytes: Buffer.byteLength(raw.metadata) + raw.payload.byteLength,
+        completeDomainTransfers: Number(target.baseProjectionId === null && ack.sentBytes > 0),
+        frames: ack.frames,
         sentBytes: ack.sentBytes,
         receivedBytes: ack.receivedBytes,
         attemptedBytes: ack.attemptedBytes,

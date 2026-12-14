@@ -412,11 +412,15 @@ export class NativeAuthoringWorkingProject {
     return result;
   }
 
-  async workingValidationProjection() {
+  async workingValidationProjection(baseProjectionId: string | null) {
     return this.serial(async () => {
       if (!this.view) throw new Error('Native working Project has not opened.');
       const expectedRevision = this.view.workingRevision;
-      return this.bridge.request({ operation: 'workingValidationProjection', expectedRevision });
+      return this.bridge.request({
+        operation: 'workingValidationProjection',
+        expectedRevision,
+        baseProjectionId,
+      });
     });
   }
 

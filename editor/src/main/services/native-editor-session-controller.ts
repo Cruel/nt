@@ -1696,12 +1696,13 @@ export class NativeEditorSessionController {
         this.validationWorker ??= new NativeWorkingValidationWorker(root, projectSessionId);
         const admission: { projection?: WorkingValidationProjection } = {};
         const downstream = await this.validationWorker
-          .validate(async () => {
+          .validate(async (baseProjectionId) => {
             if (!current()) return null;
-            const projection =
-              reuse?.projection ?? (await this.working.workingValidationProjection!());
+            const projection = await this.working.workingValidationProjection!(baseProjectionId);
             if (!current() || projection.workingRevision !== expectedRevision) return null;
+            if (projection.status === 'resync-required') return projection;
             if (
+              projection.status !== 'ok' ||
               !projection.semanticValid ||
               projection.entrypointConfigured !== entrypointConfigured
             )
@@ -1710,8 +1711,9 @@ export class NativeEditorSessionController {
               );
             await this.fenceValidationObservation(physicalSequence, true);
             if (!current()) return null;
-            projectionId = projection.projectionId;
-            admission.projection = projection;
+            const { payload: _payload, ...metadata } = projection;
+            projectionId = metadata.projectionId;
+            admission.projection = metadata;
             // Expose the detached native projection identity before dispatch.
             result('pending', validated.diagnostics);
             return projection;

@@ -199,6 +199,7 @@ private:
         std::string working_json;
         std::vector<RoomPatch> patches;
         YamlSourceResult result;
+        mutable std::string source_revision;
     };
     mutable std::shared_ptr<const WorkingYamlCache> working_yaml_cache_;
     mutable std::optional<RoomSessionSnapshot> snapshot_cache_;
@@ -249,12 +250,15 @@ public:
     // owner. Only the serialized authoring owner can adopt its derived caches.
     std::unique_ptr<ProjectSession> fork_working_validation();
     bool adopt_working_validation(ProjectSession& fork);
-    // Detached, revision-pinned downstream snapshot; no saved publication.
-    std::string working_validation_projection(std::uint64_t expected_revision);
     // Native fragment generation for the replacement downstream transport.
     // Only the acknowledged generation may be the base; no saved publication.
-    std::string working_validation_generation(std::uint64_t expected_revision,
-                                              std::optional<std::string_view> acknowledged);
+    struct WorkingValidationGeneration {
+        std::string metadata;
+        std::string payload;
+    };
+    WorkingValidationGeneration
+    working_validation_generation(std::uint64_t expected_revision,
+                                  std::optional<std::string_view> acknowledged);
     std::vector<Diagnostic> locate_working_diagnostics(std::uint64_t expected_revision,
                                                        std::string_view projection_id,
                                                        std::vector<Diagnostic> diagnostics);
@@ -616,7 +620,9 @@ private:
         std::uint64_t watch_epoch = 0;
         std::map<std::string, std::string> saved_revisions;
         std::map<std::string, std::string> revisions;
-        std::map<std::string, std::string> overlays;
+        // Views borrow native working buffers only during serialized capture;
+        // no duplicate complete set of dirty source bytes is constructed.
+        std::map<std::string, std::string_view> overlays;
         std::set<std::string> deletions;
     };
     WorkingValidationSources capture_working_validation_sources();

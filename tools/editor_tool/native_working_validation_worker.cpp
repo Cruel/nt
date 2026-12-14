@@ -16,6 +16,7 @@
 #include <string>
 #include <type_traits>
 #include <utility>
+#include <vector>
 
 #if defined(_WIN32)
 #include <fcntl.h>
@@ -114,11 +115,10 @@ Json ack(const std::string& id, const char* status, const std::optional<std::str
 }
 
 struct Projection {
-    Json project;
+    Json project = Json::object();
     SourceRevisions revisions;
     std::map<std::string, std::string> overlays;
     std::set<std::string> deletions;
-    std::map<std::string, std::string> digests;
 };
 
 // Record every membership/routing query as well as the exact byte revision.
@@ -156,57 +156,127 @@ std::optional<Json> label_independent_record(const Json& project, const std::str
     return std::nullopt;
 }
 
-Json without_room_map_labels(Json project)
+struct SemanticChanges {
+    bool unchanged = true;
+    bool labels_only = true;
+    bool font_inputs_unchanged = true;
+};
+
+// Only native fragment paths are admitted. JSON pointer tokens must be
+// canonical; array traversal is never a synchronization operation.
+std::vector<std::string> fragment_path(std::string_view path)
 {
-    for (const auto* family : {"rooms", "maps"})
-        if (project.contains(family))
-            for (auto& record : project.at(family))
-                record.erase("label");
-    return project;
+    std::vector<std::string> parts;
+    while (!path.empty()) {
+        if (path.front() != '/')
+            throw std::runtime_error("Invalid working fragment path.");
+        path.remove_prefix(1);
+        const auto end = path.find('/');
+        const auto token = path.substr(0, end);
+        std::string decoded;
+        for (std::size_t i = 0; i < token.size(); ++i) {
+            if (token[i] != '~') {
+                decoded += token[i];
+                continue;
+            }
+            if (++i == token.size() || (token[i] != '0' && token[i] != '1'))
+                throw std::runtime_error("Invalid working fragment escape.");
+            decoded += token[i] == '0' ? '~' : '/';
+        }
+        if (decoded.empty() || decoded.find('\0') != std::string::npos)
+            throw std::runtime_error("Invalid working fragment token.");
+        parts.push_back(std::move(decoded));
+        if (end == std::string_view::npos)
+            break;
+        path.remove_prefix(end);
+    }
+    if (parts.size() < 2)
+        throw std::runtime_error("Invalid working fragment depth.");
+    return parts;
 }
 
-// These are the only normalized fields discarded by this proof. Every
-// other field (including Text bindings, inherited configuration, node
-// order, IDs, markup, and font Asset paths) must remain exactly equal.
-bool font_inputs_unchanged(const Json& before, const Json& after)
+void note_project_change(SemanticChanges& semantic, const std::vector<std::string>& path,
+                         const Json* previous, const Json* current)
 {
-    if (!before.is_object() || !after.is_object() || before.size() != after.size())
-        return false;
-    for (const auto& [family, previous] : before.items()) {
-        const auto current = after.find(family);
-        if (current == after.end())
-            return false;
-        if (previous == *current)
-            continue;
-        if (family != "assets" && family != "stages" && family != "compositions")
-            return false;
-        if (!previous.is_object() || !current->is_object() || previous.size() != current->size())
-            return false;
-        for (const auto& [id, record] : previous.items()) {
-            const auto next = current->find(id);
-            if (next == current->end())
-                return false;
-            if (record == *next)
-                continue;
-            auto left = record;
-            auto right = *next;
-            if (family == "assets") {
-                left.erase("label");
-                right.erase("label");
-            } else {
-                // Validated Stage Node transforms consist exclusively of
-                // numeric geometry. They cannot contain Message usages.
-                for (auto* value : {&left, &right}) {
-                    auto& nodes = value->at("data").at("nodes");
-                    for (auto& node : nodes)
-                        node.erase("transform");
-                }
-            }
-            if (left != right)
-                return false;
+    if (previous && current && *previous == *current)
+        return;
+    semantic.unchanged = false;
+    const auto& family = path[1];
+    const bool record =
+        path.size() == 3 && previous && current && previous->is_object() && current->is_object();
+    if (record && (family == "rooms" || family == "maps")) {
+        auto left = *previous;
+        auto right = *current;
+        left.erase("label");
+        right.erase("label");
+        semantic.labels_only &= left == right;
+    } else
+        semantic.labels_only = false;
+    if (record && (family == "assets" || family == "stages" || family == "compositions")) {
+        auto left = *previous;
+        auto right = *current;
+        if (family == "assets") {
+            left.erase("label");
+            right.erase("label");
+        } else {
+            for (auto* value : {&left, &right})
+                for (auto& node : value->at("data").at("nodes"))
+                    node.erase("transform");
         }
+        semantic.font_inputs_unchanged &= left == right;
+    } else
+        semantic.font_inputs_unchanged = false;
+}
+
+void apply_fragment(Projection& next, SemanticChanges& semantic, std::set<std::string>& sources,
+                    const std::string& encoded, const Json* replacement)
+{
+    const auto parts = fragment_path(encoded);
+    if (parts.front() == "project") {
+        if (parts.size() > 5 || (parts.size() > 3 && parts[1] != "localization"))
+            throw std::runtime_error("Invalid working Project fragment depth.");
+        auto* parent = &next.project;
+        for (std::size_t i = 1; i + 1 < parts.size(); ++i) {
+            if (!parent->is_object() || !parent->contains(parts[i]))
+                throw std::runtime_error("Missing working Project fragment parent.");
+            parent = &parent->at(parts[i]);
+        }
+        if (!parent->is_object())
+            throw std::runtime_error("Invalid working Project fragment parent.");
+        const auto found = parent->find(parts.back());
+        const auto* previous = found == parent->end() ? nullptr : &*found;
+        if (!replacement && !previous)
+            throw std::runtime_error("Missing working Project fragment removal.");
+        note_project_change(semantic, parts, previous, replacement);
+        if (replacement)
+            (*parent)[parts.back()] = *replacement;
+        else
+            parent->erase(parts.back());
+        return;
     }
-    return true;
+    if (parts.size() != 2 || !safe_relative(parts[1]))
+        throw std::runtime_error("Invalid working source fragment.");
+    const auto& path = parts[1];
+    sources.insert(path);
+    const auto update = [&](auto& entries) {
+        if (replacement)
+            entries.insert_or_assign(path, replacement->get<std::string>());
+        else if (!entries.erase(path))
+            throw std::runtime_error("Missing working source fragment removal.");
+    };
+    if (parts[0] == "sourceRevisions")
+        update(next.revisions);
+    else if (parts[0] == "overlays")
+        update(next.overlays);
+    else if (parts[0] == "deletions") {
+        if (replacement) {
+            if (*replacement != true)
+                throw std::runtime_error("Invalid working deletion fragment.");
+            next.deletions.insert(path);
+        } else if (!next.deletions.erase(path))
+            throw std::runtime_error("Missing working deletion fragment removal.");
+    } else
+        throw std::runtime_error("Unknown working fragment domain.");
 }
 
 class Worker {
@@ -235,6 +305,7 @@ public:
             throw std::runtime_error("Worker requires initialization and a validation request.");
         const bool retain_diagnostics = request.contains("knownDiagnosticsId");
         if (request.size() != 10 + request.contains("includeWorkCounters") + retain_diagnostics ||
+            !request.contains("changes") ||
             (request.contains("includeWorkCounters") &&
              !request.at("includeWorkCounters").is_boolean()) ||
             (retain_diagnostics && !request.at("knownDiagnosticsId").is_null() &&
@@ -252,65 +323,63 @@ public:
         const auto semantic = request.at("semanticValid").get<bool>();
         const auto entrypoint = request.at("entrypointConfigured").get<bool>();
         const auto epoch = request.at("sourceWatchEpoch").get<std::uint64_t>();
-        const auto& domains = request.at("domains");
-        if (!domains.is_object() || domains.size() != 4)
-            throw std::runtime_error("Malformed working validation domains.");
-        Projection next = base.is_null() ? Projection{} : projection_;
-        const auto replace = [&](const char* name, auto& field) {
-            const auto& value = domains.at(name);
-            if (value == "unchanged") {
-                if (base.is_null())
-                    throw std::runtime_error("Full resync requires every domain.");
-                return;
-            }
-            if (!value.is_object() || value.size() != 2 ||
-                authoring::source_revision_algorithm(value.at("digest").get<std::string>()) !=
-                    authoring::SourceRevisionAlgorithm::Xxh3_128)
-                throw std::runtime_error("Malformed working validation domain.");
-            using T = std::decay_t<decltype(field)>;
-            auto replacement = value.at("data").get<T>();
-            const auto digest = value.at("digest").get<std::string>();
-            if (const auto prior = next.digests.find(name);
-                prior != next.digests.end() && prior->second == digest && replacement != field)
-                throw std::runtime_error("Conflicting working validation domain identity.");
-            field = std::move(replacement);
-            next.digests.insert_or_assign(name, digest);
-        };
+        const auto& changes = request.at("changes");
+        if (!changes.is_object() || changes.size() != 2 || !changes.contains("replacements") ||
+            !changes.contains("removals"))
+            throw std::runtime_error("Malformed working validation fragments.");
+        const auto& replacements = changes.at("replacements");
+        const auto& removals = changes.at("removals");
+        if (!replacements.is_object() || !removals.is_array() || !semantic ||
+            (base.is_null() && !removals.empty()))
+            throw std::runtime_error("Malformed working validation fragments.");
+        if (projection_id_ && target == *projection_id_ &&
+            (base.is_null() || !replacements.empty() || !removals.empty()))
+            throw std::runtime_error("Conflicting working validation projection identity.");
+        // Failure at any point revokes the generation in failed(). No
+        // observer can see partially applied state in this serialized worker.
+        // Keep the compiler-oriented Project in place on ordinary updates.
         if (base.is_null())
-            for (const auto& domain : domains)
-                if (domain == "unchanged")
-                    return ack(id, "resync-required", projection_id_);
-        replace("completeProject", next.project);
-        replace("sourceRevisions", next.revisions);
-        replace("overlays", next.overlays);
-        replace("deletions", next.deletions);
-        for (const auto& [path, revision] : next.revisions)
-            if (!safe_relative(path) || authoring::source_revision_algorithm(revision) ==
-                                            authoring::SourceRevisionAlgorithm::Invalid)
-                throw std::runtime_error("Invalid working source identity.");
-        for (const auto& [path, bytes] : next.overlays) {
-            const auto revision = next.revisions.find(path);
-            if (!safe_relative(path) || revision == next.revisions.end() ||
-                !authoring::source_revision_matches(bytes, revision->second))
-                throw std::runtime_error("Unproved working overlay.");
+            projection_ = {};
+        auto& next = projection_;
+        SemanticChanges semantic_changes;
+        std::set<std::string> touched_sources;
+        std::set<std::string> removed;
+        for (const auto& value : removals) {
+            const auto path = value.get<std::string>();
+            if (!removed.insert(path).second || replacements.contains(path))
+                throw std::runtime_error("Conflicting working fragment operations.");
         }
-        for (const auto& path : next.deletions) {
+        for (auto it = removed.rbegin(); it != removed.rend(); ++it)
+            apply_fragment(next, semantic_changes, touched_sources, *it, nullptr);
+        for (const auto& [path, value] : replacements.items())
+            apply_fragment(next, semantic_changes, touched_sources, path, &value);
+        for (const auto& path : touched_sources) {
             const auto revision = next.revisions.find(path);
-            if (!safe_relative(path) ||
-                (!next.overlays.contains(path) && revision != next.revisions.end() &&
-                 revision->second != "absent"))
+            const auto overlay = next.overlays.find(path);
+            if (revision != next.revisions.end() &&
+                authoring::source_revision_algorithm(revision->second) ==
+                    authoring::SourceRevisionAlgorithm::Invalid)
+                throw std::runtime_error("Invalid working source identity.");
+            if (overlay != next.overlays.end() &&
+                (revision == next.revisions.end() ||
+                 !authoring::source_revision_matches(overlay->second, revision->second)))
+                throw std::runtime_error("Unproved working overlay.");
+            if (next.deletions.contains(path) && overlay == next.overlays.end() &&
+                revision != next.revisions.end() && revision->second != "absent")
                 throw std::runtime_error("Unproved working deletion.");
         }
-        if (projection_id_ && target == *projection_id_ &&
-            (next.digests != projection_.digests || next.project != projection_.project ||
-             next.revisions != projection_.revisions || next.overlays != projection_.overlays ||
-             next.deletions != projection_.deletions))
-            throw std::runtime_error("Conflicting working validation projection identity.");
+        if (!next.project.is_object() || !next.project.contains("schema") ||
+            next.project.at("schema") != "noveltea.authoring.project" ||
+            !next.project.contains("localization"))
+            throw std::runtime_error("Missing complete working Project.");
+        if (entrypoint !=
+            (next.project.contains("entrypoint") && !next.project.at("entrypoint").is_null()))
+            throw std::runtime_error("Conflicting working entrypoint eligibility.");
         Json result{{"valid", true}, {"work", Json::object()}};
         if (semantic) {
             if (!next.project.is_object())
                 throw std::runtime_error("Missing complete working Project.");
-            validate(next, entrypoint, epoch, result);
+            validate(next, entrypoint, epoch, base.is_null(), semantic_changes, result);
         } else {
             // A skipped generation never supplies reuse authority.
             cache_.clear_preparations(false);
@@ -336,7 +405,6 @@ public:
             retained_diagnostics_id_ &&
             request.at("knownDiagnosticsId") == Json(*retained_diagnostics_id_) &&
             raw_diagnostics == retained_raw_diagnostics_;
-        projection_ = std::move(next);
         projection_id_ = target;
         watch_epoch_ = epoch;
         Json response;
@@ -457,7 +525,8 @@ private:
         }
     }
 
-    void validate(const Projection& next, bool entrypoint, std::uint64_t epoch, Json& result)
+    void validate(const Projection& next, bool entrypoint, std::uint64_t epoch, bool full,
+                  const SemanticChanges& changes, Json& result)
     {
         if (cache_.portable_check) {
             // New loose scripts and Layout companions were not members of an
@@ -521,14 +590,12 @@ private:
             &next.deletions};
         NativeDownstreamValidationOptions options;
         options.compiled_eligible = entrypoint;
-        options.readmitted = epoch != watch_epoch_ || !projection_id_;
-        options.working_font_inputs_unchanged =
-            !options.readmitted && epoch != 0 && cache_.font_inputs &&
-            font_inputs_unchanged(projection_.project, next.project);
-        if (!options.readmitted && projection_.project == next.project) {
+        options.readmitted = full || epoch != watch_epoch_ || !projection_id_;
+        options.working_font_inputs_unchanged = !options.readmitted && epoch != 0 &&
+                                                cache_.font_inputs && changes.font_inputs_unchanged;
+        if (!options.readmitted && changes.unchanged) {
             options.semantic_work = {0, 0, 0, 0, 0, 1};
-        } else if (!options.readmitted && without_room_map_labels(projection_.project) ==
-                                              without_room_map_labels(next.project)) {
+        } else if (!options.readmitted && changes.labels_only) {
             options.semantic_work = {1, 1, 0, 0, 0, 1};
         }
         authoring::ValidationWorkCounters counts;

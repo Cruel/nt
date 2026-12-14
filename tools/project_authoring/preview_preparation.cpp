@@ -650,7 +650,7 @@ ProjectSession::prepare_complete_working(std::uint64_t expected_revision, std::s
     return prepared;
 }
 
-std::string
+ProjectSession::WorkingValidationGeneration
 ProjectSession::working_validation_generation(std::uint64_t expected_revision,
                                               std::optional<std::string_view> acknowledged)
 {
@@ -670,13 +670,14 @@ ProjectSession::working_validation_generation(std::uint64_t expected_revision,
     result["entrypointConfigured"] =
         admitted_manifest.contains("entrypoint") && !admitted_manifest.at("entrypoint").is_null();
     result["sourceWatchEpoch"] = source_watcher_proof_available() ? source_watch_epoch() : 0;
-    result["generationId"] = Json::null();
-    result["baseGenerationId"] = acknowledged ? Json(std::string(*acknowledged)) : Json::null();
-    result["replacements"] = Json::object();
-    result["removals"] = Json::array();
+    result["projectionId"] = Json::null();
+    result["baseProjectionId"] = acknowledged ? Json(std::string(*acknowledged)) : Json::null();
+    Json changes = Json::object();
+    changes["replacements"] = Json::object();
+    changes["removals"] = Json::array();
     if (!validated.valid) {
         result["status"] = "invalid";
-        return result.to_string();
+        return {result.to_string(), changes.to_string()};
     }
     if (!localization_cache_ || !localization_cache_->accepted)
         throw std::runtime_error("Effective working localization is not valid.");
@@ -832,19 +833,19 @@ ProjectSession::working_validation_generation(std::uint64_t expected_revision,
     const auto delta = working_generation_index_.offer(acknowledged, std::move(identities));
     if (!delta) {
         result["status"] = "resync-required";
-        return result.to_string();
+        return {result.to_string(), changes.to_string()};
     }
     for (const auto& key : delta->replacements)
-        result["replacements"][key] = readers.at(key)();
+        changes["replacements"][key] = readers.at(key)();
     for (const auto& key : delta->removals)
-        result["removals"].push_back(key);
+        changes["removals"].push_back(key);
     prove_working_validation_sources(expected_revision, sources);
     result["status"] = "ok";
-    result["generationId"] = delta->target;
+    result["projectionId"] = delta->target;
     result["sourceWatchEpoch"] = source_watcher_proof_available() ? source_watch_epoch() : 0;
     working_validation_admission_ = WorkingValidationAdmission{
         expected_revision, std::move(sources.saved_revisions), delta->target,
         source_watcher_proof_available() ? source_watch_epoch() : 0};
-    return result.to_string();
+    return {result.to_string(), changes.to_string()};
 }
 } // namespace noveltea::authoring

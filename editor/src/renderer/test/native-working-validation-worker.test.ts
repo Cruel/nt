@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vite-plus/test';
 import { NativeWorkingValidationWorker } from '../../main/services/native-working-validation-worker';
 import type {
-  WorkingValidationProjection,
+  AdmittedWorkingValidationOffer,
   WorkingValidationRequest,
 } from '../../shared/working-validation-worker-contract';
 
@@ -58,6 +58,13 @@ process.stdin.on('data', (chunk) => {
     }
     if (request.targetProjectionId === 'crash') process.exit(11);
     if (request.targetProjectionId === 'hang') continue;
+    if (request.targetProjectionId === 'slow') {
+      setTimeout(() => {
+        acknowledged = request.targetProjectionId;
+        reply(request, 'ok', acknowledged);
+      }, 100);
+      continue;
+    }
     if (request.targetProjectionId === 'oversized') {
       const header = Buffer.alloc(4);
       header.writeUInt32BE(16 * 1024 * 1024 + 1);
@@ -85,8 +92,8 @@ process.stdin.on('data', (chunk) => {
       reply(request, 'ok', acknowledged, [{
         code: 'test.request', path: '/', severity: 'info',
         message: JSON.stringify({
-          frameCount, text: request.domains.overlays.data['dialogue.yaml'].length,
-          suffix: request.domains.overlays.data['dialogue.yaml'].slice(-4),
+          frameCount, text: request.changes.replacements['/overlays/dialogue.yaml'].length,
+          suffix: request.changes.replacements['/overlays/dialogue.yaml'].slice(-4),
         }),
       }]);
       continue;
@@ -115,24 +122,32 @@ process.stdin.on('data', (chunk) => {
 });
 `;
 
+const inputs = new Map<string, { text: string; label: string }>();
 function projection(
   id: string,
   revision: number,
   text: string,
   label: string,
-): WorkingValidationProjection {
-  return {
-    workingRevision: revision,
-    projectionId: id,
-    semanticValid: true,
-    entrypointConfigured: true,
-    sourceWatchEpoch: 1,
-    domains: {
-      completeProject: { digest: label, data: { label } },
-      sourceRevisions: { digest: text, data: { 'dialogue.yaml': text } },
-      overlays: { digest: text, data: { 'dialogue.yaml': text } },
-      deletions: { digest: 'none', data: [] },
-    },
+): (base: string | null) => Promise<AdmittedWorkingValidationOffer> {
+  return async (base) => {
+    const prior = base === null ? undefined : inputs.get(base);
+    inputs.set(id, { text, label });
+    const replacements: Record<string, unknown> = {};
+    if (prior?.label !== label) replacements['/project/label'] = label;
+    if (prior?.text !== text) {
+      replacements['/sourceRevisions/dialogue.yaml'] = text.length.toString();
+      replacements['/overlays/dialogue.yaml'] = text;
+    }
+    return {
+      status: 'ok',
+      workingRevision: revision,
+      projectionId: id,
+      baseProjectionId: base,
+      semanticValid: true,
+      entrypointConfigured: true,
+      sourceWatchEpoch: 1,
+      payload: new TextEncoder().encode(JSON.stringify({ replacements, removals: [] })),
+    };
   };
 }
 
@@ -157,9 +172,9 @@ describe('persistent working validation transport', () => {
   it('only materializes the latest settled projection', async () => {
     const transport = worker();
     const prepared: string[] = [];
-    const prepare = (id: string, revision: number) => async () => {
+    const prepare = (id: string, revision: number) => async (base: string | null) => {
       prepared.push(id);
-      return projection(id, revision, id, id);
+      return projection(id, revision, id, id)(base);
     };
     try {
       const obsolete = transport.validate(prepare('obsolete', 1));
@@ -183,20 +198,20 @@ describe('persistent working validation transport', () => {
       expect(await request(latest)).toMatchObject({
         baseProjectionId: 'first',
         targetProjectionId: 'latest',
-        domains: {
-          completeProject: { digest: 'new' },
-          overlays: { digest: 'new' },
-          sourceRevisions: { digest: 'new' },
-          deletions: 'unchanged',
+        changes: {
+          replacements: {
+            '/project/label': 'new',
+            '/overlays/dialogue.yaml': 'new',
+            '/sourceRevisions/dialogue.yaml': '3',
+          },
+          removals: [],
         },
       });
       expect(await request(transport.validate(projection('warm', 4, 'new', 'new')))).toMatchObject({
         baseProjectionId: 'latest',
-        domains: {
-          completeProject: 'unchanged',
-          sourceRevisions: 'unchanged',
-          overlays: 'unchanged',
-          deletions: 'unchanged',
+        changes: {
+          replacements: {},
+          removals: [],
         },
       });
     } finally {
@@ -227,18 +242,18 @@ describe('persistent working validation transport', () => {
     }
   });
 
-  it('supersedes a running validation without waiting for its watchdog', async () => {
+  it('supersedes publication without discarding an in-flight acknowledged generation', async () => {
     const transport = worker();
     try {
       await request(transport.validate(projection('first', 1, 'old', 'old'), true));
-      const obsolete = transport.validate(projection('hang', 2, 'old', 'new'), true);
+      const obsolete = transport.validate(projection('slow', 2, 'old', 'new'), true);
       // The running exchange has been dispatched on the already initialized child.
-      await new Promise<void>((resolve) => setImmediate(resolve));
+      await new Promise<void>((resolve) => setTimeout(resolve, 30));
       transport.supersede();
       expect(await obsolete).toEqual({ status: 'superseded' });
       expect(
         await request(transport.validate(projection('latest', 3, 'new', 'new'), true)),
-      ).toMatchObject({ baseProjectionId: null, targetProjectionId: 'latest' });
+      ).toMatchObject({ baseProjectionId: 'slow', targetProjectionId: 'latest' });
     } finally {
       await transport.close();
     }
@@ -257,10 +272,7 @@ describe('persistent working validation transport', () => {
           transport.validate(projection('restart', 3, 'new', 'new'), true),
         );
         expect(restarted.baseProjectionId).toBeNull();
-        expect(restarted.domains.overlays).toEqual({
-          digest: 'new',
-          data: { 'dialogue.yaml': 'new' },
-        });
+        expect(restarted.changes.replacements['/overlays/dialogue.yaml']).toBe('new');
       } finally {
         await transport.close();
       }
@@ -278,12 +290,50 @@ describe('persistent working validation transport', () => {
     );
   });
 
+  it('preserves the acknowledged base when native preparation fails before dispatch', async () => {
+    const transport = worker();
+    try {
+      await request(transport.validate(projection('first', 1, 'old', 'old'), true));
+      await expect(
+        transport.validate(async () => {
+          throw new Error('Native source fence changed');
+        }, true),
+      ).rejects.toThrow('Native source fence changed');
+      expect(
+        await request(transport.validate(projection('repaired', 3, 'new', 'new'), true)),
+      ).toMatchObject({ baseProjectionId: 'first', targetProjectionId: 'repaired' });
+    } finally {
+      await transport.close();
+    }
+  });
+
+  it('asks the native producer for a full offer when its acknowledged base is lost', async () => {
+    const transport = worker();
+    const bases: Array<string | null> = [];
+    try {
+      await request(transport.validate(projection('first', 1, 'old', 'old'), true));
+      const next = projection('recovered', 2, 'new', 'new');
+      const recovered = await request(
+        transport.validate(async (base) => {
+          bases.push(base);
+          const offer = await next(base);
+          return base === null
+            ? offer
+            : { ...offer, status: 'resync-required', projectionId: null };
+        }, true),
+      );
+      expect(bases).toEqual(['first', null]);
+      expect(recovered.baseProjectionId).toBeNull();
+    } finally {
+      await transport.close();
+    }
+  });
+
   it('transfers a logical request larger than one frame', async () => {
     const transport = worker(15000);
     try {
       const length = 34 * 1024 * 1024;
-      const target = projection('large-request', 1, 'large-source', 'large');
-      target.domains.overlays.data['dialogue.yaml'] = 'x'.repeat(length - 4) + '끝end';
+      const target = projection('large-request', 1, 'x'.repeat(length - 4) + '끝end', 'large');
       const result = await transport.validate(target, true);
       if (result.status !== 'complete') throw new Error('Expected complete validation');
       const witness = JSON.parse(result.ack.diagnostics[0]!.message);

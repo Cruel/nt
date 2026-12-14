@@ -2043,7 +2043,7 @@ const YamlSourceResult& RoomSession::working_yaml_source() const
             edited.accepted = false;
     }
     working_yaml_cache_ = std::make_shared<const WorkingYamlCache>(
-        WorkingYamlCache{disk_revision_, working_json_, unsaved_patches_, std::move(edited)});
+        WorkingYamlCache{disk_revision_, working_json_, unsaved_patches_, std::move(edited), {}});
     return working_yaml_cache_->result;
 }
 
@@ -2057,7 +2057,13 @@ ProjectSession::WorkingValidationSources ProjectSession::capture_working_validat
     sources.saved_revisions = *exact;
     sources.revisions = *exact;
     const auto add_yaml = [&](const RoomSession& record) {
-        if (!record.has_working_source_changes()) {
+        const auto* cached = record.snapshot_cache_ ? &*record.snapshot_cache_ : nullptr;
+        const bool dirty = cached && cached->working_revision == record.working_revision_ &&
+                                   cached->disk_source_revision == record.disk_revision_ &&
+                                   cached->source_json == record.working_json_
+                               ? cached->dirty
+                               : record.has_working_source_changes();
+        if (!dirty) {
             record.working_yaml_cache_.reset();
             return;
         }
@@ -2065,7 +2071,10 @@ ProjectSession::WorkingValidationSources ProjectSession::capture_working_validat
         const auto& edited = record.working_yaml_source();
         if (!edited.accepted)
             throw std::runtime_error("Cannot project working YAML source: " + relative);
+        if (record.working_yaml_cache_->source_revision.empty())
+            record.working_yaml_cache_->source_revision = exact_source_revision(edited.source);
         sources.overlays.insert_or_assign(relative, edited.source);
+        sources.revisions.insert_or_assign(relative, record.working_yaml_cache_->source_revision);
     };
     add_yaml(*source_);
     for (const auto& [owner, record] : records_)
@@ -2077,16 +2086,23 @@ ProjectSession::WorkingValidationSources ProjectSession::capture_working_validat
             for (const auto* extension : {"rml", "rcss", "lua"})
                 sources.deletions.insert("records/" + owner + "/layout." + extension);
     }
-    for (const auto& [path, bytes] : staged_layout_text_sources())
-        sources.overlays.insert_or_assign(path, bytes);
-    for (const auto& [path, bytes] : text_source_overlays_)
-        sources.overlays.insert_or_assign(path, bytes);
-    for (const auto& [path, bytes] : shader_overlays_)
-        sources.overlays.insert_or_assign(path, bytes);
     for (const auto& path : sources.deletions)
         sources.revisions.insert_or_assign(path, "absent");
-    for (const auto& [path, bytes] : sources.overlays)
+    const auto overlay = [&](const std::string& path, const std::string& bytes) {
+        sources.overlays.insert_or_assign(path, bytes);
         sources.revisions.insert_or_assign(path, exact_source_revision(bytes));
+    };
+    for (const auto& [owner, session] : records_) {
+        if (!owner.starts_with("layouts/") || session->disk_revision_ != "absent")
+            continue;
+        for (const auto& [extension, content] : session->layout_companion_sources_)
+            if (extension == "rml" || extension == "rcss" || extension == "lua")
+                overlay("records/" + owner + "/layout." + extension, content);
+    }
+    for (const auto& [path, bytes] : text_source_overlays_)
+        overlay(path, bytes);
+    for (const auto& [path, bytes] : shader_overlays_)
+        overlay(path, bytes);
     return sources;
 }
 
@@ -2108,74 +2124,6 @@ void ProjectSession::prove_working_validation_sources(std::uint64_t expected_rev
     if (expected_revision != working_revision_)
         throw WorkingValidationSourceConflict(
             "Working validation sources changed during projection.");
-}
-
-std::string ProjectSession::working_validation_projection(std::uint64_t expected_revision)
-{
-    working_validation_admission_.reset();
-    if (expected_revision != working_revision_)
-        throw std::runtime_error("Stale working validation projection revision.");
-    const auto validated = validate_working_project();
-    if (expected_revision != working_revision_)
-        throw std::runtime_error("Working validation projection revision advanced.");
-    Json project = Json::null();
-    std::map<std::string, std::string> revisions, overlays;
-    std::set<std::string> deletions;
-    bool entrypoint = false;
-    if (!validated.normalized_json.empty()) {
-        const auto manifest = Json::parse(validated.normalized_json);
-        entrypoint = manifest.contains("entrypoint") && !manifest.at("entrypoint").is_null();
-    }
-    if (validated.valid) {
-        const auto prepared = prepare_complete_working(expected_revision, {}, true, true);
-        if (!prepared.accepted) {
-            if (prepared.source_conflict)
-                throw WorkingValidationSourceConflict(prepared.error);
-            throw std::runtime_error(prepared.error);
-        }
-        project = Json::parse(prepared.complete_project_json);
-        entrypoint = project.contains("entrypoint") && !project.at("entrypoint").is_null();
-        auto sources = capture_working_validation_sources();
-        prove_working_validation_sources(expected_revision, sources);
-        revisions = std::move(sources.revisions);
-        overlays = std::move(sources.overlays);
-        deletions = std::move(sources.deletions);
-        working_validation_admission_ =
-            WorkingValidationAdmission{expected_revision,
-                                       std::move(sources.saved_revisions),
-                                       {},
-                                       source_watcher_proof_available() ? source_watch_epoch() : 0};
-    }
-    Json domains = Json::object();
-    const auto domain = [&](const char* name, Json data) {
-        Json value = Json::object();
-        value["digest"] = exact_source_revision(data.to_string());
-        value["data"] = std::move(data);
-        domains[name] = std::move(value);
-    };
-    domain("completeProject", std::move(project));
-    Json source_revisions = Json::object(), source_overlays = Json::object(),
-         removed = Json::array();
-    for (const auto& [path, revision] : revisions)
-        source_revisions[path] = revision;
-    for (const auto& [path, bytes] : overlays)
-        source_overlays[path] = bytes;
-    for (const auto& path : deletions)
-        removed.push_back(path);
-    domain("sourceRevisions", std::move(source_revisions));
-    domain("overlays", std::move(source_overlays));
-    domain("deletions", std::move(removed));
-    Json result = Json::object();
-    result["workingRevision"] = expected_revision;
-    result["semanticValid"] = validated.valid;
-    result["entrypointConfigured"] = entrypoint;
-    result["sourceWatchEpoch"] = source_watcher_proof_available() ? source_watch_epoch() : 0;
-    const auto projection_id = exact_source_revision(domains.to_string());
-    result["projectionId"] = projection_id;
-    if (working_validation_admission_)
-        working_validation_admission_->projection_id = projection_id;
-    result["domains"] = std::move(domains);
-    return result.to_string();
 }
 
 std::vector<Diagnostic>

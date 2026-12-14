@@ -1,6 +1,6 @@
 import { createRequire } from 'node:module';
 import { parentPort, workerData } from 'node:worker_threads';
-import { workingValidationProjectionSchema } from '../../shared/working-validation-worker-contract';
+import { workingValidationOfferSchema } from '../../shared/working-validation-worker-contract';
 import { workingValidationFailureCode } from './working-validation-error';
 import {
   nativeAuthoringCleanValidationSchema,
@@ -28,7 +28,14 @@ interface NativeBinding {
   validateClean(handle: unknown): string;
   validateWorking(handle: unknown, revision: number): string;
   validateWorkingDetached(handle: unknown, revision: number): string | Promise<string>;
-  workingValidationProjection(handle: unknown, revision: number): string;
+  workingValidationGeneration(
+    handle: unknown,
+    revision: number,
+    base: string | null,
+  ): {
+    metadata: string;
+    payload: Uint8Array;
+  };
   locateWorkingDiagnostics(
     handle: unknown,
     revision: number,
@@ -116,7 +123,13 @@ const parent = parentPort!;
 if (!parent) throw new Error('Native authoring worker requires a parent.');
 const start = workerData as WorkerStartup;
 const identity = { sessionId: start.sessionId, generation: start.generation };
-const send = (event: NativeAuthoringEvent) => parent.postMessage(event);
+const send = (event: NativeAuthoringEvent) => {
+  if (event.type === 'response' && event.result && 'payload' in event.result) {
+    // The addon allocates a dedicated ArrayBuffer. Transfer its ownership,
+    // rather than structured-cloning the native generation bytes.
+    parent.postMessage(event, [event.result.payload.buffer as ArrayBuffer]);
+  } else parent.postMessage(event);
+};
 let handle: unknown;
 let binding: NativeBinding | undefined;
 let stopped = false;
@@ -268,16 +281,23 @@ parent.on('message', async (raw: unknown) => {
         };
         break;
       }
-      case 'workingValidationProjection':
+      case 'workingValidationProjection': {
+        const offer = binding.workingValidationGeneration(
+          handle,
+          command.expectedRevision,
+          command.baseProjectionId,
+        );
         result = {
           ...identity,
           type: 'response',
           requestId: command.requestId,
-          result: workingValidationProjectionSchema.parse(
-            JSON.parse(binding.workingValidationProjection(handle, command.expectedRevision)),
-          ),
+          result: workingValidationOfferSchema.parse({
+            ...JSON.parse(offer.metadata),
+            payload: offer.payload,
+          }),
         };
         break;
+      }
       case 'locateWorkingDiagnostics':
         result = {
           ...identity,

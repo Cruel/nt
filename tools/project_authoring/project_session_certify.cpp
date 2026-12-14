@@ -115,19 +115,23 @@ void working_generation_roundtrip(const std::filesystem::path& fixture, bool fea
     auto state = empty_projection();
     const auto capture = [&](std::optional<std::string_view> base) {
         ValidationWorkCounters work;
-        std::string bytes;
+        ProjectSession::WorkingValidationGeneration offer;
         {
             ScopedValidationWork measured(work);
-            bytes = project->working_validation_generation(project->working_revision(), base);
+            offer = project->working_validation_generation(project->working_revision(), base);
         }
         require(work.get<WorkCounter::CompleteProjectPreparations>() == 0 &&
                     work.get<WorkCounter::CompleteProjectBytesSerialized>() == 0,
                 "Native generation capture must not prepare or serialize a complete Project");
-        return Json::parse(bytes);
+        auto metadata = Json::parse(offer.metadata);
+        auto changes = Json::parse(offer.payload);
+        metadata["replacements"] = std::move(changes["replacements"]);
+        metadata["removals"] = std::move(changes["removals"]);
+        return metadata;
     };
     const auto apply = [&](const Json& delta) {
         require(delta.at("status") == "ok", "Expected admitted generation: " + delta.to_string());
-        if (delta.at("baseGenerationId").is_null())
+        if (delta.at("baseProjectionId").is_null())
             state = empty_projection();
         const auto& removed = delta.at("removals");
         for (std::size_t i = removed.size(); i > 0; --i)
@@ -137,24 +141,34 @@ void working_generation_roundtrip(const std::filesystem::path& fixture, bool fea
             jsoncons::jsonpointer::add(
                 state, jsoncons::jsonpointer::json_pointer(std::string(change.key())),
                 change.value());
-        return delta.at("generationId").as<std::string>();
+        return delta.at("projectionId").as<std::string>();
     };
     const auto oracle = [&] {
         // Compare actual reconstructed compiler inputs and physical evidence,
         // not merely the number of keys in a synthetic diff.
-        const auto complete =
-            Json::parse(project->working_validation_projection(project->working_revision()));
-        require(complete.at("semanticValid") == true, "Complete oracle is valid");
-        const auto& domains = complete.at("domains");
-        auto expected = empty_projection();
-        expected["project"] = domains.at("completeProject").at("data");
-        expected["sourceRevisions"] = domains.at("sourceRevisions").at("data");
-        expected["overlays"] = domains.at("overlays").at("data");
-        for (const auto& path : domains.at("deletions").at("data").array_range())
-            expected["deletions"][path.as<std::string>()] = true;
-        require(jsoncons::json::parse(expected.to_string()) ==
-                    jsoncons::json::parse(state.to_string()),
+        const auto complete = project->prepare_complete_working(project->working_revision());
+        require(complete.accepted, "Complete oracle is valid: " + complete.error);
+        require(jsoncons::json::parse(complete.complete_project_json) ==
+                    jsoncons::json::parse(state.at("project").to_string()),
                 "Reconstructed native generation differs from complete preparation");
+        const auto& revisions = state.at("sourceRevisions");
+        for (const auto& [path, _] : complete.source_revisions)
+            require(revisions.contains(path), "Missing native generation source proof: " + path);
+        for (const auto& entry : revisions.object_range()) {
+            const std::string path(entry.key());
+            const auto revision = entry.value().as<std::string>();
+            const auto& overlays = state.at("overlays");
+            if (overlays.contains(path))
+                require(source_revision_matches(overlays.at(path).as<std::string>(), revision),
+                        "Native overlay proof differs from emitted bytes: " + path);
+            else if (revision == "absent")
+                require(state.at("deletions").contains(path) ||
+                            !std::filesystem::exists(temp.root / path),
+                        "Unexpected absent native source: " + path);
+            else
+                require(source_revision_matches(read(temp.root / path), revision),
+                        "Native disk proof differs from exact source bytes: " + path);
+        }
     };
     const auto patch = [&](std::vector<RoomPatch> patches) {
         const auto changed = project->patch(project->working_revision(), patches);
@@ -165,7 +179,7 @@ void working_generation_roundtrip(const std::filesystem::path& fixture, bool fea
     oracle();
     const auto warm = capture(base);
     require(warm.at("replacements").empty() && warm.at("removals").empty() &&
-                warm.at("generationId") == base,
+                warm.at("projectionId") == base,
             "Unchanged generation emits no fragments");
 
     if (feature_lab) {
@@ -211,7 +225,7 @@ void working_generation_roundtrip(const std::filesystem::path& fixture, bool fea
     patch({{RoomPatch::Operation::Add, "/dialogues/probe-dialogue/data/defaultSpeaker",
             R"("missing-generation-character")"}});
     const auto invalid = capture(base);
-    require(invalid.at("status") == "invalid" && invalid.at("generationId").is_null() &&
+    require(invalid.at("status") == "invalid" && invalid.at("projectionId").is_null() &&
                 invalid.at("replacements").empty(),
             "Invalid admission cannot supply a new generation");
     patch({{RoomPatch::Operation::Remove, "/dialogues/probe-dialogue/data/defaultSpeaker", ""}});

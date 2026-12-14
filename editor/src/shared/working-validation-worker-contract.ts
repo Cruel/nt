@@ -9,30 +9,43 @@ export const WORKING_VALIDATION_MAX_RESPONSE_BYTES = 16 * 1024 * 1024;
 
 const revision = z.number().int().nonnegative();
 const identity = z.string().min(1);
-const sourceMap = z.record(z.string(), z.string());
-const domain = <T extends z.ZodType>(data: T) => z.object({ digest: identity, data }).strict();
-const fullDomains = z
-  .object({
-    completeProject: domain(z.record(z.string(), z.unknown()).nullable()),
-    sourceRevisions: domain(sourceMap),
-    overlays: domain(sourceMap),
-    deletions: domain(z.array(z.string())),
-  })
-  .strict();
-
+const generationMetadata = {
+  workingRevision: revision,
+  semanticValid: z.boolean(),
+  entrypointConfigured: z.boolean(),
+  sourceWatchEpoch: revision,
+  baseProjectionId: identity.nullable(),
+};
 export const workingValidationProjectionSchema = z
   .object({
-    workingRevision: revision,
-    semanticValid: z.boolean(),
-    entrypointConfigured: z.boolean(),
-    sourceWatchEpoch: revision,
+    ...generationMetadata,
+    status: z.literal('ok'),
     projectionId: identity,
-    domains: fullDomains,
   })
   .strict();
 export type WorkingValidationProjection = z.infer<typeof workingValidationProjectionSchema>;
+export const workingValidationOfferSchema = z.discriminatedUnion('status', [
+  workingValidationProjectionSchema.extend({ payload: z.instanceof(Uint8Array) }),
+  z
+    .object({
+      ...generationMetadata,
+      status: z.literal('invalid'),
+      projectionId: z.null(),
+      payload: z.instanceof(Uint8Array),
+    })
+    .strict(),
+  z
+    .object({
+      ...generationMetadata,
+      status: z.literal('resync-required'),
+      projectionId: z.null(),
+      payload: z.instanceof(Uint8Array),
+    })
+    .strict(),
+]);
+export type WorkingValidationOffer = z.infer<typeof workingValidationOfferSchema>;
+export type AdmittedWorkingValidationOffer = Extract<WorkingValidationOffer, { status: 'ok' }>;
 
-const unchanged = z.literal('unchanged');
 const protocol = { protocolVersion: z.literal(WORKING_VALIDATION_PROTOCOL_VERSION) };
 
 export const workingValidationRequestSchema = z.discriminatedUnion('type', [
@@ -57,12 +70,10 @@ export const workingValidationRequestSchema = z.discriminatedUnion('type', [
       sourceWatchEpoch: revision,
       includeWorkCounters: z.boolean().optional(),
       knownDiagnosticsId: identity.nullable().optional(),
-      domains: z
+      changes: z
         .object({
-          completeProject: fullDomains.shape.completeProject.or(unchanged),
-          sourceRevisions: fullDomains.shape.sourceRevisions.or(unchanged),
-          overlays: fullDomains.shape.overlays.or(unchanged),
-          deletions: fullDomains.shape.deletions.or(unchanged),
+          replacements: z.record(z.string(), z.unknown()),
+          removals: z.array(z.string()),
         })
         .strict(),
     })
@@ -99,24 +110,19 @@ export const workingValidationAckSchema = z
   .strict();
 export type WorkingValidationAck = z.infer<typeof workingValidationAckSchema>;
 
-// The caller passes only the last acknowledged projection, never the last
-// enqueued edit. The worker may explicitly request a full resynchronization.
-export function workingValidationRequest(
+// Only the small envelope is serialized in JavaScript. The native changes
+// already contain a complete JSON value; never parse or stringify them here.
+export function workingValidationRequestParts(
   requestId: string,
-  target: WorkingValidationProjection,
-  acknowledged: WorkingValidationProjection | null,
+  target: AdmittedWorkingValidationOffer,
   includeWorkCounters = false,
   knownDiagnosticsId?: string | null,
-): Extract<WorkingValidationRequest, { type: 'validate' }> {
-  const choose = <K extends keyof WorkingValidationProjection['domains']>(key: K) =>
-    acknowledged?.domains[key].digest === target.domains[key].digest
-      ? ('unchanged' as const)
-      : target.domains[key];
-  return {
+): Uint8Array[] {
+  const envelope = {
     protocolVersion: WORKING_VALIDATION_PROTOCOL_VERSION,
     type: 'validate',
     requestId,
-    baseProjectionId: acknowledged?.projectionId ?? null,
+    baseProjectionId: target.baseProjectionId,
     targetProjectionId: target.projectionId,
     workingRevision: target.workingRevision,
     semanticValid: target.semanticValid,
@@ -124,11 +130,11 @@ export function workingValidationRequest(
     sourceWatchEpoch: target.sourceWatchEpoch,
     includeWorkCounters,
     ...(knownDiagnosticsId !== undefined ? { knownDiagnosticsId } : {}),
-    domains: {
-      completeProject: choose('completeProject'),
-      sourceRevisions: choose('sourceRevisions'),
-      overlays: choose('overlays'),
-      deletions: choose('deletions'),
-    },
   };
+  const encoder = new TextEncoder();
+  return [
+    encoder.encode(JSON.stringify(envelope).slice(0, -1) + ',"changes":'),
+    target.payload,
+    encoder.encode('}'),
+  ];
 }
