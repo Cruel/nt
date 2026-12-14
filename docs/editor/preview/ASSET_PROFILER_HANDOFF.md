@@ -70,6 +70,13 @@ frontiers, opacity, and compiler-lowered supplemental hint attachments without e
 Conditions. Authors edit only Project `prefetchHints`; generated slice indexes and effective
 expansions remain internal compiled data and are never written back into Project source.
 
+The visible Prediction view requests this index asynchronously through the
+working validation lane. Main projects the native index into display-only
+slices and supplemental hints; the renderer no longer compiles the Project.
+Static evidence is exposed only for a complete, successful validation of the
+current session and renderer/working revision. Runtime profiler observations
+remain independent and are visible even while static evidence is unavailable.
+
 Profiler-enabled prefetch-generation upserts additionally carry `opaqueFrontiers`. Each frontier has
 the prediction root, optional Room/exit, nullable `supplementalHintId`, a stable semantic
 `attachmentPoint`, and the compact reason chain that reached an opaque Flow point. If a later Demand

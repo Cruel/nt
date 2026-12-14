@@ -69,6 +69,7 @@ export const workingValidationRequestSchema = z.discriminatedUnion('type', [
       entrypointConfigured: z.boolean(),
       sourceWatchEpoch: revision,
       includeWorkCounters: z.boolean().optional(),
+      includePrediction: z.boolean().optional(),
       knownDiagnosticsId: identity.nullable().optional(),
       changes: z
         .object({
@@ -104,6 +105,9 @@ export const workingValidationAckSchema = z
     diagnostics: z.array(workingValidationDiagnosticSchema),
     diagnosticsId: identity.optional(),
     diagnosticsUnchanged: z.literal(true).optional(),
+    // The native-only Node certification harness imports this protocol
+    // directly. Main validates the complete compiled index before projection.
+    prediction: z.record(z.string(), z.unknown()).nullable().optional(),
     work: z.record(z.string(), revision).optional(),
     error: z.string().optional(),
   })
@@ -117,6 +121,7 @@ export function workingValidationRequestParts(
   target: AdmittedWorkingValidationOffer,
   includeWorkCounters = false,
   knownDiagnosticsId?: string | null,
+  includePrediction = false,
 ): Uint8Array[] {
   const envelope = {
     protocolVersion: WORKING_VALIDATION_PROTOCOL_VERSION,
@@ -130,6 +135,7 @@ export function workingValidationRequestParts(
     sourceWatchEpoch: target.sourceWatchEpoch,
     includeWorkCounters,
     ...(knownDiagnosticsId !== undefined ? { knownDiagnosticsId } : {}),
+    ...(includePrediction ? { includePrediction: true } : {}),
   };
   const encoder = new TextEncoder();
   return [

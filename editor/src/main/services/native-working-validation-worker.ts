@@ -23,6 +23,7 @@ type ProjectionPreparation = (
 ) => Promise<WorkingValidationOffer | null>;
 type Job = {
   projection: ProjectionPreparation;
+  includePrediction: boolean;
   resolve: (result: Outcome) => void;
   reject: (error: Error) => void;
   superseded?: boolean;
@@ -66,11 +67,15 @@ export class NativeWorkingValidationWorker {
     } = {},
   ) {}
 
-  validate(projection: ProjectionPreparation, immediate = false): Promise<Outcome> {
+  validate(
+    projection: ProjectionPreparation,
+    immediate = false,
+    includePrediction = false,
+  ): Promise<Outcome> {
     if (this.closed) return Promise.reject(new Error('Working validation Project closed.'));
     return new Promise((resolve, reject) => {
       this.pending?.resolve({ status: 'superseded' });
-      this.pending = { projection, resolve, reject };
+      this.pending = { projection, includePrediction, resolve, reject };
       if (this.settle) clearTimeout(this.settle);
       this.settle = undefined;
       if (immediate) this.pump();
@@ -322,6 +327,7 @@ export class NativeWorkingValidationWorker {
             offer,
             false,
             connection.retainedDiagnostics?.diagnosticsId ?? null,
+            job.includePrediction,
           ),
         );
         if (ack.requestId !== id)
@@ -346,6 +352,8 @@ export class NativeWorkingValidationWorker {
         }
         if (ack.status !== 'ok' || ack.acknowledgedProjectionId !== offer.projectionId)
           throw new Error(ack.error ?? 'Working validation response projection identity mismatch.');
+        if (job.includePrediction !== (ack.prediction !== undefined))
+          throw new Error('Working validation prediction response mismatch.');
         if (ack.diagnosticsUnchanged) {
           const retained = connection.retainedDiagnostics;
           if (

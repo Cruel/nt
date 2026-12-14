@@ -116,6 +116,8 @@ Json ack(const std::string& id, const char* status, const std::optional<std::str
 
 struct Projection {
     Json project = Json::object();
+    SourceRevisions fragment_identities;
+    SourceRevisions gameplay_fragment_identities;
     SourceRevisions revisions;
     std::map<std::string, std::string> overlays;
     std::set<std::string> deletions;
@@ -247,7 +249,45 @@ void apply_fragment(Projection& next, SemanticChanges& semantic, std::set<std::s
         const auto* previous = found == parent->end() ? nullptr : &*found;
         if (!replacement && !previous)
             throw std::runtime_error("Missing working Project fragment removal.");
+        // The native owner offers collections as empty container fragments
+        // followed by children. Do not accept a child operation under an
+        // independently hashed nonempty leaf: its old identity would survive
+        // the edit and could alias a different semantic generation.
+        static const auto empty_identity = authoring::exact_source_revision("{}");
+        for (auto end = encoded.find('/', 1); end != std::string::npos;
+             end = encoded.find('/', end + 1)) {
+            const auto ancestor = next.fragment_identities.find(encoded.substr(0, end));
+            if (ancestor != next.fragment_identities.end() && ancestor->second != empty_identity)
+                throw std::runtime_error("Noncanonical working Project fragment parent.");
+        }
         note_project_change(semantic, parts, previous, replacement);
+        // Invalidate descendant identities when a container is replaced or
+        // removed. New child fragments are installed in canonical order.
+        const auto prefix = encoded + "/";
+        for (auto it = next.fragment_identities.lower_bound(prefix);
+             it != next.fragment_identities.end() && it->first.starts_with(prefix);)
+            it = next.fragment_identities.erase(it);
+        if (replacement)
+            next.fragment_identities.insert_or_assign(
+                encoded, authoring::exact_source_revision(replacement->dump()));
+        else
+            next.fragment_identities.erase(encoded);
+        // Test and editor metadata have independent authoring authority but
+        // are not inputs to compiled gameplay. Room/Map authoring record
+        // labels are likewise not their runtime displayName/label fields.
+        for (auto it = next.gameplay_fragment_identities.lower_bound(prefix);
+             it != next.gameplay_fragment_identities.end() && it->first.starts_with(prefix);)
+            it = next.gameplay_fragment_identities.erase(it);
+        if (!replacement || parts[1] == "editor" || parts[1] == "tests")
+            next.gameplay_fragment_identities.erase(encoded);
+        else if (parts.size() == 3 && (parts[1] == "rooms" || parts[1] == "maps")) {
+            auto gameplay = *replacement;
+            gameplay.erase("label");
+            next.gameplay_fragment_identities.insert_or_assign(
+                encoded, authoring::exact_source_revision(gameplay.dump()));
+        } else
+            next.gameplay_fragment_identities.insert_or_assign(
+                encoded, next.fragment_identities.at(encoded));
         if (replacement)
             (*parent)[parts.back()] = *replacement;
         else
@@ -304,7 +344,9 @@ public:
         if (type != "validate" || root_.empty())
             throw std::runtime_error("Worker requires initialization and a validation request.");
         const bool retain_diagnostics = request.contains("knownDiagnosticsId");
-        if (request.size() != 10 + request.contains("includeWorkCounters") + retain_diagnostics ||
+        const bool prediction_requested = request.value("includePrediction", false);
+        if (request.size() != 10 + request.contains("includeWorkCounters") + retain_diagnostics +
+                                  request.contains("includePrediction") ||
             !request.contains("changes") ||
             (request.contains("includeWorkCounters") &&
              !request.at("includeWorkCounters").is_boolean()) ||
@@ -431,6 +473,13 @@ public:
         if (request.value("includeWorkCounters", false))
             response["work"] = result.at("work");
 #endif
+        if (prediction_requested) {
+            response["prediction"] = nullptr;
+            if (cache_.semantic_compilation_current && cache_.semantic_compilation &&
+                result.value("valid", false))
+                response["prediction"] =
+                    cache_.semantic_compilation->wire.value("flowPrediction", Json());
+        }
         return response;
     }
 
@@ -589,6 +638,24 @@ private:
             &next.overlays,
             &next.deletions};
         NativeDownstreamValidationOptions options;
+        auto semantic_identity = next.gameplay_fragment_identities;
+        // Conservative physical dependency coverage: until the compiler
+        // reports its precise read set, every admitted physical source is
+        // part of this proof. No source bytes are hashed here.
+        const auto authored_record = [](const std::string& path) {
+            return path == "project.yaml" || path == "editor.yaml" || path == "traits.yaml" ||
+                   path == "typography.yaml" ||
+                   (path.starts_with("records/") && path.ends_with(".yaml")) ||
+                   (path.starts_with("i18n/") &&
+                    (path.ends_with(".yaml") || path.ends_with(".json")));
+        };
+        for (const auto& [path, revision] : next.revisions)
+            if (!authored_record(path))
+                semantic_identity.emplace("source:" + path, revision);
+        for (const auto& path : next.deletions)
+            if (!authored_record(path))
+                semantic_identity.emplace("deleted:" + path, "true");
+        options.working_semantic_identity = &semantic_identity;
         options.compiled_eligible = entrypoint;
         options.readmitted = full || epoch != watch_epoch_ || !projection_id_;
         options.working_font_inputs_unchanged = !options.readmitted && epoch != 0 &&

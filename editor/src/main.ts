@@ -1724,6 +1724,7 @@ void app.whenReady().then(async () => {
       fullStages,
       projectionRevision?: number,
       knownDiagnosticsId?: string,
+      includePrediction?: boolean,
     ) => {
       if (!nativeEditorAdmission)
         throw new Error('Native Project validation is not enabled for this editor.');
@@ -1742,6 +1743,7 @@ void app.whenReady().then(async () => {
           )
             mainWindow.webContents.send(IPC_CHANNELS.NATIVE_PROJECT_VALIDATION_EVENT, result);
         },
+        includePrediction,
       );
       if (
         result.validationStatus === 'complete' &&

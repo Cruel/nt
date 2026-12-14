@@ -1,6 +1,7 @@
 #include "tooling_native_project_downstream_validation.hpp"
 
 #include "../project_authoring/native_compiled_project.hpp"
+#include "../project_authoring/native_compiled_project_save_contract.hpp"
 #include "../project_authoring/source_authority.hpp"
 #include "../project_authoring/material_semantics.hpp"
 #include "../project_authoring/room_session.hpp"
@@ -1576,6 +1577,8 @@ bool validate_native_downstream(NativeDownstreamValidationCache& state,
         }
     }
     const auto& revisions = source.exact_revisions;
+    state.semantic_compilation_current = false;
+    bool promote_semantic_candidate = false;
     if (options.full_validation && !options.compiled_eligible) {
         state.spatial_diagnostics.reset();
         state.spatial_sources.clear();
@@ -1624,8 +1627,61 @@ bool validate_native_downstream(NativeDownstreamValidationCache& state,
                 return material.value("role", "") == "engine-3d" && material.value("custom", false);
             }))
             reuse = false;
+        const auto* semantic_identity = options.working_semantic_identity;
+        // Only the reflection consumed by semantic lowering is relevant;
+        // output locations, cache bookkeeping and timings are not inputs.
+        Json shader_evidence;
+        if (result.contains("materialCompilerResult")) {
+            const auto& compiled = result.at("materialCompilerResult");
+            if (compiled.value("ok", false) && compiled.value("success", false)) {
+                shader_evidence = Json::object();
+                for (const auto& output : compiled.at("outputs")) {
+                    auto& names = shader_evidence[output.at("program").get<std::string>()];
+                    if (names.is_null())
+                        names = Json::object();
+                    for (const auto& input : output.at("reflectedInputs"))
+                        if (input.at("kind") == "sampled-image")
+                            names[input.at("name").get<std::string>()] = true;
+                }
+            }
+        }
+        const auto compatible = [&](const auto& compilation) {
+            return semantic_identity && compilation &&
+                   compilation->identity == *semantic_identity &&
+                   compilation->material_inputs == state.material_effective &&
+                   compilation->shader_evidence == shader_evidence;
+        };
+        const bool semantic_reuse = compatible(state.semantic_compilation);
+        const bool candidate_reuse = !semantic_reuse && compatible(state.semantic_candidate);
+        // A persisted or label-independent diagnostic proof cannot certify
+        // the exact compiled wire. Only the resident compiler result can.
+        const bool failed_reuse = semantic_identity && state.failed_semantic_diagnostics &&
+                                  state.failed_semantic_identity == *semantic_identity &&
+                                  state.failed_semantic_material_inputs == state.material_effective &&
+                                  state.failed_semantic_shader_evidence == shader_evidence;
+        if (semantic_identity)
+            reuse = mask_projection_matches && (semantic_reuse || candidate_reuse || failed_reuse);
+        // A restored successful wire may require a fresh mask projection
+        // when the immediately preceding candidate had different inputs.
+        if (semantic_identity && (semantic_reuse || candidate_reuse || failed_reuse) &&
+            (!mask_projection_matches || state.spatial_mask_sources != sources)) {
+            state.complete_project = source.prepare_complete_project(result);
+            state.complete_project_sources = complete_project_source_revisions(&revisions);
+            state.complete_project_compiler_sources = sources;
+            state.spatial_mask_inputs = drop_mask_inputs(*state.complete_project);
+            reuse = true;
+        }
+        if (semantic_reuse) {
+            state.spatial_diagnostics = state.semantic_compilation->diagnostics;
+            state.semantic_compilation_current = true;
+        } else if (candidate_reuse) {
+            state.spatial_diagnostics = state.semantic_candidate->diagnostics;
+            promote_semantic_candidate = true;
+        } else if (failed_reuse)
+            state.spatial_diagnostics = state.failed_semantic_diagnostics;
         if (!reuse) {
-            if (!state.complete_project || state.complete_project_compiler_sources != sources) {
+            if (semantic_identity || !state.complete_project ||
+                state.complete_project_compiler_sources != sources) {
                 state.complete_project = source.prepare_complete_project(result);
                 state.complete_project_sources = complete_project_source_revisions(&revisions);
                 state.complete_project_compiler_sources = sources;
@@ -1637,10 +1693,11 @@ bool validate_native_downstream(NativeDownstreamValidationCache& state,
                                        {"path", std::move(path)},
                                        {"message", std::move(message)}});
             };
+            std::optional<Json> compiled;
             try {
                 const Json pinned_revisions = revisions;
                 core::Diagnostics warnings;
-                (void)noveltea::cli::compile_native_compiled_project(
+                compiled = noveltea::cli::compile_native_compiled_project(
                     *state.complete_project, nullptr,
                     [&](const std::string& path) {
                         const auto revision = revisions.find(path);
@@ -1681,6 +1738,17 @@ bool validate_native_downstream(NativeDownstreamValidationCache& state,
             } catch (const std::exception& error) {
                 add("compiler.spatial.invalid", "/compiler", error.what());
             }
+            if (semantic_identity && compiled) {
+                state.semantic_candidate = NativeDownstreamValidationCache::RetainedSemanticCompilation{
+                    *semantic_identity, state.material_effective, shader_evidence,
+                    std::move(*compiled), diagnostics};
+                promote_semantic_candidate = true;
+            } else if (semantic_identity) {
+                state.failed_semantic_identity = *semantic_identity;
+                state.failed_semantic_material_inputs = state.material_effective;
+                state.failed_semantic_shader_evidence = shader_evidence;
+                state.failed_semantic_diagnostics = diagnostics;
+            }
             state.spatial_diagnostics = std::move(diagnostics);
             state.spatial_mask_inputs = drop_mask_inputs(*state.complete_project);
             state.spatial_label_independent_records.clear();
@@ -1695,6 +1763,10 @@ bool validate_native_downstream(NativeDownstreamValidationCache& state,
         state.spatial_mask_sources = state.spatial_sources;
         result["spatialDiagnostics"] = *state.spatial_diagnostics;
         result["work"]["spatialCompilerReuses"] = reuse ? 1 : 0;
+        if (semantic_identity) {
+            result["work"]["semanticCompilations"] = reuse ? 0 : 1;
+            result["work"]["semanticCompilationReuses"] = reuse ? 1 : 0;
+        }
     }
     if (external_stages || state.complete_project) {
         const auto mask_sources = compiled_semantic_source_revisions(&revisions);
@@ -1771,9 +1843,23 @@ bool validate_native_downstream(NativeDownstreamValidationCache& state,
             })) {
             result["valid"] = false;
             result["exitCode"] = 1;
+            state.semantic_compilation_current = false;
         }
     }
-    return source.revisions() != nullptr;
+    const bool source_current = source.revisions() != nullptr;
+    if (promote_semantic_candidate && source_current && result.value("valid", false)) {
+        // Validation lowers with shape-only mask evidence so independent
+        // physical diagnostics remain attributable. Once those stages pass,
+        // finalize the very same native wire with the CLI's pinned Save
+        // Contract implementation, without assembling a runtime package.
+        const Json pinned_revisions = revisions;
+        auto& wire = state.semantic_candidate->wire;
+        wire["saveContract"] = noveltea::cli::compiled_project_save_contract(wire, &pinned_revisions);
+        state.semantic_compilation = std::move(state.semantic_candidate);
+        state.semantic_candidate.reset();
+        state.semantic_compilation_current = true;
+    }
+    return source_current;
 }
 
 } // namespace noveltea::tooling

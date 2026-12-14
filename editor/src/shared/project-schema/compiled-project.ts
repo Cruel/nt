@@ -1002,7 +1002,7 @@ const flowPredictionControlSchema = z.discriminatedUnion('kind', [
   }),
 ]);
 
-const flowPredictionIndexSchema = strict({
+export const flowPredictionIndexSchema = strict({
   dependencyGroups: z.array(z.array(flowPredictionDependencySchema)),
   supplementalHints: z.array(flowPredictionSupplementalHintSchema).optional(),
   slices: z.array(

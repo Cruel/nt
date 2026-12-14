@@ -136,7 +136,15 @@ findings match a batch acknowledged by the main process, the worker returns its 
 identity instead of retransmitting the findings. Across changed projections, reuse additionally
 requires an unchanged nonzero watcher epoch and identical exact source evidence for every
 diagnostic routing and location query, including absent paths and working overlays. Main and renderer retain a single complete
-batch each; unknown identities cannot authorize reuse. Only progressive pending events cross
+batch each; unknown identities cannot authorize reuse. The working worker also retains a
+successful native semantic Compiled Project in memory, separately from diagnostics. Changed
+fragment identities, physical source proofs, resolved Material inputs and reflected sampler
+evidence establish compatibility; a rejected candidate does not replace the last valid wire.
+Independent downstream stages still run or prove their own reuse. The pinned Save Contract
+is finalized only after successful physical validation, without preparing or exporting a package.
+An opt-in prediction request returns only the Flow Prediction Index; the main process reduces
+it to the display projection and fences publication against the source generation. No prediction
+is transferred for ordinary diagnostics-only validation. Only progressive pending events cross
 the notification channel; complete results are delivered once by the invoke response. The main-process controller
 owns the subprocess and publishes pending and terminal validation status with session, working
 revision and renderer projection identity. The existing validation request awaits a terminal

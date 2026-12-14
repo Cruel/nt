@@ -68,6 +68,9 @@ struct NativeDownstreamValidationOptions {
     // The detached editor owner proved that only typed presentation transforms
     // or Asset labels differ from its previous admitted complete Project.
     bool working_font_inputs_unchanged = false;
+    // Working-only semantic identity, assembled from changed native fragments
+    // and admitted physical source identities, never a complete Project dump.
+    const SourceRevisions* working_semantic_identity = nullptr;
 };
 
 struct NativeDownstreamValidationCache {
@@ -168,6 +171,26 @@ struct NativeDownstreamValidationCache {
     // Keep independent source evidence: restoring other stages cannot stamp
     // an unvalidated compiler result with a new generation.
     std::optional<Json> spatial_diagnostics;
+    struct RetainedSemanticCompilation {
+        SourceRevisions identity;
+        Json material_inputs;
+        Json shader_evidence;
+        Json wire;
+        Json diagnostics;
+    };
+    std::optional<RetainedSemanticCompilation> semantic_compilation;
+    // Semantically compiled but not yet fully validated (e.g. a broken
+    // physical Asset). This candidate cannot evict the last admitted wire.
+    std::optional<RetainedSemanticCompilation> semantic_candidate;
+    // Failed compilations still have exact diagnostic reuse evidence. Keep
+    // that separately so an invalid edit does not evict the last good wire.
+    SourceRevisions failed_semantic_identity;
+    Json failed_semantic_material_inputs;
+    Json failed_semantic_shader_evidence;
+    std::optional<Json> failed_semantic_diagnostics;
+    // A retained successful result may outlive a failed candidate, but is
+    // never current until this request proves compatibility again.
+    bool semantic_compilation_current = false;
     std::optional<Json> spatial_mask_inputs;
     SourceRevisions spatial_mask_sources;
     std::map<std::string, std::string> spatial_sources;
@@ -190,6 +213,13 @@ struct NativeDownstreamValidationCache {
         model_input_sources.clear();
         complete_project_compiler_sources.clear();
         spatial_diagnostics.reset();
+        semantic_compilation.reset();
+        semantic_candidate.reset();
+        failed_semantic_identity.clear();
+        failed_semantic_material_inputs = Json();
+        failed_semantic_shader_evidence = Json();
+        failed_semantic_diagnostics.reset();
+        semantic_compilation_current = false;
         spatial_mask_inputs.reset();
         spatial_mask_sources.clear();
         spatial_sources.clear();

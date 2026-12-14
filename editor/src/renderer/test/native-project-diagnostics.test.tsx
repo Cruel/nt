@@ -16,6 +16,7 @@ import {
   nativeProjectDiagnosticsReady,
   refreshNativeProjectDiagnostics,
   useNativeProjectDiagnostics,
+  useNativeFlowPrediction,
   useNativeValidationChecking,
   beginExplicitNativeValidation,
   failNativeProjectValidation,
@@ -30,6 +31,61 @@ afterEach(() => {
 });
 
 describe('native validation findings during edits', () => {
+  it('requests prediction only while demanded and fences the reply to the acknowledged revision', async () => {
+    const project = toJsonValue(createAuthoringProject());
+    useProjectStore.getState().loadProjectDocument({
+      document: project,
+      savedDocument: project,
+      projectPath: '/tmp/prediction-validation',
+      projectFilePath: '/tmp/prediction-validation/project.yaml',
+      projectSessionId: session,
+      nativeSession: true,
+    });
+    useCommandStore.getState().enableNativeCommandMode(0);
+    const projection = useProjectStore.getState().projectRevision;
+    const prediction = {
+      derived: true,
+      readOnly: true,
+      slices: [],
+      supplementalHints: [],
+    } as const;
+    let finish!: (reply: NativeProjectValidationResponse) => void;
+    const validate = vi
+      .fn()
+      .mockImplementationOnce(
+        () =>
+          new Promise<NativeProjectValidationResponse>((resolve) => {
+            finish = resolve;
+          }),
+      )
+      .mockResolvedValueOnce(
+        nativeValidationReply(session, 0, projection, {
+          prediction: { ...prediction, slices: [], supplementalHints: [] },
+        }),
+      );
+    installNativeValidationFixture(validate);
+    const diagnostics = renderHook(() => useNativeProjectDiagnostics());
+    await waitFor(() => expect(validate).toHaveBeenCalledTimes(1));
+    const panel = renderHook(() => useNativeFlowPrediction());
+    try {
+      expect(panel.result.current).toBeNull();
+      expect(validate).toHaveBeenCalledTimes(1);
+      await act(async () => {
+        finish(nativeValidationReply(session, 0, projection));
+      });
+      await waitFor(() => expect(panel.result.current).toEqual(prediction));
+      expect(validate).toHaveBeenCalledTimes(2);
+      expect(validate).toHaveBeenLastCalledWith(session, 0, false, projection, undefined, true);
+      act(() => {
+        useCommandStore.setState({ nativeWorkingRevision: null });
+      });
+      expect(panel.result.current).toBeNull();
+    } finally {
+      panel.unmount();
+      diagnostics.unmount();
+    }
+  });
+
   it('settles an admission failure without trusting it for another Project or projection', async () => {
     const project = toJsonValue(createAuthoringProject());
     useProjectStore.getState().loadProjectDocument({

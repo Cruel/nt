@@ -439,8 +439,10 @@ void add_managed_sources(const Json& original, const Json& localization,
             inspect_lua(path, owner, value.get<std::string>());
         }
     };
-    for (const auto* family : {"scripts", "layouts", "rooms", "scenes", "dialogues", "verbs",
-                               "interactions", "maps", "tests"}) {
+    // Authored Tests are a separate playback catalog and have no gameplay
+    // managed source fields. Do not let their metadata enter message lowering.
+    for (const auto* family :
+         {"scripts", "layouts", "rooms", "scenes", "dialogues", "verbs", "interactions", "maps"}) {
         for (const auto& [id, record] : object(original, family).items()) {
             const auto owner = "record:" + std::string(family) + ":" + id;
             scan_strings(scan_strings, object(record, "data"),

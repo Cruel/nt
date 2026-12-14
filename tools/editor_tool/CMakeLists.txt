@@ -918,6 +918,9 @@ if(BUILD_TESTING)
             "${CMAKE_SOURCE_DIR}/tests/native_cli/dependency_mutation_certification.py"
             "$<TARGET_FILE:noveltea-native-cli>" "${CMAKE_SOURCE_DIR}" 2)
     set_tests_properties(native_cli_dependency_mutation_coverage PROPERTIES TIMEOUT 300)
+    add_test(NAME native_semantic_prediction
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tests/native_cli/native_semantic_prediction.py"
+            "$<TARGET_FILE:noveltea-runtime-cache-publish-certify>" "${CMAKE_SOURCE_DIR}")
     add_test(NAME native_compiled_project_parity
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tests/native_cli/compiled_project_parity.py"
             "$<TARGET_FILE:noveltea-runtime-cache-publish-certify>" "${CMAKE_SOURCE_DIR}")

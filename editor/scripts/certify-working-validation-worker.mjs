@@ -179,13 +179,20 @@ try {
   assert.equal(cold.acknowledgedProjectionId, initial.projectionId);
   const unchanged = projection();
   assert.deepEqual(changes(unchanged), { replacements: {}, removals: [] });
-  const warm = await send(workingValidationRequest('warm', unchanged, initial, true));
+  assert.equal(cold.prediction, undefined, 'Undemanded validation must not transfer prediction');
+  const warm = await send({
+    ...workingValidationRequest('warm', unchanged, initial, true),
+    includePrediction: true,
+  });
   assert.equal(warm.status, 'ok');
   assert.deepEqual(warm.diagnostics, cold.diagnostics);
+  assert.ok(warm.prediction, 'Demanded admitted prediction must come from native compilation');
   if (process.env.NOVELTEA_REQUIRE_WORK_COUNTERS)
     assert.ok(warm.work, 'Missing warm work counters');
   if (warm.work) {
     assert.equal(warm.work.spatialCompilerReuses, 1);
+    assert.equal(warm.work.semanticCompilations, 0);
+    assert.equal(warm.work.semanticCompilationReuses, 1);
     assert.equal(warm.work.fontCoverageRuns, 0);
     assert.equal(warm.work.shaderCompileRuns, 0);
     assert.equal(warm.work.portableSourceReuses, 1);
@@ -744,7 +751,10 @@ if (spatialFixture) {
       assert.equal(invalid.work.shaderCompileRuns, 0);
       assert.equal(retained.work.spatialCompilerReuses, 1);
       assert.equal(retained.work.fontCoverageRuns, 0);
-      assert.equal(fixed.work.spatialCompilerReuses, 0);
+      // The invalid candidate cannot displace the last successful semantic
+      // compilation. Restoring equivalent content reuses that exact wire.
+      assert.equal(fixed.work.spatialCompilerReuses, 1);
+      assert.equal(fixed.work.semanticCompilations, 0);
       assert.equal(missing.work.shaderCompileRuns, 1);
       // #795 includes shader sources in compiled semantic identity, since
       // reflection can alter model channel compatibility. A changed shader
@@ -769,6 +779,8 @@ if (spatialFixture) {
       assert.equal(shadowed.work.dropMaskInspections, 0);
       assert.equal(retainedShadow.work.shaderCompileRuns, 0);
       assert.equal(retainedShadow.work.spatialCompilerReuses, 1);
+      // The shadow is itself a successful compilation, unlike an invalid
+      // candidate. Removing it changes the currently retained generation.
       assert.equal(fixedShadow.work.spatialCompilerReuses, 0);
     }
     const includeFinding = missing.diagnostics.find(
