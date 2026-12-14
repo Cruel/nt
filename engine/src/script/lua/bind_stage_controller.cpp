@@ -2145,9 +2145,9 @@ StageControllerContext::spawn(core::StageNode root,
 
 core::Result<core::Model, core::Diagnostics> StageControllerContext::prepare_spawn_model(
     const core::AssetId& asset, std::optional<std::string_view> scene,
-    const std::optional<std::vector<std::string>>& roots,
-    const core::NamedModelTextures& textures,
-    const std::optional<core::ModelSceneOrdinal>& ordinal, const core::NamedModelMaterials& materials) const
+    const std::optional<std::vector<std::string>>& roots, const core::NamedModelTextures& textures,
+    const std::optional<core::ModelSceneOrdinal>& ordinal,
+    const core::NamedModelMaterials& materials) const
 {
     using Result = core::Result<core::Model, core::Diagnostics>;
     if (!resolve(m_owner) || !m_project.feature_contract())

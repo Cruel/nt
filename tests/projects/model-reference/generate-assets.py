@@ -138,7 +138,9 @@ def static_model():
         roots.append(m.node(name, mesh, **fields))
         return mesh
 
-    opaque = tile("Opaque", [-6, 2, 0], [1, 0, 0, 1], unlit=False)
+    # The static native/Web witness compares exact display-encoded colors.
+    # Use explicitly unlit shading instead of the retired implicit fallback.
+    opaque = tile("Opaque", [-6, 2, 0], [1, 0, 0, 1])
     tile("Mask", [-2, 2, 0], texture=mask, alpha="MASK", cutoff=0.6)
     tile("BlendBase", [2, 2, -0.5], [0, 0, 0, 1])
     tile("BlendBack", [2, 2, 0], [0, 0, 1, 0.8], alpha="BLEND")

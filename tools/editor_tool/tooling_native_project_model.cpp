@@ -153,7 +153,7 @@ Json native_project_model_inspection(const fs::path& root, const Json& record)
         std::set<std::uint32_t> slots;
         if (node.mesh)
             for (const auto& primitive : model.model.meshes[*node.mesh].primitives)
-                if (primitive.material && model.model.materials[*primitive.material].base_color_texture)
+                if (primitive.material)
                     slots.insert(*primitive.material);
         item["textureMaterials"] = slots;
         if (const auto rest =

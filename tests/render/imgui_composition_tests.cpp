@@ -1737,7 +1737,7 @@ TEST_CASE("World Stage surfaces depth test indexed primitives and composite with
 
     CameraProjection projection = Orthographic3D{4, 0.1f, 100};
     bool model = false, mirrored = false, double_sided = false, mask = false, blend = false;
-    bool authored_material = false, dark = false, directional = false;
+    bool authored_material = false, dark = false, directional = false, model_pbr = false;
     SECTION("orthographic") {}
     SECTION("perspective") { projection = Perspective3D{60, 0.1f, 100}; }
     SECTION("opaque Model honors vertex color, factor, transformed UV and ignores alpha")
@@ -1748,6 +1748,10 @@ TEST_CASE("World Stage surfaces depth test indexed primitives and composite with
     SECTION("double-sided Model admits back faces") { model = double_sided = true; }
     SECTION("masked Model discards coverage below cutoff") { model = mask = true; }
     SECTION("blended Model uses premultiplied alpha") { model = blend = true; }
+    SECTION("Imported PBR Model preserves emissive-only lighting in an unlit Stage")
+    {
+        model = model_pbr = true;
+    }
     SECTION("Engine3D hemisphere illuminates a primitive in linear RGB")
     {
         authored_material = true;
@@ -1895,6 +1899,11 @@ TEST_CASE("World Stage surfaces depth test indexed primitives and composite with
                                          double_sided,
                                          {0.75f, 0.5f, 1, 1},
                                          0};
+        if (model_pbr) {
+            command.model->pbr = ModelPbrDraw{.emissive = {0.25f, 0.0f, 0.0f}};
+            mesh.commands.resize(1);
+            mesh.tone_mapping = ToneMapping::None;
+        }
         if (mirrored)
             command.world[0] = -1;
         if (blend) {
@@ -1937,6 +1946,13 @@ TEST_CASE("World Stage surfaces depth test indexed primitives and composite with
     REQUIRE(ready);
     const auto pixel = [&](unsigned x, unsigned y) { return fixture.pixels[y * size + x]; };
     const auto center = pixel(size / 2, size / 2);
+    if (model_pbr) {
+        CHECK(std::abs(int(center[0]) - 137) <= 2);
+        CHECK(center[1] <= 2);
+        CHECK(center[2] <= 2);
+        CHECK(center[3] == 255);
+        return;
+    }
     if (authored_material) {
         // A quarter linear irradiance encodes to approximately 137/255.
         if (directional) {

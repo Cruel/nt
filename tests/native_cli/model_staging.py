@@ -59,8 +59,9 @@ with tempfile.TemporaryDirectory(prefix="noveltea-model-staging-") as folder:
                        "type": "VEC3", "min": [0, 0, 0], "max": [1, 1, 0]}],
         "meshes": [{"primitives": [{"attributes": {"POSITION": 0}, "material": i}]}
                    for i in range(2)],
-        "extensionsUsed": ["KHR_texture_transform"],
-        "materials": [{"name": name, "pbrMetallicRoughness": {
+        # This witness measures exact display color and UV wrapping, not lighting.
+        "extensionsUsed": ["KHR_texture_transform", "KHR_materials_unlit"],
+        "materials": [{"name": name, "extensions": {"KHR_materials_unlit": {}}, "pbrMetallicRoughness": {
             "baseColorTexture": {"index": i, "extensions": {
                 "KHR_texture_transform": {"offset": [1.125, 0.64]}}}}}
             for i, name in enumerate(("Paint", "Trim"))],
