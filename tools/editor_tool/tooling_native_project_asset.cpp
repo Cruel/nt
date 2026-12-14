@@ -1200,7 +1200,8 @@ Json native_project_asset_import(const Json& request, ProjectSession& session, c
                             const auto material = resolved[index].at("resolvedIndex").get<std::uint32_t>();
                             existing_material_bindings.emplace(
                                 material, index);
-                            for (const auto& [name, image] : bindings[index].value("textureOverrides", Json::object()).items()) {
+                            const auto channels = bindings[index].value("textureOverrides", Json::object());
+                            for (const auto& [name, image] : channels.items()) {
                                 (void)image;
                                 if (const auto channel = noveltea::core::parse_model_texture_channel(name))
                                     linked_channels.emplace(material, *channel);

@@ -604,9 +604,16 @@ StagePresentationBackend::prepare(std::shared_ptr<const core::StageSnapshot> sna
                                                     ? mode
                                                     : override->second.alpha_mode.value_or(mode)) ==
                                                core::ModelAlphaMode::Blend;
-                            const bool unlit = material && asset.model.materials[*material].unlit &&
-                                               (override == model->material_overrides.end() ||
-                                                !override->second.application);
+                            bool unlit = material && asset.model.materials[*material].unlit;
+                            if (material) {
+                                const auto custom = resource.value().materials.find(*material);
+                                if (custom != resource.value().materials.end()) {
+                                    const auto* definition =
+                                        custom->second.material.asset().definition;
+                                    unlit = definition &&
+                                            definition->shader.string() == "preset-engine-3d-unlit";
+                                }
+                            }
                             parts->push_back(
                                 {sample.node, *mesh, j, sample.world, bounds[j], blend, unlit});
                         }
