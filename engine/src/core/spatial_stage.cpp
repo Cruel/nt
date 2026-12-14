@@ -2843,6 +2843,7 @@ Result<Model, Diagnostics> select_spawn_model(const ModelSpawnCatalog& catalog,
         return fail<Model>("model.selection_invalid", "Empty Model root selection.");
     std::set<std::uint32_t> included;
     std::set<std::uint32_t> materials;
+    std::set<std::uint32_t> meshes;
     auto pending = selected_roots;
     while (!pending.empty()) {
         const auto node = pending.back();
@@ -2852,6 +2853,8 @@ Result<Model, Diagnostics> select_spawn_model(const ModelSpawnCatalog& catalog,
             !included.insert(node).second)
             return fail<Model>("model.selection_invalid", "Invalid or overlapping Model roots.");
         materials.insert(slots->second.begin(), slots->second.end());
+        if (const auto mesh = source.node_meshes.find(node); mesh != source.node_meshes.end())
+            meshes.insert(mesh->second);
         for (std::uint32_t i = 0; i < parents.size(); ++i)
             if (parents[i] == node)
                 pending.push_back(i);
@@ -2866,6 +2869,17 @@ Result<Model, Diagnostics> select_spawn_model(const ModelSpawnCatalog& catalog,
     // Restrict the admitted keys without making an ambiguous or shadowed name valid.
     std::erase_if(result.node_keys,
                   [&](const auto& entry) { return !included.contains(entry.second); });
+    std::erase_if(playback.morph_channels,
+                  [&](const auto& channel) { return !meshes.contains(channel.mesh); });
+    for (auto it = playback.morph_keys.begin(); it != playback.morph_keys.end();) {
+        std::erase_if(it->second, [&](const auto& channel) {
+            return !playback.morph_channels.contains(channel);
+        });
+        if (it->second.empty())
+            it = playback.morph_keys.erase(it);
+        else
+            ++it;
+    }
     std::erase_if(result.textures,
                   [&](const auto& entry) { return !materials.contains(entry.first.material); });
     std::erase_if(result.material_overrides,

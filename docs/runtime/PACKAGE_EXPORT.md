@@ -39,6 +39,8 @@ Morph playback addresses mesh/target pairs; nodes sharing the same mesh within
 an occurrence must agree on effective default weights. Separate occurrences can
 retain different node defaults. Conflicting animated writes to the same mesh
 target are rejected rather than silently choosing one node's curve.
+Model spawn catalogs include node-to-mesh membership so Character Profiles and Stage Controllers
+selecting roots retain only morph channels and binding targets on included meshes.
 Encoded raster bytes live separately as `image-<index>.png` or `image-<index>.jpg`
 in that directory. The package inventory includes those files and excludes the raw
 glTF container and mesh dependencies. A linked Image Asset retains its ordinary path.

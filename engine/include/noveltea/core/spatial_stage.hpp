@@ -205,6 +205,8 @@ struct ModelSpawnScene {
     std::map<std::uint32_t, std::string> node_names = {};
     std::map<std::string, std::uint32_t> node_bindings = {};
     std::set<std::uint32_t> unlit_materials = {};
+    // Asset-global mesh indices of scene nodes that instantiate geometry.
+    std::map<std::uint32_t, std::uint32_t> node_meshes = {};
 };
 struct ModelSpawnCatalog {
     std::optional<std::uint32_t> default_scene;

@@ -60,6 +60,48 @@ TEST_CASE("Model spawn selection preserves scene-scoped binding identity",
         select_spawn_model(catalog, std::nullopt, roots, {}, ModelSceneOrdinal{2, revision}));
 }
 
+TEST_CASE("Model spawn morph keys follow selected meshes, including shared mesh instances",
+          "[model][model-controller]")
+{
+    Model model{AssetId::create("model-prop").value()};
+    model.active_node_count = 4;
+    model.playback_catalog = ModelPlaybackCatalog{
+        {},
+        {},
+        {true, true, true, true},
+        std::vector<std::optional<std::uint32_t>>{std::nullopt, 0, std::nullopt, std::nullopt}};
+    const ModelMorphChannel head{0, 0}, lashes{1, 0}, other{1, 1};
+    model.playback_catalog->morph_channels = {head, lashes, other};
+    model.playback_catalog->morph_keys = {{"blink", {head, lashes}}, {"other", {other}}};
+    ModelSpawnScene scene{"main",    model,
+                          {0, 2, 3}, {{0, {}}, {1, {}}, {2, {}}, {3, {}}},
+                          {},        {{"head", 0}, {"lashes", 2}, {"instance", 3}}};
+    scene.node_meshes = {{1, 0}, {2, 1}, {3, 0}};
+    ModelSpawnCatalog catalog{0, {scene}, {}};
+    const auto select = [&](std::vector<std::string> roots) {
+        return select_spawn_model(catalog, std::nullopt, roots, {});
+    };
+    const auto full = select_spawn_model(catalog, std::nullopt, std::nullopt, {});
+    REQUIRE(full);
+    CHECK(full.value().playback_catalog == model.playback_catalog);
+    const auto only_head = select({"head"});
+    REQUIRE(only_head);
+    const auto& playback = *only_head.value().playback_catalog;
+    CHECK(playback.morph_channels == std::set<ModelMorphChannel>{head});
+    CHECK(playback.morph_keys.at("blink") == std::set<ModelMorphChannel>{head});
+    CHECK_FALSE(playback.morph_keys.contains("other"));
+    ModelPlayback desired;
+    CHECK(desired.set_morph_weight(playback, "blink", 1));
+    CHECK_FALSE(desired.set_morph_weight(playback, "other", 1));
+    const auto both = select({"head", "lashes"});
+    REQUIRE(both);
+    CHECK(both.value().playback_catalog->morph_keys == model.playback_catalog->morph_keys);
+    const auto instance = select({"instance"});
+    REQUIRE(instance);
+    CHECK(instance.value().playback_catalog->morph_channels == std::set<ModelMorphChannel>{head});
+    CHECK(instance.value().playback_catalog->morph_keys == playback.morph_keys);
+}
+
 namespace {
 
 template<class T> T id(const char* text) { return T::create(text).value(); }

@@ -3277,6 +3277,7 @@ const modelSpawnCatalogSchema = strict({
               node: modelIndex.max(1023),
               slots: z.array(modelIndex).max(64),
               name: z.string().optional(),
+              mesh: modelIndex.max(262143).optional(),
             }),
           )
           .max(512),

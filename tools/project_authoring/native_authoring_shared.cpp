@@ -2542,7 +2542,8 @@ pinned_model_attachment_lowerer(const Json& project, const std::filesystem::path
             std::set<std::uint32_t> unlit_materials;
             for (const auto node : subtrees.value().nodes) {
                 std::set<std::uint32_t> slots;
-                if (const auto mesh = record.prepared.model.nodes[node].mesh)
+                const auto mesh = record.prepared.model.nodes[node].mesh;
+                if (mesh)
                     for (const auto& primitive : record.prepared.model.meshes[*mesh].primitives)
                         if (primitive.material) {
                             slots.insert(*primitive.material);
@@ -2551,6 +2552,8 @@ pinned_model_attachment_lowerer(const Json& project, const std::filesystem::path
                         }
                 materials.push_back(
                     {{"node", node}, {"slots", slots}, {"name", source.nodes[node].name}});
+                if (mesh)
+                    materials.back()["mesh"] = *mesh;
             }
             Json node_bindings = Json::object();
             for (const auto& binding : record.bindings)

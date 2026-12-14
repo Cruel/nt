@@ -2494,7 +2494,7 @@ std::shared_ptr<const ModelSpawnCatalog> decode_model_spawn_catalog(Decoder& dec
         ModelSpawnScene scene{std::move(*name), std::move(*model), std::move(*roots), {}, {}, {}};
         for (const auto& entry : *materials) {
             const auto mp = pointer_child(p, "nodeMaterials");
-            if (!decoder.object(entry, mp, {"node", "slots", "name"}))
+            if (!decoder.object(entry, mp, {"node", "slots", "name", "mesh"}))
                 return invalid();
             const auto* node = decoder.member(entry, "node", mp);
             const auto* slots = decoder.member(entry, "slots", mp);
@@ -2510,6 +2510,13 @@ std::shared_ptr<const ModelSpawnCatalog> decode_model_spawn_catalog(Decoder& dec
                 });
             if (!list || !scene.node_materials.emplace(*index, std::move(*list)).second)
                 return invalid();
+            if (const auto* raw_mesh = field(entry, "mesh")) {
+                auto mesh =
+                    decoder.unsigned_integer<std::uint32_t>(*raw_mesh, pointer_child(mp, "mesh"));
+                if (!mesh || *mesh >= model_limits::vertices)
+                    return invalid();
+                scene.node_meshes.emplace(*index, *mesh);
+            }
             if (const auto* raw_name = field(entry, "name")) {
                 auto node_name = decoder.string(*raw_name, pointer_child(mp, "name"));
                 if (!node_name)
@@ -2572,6 +2579,11 @@ std::shared_ptr<const ModelSpawnCatalog> decode_model_spawn_catalog(Decoder& dec
         if (!selection || selection.value().active_node_count != scene.model.active_node_count ||
             selection.value().textures != scene.model.textures ||
             selection.value().material_overrides != scene.model.material_overrides)
+            return invalid();
+        if (scene.model.playback_catalog && (selection.value().playback_catalog->morph_channels !=
+                                                 scene.model.playback_catalog->morph_channels ||
+                                             selection.value().playback_catalog->morph_keys !=
+                                                 scene.model.playback_catalog->morph_keys))
             return invalid();
         catalog.scenes.push_back(std::move(scene));
     }

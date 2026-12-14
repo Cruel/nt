@@ -145,8 +145,9 @@ def main():
             "textures": [{"source": 0}],
             "materials": [{"name": "Paint", "pbrMetallicRoughness": {
                 "baseColorTexture": {"index": 0}}}],
-            "meshes": [{"primitives": [{"attributes": {"POSITION": 0, "TEXCOORD_0": 1},
-                                       "material": 0}]}],
+            "meshes": [{"extras": {"targetNames": ["flex"]},
+                        "primitives": [{"attributes": {"POSITION": 0, "TEXCOORD_0": 1},
+                                        "targets": [{"POSITION": 0}], "material": 0}]}],
             "animations": [{"name": "Open", "samplers": [{"input": 2, "output": 3}],
                             "channels": [{"sampler": 0, "target": {
                                 "node": 0, "path": "translation"}}]}],
@@ -186,6 +187,10 @@ data:
             assert asset["modelSpawn"]["sourceRevision"] == invoke("asset", "inspect", "door")["model"]["sourceRevision"]
             scene = asset["modelSpawn"]["scenes"][0]
             assert scene["model"]["activeNodeCount"] == 2
+            assert {entry["node"]: entry.get("mesh") for entry in scene["nodeMaterials"]} == {
+                0: 0, 1: None}
+            assert scene["model"]["playbackCatalog"]["morphKeys"]["flex"] == [
+                {"mesh": 0, "target": 0}]
             assert scene["rootKeys"]["door-node"] == 0 and scene["textureKeys"]["paint"] == 0
             assert scene["model"]["textures"] == [{"slot": 0, "channel": "baseColor", "image": {
                 "kind": "asset", "id": "binding-image"}}]

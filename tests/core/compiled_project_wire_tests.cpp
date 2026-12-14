@@ -932,6 +932,33 @@ TEST_CASE("Compiled Model attachments validate references and declare only reach
     CHECK(model.occurrence.local_overrides[0].transform.position == noveltea::Vec3{4, 5, 6});
     CHECK(model.excluded_clips.empty());
     auto& raw = document["stages"][0]["nodes"][0];
+    SECTION("Spawn morph membership must cover the full scene catalog")
+    {
+        auto& asset = document["resources"]["assets"][document["resources"]["assets"].size() - 2];
+        asset["modelSpawn"] = nlohmann::json::parse(R"({
+          "sourceRevision":"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "defaultScene":0,"scenes":[{
+            "name":"main","roots":[0,1],
+            "model":{"asset":{"kind":"asset","id":"model-prop"},"scene":0,
+              "activeNodeCount":2,"ozzClipCount":0,
+              "structureHash":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "playbackCatalog":{"nodeCount":2,"writableNodes":[0,1],"nodeParents":[null,null],
+                "morphChannels":[{"mesh":0,"target":0},{"mesh":1,"target":0}],
+                "morphKeys":{"blink":[{"mesh":0,"target":0},{"mesh":1,"target":0}]},
+                "clips":[]}},
+            "nodeMaterials":[{"node":0,"slots":[],"mesh":0},{"node":1,"slots":[],"mesh":1}],
+            "rootKeys":{"head":0,"lashes":1},"textureKeys":{},"unlitMaterials":[]
+          }]
+        })");
+        REQUIRE(decode_compiled_project(document));
+        auto& nodes = asset["modelSpawn"]["scenes"][0]["nodeMaterials"];
+        nodes[1].erase("mesh");
+        CHECK_FALSE(decode_compiled_project(document));
+        nodes[1]["mesh"] = 262144;
+        CHECK_FALSE(decode_compiled_project(document));
+        nodes[1]["mesh"] = 0;
+        CHECK_FALSE(decode_compiled_project(document));
+    }
     SECTION("Morph-only clip requires Model but not Ozz")
     {
         auto& attachment = raw["model"];
