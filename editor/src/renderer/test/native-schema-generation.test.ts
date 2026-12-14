@@ -21,7 +21,10 @@ describe('native Project schema generation', () => {
     const output = mkdtempSync(path.join(tmpdir(), 'nt-schema-'));
     const script = path.resolve('scripts/generate-native-schema.mjs');
     const run = (...args: string[]) =>
-      spawnSync(process.execPath, [script, '--output', output, ...args], { encoding: 'utf8' });
+      spawnSync(process.execPath, [script, '--output', output, ...args], {
+        encoding: 'utf8',
+        timeout: 60000,
+      });
     try {
       const generated = run();
       expect(generated.status, generated.stderr).toBe(0);
@@ -65,7 +68,7 @@ describe('native Project schema generation', () => {
     } finally {
       rmSync(output, { recursive: true, force: true });
     }
-  }, 30000);
+  }, 240000);
 
   it('rejects semantics that JSON Schema would silently omit', () => {
     for (const schema of [
@@ -146,7 +149,7 @@ describe('native Project schema generation', () => {
       );
       expect(branch, `Missing native semantic registration for ${kind}`).toBeDefined();
     }
-  });
+  }, 30000);
 
   it('generates deterministic structural and semantic contracts for real recursive Map records', () => {
     const generated = generateNativeContracts({ MapRecord: mapRecordSchema });

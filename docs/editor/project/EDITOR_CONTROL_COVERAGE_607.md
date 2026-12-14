@@ -38,6 +38,23 @@ Scene instruction or Dialogue cue replacement. Action changes strip irrelevant
 parameters, and acknowledged Undo/Redo resets the local draft. The shared
 Model playback field tests exercise these draft and Apply boundaries.
 
+#800/#804 extend the Model Asset binding draft with per-channel Image and
+Material selectors (O until the existing revision-checked Apply command).
+The Model Stage import default-light checkbox is a local review option (O);
+changing it invalidates the staged import plan and the final import remains
+atomic (S). Engine3D Material alpha mode and sidedness selectors commit
+through the Material owner (S); cutoff is an uncontrolled numeric field
+validated on blur (F/S). The World3D Stage tone-mapping selector and Light,
+Mesh, and per-slot Model Material application controls use revision-checked
+Stage-owned semantic leaf updates (S). Light numeric fields and inherited
+alpha cutoffs retain their local raw input until blur, reject out-of-domain
+values and do not issue a patch per keystroke (F/S); toggle/select controls
+commit the corresponding validated sparse override (S). These controls
+introduce no separate Save unit. Evidence: `material-editor.test.tsx`,
+`stage-editor.test.tsx`, `model-stage-import-dialog.test.tsx` and
+`model-asset-inspector.test.tsx`; the Stage editor covers Undo/Redo and
+removing inherited overrides, and import review covers disabling light seeding.
+
 #774 adds local (O) waveform loading, retry, playback, scrub/playhead and Test Loop
 audition controls to the Audio Asset editor. Numeric and drag drafts are local;
 enable, clear, and valid blur/Enter or pointer-release edits are one atomic,

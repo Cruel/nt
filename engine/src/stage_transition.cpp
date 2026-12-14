@@ -1591,6 +1591,10 @@ StageTransitionBackend::sample_active_world_outputs(
         finite ? std::get_if<core::StageNodeFiniteEffect>(&finite->effect) : nullptr;
     const auto* pending_track =
         node_effect ? std::get_if<core::StageMotionTrackPlayback>(&node_effect->effect) : nullptr;
+    const bool has_stage_motion =
+        pending_track || std::ranges::any_of(m_active, [](const auto& active) {
+            return std::holds_alternative<StageMotionEffect>(active.effect);
+        });
     auto outputs = candidate.outputs;
     for (auto& output : outputs) {
         std::optional<core::StageViewOverride> room_view;
@@ -1607,7 +1611,7 @@ StageTransitionBackend::sample_active_world_outputs(
             if (!sampled)
                 return Result::failure(std::move(sampled).error());
         }
-        if (!output.world)
+        if (!output.world || !has_stage_motion)
             continue;
         const auto* stage = mounted(candidate, output.geometry.stage);
         const auto* camera = stage ? node(*stage, output.geometry.camera) : nullptr;
