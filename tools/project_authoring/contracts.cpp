@@ -419,8 +419,18 @@ UnionBranches tagged_union_branches(const Contracts& contracts, const Json& unio
         std::vector<std::string> matched;
         for (const auto& id : result.ids) {
             const auto& branch = unwrapped_node(contracts, id);
-            const auto& literal =
-                unwrapped_node(contracts, branch.at("children").at(tag).as<std::string>());
+            const auto tag_id = branch.at("children").at(tag).as<std::string>();
+            const auto& field = contracts.node(tag_id);
+            const auto& literal = unwrapped_node(contracts, tag_id);
+            // A sparse tagged union can deliberately omit its default
+            // discriminator (e.g. layered-2d Profile or interval blink).
+            // Only branches whose tag schema admits absence are candidates;
+            // an explicit unknown tag must still fail closed.
+            if (!value.contains(tag) &&
+                (field.at("type") == "optional" || field.at("type") == "default")) {
+                matched.push_back(id);
+                continue;
+            }
             for (const auto& option : literal.at("values").array_range())
                 if (value.contains(tag) && option == value.at(tag)) {
                     matched.push_back(id);

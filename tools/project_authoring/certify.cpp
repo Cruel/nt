@@ -38,6 +38,16 @@ int main(int argc, char** argv)
             std::cerr << "Only ordinary TextContent accepts Lua expressions.\n";
             return 1;
         }
+        // A missing optional discriminator selects the declared sparse
+        // alternative; it must not make required/unknown tags admissible.
+        const auto sparse_character = noveltea::authoring::validate_character_source(
+            R"({"id":"guide","label":"Guide","data":{"displayName":"Guide","profiles":[{"id":"stage","label":"Stage","defaultPoseId":"standing","layers":[{"id":"body","label":"Body","role":"body"}],"poses":[{"id":"standing","label":"Standing","layers":[{"layerId":"body","visual":{"kind":"image","image":"sprite"}}]}]}],"defaults":{"profileId":"stage","expressionId":"neutral"},"expressions":[{"id":"neutral","label":"Neutral"}]}})");
+        if (!sparse_character.accepted ||
+            noveltea::authoring::validate_record("Condition", R"({"conditions":[]})").accepted) {
+            std::cerr << "Optional union tags must not become required or weaken required tags.\n"
+                      << noveltea::authoring::validation_result_json(sparse_character) << '\n';
+            return 1;
+        }
         const auto sparse_scene = noveltea::authoring::validate_scene_source(
             R"({"id":"scene","label":"Scene","data":{"stage":{"kind":"inherited"},"events":[{"id":"first","type":"run-lua","source":"return","timeline":{"startMs":12}}],"terminal":{"kind":"return","outcome":null}}})");
         const auto explicit_scene = noveltea::authoring::validate_scene_source(
