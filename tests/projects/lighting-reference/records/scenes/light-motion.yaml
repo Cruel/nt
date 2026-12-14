@@ -7,10 +7,9 @@ data:
     - id: begin
       label: Before cue
       timeline: {trackId: main, startMs: 0, durationMs: 0}
-      type: show-text
-      text: "Before the finite Light cue"
-      speaker: null
-      wait: input
+      type: wait
+      waitKind: input
+      skippable: true
     - id: light
       label: Commit ramp
       timeline: {trackId: main, startMs: 0, durationMs: 0}
@@ -31,8 +30,7 @@ data:
       label: After cue
       timeline: {trackId: main, startMs: 0, durationMs: 0}
       completionDependencies: [light]
-      type: show-text
-      text: "After the finite Light cue"
-      speaker: null
-      wait: input
+      type: wait
+      waitKind: input
+      skippable: false
   terminal: {kind: complete-game}
