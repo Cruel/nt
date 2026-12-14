@@ -683,6 +683,22 @@ Result<void, Diagnostics> apply_composition_bindings(StageNode& node,
             const auto field = std::string_view(target).substr(flatten ? 27 : 20);
             if (!application || !bind_material(*application, field, type, value))
                 return reject("Invalid local Material Application binding");
+        } else if (target.starts_with("model.morphWeight.")) {
+            const auto key = target.substr(std::string_view("model.morphWeight.").size());
+            const auto it = std::ranges::find_if(node.attachments, [](const auto& attachment) {
+                return std::holds_alternative<Model>(attachment);
+            });
+            if (type.kind != K::Number || it == node.attachments.end())
+                return reject("Model morph binding requires a Number input and local Model");
+            auto& model = std::get<Model>(*it);
+            const auto weight = std::holds_alternative<double>(value)
+                                    ? std::get<double>(value)
+                                    : static_cast<double>(std::get<std::int64_t>(value));
+            ModelPlayback probe;
+            if (!model.playback_catalog ||
+                !probe.set_morph_weight(*model.playback_catalog, key, weight))
+                return reject("Invalid Model morph binding key or weight");
+            model.morph_weights.insert_or_assign(key, weight);
         } else if (target.starts_with("light.")) {
             auto it = std::ranges::find_if(node.attachments, [](const auto& attachment) {
                 return std::holds_alternative<Light>(attachment);
@@ -912,8 +928,7 @@ private:
                             return std::nullopt;
                         for (const auto& attachment : m_nodes[*target].effective().attachments)
                             if (const auto* model = std::get_if<Model>(&attachment))
-                                if (const auto node =
-                                        model->resolve_writable_node(*channel.model_node))
+                                if (const auto node = model->resolve_motion_channel(channel))
                                     return std::pair{*target, *node};
                         return std::nullopt;
                     });
@@ -923,7 +938,8 @@ private:
                 }
             }
             for (const auto& channel : found->second) {
-                if (channel.model_node && track->clock != LayoutClockDomain::Gameplay) {
+                if (channel.model_node && channel.property != MotionProperty::ModelMorphWeight &&
+                    track->clock != LayoutClockDomain::Gameplay) {
                     const auto target = target_index(channel);
                     if (target)
                         for (const auto& attachment : m_nodes[*target].effective().attachments)
@@ -1644,7 +1660,10 @@ Result<void, Diagnostics> validate_stage_node(const StageNode& node,
                 const auto& catalog = *model->playback_catalog;
                 if (catalog.writable.empty() ||
                     catalog.writable.size() > model_limits::asset_nodes ||
-                    catalog.clips.size() != model->ozz_clip_count)
+                    catalog.clips.size() != model->ozz_clip_count ||
+                    std::ranges::any_of(catalog.blocked_tracking_nodes, [&](auto index) {
+                        return index >= catalog.writable.size();
+                    }))
                     return fail<void>("model.selection_invalid",
                                       "Invalid Model playback catalog dimensions.");
                 for (const auto& clip : catalog.clips) {
@@ -1805,7 +1824,9 @@ Result<void, Diagnostics> validate_stage_node(const StageNode& node,
             }))
             return fail<void>("model.tracked_region_target", "Tracked Model Node is not selected.");
         const auto ancestry = model_tracking_ancestry(catalog, *region->model_node);
-        if (!ancestry)
+        if (!ancestry || std::ranges::any_of(*ancestry, [&](auto index) {
+                return catalog.blocked_tracking_nodes.contains(index);
+            }))
             return fail<void>("model.tracked_region_target",
                               "Invalid tracked Model Node ancestry.");
         tracked.insert(ancestry->begin(), ancestry->end());
@@ -3649,11 +3670,9 @@ evaluate_world_output(const MountedStage& stage, const StageOutputSnapshot& outp
                                 "model.tracked_region_target",
                                 "Compiled Model ancestry does not match prepared geometry.");
                     }
-                    // All render draws use the disposable layer. Authored gameplay
-                    // picking retains the reconstructible pose, while transient
-                    // and Activity-local regions/bounds follow the visual pose.
+                    // All render draws use the disposable layer. Joint-tracked
+                    // gameplay picking always retains the reconstructible pose.
                     std::optional<PreparedModelStaticPose> visual_pose;
-                    bool disposable_picking = false;
                     bool disposable_morphs = false;
                     std::map<std::uint32_t, TransformOverride> disposable;
                     if (const auto controller = samples.controllers.find(node.occurrence);
@@ -3668,8 +3687,6 @@ evaluate_world_output(const MountedStage& stage, const StageOutputSnapshot& outp
                             if (channels.scale)
                                 value.scale = channels.scale;
                         }
-                        disposable_picking =
-                            node.transient || controller->second.model_activity_local;
                         disposable_morphs = !controller->second.model_clip_morphs.empty() ||
                                             !controller->second.model_morph_weights.empty();
                     }
@@ -3684,8 +3701,6 @@ evaluate_world_output(const MountedStage& stage, const StageOutputSnapshot& outp
                             if (channels.scale)
                                 value.scale = channels.scale;
                         }
-                        // Never let an editor gesture change gameplay region authority.
-                        disposable_picking = false;
                     }
                     if (!disposable.empty() || source.visual_clips || source.visual_clip_morphs ||
                         disposable_morphs) {
@@ -3697,24 +3712,8 @@ evaluate_world_output(const MountedStage& stage, const StageOutputSnapshot& outp
                     }
                     for (const auto& local : (visual_pose ? *visual_pose : pose.value()).nodes)
                         local_poses.emplace(local.node, local.world);
-                    // Activity-local Controller articulation may participate
-                    // in local picking, but a durable crossfade never does.
-                    std::optional<PreparedModelStaticPose> controller_picking_pose;
-                    if (disposable_picking && source.visual_clips && !disposable.empty()) {
-                        auto evaluated = evaluate_sampled_model_pose(
-                            *model, node.occurrence, samples, identity_matrix, disposable);
-                        if (!evaluated)
-                            return Result::failure({evaluated.error()});
-                        controller_picking_pose = std::move(evaluated).value();
-                    }
-                    const auto& picking_pose =
-                        controller_picking_pose
-                            ? *controller_picking_pose
-                            : (disposable_picking && visual_pose && !source.visual_clips
-                                   ? *visual_pose
-                                   : pose.value());
                     PreparedModelStaticPose world_pose;
-                    for (const auto& local : picking_pose.nodes) {
+                    for (const auto& local : pose.value().nodes) {
                         auto& sample = world_pose.nodes.emplace_back(
                             PreparedModelNodePose{local.node,
                                                   multiply(*world, local.world),
@@ -3819,12 +3818,27 @@ evaluate_world_output(const MountedStage& stage, const StageOutputSnapshot& outp
             }
         }
         // Resolve after all attachments, independent of attachment order. These
-        // matrices are the admitted picking pose (authoritative for authored
-        // gameplay nodes, disposable for transient/Activity-local nodes).
+        // matrices contain only the authoritative Model pose, composed with
+        // the Stage Node's own evaluated transform.
         // Imported geometry and its AABB never become implicit hit shapes.
         for (auto& region : regions) {
             if (!region.region.model_node)
                 continue;
+            const auto owner = std::ranges::find_if(node.attachments, [](const auto& attachment) {
+                return std::holds_alternative<Model>(attachment);
+            });
+            if (owner == node.attachments.end())
+                return fail<WorldStageOutputFrame>("model.tracked_pose_missing",
+                                                   "Tracked Input Region requires a Model.");
+            const auto& catalog = std::get<Model>(*owner).playback_catalog;
+            const auto ancestry = catalog
+                                      ? model_tracking_ancestry(*catalog, *region.region.model_node)
+                                      : std::nullopt;
+            if (!ancestry || std::ranges::any_of(*ancestry, [&](auto index) {
+                    return catalog->blocked_tracking_nodes.contains(index);
+                }))
+                return fail<WorldStageOutputFrame>("model.tracked_region_target",
+                                                   "Invalid tracked Model Node ancestry.");
             const auto pose = frame.model_poses.find(node.occurrence);
             if (pose == frame.model_poses.end())
                 return fail<WorldStageOutputFrame>("model.tracked_pose_missing",
@@ -3971,6 +3985,7 @@ evaluate_sampled_model_morphs(const Model& model, StageOccurrenceId occurrence,
             return true;
         if (!model.playback_catalog)
             return false;
+        std::map<ModelMorphChannel, double> deltas;
         for (const auto& [key, weight] : weights) {
             const auto targets = model.playback_catalog->morph_keys.find(key);
             if (targets == model.playback_catalog->morph_keys.end() || targets->second.empty() ||
@@ -3980,9 +3995,17 @@ evaluate_sampled_model_morphs(const Model& model, StageOccurrenceId occurrence,
                 const auto current = pose.find(channel);
                 if (current == pose.end())
                     return false;
-                const auto value = additive ? current->second + weight : weight;
-                current->second = static_cast<float>(std::clamp(value, -4.0, 4.0));
+                if (additive)
+                    deltas[channel] += weight;
+                else
+                    current->second = static_cast<float>(std::clamp(weight, -4.0, 4.0));
             }
+        }
+        for (const auto& [channel, delta] : deltas) {
+            const auto value = pose.at(channel) + delta;
+            if (!std::isfinite(value))
+                return false;
+            pose.at(channel) = static_cast<float>(std::clamp(value, -4.0, 4.0));
         }
         return true;
     };

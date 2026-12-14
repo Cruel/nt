@@ -52,7 +52,7 @@ const value = z.union([
   strict({ r: finite, g: finite, b: finite, a: finite }),
   z.string().regex(/^#[0-9a-fA-F]{6}$/),
 ]);
-const keyframes = strict({
+const keyframeShape = strict({
   type: z.literal('keyframes'),
   durationMs: timeMs,
   target,
@@ -71,14 +71,29 @@ const keyframes = strict({
     'lightRange',
     'lightInnerConeAngle',
     'lightOuterConeAngle',
+    'model-morph-weight',
   ]),
   parameter: z.string().min(1).optional(),
   modelNode: z.string().min(1).optional(),
+  modelMorph: z.string().min(1).optional(),
   frames: z
     .array(strict({ timeMs, value, easing: easing.optional() }))
     .min(1)
     .max(256),
 });
+const keyframes: z.ZodType<z.infer<typeof keyframeShape>> = z.union([
+  keyframeShape.omit({ modelMorph: true }).extend({
+    property: keyframeShape.shape.property.exclude(['model-morph-weight']),
+  }),
+  keyframeShape.omit({ modelNode: true, parameter: true }).extend({
+    property: z.literal('model-morph-weight'),
+    modelMorph: z.string().min(1),
+    frames: z
+      .array(strict({ timeMs, value: finite, easing: easing.optional() }))
+      .min(1)
+      .max(256),
+  }),
+]);
 const oscillate = strict({
   type: z.literal('oscillate'),
   durationMs: timeMs,

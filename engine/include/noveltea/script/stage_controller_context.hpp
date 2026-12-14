@@ -162,6 +162,10 @@ public:
     [[nodiscard]] bool write_model_node(core::StageOccurrenceId id, std::uint32_t index,
                                         const core::TransformOverride& value);
     [[nodiscard]] bool commit_model_node(core::StageOccurrenceId id, std::uint32_t index);
+    [[nodiscard]] std::optional<double> morph_weight(core::StageOccurrenceId id,
+                                                     std::string_view key) const;
+    [[nodiscard]] std::optional<bool> node_visibility(core::StageOccurrenceId id,
+                                                      std::string_view key) const;
     [[nodiscard]] bool commit_model_command(core::StageOccurrenceId id,
                                             core::compiled::ModelPlaybackCommand command);
     [[nodiscard]] bool disposable_model_command(core::StageOccurrenceId id,

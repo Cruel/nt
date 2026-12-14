@@ -103,6 +103,27 @@ TEST_CASE("Model Motion Track aliases share one resolved timeline channel", "[mo
     CHECK_FALSE(validate_motion_track(motion));
 }
 
+TEST_CASE("Model morph Motion Track scrubs and clamps scalar blends", "[model-motion]")
+{
+    const MotionChannel morph{{}, MotionProperty::ModelMorphWeight, {}, "smile"};
+    auto motion = track({1000, MotionKeyframes{morph, {{0, -2.}, {1000, 6.}}}});
+    REQUIRE(validate_motion_track(motion));
+    for (const auto blend : {MotionBlend::Replace, MotionBlend::Additive}) {
+        motion.blend = blend;
+        for (const auto time : {750, 250, 1000, 250}) {
+            const auto sample = evaluate_motion_track(motion, time);
+            REQUIRE(sample);
+            CHECK(std::get<double>(sample.value().channels.at(morph).value) ==
+                  Approx(-2. + 8. * time / 1000.));
+        }
+    }
+    const auto clamped = blend_motion_value(morph.property, 3., 3., MotionBlend::Additive);
+    REQUIRE(clamped);
+    CHECK(std::get<double>(clamped.value()) == 4.);
+    std::get<MotionKeyframes>(motion.root.body).channel.model_node.reset();
+    CHECK_FALSE(validate_motion_track(motion));
+}
+
 TEST_CASE("Text reveal Motion Track is seekable and replace only", "[motion-track][stage-text]")
 {
     const MotionChannel reveal{{}, MotionProperty::TextReveal, {}};

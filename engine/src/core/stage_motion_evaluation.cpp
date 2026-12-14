@@ -202,7 +202,7 @@ resolve_model_channel(const MountedStage& stage, StageOccurrenceId binding_node,
         return std::nullopt;
     for (const auto& attachment : found->attachments)
         if (const auto* model = std::get_if<Model>(&attachment))
-            if (const auto index = model->resolve_writable_node(*channel.model_node))
+            if (const auto index = model->resolve_motion_channel(channel))
                 return std::pair{static_cast<std::size_t>(found - stage.nodes.begin()), *index};
     return std::nullopt;
 }
@@ -273,7 +273,8 @@ StageOccurrences::bind_model_motion_phases(const ModelMotionPhaseState& phases)
                 if (!target)
                     return R::failure({{"motion.model_target_invalid",
                                         "Model Motion Track target is unavailable."}});
-                if (track.clock != LayoutClockDomain::Gameplay)
+                if (track.clock != LayoutClockDomain::Gameplay &&
+                    channel.property != MotionProperty::ModelMorphWeight)
                     for (const auto& attachment : stage.nodes[target->first].attachments)
                         if (const auto* model = std::get_if<Model>(&attachment);
                             model && model->playback_catalog &&
@@ -320,6 +321,16 @@ void accumulate_motion_track_sample(const MountedStage& stage, StageOccurrenceId
             const auto model = resolve_model_channel(stage, binding_node, track_kind, channel);
             if (!model)
                 continue; // Mounted preparation rejects unresolved channels.
+            if (channel.property == MotionProperty::ModelMorphWeight) {
+                const auto value = std::get<double>(ch_sample.value);
+                if (sample.blend == MotionBlend::Additive)
+                    out.eval.model_morph_motion_additive[occ][*channel.model_node] += value;
+                else if (as_finite)
+                    out.eval.model_morph_motion_finite[occ][*channel.model_node] = value;
+                else
+                    out.eval.model_morph_motion_replace[occ][*channel.model_node] = value;
+                continue;
+            }
             auto& target = sample.blend == MotionBlend::Additive
                                ? out.eval.model_motion_additive[occ][model->second]
                            : as_finite ? out.eval.model_motion_finite[occ][model->second]

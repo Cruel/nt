@@ -217,6 +217,8 @@ function validateTimeline(track: InlineTrack, validTargets?: readonly Target[]) 
       parameter = segment.parameter ?? '';
       if (segment.modelNode && !['position', 'rotationDeg', 'scale'].includes(property))
         throw new Error('Model Node lanes support local position, rotation and scale only.');
+      if ((property === 'model-morph-weight') !== !!segment.modelMorph)
+        throw new Error('Model morph lanes require a morph key.');
       if ((property === 'materialParameter') !== !!parameter)
         throw new Error('Material parameters require a parameter name.');
       if (property === 'textReveal' && track.blend === 'additive')
@@ -239,7 +241,10 @@ function validateTimeline(track: InlineTrack, validTargets?: readonly Target[]) 
             ? kind !== 'boolean'
             : property === 'lightColor' || property === 'lightGroundColor'
               ? typeof frame.value !== 'string' || !/^#[0-9a-fA-F]{6}$/.test(frame.value)
-              : property === 'opacity' || property === 'textReveal' || property.startsWith('light')
+              : property === 'opacity' ||
+                  property === 'textReveal' ||
+                  property === 'model-morph-weight' ||
+                  property.startsWith('light')
                 ? kind !== 'number'
                 : property === 'materialParameter'
                   ? kind === 'boolean' || kind === 'string'
@@ -262,7 +267,7 @@ function validateTimeline(track: InlineTrack, validTargets?: readonly Target[]) 
     }
     const channel = JSON.stringify([
       target,
-      segment.type === 'keyframes' ? (segment.modelNode ?? null) : null,
+      segment.type === 'keyframes' ? (segment.modelNode ?? segment.modelMorph ?? null) : null,
       property,
       parameter,
     ]);
@@ -314,6 +319,7 @@ export const easingPresets = [
 ] as NonNullable<Extract<Frame['easing'], string>>[];
 
 export function initialFrameValue(property: KeyframeSegment['property']): Frame['value'] {
+  if (property === 'model-morph-weight') return 0;
   if (property === 'visible') return true;
   if (property === 'lightColor' || property === 'lightGroundColor') return '#ffffff';
   if (property.startsWith('light')) return property === 'lightRange' ? 10 : 1;

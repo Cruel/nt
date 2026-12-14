@@ -315,7 +315,7 @@ Result<void, Diagnostics> validate_inline_tracks(const std::vector<MotionTrack>&
                     return std::nullopt;
                 for (const auto& attachment : target->attachments)
                     if (const auto* model = std::get_if<Model>(&attachment))
-                        if (const auto node = model->resolve_writable_node(*channel.model_node))
+                        if (const auto node = model->resolve_motion_channel(channel))
                             return std::pair{
                                 targets.try_emplace(target, targets.size()).first->second, *node};
                 return std::nullopt;

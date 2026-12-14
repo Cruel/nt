@@ -1036,6 +1036,8 @@ TEST_CASE("Mounted Model Motion Track scrubs mesh and bounds without moving the 
             eval.controllers[key].model_node_visibility[0] = false;
         if (articulated)
             eval.controllers[key].model_nodes[1].position = Vec3{0, 0, 0};
+        if (articulated)
+            eval.controllers[key].model_activity_local = true;
         if (editor)
             eval.model_disposable[key][1].position = Vec3{-2, 0, 0};
         auto frame = evaluate_world_output(snapshot.stages.front(), snapshot.outputs.front(),
@@ -1134,6 +1136,13 @@ TEST_CASE("Mounted Model Motion Track scrubs mesh and bounds without moving the 
     CHECK_FALSE(restored.bind_model_motion_phases({{binding, phase}}));
     CHECK(restored.snapshot().model_motion_phases.at(binding).elapsed_us == 500000);
     auto& authored = source.stages.at(stage_id).nodes[1];
+    auto& authored_model = std::get<Model>(authored.attachments[1]);
+    authored_model.playback_catalog->blocked_tracking_nodes.insert(0);
+    StageOccurrences blocked;
+    const auto blocked_result = blocked.recompose(source, {durable});
+    REQUIRE_FALSE(blocked_result);
+    CHECK(blocked_result.error().front().code == "model.tracked_region_target");
+    authored_model.playback_catalog->blocked_tracking_nodes.clear();
     authored.ambient_motion->clock = LayoutClockDomain::UnscaledPresentation;
     StageOccurrences rejected;
     const auto invalid = rejected.recompose(source, {durable});
@@ -1142,7 +1151,7 @@ TEST_CASE("Mounted Model Motion Track scrubs mesh and bounds without moving the 
 }
 
 TEST_CASE("Model morph pose composes defaults, clips, overrides, motion and visual-only writes",
-          "[model-ozz]")
+          "[model-ozz][spatial-stage]")
 {
     const ModelMorphChannel a{0, 0}, b{1, 0};
     Model model{id<AssetId>("prop"), {.scene = 0}, {}, {}};
@@ -1177,6 +1186,39 @@ TEST_CASE("Model morph pose composes defaults, clips, overrides, motion and visu
     CHECK(evaluate_sampled_model_morphs(model, occurrence, samples).value() == settled.value());
     samples.controllers[occurrence].model_morph_weights["missing"] = 0;
     CHECK_FALSE(evaluate_sampled_model_morphs(model, occurrence, samples, true));
+
+    // Exercise the actual mounted lane resolver and stage-4 accumulator, not
+    // only the pose compositor's input maps.
+    SpatialDefinitions definitions;
+    const auto stage_id = id<StageId>("world");
+    auto face = node("face");
+    face.attachments.emplace_back(model);
+    const MotionChannel channel{{}, MotionProperty::ModelMorphWeight, {}, "smile"};
+    MotionTrack motion{id<MotionTrackId>("expression"),
+                       1000,
+                       {1000, MotionKeyframes{channel, {{0, 0.}, {1000, 8.}}}}};
+    face.ambient_motion = motion;
+    definitions.stages.emplace(stage_id, Stage{stage_id, StageSpace::World3D, {face}, {}});
+    const auto mounted = mount(shell(), "main", "world");
+    StageOccurrences occurrences;
+    for (const auto blend : {MotionBlend::Replace, MotionBlend::Additive}) {
+        definitions.stages.at(stage_id).nodes.front().ambient_motion->blend = blend;
+        REQUIRE(occurrences.recompose(definitions, {mounted}));
+        const auto& snapshot = occurrences.snapshot();
+        const auto& stage = snapshot.stages.front();
+        const auto key = occurrences.resolve({mounted.key, address({"face"})})->occurrence;
+        for (const auto time : {250, 1000, 125, 250}) {
+            auto sampled = sample_static_stage_motion(snapshot, stage, time);
+            REQUIRE(sampled);
+            auto& eval = sampled.value().eval;
+            eval.model_pose_inputs[key] = input;
+            const auto pose = evaluate_sampled_model_morphs(model, key, eval);
+            REQUIRE(pose);
+            const auto expected = static_cast<float>(
+                std::min(4., time * .008 + (blend == MotionBlend::Additive ? 1. : 0.)));
+            CHECK(pose.value() == ModelMorphPose{{a, expected}, {b, expected}});
+        }
+    }
 }
 
 TEST_CASE("Mounted Model publishes deformed bounds instead of rigid mesh bounds", "[model]")

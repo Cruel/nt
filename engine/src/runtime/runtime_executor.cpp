@@ -3425,6 +3425,104 @@ core::FlowRunOutcome RuntimeExecutor::run_until_blocked(std::size_t instruction_
                                     return fault(committed.error());
                                 }
                             }
+                            const auto& morph_updates =
+                                additive ? samples.eval.model_morph_motion_additive
+                                         : samples.eval.model_morph_motion_finite;
+                            for (const auto& [occurrence, writes] : morph_updates) {
+                                const auto* node = mounted.resolve(occurrence);
+                                const core::Model* model = nullptr;
+                                if (node)
+                                    for (const auto& attachment : node->attachments)
+                                        if (const auto* candidate =
+                                                std::get_if<core::Model>(&attachment))
+                                            model = candidate;
+                                if (!model || !model->playback_catalog) {
+                                    m_state = source_state;
+                                    return fault(execution_error("motion.model_target_invalid",
+                                                                 "Missing Model morph target."));
+                                }
+                                const auto catalog = model->effective_playback_catalog();
+                                core::ModelPlayback playback;
+                                if (const auto existing =
+                                        m_state.model_playback_state().find(node->key);
+                                    existing != m_state.model_playback_state().end())
+                                    playback = existing->second;
+                                else
+                                    for (const auto& initial : model->initial_clips) {
+                                        const auto started = playback.play(catalog, initial);
+                                        if (!started) {
+                                            m_state = source_state;
+                                            return fault({started.error()});
+                                        }
+                                    }
+                                for (const auto& [key, sample] : writes) {
+                                    double weight = sample;
+                                    if (additive) {
+                                        // A durable logical override must represent every
+                                        // physical target of the binding with one weight.
+                                        const auto& desired = playback.morph_weights();
+                                        if (const auto it = desired.find(key); it != desired.end())
+                                            weight += it->second;
+                                        else if (const auto it = model->morph_weights.find(key);
+                                                 it != model->morph_weights.end())
+                                            weight += it->second;
+                                        else {
+                                            const auto source =
+                                                m_model_playback_source
+                                                    ? m_model_playback_source(node->key)
+                                                    : nullptr;
+                                            const auto targets = catalog.morph_keys.find(key);
+                                            std::optional<double> base;
+                                            if (source && targets != catalog.morph_keys.end()) {
+                                                auto inputs =
+                                                    std::make_shared<core::ModelPoseInputs>(
+                                                        *source);
+                                                if (core::sample_model_playback_inputs(
+                                                        *inputs, playback, false)) {
+                                                    core::StageEvaluationSamples evaluation;
+                                                    evaluation.model_pose_inputs[occurrence] =
+                                                        inputs;
+                                                    auto pose = core::evaluate_sampled_model_morphs(
+                                                        *model, occurrence, evaluation);
+                                                    if (pose)
+                                                        for (const auto& target : targets->second) {
+                                                            const auto it =
+                                                                pose.value().find(target);
+                                                            if (it == pose.value().end() ||
+                                                                (base && *base != it->second)) {
+                                                                base.reset();
+                                                                break;
+                                                            }
+                                                            base = it->second;
+                                                        }
+                                                }
+                                            }
+                                            if (!base) {
+                                                m_state = source_state;
+                                                return fault(execution_error(
+                                                    "motion.model_commit_invalid",
+                                                    "Additive morph commit requires a common "
+                                                    "authoritative base weight."));
+                                            }
+                                            weight += *base;
+                                        }
+                                    }
+                                    if (!std::isfinite(weight) ||
+                                        !playback.set_morph_weight(catalog, key,
+                                                                   std::clamp(weight, -4., 4.))) {
+                                        m_state = source_state;
+                                        return fault(
+                                            execution_error("motion.model_commit_invalid",
+                                                            "Invalid terminal morph weight."));
+                                    }
+                                }
+                                auto committed = m_state.set_model_playback(m_project, node->key,
+                                                                            std::move(playback));
+                                if (!committed) {
+                                    m_state = source_state;
+                                    return fault(committed.error());
+                                }
+                            }
                         }
                     }
                     if (value.persistence == core::compiled::StageMotionPersistence::Commit) {

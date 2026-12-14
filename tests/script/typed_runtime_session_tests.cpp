@@ -7676,6 +7676,9 @@ TEST_CASE("Stage Controller Model queries and commits preserve callback and dura
         add_model_playback_stage(document);
         document["sessionStages"] = model_playback_mounts();
         auto& prop = document["stages"].back()["nodes"].front();
+        auto& catalog = prop["model"]["playbackCatalog"];
+        catalog["morphChannels"] = nlohmann::json::array({{{"mesh", 0}, {"target", 0}}});
+        catalog["morphKeys"]["smile"] = catalog["morphChannels"];
         prop["controller"] = {{"script", {{"kind", "script"}, {"id", "controller"}}}};
         document["resources"]["scripts"].push_back(
             {{"id", "controller"}, {"source", {{"kind", "inline-lua"}, {"source", "return {}"}}}});
@@ -7704,8 +7707,8 @@ TEST_CASE("Stage Controller Model queries and commits preserve callback and dura
     prepared->clips.resize(2);
     auto bounds = std::make_shared<std::vector<std::optional<core::PreparedModelBounds>>>();
     core::StageEvaluationSamples samples;
-    for (auto* target : {left, right})
-        samples.model_pose_inputs[target->occurrence] = std::make_shared<core::ModelPoseInputs>(
+    for (auto* target : {left, right}) {
+        auto input = std::make_shared<core::ModelPoseInputs>(
             core::ModelPoseInputs{prepared,
                                   bounds,
                                   {},
@@ -7715,6 +7718,9 @@ TEST_CASE("Stage Controller Model queries and commits preserve callback and dura
                                       pose[0].position = Vec3{6 + time, 0, 0};
                                       return std::optional{pose};
                                   }});
+        input->morph_defaults = {{{0, 0}, .25f}};
+        samples.model_pose_inputs[target->occurrence] = std::move(input);
+    }
     auto& gateway = fixture.session->gateway();
     runtime::RuntimeCapabilityIssuer issuer(gateway, gateway.generation());
     ScriptRuntime controllers;
@@ -7729,6 +7735,18 @@ TEST_CASE("Stage Controller Model queries and commits preserve callback and dura
             local root = assert(__nt_controller_ctx:root())
             door = assert(root:model_node("door"))
             assert(not root:model_node("absent"))
+            assert(root:morph_weight("smile") == 0.25)
+            assert(root:node_visibility("door") == true)
+            local missing, err = root:morph_weight("missing")
+            assert(missing == nil and type(err) == "string")
+            local ok, why = root:set_morph_weight("smile", 5)
+            assert(ok == false and type(why) == "string")
+            assert(root:set_morph_weight("smile", 0.5))
+            assert(root:morph_weight("smile") == 0.5)
+            assert(root:set_node_visibility("door", false))
+            assert(root:node_visibility("door") == false)
+            assert(root:commit_morph_weight("smile", 0.75))
+            assert(root:commit_node_visibility("door", false))
             assert(door:local_matrix()[13] == 2)
             assert(root:model_clip({action="play", clip="open"}))
             assert(door:local_matrix()[13] == 6)
@@ -7756,10 +7774,12 @@ TEST_CASE("Stage Controller Model queries and commits preserve callback and dura
         UNSCOPED_INFO(invoked.error().message);
     REQUIRE(invoked);
     REQUIRE(invoked.value().batch);
-    CHECK(invoked.value().batch->commands.size() == 3);
+    CHECK(invoked.value().batch->commands.size() == 5);
     CHECK_FALSE(context->model_pose(left->occurrence, 0)); // Outside callback.
     const auto before = fixture.session->presentation_state().model_playback_state();
     CHECK(before.at(left->key).overrides().empty());
+    CHECK(before.at(left->key).morph_weights().empty());
+    CHECK(before.at(left->key).node_visibility().empty());
     auto second = std::make_shared<StageControllerContext>(left->occurrence, &fixture.project);
     second->begin(*snapshot, samples, {});
     REQUIRE(second->model_pose(left->occurrence, 0));
@@ -7776,6 +7796,8 @@ TEST_CASE("Stage Controller Model queries and commits preserve callback and dura
     REQUIRE(accepted.diagnostics.empty());
     const auto& committed = fixture.session->presentation_state().model_playback_state();
     REQUIRE(committed.at(left->key).overrides().contains(0));
+    CHECK(committed.at(left->key).morph_weights().at("smile") == .75);
+    CHECK_FALSE(committed.at(left->key).node_visibility().at(0));
     CHECK(committed.at(left->key).overrides().at(0).transform.position == Vec3{4, 0, 0});
     const auto entry = committed.at(left->key).find_clip(0);
     REQUIRE(entry);

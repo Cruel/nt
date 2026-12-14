@@ -1996,6 +1996,7 @@ std::optional<MotionValue> motion_value(Decoder& decoder, const Json& value,
     case MotionProperty::LightRange:
     case MotionProperty::LightInnerConeAngle:
     case MotionProperty::LightOuterConeAngle:
+    case MotionProperty::ModelMorphWeight:
         if (auto v = decoder.finite_number(value, path))
             return *v;
         return std::nullopt;
@@ -2094,9 +2095,9 @@ std::optional<MotionSegment> motion_segment(Decoder& decoder, const Json& value,
                                              {"viewport", MotionSpace::Viewport}}),
                                 motion_clock(decoder, value, path)}};
         }
-        if (!decoder.object(
-                value, path,
-                {"type", "durationMs", "target", "property", "parameter", "frames", "modelNode"}))
+        if (!decoder.object(value, path,
+                            {"type", "durationMs", "target", "property", "parameter", "frames",
+                             "modelNode", "modelMorph"}))
             return std::nullopt;
         const auto* property_value = decoder.member(value, "property", path);
         const auto* frames_value = decoder.member(value, "frames", path);
@@ -2117,6 +2118,7 @@ std::optional<MotionSegment> motion_segment(Decoder& decoder, const Json& value,
                                           {"lightRange", P::LightRange},
                                           {"lightInnerConeAngle", P::LightInnerConeAngle},
                                           {"lightOuterConeAngle", P::LightOuterConeAngle},
+                                          {"model-morph-weight", P::ModelMorphWeight},
                                           {"materialParameter", P::MaterialParameter}})
                 : std::nullopt;
         if (!property || !frames_value)
@@ -2130,8 +2132,19 @@ std::optional<MotionSegment> motion_segment(Decoder& decoder, const Json& value,
         if (const auto* item = field(value, "parameter"))
             parameter = decoder.string(*item, pointer_child(path, "parameter"), true).value_or("");
         std::optional<std::string> model_node;
-        if (const auto* item = field(value, "modelNode"))
-            model_node = decoder.string(*item, pointer_child(path, "modelNode"), true);
+        const bool morph = *property == P::ModelMorphWeight;
+        if ((morph && field(value, "modelNode")) || (!morph && field(value, "modelMorph"))) {
+            decoder.error("motion.model_target_invalid", "Model selector does not match property.",
+                          path);
+            return std::nullopt;
+        }
+        const auto* selector = morph ? "modelMorph" : "modelNode";
+        if (const auto* item = field(value, selector))
+            model_node = decoder.string(*item, pointer_child(path, selector), true);
+        if (morph && !model_node) {
+            decoder.error("motion.model_target_invalid", "Model morph selector is required.", path);
+            return std::nullopt;
+        }
         auto frames = decoder.array<MotionKeyframe>(
             *frames_value, pointer_child(path, "frames"),
             [&](const Json& frame, const std::string& p) -> std::optional<MotionKeyframe> {

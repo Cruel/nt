@@ -61,6 +61,8 @@ struct ModelPlaybackCatalog {
     std::set<std::uint32_t> gameplay_tracked_ancestors = {};
     std::set<ModelMorphChannel> morph_channels = {};
     std::map<std::string, std::set<ModelMorphChannel>> morph_keys = {};
+    // Non-reconstructible pose ancestry cannot drive gameplay Input Regions.
+    std::set<std::uint32_t> blocked_tracking_nodes = {};
     bool operator==(const ModelPlaybackCatalog&) const = default;
 };
 

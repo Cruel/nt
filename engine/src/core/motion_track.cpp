@@ -143,6 +143,7 @@ bool valid_channel_value(const MotionChannel& channel, const MotionValue& value)
     case MotionProperty::LightRange:
     case MotionProperty::LightInnerConeAngle:
     case MotionProperty::LightOuterConeAngle:
+    case MotionProperty::ModelMorphWeight:
         return std::holds_alternative<double>(value);
     case MotionProperty::LightColor:
     case MotionProperty::LightGroundColor:
@@ -185,11 +186,17 @@ struct Schedule {
     {
         if (channel.channel.target.size() > 128)
             return fail("motion.invalid_target", "Motion Track target path exceeds its limit");
-        if (channel.channel.model_node && (channel.channel.model_node->empty() ||
-                                           (channel.channel.property != MotionProperty::Position &&
-                                            channel.channel.property != MotionProperty::Rotation &&
-                                            channel.channel.property != MotionProperty::Scale)))
-            return fail("motion.model_target_invalid", "Model Node channels require local TRS");
+        if (channel.channel.property == MotionProperty::ModelMorphWeight &&
+            !channel.channel.model_node)
+            return fail("motion.model_target_invalid", "Model morph channels require a morph key");
+        if (channel.channel.model_node &&
+            (channel.channel.model_node->empty() ||
+             (channel.channel.property != MotionProperty::Position &&
+              channel.channel.property != MotionProperty::Rotation &&
+              channel.channel.property != MotionProperty::Scale &&
+              channel.channel.property != MotionProperty::ModelMorphWeight)))
+            return fail("motion.model_target_invalid",
+                        "Model channels require local TRS or morph weight");
         if (blend == MotionBlend::Additive &&
             (channel.channel.property == MotionProperty::Pivot ||
              channel.channel.property == MotionProperty::Visible ||
@@ -607,7 +614,7 @@ Result<MotionValue, Diagnostics> blend_motion_value(MotionProperty property,
         return invalid();
     if (property != MotionProperty::Opacity && property != MotionProperty::Visible &&
         property != MotionProperty::TextReveal && property != MotionProperty::MaterialParameter &&
-        !is_light_motion_property(property))
+        property != MotionProperty::ModelMorphWeight && !is_light_motion_property(property))
         return invalid();
     MotionValue value = sample;
     if (blend == MotionBlend::Additive) {
@@ -636,6 +643,8 @@ Result<MotionValue, Diagnostics> blend_motion_value(MotionProperty property,
         return invalid();
     if (property == MotionProperty::Opacity || property == MotionProperty::TextReveal)
         value = std::clamp(std::get<double>(value), 0., 1.);
+    if (property == MotionProperty::ModelMorphWeight)
+        value = std::clamp(std::get<double>(value), -4., 4.);
     if (auto* c = std::get_if<compiled::MaterialColorValue>(&value)) {
         c->r = std::clamp(c->r, 0., 1.);
         c->g = std::clamp(c->g, 0., 1.);

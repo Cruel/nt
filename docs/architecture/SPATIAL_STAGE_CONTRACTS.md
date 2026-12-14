@@ -540,6 +540,20 @@ samples in that order. The draw contract carries per-mesh target weights; prepar
 decoding and vertex deformation are supplied by their respective pipeline tickets.
 Model node visibility filters draw primitives by subtree without dropping the node's
 evaluated transform or changing explicit tracked Input Region transforms.
+Joint-tracked gameplay Input Regions always consume pose stages 1–4, including
+on Activity-local and transient Models. Blocked joint ancestry is rejected.
+Stage Node Controller transforms remain part of Stage Node picking.
+Numeric Composition inputs may bind a local Model through
+`model.morphWeight.<key>`; the logical key fans out to its selected physical
+morph channels. Motion Tracks address the same keys using
+`property: model-morph-weight` and `modelMorph: <key>`.
+The Controller methods `morph_weight`, `set_morph_weight`, `node_visibility`
+and `set_node_visibility` query or change the disposable Model sample; they do
+not alter durable playback. The corresponding `commit_morph_weight` and
+`commit_node_visibility` methods use the atomic Controller Model playback
+command batch and are unavailable in read-only callbacks.
+When a multi-mesh binding has unequal sampled weights, the scalar query returns
+the first channel in canonical mesh/target order.
 Committed finite Model Node Motion Tracks update only their targeted desired channels.
 An override with mixed replacement and additive policies stores its disjoint additive
 channels in the optional `additiveDelta` transform. Ordinary overrides retain the

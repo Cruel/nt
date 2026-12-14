@@ -77,7 +77,8 @@ enum class MotionProperty {
     LightIntensity,
     LightRange,
     LightInnerConeAngle,
-    LightOuterConeAngle
+    LightOuterConeAngle,
+    ModelMorphWeight
 };
 [[nodiscard]] constexpr bool is_light_motion_property(MotionProperty property)
 {
@@ -116,7 +117,8 @@ struct MotionChannel {
     StageNodePath target;
     MotionProperty property;
     std::string parameter;
-    // A binding or unambiguous imported node name on the target Model.
+    // A binding or unambiguous imported name on the target Model: a node
+    // for TRS properties, or a logical morph key for ModelMorphWeight.
     std::optional<std::string> model_node = std::nullopt;
     auto operator<=>(const MotionChannel&) const = default;
 };

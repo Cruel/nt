@@ -539,12 +539,18 @@ function SegmentRows({
         {segment.type === 'keyframes' && (
           <>
             <Field
-              label="Model Node binding or name"
-              value={segment.modelNode ?? ''}
+              label={
+                segment.property === 'model-morph-weight'
+                  ? 'Model morph binding or name'
+                  : 'Model Node binding or name'
+              }
+              value={segment.modelMorph ?? segment.modelNode ?? ''}
               disabled={disabled}
               onValue={(value) =>
                 change((old) => {
                   if (old.type !== 'keyframes') return old;
+                  if (old.property === 'model-morph-weight')
+                    return { ...old, modelMorph: value.trim() };
                   const { modelNode: _, ...rest } = old;
                   const modelNode = value.trim();
                   return modelNode ? { ...rest, modelNode } : rest;
@@ -554,16 +560,23 @@ function SegmentRows({
             <Choice
               label="Property"
               value={segment.property}
-              options={segment.modelNode ? ['position', 'rotationDeg', 'scale'] : properties}
+              options={
+                segment.modelNode
+                  ? ['position', 'rotationDeg', 'scale']
+                  : segment.property === 'model-morph-weight'
+                    ? [...properties, 'model-morph-weight']
+                    : properties
+              }
               disabled={disabled}
               onValue={(value) =>
                 change((old) => {
                   if (old.type !== 'keyframes') return old;
                   const property = value as typeof old.property;
-                  const { parameter: _parameter, ...rest } = old;
+                  const { parameter: _parameter, modelMorph: _morph, ...rest } = old;
                   return {
                     ...rest,
                     property,
+                    ...(property === 'model-morph-weight' ? { modelMorph: old.modelMorph } : {}),
                     ...(property === 'materialParameter' ? { parameter: 'value' } : {}),
                     frames: old.frames.map((item) => ({
                       ...item,
@@ -610,7 +623,10 @@ function SegmentRows({
           <div className="grid grid-cols-[minmax(100px,1fr)_3fr] items-center gap-3">
             <span className="truncate">
               {targetName(displayTarget ?? segment.target)}
-              {segment.modelNode ? ' / ' + segment.modelNode : ''} · {segment.property}
+              {segment.modelMorph || segment.modelNode
+                ? ' / ' + (segment.modelMorph ?? segment.modelNode)
+                : ''}{' '}
+              · {segment.property}
               {segment.parameter ? ` / ${segment.parameter}` : ''}
             </span>
             <Lane>

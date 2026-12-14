@@ -298,6 +298,69 @@ int model_commit_transform(lua_State* state)
     return 1;
 }
 
+template<bool Morph> int model_read_override(lua_State* state)
+{
+    const auto* handle = node_handle(state);
+    std::size_t size = 0;
+    const auto* key = lua_type(state, 2) == LUA_TSTRING ? lua_tolstring(state, 2, &size) : nullptr;
+    if (!handle || !key)
+        return rejected(state, "model.invalid_controller_key");
+    if constexpr (Morph) {
+        const auto value = handle->context->morph_weight(handle->id, {key, size});
+        if (!value)
+            return rejected(state, "model.invalid_controller_morph");
+        lua_pushnumber(state, *value);
+    } else {
+        const auto value = handle->context->node_visibility(handle->id, {key, size});
+        if (!value)
+            return rejected(state, "model.invalid_controller_node");
+        lua_pushboolean(state, *value);
+    }
+    return 1;
+}
+
+template<bool Morph, bool Durable> int model_write_override(lua_State* state)
+{
+    const auto* handle = node_handle(state);
+    const auto* target = handle ? handle->context->resolve(handle->id) : nullptr;
+    std::size_t size = 0;
+    const auto* key = lua_type(state, 2) == LUA_TSTRING ? lua_tolstring(state, 2, &size) : nullptr;
+    const auto reject = [&] {
+        lua_pushboolean(state, false);
+        lua_pushstring(state, Durable ? "model.controller_commit_denied"
+                                      : "model.invalid_controller_override");
+        return 2;
+    };
+    if (!target || !key || !size)
+        return reject();
+    using Action = core::compiled::ModelPlaybackAction;
+    core::compiled::ModelPlaybackCommand command{
+        .target = {target->key.mount.slot, target->key.address}};
+    if constexpr (Morph) {
+        if (lua_type(state, 3) != LUA_TNUMBER)
+            return reject();
+        const double value = lua_tonumber(state, 3);
+        if (!std::isfinite(value) || value < -4.0 || value > 4.0)
+            return reject();
+        command.action = Action::SetMorphWeight;
+        command.morph_target = std::string(key, size);
+        command.morph_weight = value;
+    } else {
+        if (!lua_isboolean(state, 3))
+            return reject();
+        command.action = Action::SetNodeVisibility;
+        command.node = std::string(key, size);
+        command.visible = lua_toboolean(state, 3) != 0;
+    }
+    const bool accepted =
+        Durable ? handle->context->commit_model_command(handle->id, std::move(command))
+                : handle->context->disposable_model_command(handle->id, std::move(command));
+    if (!accepted)
+        return reject();
+    lua_pushboolean(state, true);
+    return 1;
+}
+
 template<bool Durable> int model_clip_command(lua_State* state)
 {
     const auto* handle = node_handle(state);
@@ -2580,6 +2643,55 @@ std::optional<std::uint32_t> StageControllerContext::model_node(core::StageOccur
     return index && model_pose(id, *index) ? index : std::nullopt;
 }
 
+std::optional<double> StageControllerContext::morph_weight(core::StageOccurrenceId id,
+                                                           std::string_view key) const
+{
+    const auto* model = attachment<core::Model>(resolve(id));
+    if (!model || !model->playback_catalog || !m_base_samples)
+        return std::nullopt;
+    const auto& keys = model->playback_catalog->morph_keys;
+    const auto found = keys.find(std::string(key));
+    if (found == keys.end() || found->second.empty())
+        return std::nullopt;
+    auto samples = *m_base_samples;
+    const auto input = model_pose_input(id, samples);
+    if (!input)
+        return std::nullopt;
+    samples.model_pose_inputs.insert_or_assign(id, input);
+    merge_controller_samples(samples.controllers, m_writes);
+    const auto pose = core::evaluate_sampled_model_morphs(*model, id, samples, true);
+    if (!pose)
+        return std::nullopt;
+    // A logical binding can have different clip/default values per mesh.
+    // Return the first physical channel in canonical mesh/target order.
+    const auto weight = pose.value().find(*found->second.begin());
+    return weight == pose.value().end() ? std::nullopt : std::optional<double>{weight->second};
+}
+
+std::optional<bool> StageControllerContext::node_visibility(core::StageOccurrenceId id,
+                                                            std::string_view key) const
+{
+    const auto* model = attachment<core::Model>(resolve(id));
+    const auto index = model ? model->resolve_node(key) : std::nullopt;
+    if (!index || !m_base_samples)
+        return std::nullopt;
+    const auto input = model_pose_input(id, *m_base_samples);
+    if (!input)
+        return std::nullopt;
+    for (const auto* samples : {&m_writes, &m_base_samples->controllers})
+        if (const auto sample = samples->find(id); sample != samples->end())
+            if (const auto value = sample->second.model_node_visibility.find(*index);
+                value != sample->second.model_node_visibility.end())
+                return value->second;
+    if (const auto value = input->node_visibility.find(*index);
+        value != input->node_visibility.end())
+        return value->second;
+    if (const auto value = model->node_visibility.find(*index);
+        value != model->node_visibility.end())
+        return value->second;
+    return true;
+}
+
 std::optional<core::PreparedModelNodePose>
 StageControllerContext::model_pose(core::StageOccurrenceId id, std::uint32_t index) const
 {
@@ -3318,6 +3430,12 @@ void bind_stage_controller_context(lua_State* state, int environment,
         {"destroy", destroy_node},
         {"node", child_node},
         {"model_node", model_node},
+        {"morph_weight", model_read_override<true>},
+        {"node_visibility", model_read_override<false>},
+        {"set_morph_weight", model_write_override<true, false>},
+        {"set_node_visibility", model_write_override<false, false>},
+        {"commit_morph_weight", model_write_override<true, true>},
+        {"commit_node_visibility", model_write_override<false, true>},
         {"commit_model_clip", model_clip_command<true>},
         {"model_clip", model_clip_command<false>},
         {nullptr, nullptr}};

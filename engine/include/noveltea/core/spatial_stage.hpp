@@ -190,6 +190,27 @@ struct Model {
             return std::nullopt;
         return node;
     }
+    [[nodiscard]] std::optional<std::uint32_t>
+    resolve_motion_channel(const MotionChannel& channel) const
+    {
+        if (!channel.model_node)
+            return std::nullopt;
+        if (channel.property != MotionProperty::ModelMorphWeight)
+            return resolve_writable_node(*channel.model_node);
+        if (!playback_catalog)
+            return std::nullopt;
+        const auto& keys = playback_catalog->morph_keys;
+        const auto found = keys.find(*channel.model_node);
+        if (found == keys.end() || found->second.empty())
+            return std::nullopt;
+        std::uint32_t index = 0;
+        for (const auto& [key, targets] : keys) {
+            if (targets == found->second)
+                return index;
+            ++index;
+        }
+        return std::nullopt;
+    }
     bool operator==(const Model&) const = default;
 };
 

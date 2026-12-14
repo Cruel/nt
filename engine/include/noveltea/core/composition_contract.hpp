@@ -55,6 +55,7 @@ struct CompositionContract {
 };
 
 // Keys name a local property, never a private descendant address.
+// model.morphWeight.<key> selects a logical morph binding on the local Model.
 using CompositionBindings = std::map<std::string, std::string>;
 
 struct CompositionInputReference {

@@ -430,6 +430,7 @@ void apply_commit_source_desired(const core::MountedStage& current_stage,
             channel.property != core::MotionProperty::Rotation &&
             channel.property != core::MotionProperty::Scale &&
             channel.property != core::MotionProperty::Pivot &&
+            channel.property != core::MotionProperty::ModelMorphWeight &&
             !core::is_light_motion_property(channel.property))
             continue;
         const auto occ = stage_detail::resolve_motion_target_occurrence(current_stage, binding_node,
@@ -479,6 +480,21 @@ void apply_commit_source_desired(const core::MountedStage& current_stage,
             if (current == model_inputs.end())
                 continue;
             auto pose = std::make_shared<core::ModelPoseInputs>(*current->second);
+            if (channel.property == core::MotionProperty::ModelMorphWeight) {
+                pose->morph_weights.erase(*channel.model_node);
+                if (source_frame) {
+                    const auto found =
+                        source_frame->snapshot->model_playback.find(current_node->key);
+                    if (found != source_frame->snapshot->model_playback.end()) {
+                        const auto& weights = found->second.morph_weights();
+                        if (const auto entry = weights.find(*channel.model_node);
+                            entry != weights.end())
+                            pose->morph_weights.insert_or_assign(entry->first, entry->second);
+                    }
+                }
+                current->second = std::move(pose);
+                continue;
+            }
             const auto* model = [&]() -> const core::Model* {
                 for (const auto& attachment : current_node->attachments)
                     if (const auto* found = std::get_if<core::Model>(&attachment))

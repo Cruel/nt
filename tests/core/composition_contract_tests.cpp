@@ -224,6 +224,41 @@ TEST_CASE("Composition Light bindings are occurrence-local and kind-checked",
     CHECK_FALSE(occurrences.recompose(definitions, {mount}));
 }
 
+TEST_CASE("Composition morph bindings resolve logical multi-mesh keys per occurrence",
+          "[composition][spatial-stage]")
+{
+    SpatialDefinitions definitions;
+    const auto component = id<CompositionId>("face");
+    Model model{id<AssetId>("face"), {.scene = 0}, {}, {}};
+    model.playback_catalog = ModelPlaybackCatalog{{}, {}, {true}};
+    model.playback_catalog->morph_channels = {{0, 0}, {1, 0}};
+    model.playback_catalog->morph_keys = {{"smile", {{0, 0}, {1, 0}}}};
+    StageNode leaf{.id = id<StageNodeId>("model")};
+    leaf.attachments.emplace_back(model);
+    leaf.bindings = {{"model.morphWeight.smile", "expression"}};
+    Composition composition{component, {leaf}};
+    composition.contract.inputs.emplace("expression",
+                                        CompositionInput{{CompositionInputKind::Number}, .25});
+    definitions.compositions.emplace(component, composition);
+    StageNode first{.id = id<StageNodeId>("first"), .composition = component};
+    first.inputs.emplace("expression", .75);
+    StageNode second{.id = id<StageNodeId>("second"), .composition = component};
+    const auto stage = id<StageId>("stage");
+    definitions.stages.emplace(stage, Stage{stage, StageSpace::World3D, {first, second}, {}});
+    const StageMount mount{{ShellPresentationOwner{ShellPresentationScopeId::from_number(1)},
+                            id<StageMountSlotId>("main")},
+                           stage};
+    StageOccurrences occurrences;
+    REQUIRE(occurrences.recompose(definitions, {mount}));
+    const auto& nodes = occurrences.snapshot().stages.front().nodes;
+    REQUIRE(nodes.size() == 4);
+    CHECK(std::get<Model>(nodes[1].attachments.front()).morph_weights.at("smile") == .75);
+    CHECK(std::get<Model>(nodes[3].attachments.front()).morph_weights.at("smile") == .25);
+    definitions.compositions.at(component).nodes.front().bindings = {
+        {"model.morphWeight.missing", "expression"}};
+    CHECK_FALSE(occurrences.recompose(definitions, {mount}));
+}
+
 TEST_CASE("Stage Text Composition bindings replace content literally and clamp reveal",
           "[composition][stage-text]")
 {
