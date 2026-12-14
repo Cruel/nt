@@ -1741,6 +1741,8 @@ TEST_CASE("World Stage surfaces depth test indexed primitives and composite with
     CameraProjection projection = Orthographic3D{4, 0.1f, 100};
     bool model = false, mirrored = false, double_sided = false, mask = false, blend = false;
     bool authored_material = false, dark = false, directional = false, model_pbr = false;
+    bool pbr_back_face = false, pbr_front_face = false;
+    bool spot_hard_edge = false, spot_penumbra = false, short_range = false;
     bool shadow = false, shadow_spot = false, shadow_model = false, shadow_masked_out = false;
     bool shadow_blend = false, shadow_no_receive = false;
     bool shadow_rollback = false;
@@ -1758,6 +1760,31 @@ TEST_CASE("World Stage surfaces depth test indexed primitives and composite with
     SECTION("Imported PBR Model preserves emissive-only lighting in an unlit Stage")
     {
         model = model_pbr = true;
+    }
+    SECTION("Double-sided PBR Model lights its back face")
+    {
+        model = model_pbr = double_sided = pbr_back_face = true;
+    }
+    SECTION("Mirrored double-sided PBR Model lights its back face")
+    {
+        model = model_pbr = double_sided = pbr_back_face = mirrored = true;
+    }
+    SECTION("Mirrored double-sided PBR Model preserves front face lighting")
+    {
+        model = model_pbr = double_sided = pbr_front_face = mirrored = true;
+    }
+    SECTION("Engine3D equal-angle spotlight illuminates inside the hard cone")
+    {
+        authored_material = spot_hard_edge = true;
+    }
+    SECTION("Engine3D spotlight penumbra uses smoothstep")
+    {
+        authored_material = spot_penumbra = true;
+    }
+    SECTION("Engine3D short-range point light preserves range and unit direction")
+    {
+        authored_material = short_range = true;
+        projection = Orthographic3D{0.02f, 0.1f, 100};
     }
     SECTION("Engine3D hemisphere illuminates a primitive in linear RGB")
     {
@@ -1908,6 +1935,21 @@ TEST_CASE("World Stage surfaces depth test indexed primitives and composite with
                                             {0, 0, -1}});
         else if (!dark)
             mesh.lighting.sky = mesh.lighting.ground = {0.25f, 0.25f, 0.25f};
+        if (spot_hard_edge || spot_penumbra || short_range) {
+            mesh.lighting = {};
+            Light light{.kind = short_range ? LightKind::Point : LightKind::Spot};
+            light.range = short_range ? .005f : 10.f;
+            light.inner_cone_angle_deg = spot_hard_edge ? 30.f : 0.f;
+            light.outer_cone_angle_deg = spot_hard_edge ? 30.f : 60.f;
+            const float intensity = short_range ? .0001f : 1.f;
+            const Vec3 direction =
+                spot_penumbra ? Vec3{std::sqrt(1.f - .75f * .75f), 0, -.75f} : Vec3{0, 0, -1};
+            mesh.lighting.direct.push_back({StageOccurrenceId::from_number(1),
+                                            light,
+                                            {intensity, intensity, intensity},
+                                            {0, 0, short_range ? -2.997f : -2.f},
+                                            direction});
+        }
         if (shadow) {
             command.shape = Rect{-2, -2, 4, 4};
             command.world = at(-5);
@@ -1960,8 +2002,13 @@ TEST_CASE("World Stage surfaces depth test indexed primitives and composite with
             }
         }
         std::uint16_t indices[]{0, 1, 2};
-        if (double_sided)
+        if (double_sided && !pbr_front_face)
             std::swap(indices[0], indices[1]);
+        if (pbr_back_face || pbr_front_face)
+            for (auto& vertex : vertices) {
+                vertex.normal = {0, 0, pbr_back_face ? -1.f : 1.f};
+                vertex.color = {1, 1, 1, 1};
+            }
         geometry.vertices =
             bgfx::createVertexBuffer(bgfx::copy(vertices, sizeof(vertices)), layout);
         geometry.indices = bgfx::createIndexBuffer(bgfx::copy(indices, sizeof(indices)));
@@ -2009,6 +2056,15 @@ TEST_CASE("World Stage surfaces depth test indexed primitives and composite with
         }
         if (model_pbr) {
             command.model->pbr = ModelPbrDraw{.emissive = {0.25f, 0.0f, 0.0f}};
+            if (pbr_back_face || pbr_front_face) {
+                command.color = {1, 1, 1, 1};
+                command.model->pbr = ModelPbrDraw{.factors = {0, 1, 0, 1}};
+                mesh.lighting.direct.push_back({StageOccurrenceId::from_number(1),
+                                                Light{.kind = LightKind::Directional},
+                                                {1, 1, 1},
+                                                {},
+                                                {0, 0, -1}});
+            }
             mesh.commands.resize(1);
             mesh.tone_mapping = ToneMapping::None;
         }
@@ -2143,6 +2199,12 @@ TEST_CASE("World Stage surfaces depth test indexed primitives and composite with
     const auto pixel = [&](unsigned x, unsigned y) { return fixture.pixels[y * size + x]; };
     const auto center = pixel(size / 2, size / 2);
     if (model_pbr) {
+        if (pbr_back_face || pbr_front_face) {
+            for (std::size_t channel = 0; channel < 3; ++channel)
+                CHECK(center[channel] > 100);
+            CHECK(center[3] == 255);
+            return;
+        }
         CHECK(std::abs(int(center[0]) - 137) <= 2);
         CHECK(center[1] <= 2);
         CHECK(center[2] <= 2);
@@ -2162,6 +2224,18 @@ TEST_CASE("World Stage surfaces depth test indexed primitives and composite with
             CHECK(lit[0] > 100);
             CHECK(lit[1] > 100);
             CHECK(lit[2] > 100);
+        } else if (spot_hard_edge || spot_penumbra || short_range) {
+            for (std::size_t channel = 0; channel < 3; ++channel) {
+                if (spot_penumbra) {
+                    // At the center, cosine is approximately .75, halfway through
+                    // the penumbra. Smoothstep gives .5 radiance, not .25.
+                    CHECK(center[channel] >= 100);
+                    CHECK(center[channel] <= 120);
+                } else
+                    CHECK(center[channel] > 105);
+                if (short_range)
+                    CHECK(pixel(size / 2 + 40, size / 2)[channel] <= 2);
+            }
         } else if (directional) {
             for (std::size_t channel = 0; channel < 3; ++channel)
                 CHECK(center[channel] > 100);

@@ -1266,6 +1266,12 @@ TEST_CASE("Models share the World transparent order but never block gameplay hit
     asset.model.scenes.push_back({"Scene", {0, 1, 2}});
     asset.model.materials.resize(2);
     asset.model.materials[1].alpha_mode = ModelAlphaMode::Blend;
+    // A secondary UV transform must not become the primary transform merely
+    // because the Model has no base-color texture.
+    asset.model.materials[0].normal_texture = PreparedModelTextureSlot{};
+    asset.model.materials[0].normal_texture->offset = {.25f, .5f};
+    asset.model.materials[0].normal_texture->scale = {2.f, 3.f};
+    asset.model.materials[0].normal_texture->rotation = .7f;
     bool same_mesh = false;
     SECTION("separate mesh nodes") {}
     SECTION("depth-separated primitives of one mesh") { same_mesh = true; }
@@ -1322,6 +1328,8 @@ TEST_CASE("Models share the World transparent order but never block gameplay hit
         std::get<WorldMeshBatch>(backend.frame()->outputs.front().world->pass.content).commands;
     REQUIRE(commands.size() == 4);
     REQUIRE(commands[0].model);
+    CHECK(commands[0].model->uv_transform == std::array<float, 4>{0, 0, 1, 1});
+    CHECK(commands[0].model->rotation == 0.f);
     CHECK_FALSE(commands[0].transparent);
     REQUIRE(commands[1].model);
     CHECK(commands[1].model->vertices == 12);

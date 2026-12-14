@@ -23,6 +23,7 @@ void main()
     vec3 mapped = texture2D(s_normal, uv).xyz * 2.0 - 1.0;
     mapped.xy *= u_pbrParams.z;
     normal = normalize(tangent * mapped.x + bitangent * mapped.y + normal * mapped.z);
+    normal = noveltea_3d_face_normal(normal, gl_FrontFacing);
     float occlusion = mix(1.0, texture2D(s_occlusion, uv).r, u_pbrParams.w);
     vec3 emissive = texture2D(s_emissive, uv).rgb * u_emissiveFactor.rgb * u_emissiveFactor.a;
     vec3 rgb = noveltea_eval_pbr_lighting(v_worldPos, normal, base.rgb,

@@ -118,6 +118,15 @@ vec4 noveltea_3d_output(vec3 rgb, float alpha)
 }
 
 #if !defined(NOVELTEA_3D_UNLIT)
+// bgfx defaults to clockwise front faces; the binder supplies the expected
+// facing sign for double-sided geometry, including mirrored transforms.
+highp vec3 noveltea_3d_face_normal(highp vec3 normal, bool frontFacing)
+{
+    if (u_alphaParams.w != 0.0 && frontFacing != (u_alphaParams.w > 0.0))
+        return -normal;
+    return normal;
+}
+
 uniform vec4 u_cameraWorldPos;
 uniform vec4 u_hemiSky;
 uniform vec4 u_hemiGround;
@@ -187,7 +196,7 @@ NtDirectLight noveltea_3d_direct_light(int index, highp vec3 pos, highp vec3 nor
     highp vec4 pt = u_lightPosType[index];
     highp vec4 dr = u_lightDirRange[index];
     vec4 ci = u_lightColorIntensity[index];
-    vec4 ss = u_lightSpotShadow[index];
+    highp vec4 ss = u_lightSpotShadow[index];
     NtDirectLight light;
     highp float attenuation = 1.0;
     // type: directional=0, point=1, spot=2; shadow index: -1 when absent.
@@ -196,16 +205,18 @@ NtDirectLight noveltea_3d_direct_light(int index, highp vec3 pos, highp vec3 nor
     else
     {
         highp vec3 delta = pt.xyz - pos;
-        highp float d2 = dot(delta, delta);
-        light.direction = delta * inversesqrt(max(d2, 0.0001));
-        highp float ratio = d2 / max(dr.w * dr.w, 0.0001);
-        highp float window = clamp(1.0 - ratio * ratio, 0.0, 1.0);
-        attenuation = window * window / max(d2, 0.0001);
+        highp float distanceToLight = length(delta);
+        light.direction = distanceToLight > 0.0 ? delta / distanceToLight : vec3_splat(0.0);
+        highp float ratio = min(distanceToLight / dr.w, 1.0);
+        highp float squared = ratio * ratio;
+        highp float window = 1.0 - squared * squared;
+        attenuation = window * window / max(distanceToLight * distanceToLight, 0.0001);
         if (pt.w > 1.5)
         {
             highp float cone = dot(-light.direction, normalize(dr.xyz));
-            highp float falloff = clamp((cone - ss.y) / max(ss.x - ss.y, 0.00001), 0.0, 1.0);
-            attenuation *= falloff * falloff;
+            highp float falloff = ss.x <= ss.y ? step(ss.y, cone)
+                                             : smoothstep(ss.y, ss.x, cone);
+            attenuation *= falloff;
         }
     }
     light.radiance = ci.rgb * ci.w * attenuation *

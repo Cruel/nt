@@ -187,6 +187,14 @@ bool engine_3d_transform_mirrored(const core::Mat4& world) noexcept
     return world[0] * c[0] + world[1] * c[1] + world[2] * c[2] < 0.0f;
 }
 
+namespace {
+float engine_3d_face_orientation(bool double_sided, const core::Mat4& world) noexcept
+{
+    // Default bgfx front faces are clockwise, opposite the authored CCW winding.
+    return double_sided ? (engine_3d_transform_mirrored(world) ? 1.f : -1.f) : 0.f;
+}
+} // namespace
+
 core::Mat4 engine_3d_normal_matrix(const core::Mat4& world) noexcept
 {
     const auto c = cofactor3(world);
@@ -502,7 +510,9 @@ bool BgfxMaterialBinder::bind_model_pbr(const WorldMeshCommand& command,
     const std::array<float, 4> base{c.r, c.g, c.b, c.a};
     const std::array<float, 4> emissive{pbr.emissive[0], pbr.emissive[1], pbr.emissive[2], 1};
     const std::array<float, 4> rotation{std::cos(part.rotation), std::sin(part.rotation), 0, 0};
-    const std::array<float, 4> alpha{static_cast<float>(part.alpha_mode), part.alpha_cutoff, 0, 0};
+    const float facing = engine_3d_face_orientation(part.double_sided, command.world);
+    const std::array<float, 4> alpha{static_cast<float>(part.alpha_mode), part.alpha_cutoff, 0,
+                                     facing};
     const auto bind = [&](std::string_view name, std::span<const float> values,
                           bgfx::UniformType::Enum type = bgfx::UniformType::Vec4) {
         const auto count =
@@ -705,11 +715,14 @@ BgfxMaterialBindResult BgfxMaterialBinder::bind_resolved_material(
             return true;
         };
         const auto normal = engine_3d_normal_matrix(world.world_transform);
+        const bool double_sided =
+            inputs.model_slot ? inputs.model_slot->double_sided : material.double_sided;
+        const float facing = engine_3d_face_orientation(double_sided, world.world_transform);
         const std::array<float, 4> alpha{
             inputs.model_slot ? static_cast<float>(inputs.model_slot->alpha_mode)
                               : static_cast<float>(material.alpha_mode),
             inputs.model_slot ? inputs.model_slot->alpha_cutoff : material.alpha_cutoff, 0.0f,
-            0.0f};
+            facing};
         if (!bind_renderer("u_worldTransform", world.world_transform) ||
             !bind_renderer("u_normalMatrix", normal) ||
             !bind_renderer("u_skinParams", world.skin_params) ||

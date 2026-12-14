@@ -107,12 +107,8 @@ void rebuild_world(RealizedStageOutput& output, const Sprites& sprites, const St
                                      .transparent = draw.transparent,
                                      .surface_source = std::nullopt};
             command.shadows = draw.shadows;
-            core::PreparedModelTextureSlot slot{};
-            for (const auto channel : core::model_texture_channels)
-                if (const auto& texture = material.texture(channel)) {
-                    slot = *texture;
-                    break;
-                }
+            const auto slot =
+                material.base_color_texture.value_or(core::PreparedModelTextureSlot{});
             command.model =
                 ModelDrawBuffers{buffers.vertices,
                                  buffers.indices,
