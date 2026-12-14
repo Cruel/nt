@@ -168,8 +168,8 @@ def run(cli, player, output):
     equal(stage(replay[24])["desired"]["flicker"], stage(replay[40])["desired"]["flicker"])
     mark("controller-semantic-replay", log="room-player/replay.log")
 
-    # The opening line has finished revealing by frame 12. One real
-    # advance starts the awaited finite cue; another would be rejected.
+    # An explicit input wait is checkpoint-safe. One real advance starts
+    # the awaited finite cue; another would be rejected.
     enter = [(12, "continue")]
     reference = capture(scene_config, "finite-live", observe([10]) + enter +
                         observe(range(12, 130)), 131)
@@ -189,6 +189,28 @@ def run(cli, player, output):
     terminal = stage(reference[129])
     equal(terminal["desired"]["finite"]["intensity"], 1)
     mark("finite-live-pinned-times", samples=samples, log="scene-player/finite-live.log")
+
+    # Save during a causal finite operation must retain the preceding
+    # eligible checkpoint, not serialize arbitrary presentation progress.
+    # After Load, crossing the same input boundary must reproduce the
+    # pinned samples, and the settled endpoint must itself be saveable.
+    restored = capture(scene_config, "finite-checkpoints",
+                       observe([8]) + [(8, "save")] + enter +
+                       observe([12, 42]) + [(42, "save"), (44, "load")] +
+                       observe([44, 46]) + [(48, "continue")] +
+                       observe([48, 78, 138, 150]) + [(150, "save"), (152, "load")] +
+                       observe([152]), 154)
+    equal(stage(restored[44])["desired"], stage(restored[8])["desired"])
+    equal(direct_intensity(stage(restored[44]), "finite"), 0)
+    for first, second, time in ((12, 48, 0), (42, 78, 500), (102, 138, 1500)):
+        equal(restored[second]["gameplayUs"] - restored[48]["gameplayUs"], time * 1000, 1000)
+        equal(light(stage(restored[second]), "finite"), samples[time]["light"], .0007)
+    equal(stage(restored[152])["desired"]["finite"], stage(restored[150])["desired"]["finite"])
+    equal(direct_intensity(stage(restored[152]), "finite"), 1)
+    log = (scene_config.parent / "finite-checkpoints.log").read_text()
+    assert "NOVELTEA_SMOKE_CHECKPOINT frame=42 ready=0" in log
+    assert "NOVELTEA_SMOKE_CHECKPOINT frame=150 ready=1" in log
+    mark("finite-save-load-and-recross", log="scene-player/finite-checkpoints.log")
 
     for time in (0, 500):
         frame = samples[time]["frame"]
