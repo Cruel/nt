@@ -1,6 +1,7 @@
 #include "tooling_native_project_shader_validation.hpp"
 
 #include "tooling_native.hpp"
+#include "native_compiled_project.hpp"
 
 #include "../project_authoring/material_semantics.hpp"
 #include "../project_authoring/platform_source_monitor.hpp"
@@ -724,7 +725,8 @@ void MaterialShaderValidationCache::certify_stage(
 Json MaterialShaderValidationCache::validate(
     const fs::path& root, const Json& material_programs,
     const std::map<std::string, std::string>& source_revisions, Work& work,
-    const WorkingShaderSources* working)
+    const WorkingShaderSources* working, const std::function<void()>& checkpoint,
+    const std::vector<std::string>* variants)
 {
     const auto cache_root = working ? working_shader_root(root) : root / ".noveltea/cache";
     const auto output_root = working ? cache_root / "output" : root / ".noveltea/build";
@@ -771,7 +773,10 @@ Json MaterialShaderValidationCache::validate(
                 {"diagnostics", Json::array()}};
     std::unique_ptr<WorkingCacheLock> working_lock;
     for (const auto& [id, program] : programs) {
-        const auto key = id + "\n" + program.dump();
+        if (checkpoint)
+            checkpoint();
+        const auto key =
+            id + "\n" + program.dump() + (variants ? "\n" + Json(*variants).dump() : std::string{});
         auto cached = entries_.find(key);
         bool reusable = cached != entries_.end() &&
                         source_matches(cached->second.source_revisions, source_revisions);
@@ -822,7 +827,8 @@ Json MaterialShaderValidationCache::validate(
                  {{"projectRoot", root.string()},
                   {"outputRoot", output_root.string()},
                   {"cacheRoot", cache_root.string()},
-                  {"shaderVariants", Json::array({"glsl-330", "essl-300", "metal"})},
+                  {"shaderVariants",
+                   variants ? Json(*variants) : Json::array({"glsl-330", "essl-300", "metal"})},
                   {"forceRebuild", false},
                   {"sourceOverlays", working ? Json(working->overlays) : Json::object()},
                   {"deletedSources", working ? Json(working->deletions) : Json::array()}}}};
@@ -925,6 +931,8 @@ Json MaterialShaderValidationCache::validate(
             result["outputs"].push_back(output);
         for (const auto& diagnostic : compiled.value("diagnostics", Json::array()))
             result["diagnostics"].push_back(diagnostic);
+        if (checkpoint)
+            checkpoint();
     }
     Json additional = Json::array();
     for (const auto& output : result.at("outputs"))
@@ -1057,10 +1065,13 @@ Json material_reflection_diagnostics(const Json& compiled, const Json& effective
 }
 
 Json MaterialShaderValidationCache::reflected_materials(const Json& compiled,
-                                                        const Json& effective_materials, Work& work)
+                                                        const Json& effective_materials, Work& work,
+                                                        const std::function<void()>& checkpoint)
 {
     Json diagnostics = Json::array();
     for (const auto& [material, effective] : effective_materials.items()) {
+        if (checkpoint)
+            checkpoint();
         if (!effective.value("custom", false))
             continue;
         Json interface_inputs = Json::array();
@@ -1089,6 +1100,54 @@ Json MaterialShaderValidationCache::reflected_materials(const Json& compiled,
             diagnostics.push_back(finding);
     }
     return diagnostics;
+}
+
+Json RuntimeSemanticShaderFailure::diagnostics() const
+{
+    return Json::array({{{"code", "runtime-artifact.shader-compiler.failed"},
+                         {"severity", "error"},
+                         {"path", "/shaders"},
+                         {"message", what()},
+                         {"category", "Runtime package readiness"},
+                         {"boundaries", Json::array({"runtime-package", "platform-export"})},
+                         {"ownerPaths", Json::array({"/shaders"})}}});
+}
+
+Json compile_pinned_runtime_semantics(const Json& project, const Json& revisions,
+                                      const Json& effective_materials, const Json& profile,
+                                      const fs::path& root, const std::function<void()>& checkpoint)
+{
+    Json reflected;
+    const auto variants = profile.at("shaderVariants").get<std::vector<std::string>>();
+    if (profile.value("compileShadersBeforeExport", true) && !variants.empty()) {
+        MaterialShaderValidationCache cache;
+        MaterialShaderValidationCache::Work work;
+        const auto exact_revisions = revisions.get<std::map<std::string, std::string>>();
+        for (const auto& [id, effective] : effective_materials.items()) {
+            if (effective.value("role", "") != "engine-3d" || !effective.value("custom", false))
+                continue;
+            const auto request = authoring::material_shader_program_request(id, effective.dump());
+            const auto compiled =
+                cache.validate(root, {{id, Json::parse(request).at("programs")}}, exact_revisions,
+                               work, nullptr, checkpoint, &variants);
+            if (!compiled.value("ok", false) || !compiled.value("success", false)) {
+                const auto findings = compiled.value("diagnostics", Json::array());
+                throw RuntimeSemanticShaderFailure(
+                    "Material '" + id + "': " +
+                    (findings.empty()
+                         ? "Shader compilation failed."
+                         : findings.front().value("message", "Shader compilation failed.")));
+            }
+            if (reflected.is_null())
+                reflected = {{"ok", true}, {"success", true}, {"outputs", Json::array()}};
+            for (const auto& output : compiled.at("outputs"))
+                reflected["outputs"].push_back(output);
+        }
+    }
+    return cli::compile_native_compiled_project(
+        project, &revisions, cli::pinned_controller_source_reader(root, revisions),
+        cli::pinned_model_attachment_lowerer(project, root, revisions), &effective_materials,
+        nullptr, reflected.is_null() ? nullptr : &reflected, checkpoint);
 }
 
 } // namespace noveltea::tooling

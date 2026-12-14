@@ -119,7 +119,9 @@ promote a pending compatible job. Supersession immediately revokes publication
 of the obsolete result. After the complete logical request has been written,
 the host sends a request-ID-scoped `cancel` control frame. The native transport
 reader signals the running request, which cooperatively stops at stage and
-compiler checkpoints. The original request acknowledges the fully applied
+compiler checkpoints, including between shader programs and Material reflection
+checks. An individual shader compiler invocation completes before the next
+checkpoint. The original request acknowledges the fully applied
 projection as `superseded` without diagnostics or prediction; the newest job
 synchronizes against that base and readmits independent stage evidence. A race
 with a completed exchange is harmless. A crashed or timed-out connection is
@@ -150,6 +152,12 @@ mask closure, shader source membership, resolved Material inputs and reflected s
 evidence establish compatibility; a rejected candidate does not replace the last valid wire.
 Independent downstream stages still run or prove their own reuse. The pinned Save Contract
 is finalized only after successful physical validation, without preparing or exporting a package.
+Saved runtime compilation uses the shared Model channel lowering and native shader
+compiler reflection for custom Engine3D Materials with the requested shader variants.
+Presets use their declared capabilities. Non-compiling export profiles cannot claim
+reflection-certified custom semantics; profile-specific reflection must match before
+reusing the retained compilation. The semantic Save Contract precedes physical
+package projection and filtering.
 An opt-in prediction request returns only the Flow Prediction Index; the main process reduces
 it to the display projection and fences publication against the source generation. No prediction
 is transferred for ordinary diagnostics-only validation. Test catalog identity is independent

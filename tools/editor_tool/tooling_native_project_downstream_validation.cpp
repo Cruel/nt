@@ -264,7 +264,8 @@ void validate_material_stage(NativeDownstreamValidationCache& state,
                              const std::filesystem::path& root, const Json& programs,
                              const Json& effective,
                              const std::map<std::string, std::string>& revisions, Json& result,
-                             const WorkingShaderSources* working)
+                             const WorkingShaderSources* working,
+                             const std::function<void()>& checkpoint)
 {
     noveltea::tooling::MaterialShaderValidationCache::Work shader_work;
     const auto stage = state.shader_cache.reuse_certified_stage(root, programs, effective,
@@ -275,13 +276,15 @@ void validate_material_stage(NativeDownstreamValidationCache& state,
         noveltea::authoring::ScopedValidationStageTime<
             noveltea::authoring::WorkCounter::ShaderValidationMicros>
             timed;
-        return state.shader_cache.validate(root, programs, revisions, shader_work, working);
+        return state.shader_cache.validate(root, programs, revisions, shader_work, working,
+                                           checkpoint);
     }();
     const auto& compiled = result.at("materialCompilerResult");
     if (compiled.value("ok", false) && compiled.value("success", false)) {
         result["materialReflectionDiagnostics"] =
             stage ? stage->reflections
-                  : state.shader_cache.reflected_materials(compiled, effective, shader_work);
+                  : state.shader_cache.reflected_materials(compiled, effective, shader_work,
+                                                           checkpoint);
         if (!stage)
             state.shader_cache.certify_stage(root, programs, effective, revisions,
                                              {compiled, result.at("materialReflectionDiagnostics")},
@@ -1566,6 +1569,7 @@ bool validate_native_downstream(NativeDownstreamValidationCache& state,
             ScopedPhysicalValidationStage physical(work_counts, physical_stages, "fontCoverage");
             validate_or_reuse_font_result(state, source, result);
         }
+        check();
         if (!state.material_programs.empty()) {
             const auto* source_revisions = source.revisions();
             if (!source_revisions)
@@ -1573,7 +1577,8 @@ bool validate_native_downstream(NativeDownstreamValidationCache& state,
             ScopedPhysicalValidationStage physical(work_counts, physical_stages,
                                                    "shaderValidation");
             validate_material_stage(state, root, state.material_programs, state.material_effective,
-                                    *source_revisions, result, source.working_shaders);
+                                    *source_revisions, result, source.working_shaders,
+                                    options.checkpoint);
         } else {
             for (const auto* counter :
                  {"shaderStageReuses", "shaderValidationCalls", "shaderCompileRuns",

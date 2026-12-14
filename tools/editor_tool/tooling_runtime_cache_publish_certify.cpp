@@ -1,5 +1,6 @@
 #include "tooling_native_c.h"
 #include "tooling_native_project_asset.hpp"
+#include "tooling_native_project_shader_validation.hpp"
 #include "native_authoring_resources.hpp"
 #include "native_authoring_messages.hpp"
 #include "native_authoring_shared.hpp"
@@ -304,8 +305,10 @@ int main(int argc, char** argv)
             return 0;
         }
         if (argc == 3 && (std::string_view(argv[2]) == "--emit-native-prepared" ||
-                          std::string_view(argv[2]) == "--emit-native-physical")) {
+                          std::string_view(argv[2]) == "--emit-native-physical" ||
+                          std::string_view(argv[2]) == "--emit-native-runtime-semantic")) {
             const bool physical = std::string_view(argv[2]) == "--emit-native-physical";
+            const bool semantic = std::string_view(argv[2]) == "--emit-native-runtime-semantic";
             const auto fixture = std::filesystem::absolute(argv[1]);
             const auto prepare = [&]() {
                 return invoke(noveltea_tooling_native_project_commands_json,
@@ -323,10 +326,25 @@ int main(int argc, char** argv)
                 return 0;
             }
             try {
-                const auto compiled = noveltea::cli::compile_native_compiled_project(
-                    source.at("project"), &source.at("sourceRevisions"), {},
-                    noveltea::cli::pinned_model_attachment_lowerer(source.at("project"), fixture,
-                                                                   source.at("sourceRevisions")));
+                const auto compiled =
+                    physical || semantic
+                        ? noveltea::tooling::compile_pinned_runtime_semantics(
+                              source.at("project"), source.at("sourceRevisions"),
+                              source.at("materialEffectiveInputs"), source.at("profile"), fixture)
+                        : noveltea::cli::compile_native_compiled_project(
+                              source.at("project"), &source.at("sourceRevisions"), {},
+                              noveltea::cli::pinned_model_attachment_lowerer(
+                                  source.at("project"), fixture, source.at("sourceRevisions")));
+                if (semantic) {
+                    const auto current = prepare();
+                    require(current.value("ok", false) &&
+                                current.at("sourceGeneration") == source.at("sourceGeneration") &&
+                                current.at("sourceRevisions") == source.at("sourceRevisions") &&
+                                current.at("project") == source.at("project"),
+                            "Native semantic source generation changed.");
+                    std::cout << Json{{"ok", true}, {"compiledProject", compiled}}.dump() << '\n';
+                    return 0;
+                }
                 auto result = noveltea::cli::prepare_native_runtime_artifact(
                     source.at("project"), compiled, source.at("referencedAssetIds"),
                     source.at("profile"), source.at("materialEffectiveInputs"),

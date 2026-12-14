@@ -40,6 +40,20 @@ This explains the native-only evidence omitted by the retired TypeScript
 lowering; the old differential tests have not been suppressed. It does not
 certify #805's independent performance gate or the #832 integrated matrix.
 
+An independent comparison of the same admitted Feature Lab source and
+revisions against the still-present TypeScript reference reproduced 91 native
+versus 90 TypeScript dependency groups and 1244 slices on both sides. At the
+ActiveText point above, both contain the pilot-guide character dependency,
+but only native contains the inline sprite dependency. The native PBR
+interface declares all five Model texture channels and an empty textureAssets
+array; the TypeScript interface omits both fields. The resulting Save
+Contracts were respectively `sc2:9f3ce26570183f77a2a144b5d6c8aaeb` and
+`sc2:defd0b06b969594016ed9af6d87fc8ec`. These are observed results, not
+new hard-coded wire golden values. The focused native witness also exercises
+a custom fragment that removes the emissive sampler, ensuring saved
+runtime compilation uses four reflected channels instead of five inherited
+preset channels.
+
 ## Feature Lab targeted post-cutover sample
 
 Measured on lawdeep, Linux 6.1.0-35-amd64, Ryzen 7 5700G (16 logical
@@ -149,3 +163,7 @@ No optimization to the validation/cache authority or acceptance budgets was
 made in this investigation. Repeat optimized builds and actual UI startup
 measurements during certification; do not equate these Debug single samples
 to normal warm CLI behavior or renderer input latency.
+
+The startup, font evidence, cold Stage 1 and equivalent-Save optimization work
+belongs to #834, which blocks #832. The retained-semantic and prediction cutover
+does not require changing those measured baselines or relaxing their gates.

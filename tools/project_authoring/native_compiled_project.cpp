@@ -674,7 +674,13 @@ Json compile_native_compiled_project(const Json& project, const Json* source_rev
     if (shader_compiler_result && shader_compiler_result->value("ok", false) &&
         shader_compiler_result->value("success", false)) {
         for (auto& interface : wire["resources"]["materialInterfaces"]) {
-            if (interface.at("role") != "engine-3d")
+            const auto id = interface.at("id").get<std::string>();
+            // Preset capabilities are the canonical semantic declaration.
+            // Only custom programs need physical reflection to establish
+            // their optional Model texture channels.
+            if (interface.at("role") != "engine-3d" ||
+                (effective_materials && effective_materials->contains(id) &&
+                 !effective_materials->at(id).value("custom", false)))
                 continue;
             std::set<std::string> reflected;
             bool observed = false;
