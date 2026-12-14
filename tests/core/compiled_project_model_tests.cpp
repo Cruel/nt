@@ -200,22 +200,33 @@ TEST_CASE("Model Character profiles validate prepared selectors and declare Mode
     const auto character_id = id<CharacterId>("hero");
     Model model{asset_id, {0, std::nullopt, false, {}}, {}, {}};
     model.playback_catalog =
-        ModelPlaybackCatalog{{{1.0, {}, {{0, 0}}}},
+        ModelPlaybackCatalog{{{1.0, {}, {{0, 0}}}, {1.0, {}, {{1, 0}}}},
                              {},
-                             {true},
-                             std::vector<std::optional<std::uint32_t>>{std::nullopt},
+                             {true, true},
+                             std::vector<std::optional<std::uint32_t>>{std::nullopt, std::nullopt},
                              {},
-                             {{0, 0}},
-                             {{"smile", {{0, 0}}}}};
-    model.ozz_clip_count = 1;
+                             {{0, 0}, {1, 0}},
+                             {{"smile", {{0, 0}, {1, 0}}}, {"excluded", {{1, 0}}}}};
+    model.ozz_clip_count = 2;
     model.structure_hash = std::string(64, 'a');
     model.clip_keys.emplace("Idle", 0);
+    model.clip_keys.emplace("ExcludedClip", 1);
     model.node_keys.emplace("Root", 0);
-    model.active_node_count = 1;
-    auto spawn = std::make_shared<ModelSpawnCatalog>(
-        ModelSpawnCatalog{0,
-                          {{"Scene", model, {0}, {{0, {}}}, {}, {{"Root", 0}}}},
-                          "sha256:" + std::string(64, 'b')});
+    model.node_keys.emplace("Other", 1);
+    model.active_node_count = 2;
+    auto spawn = std::make_shared<ModelSpawnCatalog>(ModelSpawnCatalog{
+        0,
+        {{"Scene", model, {0, 1}, {{0, {}}, {1, {}}}, {}, {{"Root", 0}, {"Other", 1}}}},
+        "sha256:" + std::string(64, 'b')});
+    spawn->scenes.front().node_meshes.emplace(0, 0);
+    spawn->scenes.front().node_meshes.emplace(1, 1);
+    const auto selected = select_spawn_model(*spawn, "Scene", std::vector<std::string>{"Root"}, {});
+    REQUIRE(selected);
+    REQUIRE(selected.value().playback_catalog);
+    const auto& selected_catalog = *selected.value().playback_catalog;
+    CHECK(selected_catalog.morph_keys.contains("smile"));
+    CHECK(selected_catalog.morph_keys.find("smile")->second == std::set<ModelMorphChannel>{{0, 0}});
+    CHECK_FALSE(selected_catalog.morph_keys.contains("excluded"));
     input.assets.push_back({asset_id,
                             compiled::AssetKind::Model,
                             "assets/.prepared-models/hero-model/model.ntpm",
@@ -262,6 +273,15 @@ TEST_CASE("Model Character profiles validate prepared selectors and declare Mode
     SECTION("Unknown clip selectors are rejected")
     {
         input.characters.front().profiles.front().poses.front().model->clip = "Missing";
+    }
+    SECTION("Morph selectors outside selected roots are rejected")
+    {
+        input.characters.front().profiles.front().poses.front().model->morph_weights.emplace(
+            "excluded", 1);
+    }
+    SECTION("Clip targeting an excluded mesh is rejected")
+    {
+        input.characters.front().profiles.front().poses.front().model->clip = "ExcludedClip";
     }
     SECTION("Unknown layer-mask nodes are rejected")
     {

@@ -3150,7 +3150,20 @@ private:
             error("character.model.clip", "Unknown or excluded Character Model clip.", path);
             return std::nullopt;
         }
-        return model.playback_catalog->clips[*clip].duration;
+        const auto& definition = model.playback_catalog->clips[*clip];
+        if (std::ranges::any_of(definition.channels,
+                                [&](auto channel) {
+                                    return channel.node >=
+                                               model.playback_catalog->writable.size() ||
+                                           !model.playback_catalog->writable[channel.node];
+                                }) ||
+            !std::ranges::includes(model.playback_catalog->morph_channels,
+                                   definition.morph_channels)) {
+            error("character.model.clip",
+                  "Character Model clip targets an unselected or locked node or mesh.", path);
+            return std::nullopt;
+        }
+        return definition.duration;
     }
 
     void character_model_morphs(const Model& model, const CharacterModelMorphWeights& morphs,

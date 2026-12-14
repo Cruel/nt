@@ -887,7 +887,7 @@ TEST_CASE(
       "modelSpawn":{
         "sourceRevision":"sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
         "defaultScene":0,"scenes":[{
-          "name":"Scene","roots":[0],"nodeMaterials":[{"node":0,"slots":[]}],
+          "name":"Scene","roots":[0],"nodeMaterials":[{"node":0,"slots":[],"mesh":0}],
           "rootKeys":{"Root":0},"textureKeys":{},"unlitMaterials":[],
           "model":{
             "asset":{"kind":"asset","id":"hero-model"},"scene":0,"activeNodeCount":1,
