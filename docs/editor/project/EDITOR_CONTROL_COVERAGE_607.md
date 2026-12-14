@@ -30,6 +30,14 @@ Evidence: `model-asset-inspector.test.tsx`, `stage-editor.test.tsx`,
 `dialogue-editor.test.tsx`, covering focused selection, admission, native
 history, Model Node gesture undo/redo, qualified playback and lane identity.
 
+#807 extends the shared Model playback draft with eight local (O) controls:
+morph binding, animation layer, blend mode, layer weight, subtree mask, morph
+weight, node visibility and crossfade duration. Each change stays in the
+component draft; validated Apply remains a single owner-scoped semantic (S)
+Scene instruction or Dialogue cue replacement. Action changes strip irrelevant
+parameters, and acknowledged Undo/Redo resets the local draft. The shared
+Model playback field tests exercise these draft and Apply boundaries.
+
 #774 adds local (O) waveform loading, retry, playback, scrub/playhead and Test Loop
 audition controls to the Audio Asset editor. Numeric and drag drafts are local;
 enable, clear, and valid blur/Enter or pointer-release edits are one atomic,
