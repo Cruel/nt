@@ -1170,6 +1170,7 @@ ProjectSession::CleanValidation ProjectSession::validate_clean_project(bool init
             for (const auto& [owner, record] : validation_records_)
                 index_text_owner(owner, record->snapshot().source_json);
             localization_cache_ = admitted_localization;
+            ++localization_content_generation_;
             validation_snapshot_ = cached;
             validation_source_locations_.clear();
             return true;

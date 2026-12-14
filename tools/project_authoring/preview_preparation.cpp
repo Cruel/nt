@@ -1,7 +1,9 @@
 #include "room_session.hpp"
 #include "validation_work_instrumentation.hpp"
+#include "working_validation_error.hpp"
 
 #include <jsoncons/json.hpp>
+#include <jsoncons_ext/jsonpointer/jsonpointer.hpp>
 
 #include <algorithm>
 #include <fstream>
@@ -89,6 +91,51 @@ std::string bytes_at(const std::filesystem::path& path)
         throw std::runtime_error("Cannot finish preview source: " + path.string());
     count_validation_work<WorkCounter::FileBytesRead>(bytes.size());
     return bytes;
+}
+
+// One canonical effective record projection for both complete preparation
+// and working-generation fragments. Saved and dirty Layouts retain their
+// existing normalization/companion precedence.
+Json compilation_record(std::string_view owner, const RoomSessionSnapshot& state,
+                        bool working_override,
+                        const std::map<std::string, std::string>& text_overlays)
+{
+    auto effective = Json::parse(state.normalized_json);
+    if (!owner.starts_with("layouts/"))
+        return effective;
+    if (working_override) {
+        for (const auto* channel : {"rml", "rcss", "lua"}) {
+            const auto path = "records/" + std::string(owner) + "/layout." + channel;
+            if (const auto found = text_overlays.find(path); found != text_overlays.end()) {
+                auto& selector = effective["data"][channel];
+                if (selector.at("sourceMode") == "inline")
+                    selector.insert_or_assign("sourceText", found->second);
+            }
+        }
+    } else {
+        const auto source = Json::parse(state.source_json);
+        if (source.contains("data") && source.at("data").contains("dependencies") &&
+            !source.at("data").at("dependencies").contains("templates") &&
+            effective.at("data").at("dependencies").contains("templates") &&
+            effective.at("data").at("dependencies").at("templates") == Json::array())
+            effective["data"]["dependencies"].erase("templates");
+    }
+    return effective;
+}
+
+std::string generation_path(std::string_view parent, std::string_view member)
+{
+    std::string result(parent);
+    result += '/';
+    for (const char c : member) {
+        if (c == '~')
+            result += "~0";
+        else if (c == '/')
+            result += "~1";
+        else
+            result += c;
+    }
+    return result;
 }
 
 } // namespace
@@ -196,20 +243,7 @@ ProjectSession::prepare_working(std::uint64_t expected_revision, std::string_vie
                 continue;
             if (separator == std::string::npos)
                 continue;
-            auto record = Json::parse(state.normalized_json);
-            // Layout normalization reads disk companions. Replace only the
-            // effective sourceText in this preparation, never in Layout YAML.
-            if (family == "layouts") {
-                for (const auto* channel : {"rml", "rcss", "lua"}) {
-                    const auto path = "records/layouts/" + id + "/layout." + channel;
-                    if (const auto found = text_source_overlays_.find(path);
-                        found != text_source_overlays_.end()) {
-                        auto& selector = record["data"][channel];
-                        if (selector.at("sourceMode") == "inline")
-                            selector.insert_or_assign("sourceText", found->second);
-                    }
-                }
-            }
+            auto record = compilation_record(owner, state, true, text_source_overlays_);
             if (!changed.contains(family))
                 changed.insert_or_assign(family, Json::object());
             changed[family].insert_or_assign(id, std::move(record));
@@ -238,14 +272,7 @@ ProjectSession::prepare_working(std::uint64_t expected_revision, std::string_vie
                 prepared.error = "Cannot prepare Layout " + id;
                 return prepared;
             }
-            auto record = Json::parse(state.normalized_json);
-            for (const auto* channel : {"rml", "rcss", "lua"}) {
-                const auto source_path = "records/layouts/" + id + "/layout." + channel;
-                if (const auto found = text_source_overlays_.find(source_path);
-                    found != text_source_overlays_.end() &&
-                    record["data"][channel].at("sourceMode") == "inline")
-                    record["data"][channel].insert_or_assign("sourceText", found->second);
-            }
+            auto record = compilation_record("layouts/" + id, state, true, text_source_overlays_);
             if (!changed.contains("layouts"))
                 changed.insert_or_assign("layouts", Json::object());
             changed["layouts"].insert_or_assign(id, std::move(record));
@@ -513,19 +540,7 @@ ProjectSession::prepare_complete_working(std::uint64_t expected_revision, std::s
                 const auto id = owner.substr(separator + 1);
                 if (!complete.contains(family))
                     complete.insert_or_assign(family, Json::object());
-                auto effective = Json::parse(record.normalized_json);
-                // The optional Layout template dependency is not defaulted
-                // when an explicit dependency object omits that field. The
-                // native source projection currently fills an empty array;
-                // keep the saved workspace's exact Zod output shape here.
-                if (family == "layouts") {
-                    const auto source = Json::parse(record.source_json);
-                    if (source.contains("data") && source.at("data").contains("dependencies") &&
-                        !source.at("data").at("dependencies").contains("templates") &&
-                        effective.at("data").at("dependencies").contains("templates") &&
-                        effective.at("data").at("dependencies").at("templates") == Json::array())
-                        effective["data"]["dependencies"].erase("templates");
-                }
+                auto effective = compilation_record(owner, record, false, text_source_overlays_);
                 complete[family].insert_or_assign(id, std::move(effective));
             }
             cache->contributors.insert_or_assign(
@@ -633,5 +648,203 @@ ProjectSession::prepare_complete_working(std::uint64_t expected_revision, std::s
         prepared.error = error.what();
     }
     return prepared;
+}
+
+std::string
+ProjectSession::working_validation_generation(std::uint64_t expected_revision,
+                                              std::optional<std::string_view> acknowledged)
+{
+    working_validation_admission_.reset();
+    if (expected_revision != working_revision_)
+        throw std::runtime_error("Stale working generation revision.");
+    hydrate_clean_validation();
+    const auto validated = validate_working_project();
+    if (expected_revision != working_revision_)
+        throw WorkingValidationSourceConflict("Working generation revision advanced.");
+
+    Json result = Json::object();
+    result["workingRevision"] = expected_revision;
+    result["semanticValid"] = validated.valid;
+    const auto admitted_manifest =
+        validated.normalized_json.empty() ? Json::object() : Json::parse(validated.normalized_json);
+    result["entrypointConfigured"] =
+        admitted_manifest.contains("entrypoint") && !admitted_manifest.at("entrypoint").is_null();
+    result["sourceWatchEpoch"] = source_watcher_proof_available() ? source_watch_epoch() : 0;
+    result["generationId"] = Json::null();
+    result["baseGenerationId"] = acknowledged ? Json(std::string(*acknowledged)) : Json::null();
+    result["replacements"] = Json::object();
+    result["removals"] = Json::array();
+    if (!validated.valid) {
+        result["status"] = "invalid";
+        return result.to_string();
+    }
+    if (!localization_cache_ || !localization_cache_->accepted)
+        throw std::runtime_error("Effective working localization is not valid.");
+
+    auto sources = capture_working_validation_sources();
+    auto manifest = admitted_manifest;
+    manifest.erase("schemaVersion");
+    manifest.insert_or_assign("schema", "noveltea.authoring.project");
+    manifest.insert_or_assign("prefetchHints", Json::object());
+    std::optional<Json> localization;
+    const Json empty = Json::object();
+    const Json present = true;
+
+    // The index retains only per-fragment identities. Readers borrow the
+    // current native contributions and materialize only replacements selected
+    // against the acknowledged generation, including an unacknowledged edit
+    // that must be repeated in a subsequent coalesced offer.
+    WorkingGenerationIndex::Identities identities;
+    std::map<std::string, std::function<Json()>> readers;
+    const auto add = [&](std::string key, std::string identity, std::function<Json()> read) {
+        if (!identities.emplace(key, std::move(identity)).second)
+            throw std::runtime_error("Duplicate working generation fragment: " + key);
+        readers.emplace(std::move(key), std::move(read));
+    };
+    const auto add_value = [&](std::string key, const Json& value) {
+        add(std::move(key), exact_source_revision(value.to_string()),
+            [value = &value] { return *value; });
+    };
+    for (const auto& member : manifest.object_range())
+        add_value(generation_path("/project", member.key()), member.value());
+    if (generation_localization_indexed_ != localization_content_generation_) {
+        localization = Json::parse(localization_cache_->effective_json);
+        WorkingGenerationIndex::Identities indexed;
+        std::set<std::string> containers;
+        const auto leaf = [&](const std::string& path, const Json& value) {
+            indexed.emplace(path, exact_source_revision(value.to_string()));
+        };
+        const auto container = [&](const std::string& path) {
+            leaf(path, empty);
+            containers.insert(path);
+        };
+        container("/project/localization");
+        for (const auto& member : localization->object_range()) {
+            const auto path = generation_path("/project/localization", member.key());
+            if (!member.value().is_object()) {
+                leaf(path, member.value());
+                continue;
+            }
+            container(path);
+            for (const auto& entry : member.value().object_range()) {
+                const auto entry_path = generation_path(path, entry.key());
+                // Locale translation and localized Asset tables are keyed first
+                // by locale and then by Message/Asset; neither is one huge value.
+                if ((member.key() == "translations" || member.key() == "assets") &&
+                    entry.value().is_object()) {
+                    container(entry_path);
+                    for (const auto& item : entry.value().object_range())
+                        leaf(generation_path(entry_path, item.key()), item.value());
+                } else {
+                    leaf(entry_path, entry.value());
+                }
+            }
+        }
+        generation_localization_identities_ = std::move(indexed);
+        generation_localization_containers_ = std::move(containers);
+        generation_localization_indexed_ = localization_content_generation_;
+    }
+    for (const auto& [key, identity] : generation_localization_identities_) {
+        add(key, identity, [&, key]() -> Json {
+            if (generation_localization_containers_.contains(key))
+                return empty;
+            // A warm offer needs no localization parse. An exceptional full
+            // offer (or retransmission against an older acknowledgment) reads
+            // the existing effective bytes only when a fragment is requested.
+            if (!localization)
+                localization = Json::parse(localization_cache_->effective_json);
+            constexpr std::string_view prefix = "/project/localization";
+            return jsoncons::jsonpointer::get(
+                *localization, jsoncons::jsonpointer::json_pointer(key.substr(prefix.size())));
+        });
+    }
+
+    std::set<std::string> owners;
+    for (const auto& [owner, _] : validation_records_)
+        owners.insert(owner);
+    for (const auto& [owner, _] : records_)
+        owners.insert(owner);
+    std::set<std::string> collections;
+    for (const auto& owner : owners) {
+        if (owner.starts_with("i18n/") || deleted_records_.contains(owner))
+            continue;
+        const auto separator = owner.find('/');
+        const bool fixed = owner == "traits" || owner == "editor" || owner == "typography";
+        if (!fixed && separator == std::string::npos)
+            throw std::runtime_error("Unexpected working generation owner: " + owner);
+        const auto family = owner.substr(0, separator);
+        const auto id = fixed ? std::string{} : owner.substr(separator + 1);
+        const auto relative = fixed                 ? owner + ".yaml"
+                              : family == "layouts" ? "records/" + owner + "/layout.yaml"
+                                                    : "records/" + owner + ".yaml";
+        const auto working = records_.find(owner);
+        const auto saved = validation_records_.find(owner);
+        const bool dirty = working != records_.end() && sources.overlays.contains(relative);
+        bool layout_override = false;
+        if (family == "layouts")
+            for (const auto* channel : {"rml", "rcss", "lua"})
+                layout_override |=
+                    text_source_overlays_.contains("records/" + owner + "/layout." + channel);
+        const auto* record = working != records_.end() && (dirty || layout_override)
+                                 ? working->second.get()
+                             : saved != validation_records_.end() ? saved->second.get()
+                                                                  : nullptr;
+        if (!record)
+            continue; // A clean, stale inspected owner cannot outrank disk.
+        const auto revision = sources.revisions.find(relative);
+        if (revision == sources.revisions.end() || revision->second == "absent")
+            throw WorkingValidationSourceConflict("Missing working record proof: " + relative);
+        auto identity = revision->second;
+        if (family == "layouts") {
+            // A Layout's normalized inline text can depend on its companions.
+            // Include both the exact byte identities and projection mode,
+            // without reading or hashing any retained normalized record.
+            identity += (dirty || layout_override) ? "|working" : "|saved";
+            for (const auto* channel : {"rml", "rcss", "lua"}) {
+                const auto path = "records/" + owner + "/layout." + channel;
+                const auto companion = sources.revisions.find(path);
+                identity += '|';
+                identity += companion == sources.revisions.end() ? "absent" : companion->second;
+            }
+        }
+        if (!fixed && collections.insert(family).second)
+            add_value(generation_path("/project", family), empty);
+        auto key = generation_path("/project", family);
+        if (!fixed)
+            key = generation_path(key, id);
+        add(std::move(key), std::move(identity),
+            [this, record, owner, working_override = dirty || layout_override] {
+                const auto state = record->snapshot();
+                if (!state.valid || state.normalized_json.empty())
+                    throw std::runtime_error("Invalid working generation record: " + owner);
+                return compilation_record(owner, state, working_override, text_source_overlays_);
+            });
+    }
+    for (const auto& [path, revision] : sources.revisions)
+        add(generation_path("/sourceRevisions", path), revision,
+            [value = &revision] { return Json(*value); });
+    for (const auto& [path, bytes] : sources.overlays)
+        add(generation_path("/overlays", path), sources.revisions.at(path),
+            [value = &bytes] { return Json(*value); });
+    for (const auto& path : sources.deletions)
+        add_value(generation_path("/deletions", path), present);
+
+    const auto delta = working_generation_index_.offer(acknowledged, std::move(identities));
+    if (!delta) {
+        result["status"] = "resync-required";
+        return result.to_string();
+    }
+    for (const auto& key : delta->replacements)
+        result["replacements"][key] = readers.at(key)();
+    for (const auto& key : delta->removals)
+        result["removals"].push_back(key);
+    prove_working_validation_sources(expected_revision, sources);
+    result["status"] = "ok";
+    result["generationId"] = delta->target;
+    result["sourceWatchEpoch"] = source_watcher_proof_available() ? source_watch_epoch() : 0;
+    working_validation_admission_ = WorkingValidationAdmission{
+        expected_revision, std::move(sources.saved_revisions), delta->target,
+        source_watcher_proof_available() ? source_watch_epoch() : 0};
+    return result.to_string();
 }
 } // namespace noveltea::authoring

@@ -49,12 +49,46 @@ rebuild those inputs while independently keyed font and shader evidence remains 
 See the [#828 pre-cutover transport baseline](../performance/WORKING_VALIDATION_TRANSPORT_BASELINE_828.md)
 for measured behavior and limitations of this protocol.
 
+### #828 native generation foundation (cutover incomplete)
+
+The native ProjectSession now has an internal `working_validation_generation`
+producer. Its session-scoped index retains acknowledged and offered entry
+identities, not a second Project tree. It emits replacements and removals
+relative to the acknowledged generation; unknown bases require explicit full
+resynchronization. Record values use the shared complete-preparation record
+normalization, with exact source/companion revisions and overlay precedence.
+Manifest fields, individual localization entries and per-source revisions,
+overlays and deletion membership have separate identities. Invalid semantic
+admission does not advance the offered generation or authorize gameplay.
+Retained localization identity metadata avoids reparsing or hashing that
+aggregate on unchanged captures.
+
+The native certification tests `native_authoring_working_generation` and
+`native_authoring_working_generation_feature_lab` reconstruct these fragments
+and compare the result with the existing complete native preparation. They
+assert zero complete-Project preparations and serializations in generation
+capture. Feature Lab's Debug witness emitted 1,512,102 bytes initially,
+201 bytes unchanged, and 3,570 bytes after one Dialogue edit. These are
+native serialized payload sizes, not measured downstream wire traffic.
+
+The new producer is not yet exposed through the Node-API or used by the
+production worker. The remaining cutover must carry its bytes opaquely,
+replace the current domain contract and apply acknowledged fragments on the
+worker side. Changed localization generations still index the effective
+localization aggregate; source-overlay capture also retains its current
+per-source hashing behavior. Large text-heavy end-to-end measurements and
+the full contract/behavioral verification remain outstanding.
+
 The native working-validation seam is the production validation route:
 `workingValidationProjection` on the authoring addon publishes an acknowledged,
 source-fenced projection with independently identified complete-Project, source-revision,
 overlay, and deletion domains. `noveltea __editor-native working-validation-worker` accepts
-those domains through protocol v1 (four-byte big-endian length plus UTF-8 JSON, 32 MiB request
-and 16 MiB response limits). Only an acknowledged projection can be the base of a delta;
+those domains through protocol v1 (four-byte big-endian frame header plus UTF-8 JSON).
+Request frames use the high bit as a continuation flag and the remaining 31 bits as
+the length, with a nonzero length of at most 32 MiB per frame. Concatenated request
+payloads form one JSON message; no request is admitted before the final frame. This
+removes the fixed total request-size ceiling without changing the protocol version.
+Responses retain their 16 MiB frame limit. Only an acknowledged projection can be the base of a delta;
 otherwise the caller must send a full projection. The base is the last worker acknowledgment,
 not the previous editor mutation; this also handles coalescing and worker restart. The worker
 never owns the saved validation
@@ -101,7 +135,7 @@ repeated drift. Native observations consumed by validation are retained for rend
 Source conflicts carry a typed failure code across the Node-API and authoring worker boundaries.
 The detached worker reports an unproved source generation with a distinct protocol error code;
 only confirmation by the native source owner authorizes reconciliation and retry. Oversized
-requests, response frames and generated responses all publish
+request frames, response frames and generated responses all publish
 `editor.native-validation.payload-too-large` and terminate the worker connection, so the next
 validation resynchronizes. A generated oversized response retains the triggering request ID.
 The Electron quit guard awaits the validation child's graceful shutdown or bounded termination;

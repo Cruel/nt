@@ -30,6 +30,7 @@ namespace {
 namespace fs = std::filesystem;
 constexpr std::size_t max_request = 32u * 1024 * 1024;
 constexpr std::size_t max_response = 16u * 1024 * 1024;
+constexpr std::uint32_t request_continuation = 0x80000000u;
 
 // The protocol owns a duplicate of stdout. All compiler/library stdout,
 // including the nested shader compiler suppression scope, goes to null.
@@ -555,24 +556,31 @@ int run_working_validation_worker()
     ProtocolOutput output;
     Worker worker;
     for (;;) {
-        std::array<unsigned char, 4> header{};
-        std::cin.read(reinterpret_cast<char*>(header.data()), header.size());
-        if (std::cin.gcount() == 0 && std::cin.eof())
-            return 0;
-        if (std::cin.gcount() != static_cast<std::streamsize>(header.size()))
-            return 2;
-        const std::uint32_t size = (std::uint32_t(header[0]) << 24) |
-                                   (std::uint32_t(header[1]) << 16) |
-                                   (std::uint32_t(header[2]) << 8) | header[3];
-        if (size == 0 || size > max_request) {
-            auto error = ack("", "error", {});
-            error["error"] = "editor.native-validation.payload-too-large";
-            (void)output.write(error);
-            return 2;
-        }
-        std::string bytes(size, '\0');
-        if (!std::cin.read(bytes.data(), static_cast<std::streamsize>(size)))
-            return 2;
+        std::string bytes;
+        bool more = false;
+        do {
+            std::array<unsigned char, 4> header{};
+            std::cin.read(reinterpret_cast<char*>(header.data()), header.size());
+            if (std::cin.gcount() == 0 && std::cin.eof() && !more)
+                return 0;
+            if (std::cin.gcount() != static_cast<std::streamsize>(header.size()))
+                return 2;
+            const std::uint32_t word = (std::uint32_t(header[0]) << 24) |
+                                       (std::uint32_t(header[1]) << 16) |
+                                       (std::uint32_t(header[2]) << 8) | header[3];
+            more = (word & request_continuation) != 0;
+            const auto size = word & ~request_continuation;
+            if (size == 0 || size > max_request || size > bytes.max_size() - bytes.size()) {
+                auto error = ack("", "error", {});
+                error["error"] = "editor.native-validation.payload-too-large";
+                (void)output.write(error);
+                return 2;
+            }
+            const auto offset = bytes.size();
+            bytes.resize(offset + size);
+            if (!std::cin.read(bytes.data() + offset, static_cast<std::streamsize>(size)))
+                return 2;
+        } while (more);
         const auto request = Json::parse(bytes, nullptr, false);
         if (request.is_discarded())
             return 2;

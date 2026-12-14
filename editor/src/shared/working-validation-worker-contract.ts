@@ -1,6 +1,9 @@
 import { z } from 'zod';
 
 export const WORKING_VALIDATION_PROTOCOL_VERSION = 1;
+// A logical request consists of one or more frames. The high bit indicates
+// that another frame follows; the remaining bits encode the payload length.
+export const WORKING_VALIDATION_REQUEST_CONTINUATION = 0x80000000;
 export const WORKING_VALIDATION_MAX_REQUEST_BYTES = 32 * 1024 * 1024;
 export const WORKING_VALIDATION_MAX_RESPONSE_BYTES = 16 * 1024 * 1024;
 

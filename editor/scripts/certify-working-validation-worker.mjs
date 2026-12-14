@@ -16,6 +16,7 @@ import {
 import {
   WORKING_VALIDATION_MAX_REQUEST_BYTES,
   WORKING_VALIDATION_MAX_RESPONSE_BYTES,
+  WORKING_VALIDATION_REQUEST_CONTINUATION,
   workingValidationAckSchema,
   workingValidationProjectionSchema,
   workingValidationRequest,
@@ -31,10 +32,22 @@ const native = require(addonPath);
 const args = ['__editor-native', 'working-validation-worker'];
 const frame = (request) => {
   const body = Buffer.from(JSON.stringify(workingValidationRequestSchema.parse(request)));
-  const header = Buffer.alloc(4);
-  header.writeUInt32BE(body.length);
-  return Buffer.concat([header, body]);
+  return frames(body);
 };
+
+function frames(body, chunkSize = WORKING_VALIDATION_MAX_REQUEST_BYTES) {
+  const chunks = [];
+  for (let offset = 0; offset < body.length;) {
+    const size = Math.min(chunkSize, body.length - offset);
+    const header = Buffer.alloc(4);
+    offset += size;
+    header.writeUInt32BE(
+      size + (offset < body.length ? WORKING_VALIDATION_REQUEST_CONTINUATION : 0),
+    );
+    chunks.push(header, body.subarray(offset - size, offset));
+  }
+  return Buffer.concat(chunks);
+}
 
 async function* responses(stdout) {
   let buffered = Buffer.alloc(0);
@@ -111,7 +124,11 @@ try {
   let stderr = '';
   child.stderr.on('data', (chunk) => (stderr += chunk));
   const send = async (request, split = false) => {
-    const bytes = frame(request);
+    // Exercise the actual worker's continuation parser as well as arbitrary
+    // pipe fragmentation. A UTF-8 character may straddle frame boundaries.
+    const bytes = split
+      ? frames(Buffer.from(JSON.stringify(workingValidationRequestSchema.parse(request))), 127)
+      : frame(request);
     if (split) {
       child.stdin.write(bytes.subarray(0, 2));
       await new Promise((resolve) => setImmediate(resolve));
@@ -367,6 +384,33 @@ try {
   assert.equal(overflowAck.error, 'editor.native-validation.payload-too-large');
   const truncated = spawnSync(cli, args, { input: Buffer.from([0, 0]) });
   assert.equal(truncated.status, 2);
+  const unfinished = Buffer.alloc(7);
+  unfinished.writeUInt32BE(WORKING_VALIDATION_REQUEST_CONTINUATION + 3);
+  unfinished.write('{"p', 4);
+  const missingFinalFrame = spawnSync(cli, args, { input: unfinished });
+  assert.equal(missingFinalFrame.status, 2);
+  assert.equal(missingFinalFrame.stdout.length, 0);
+
+  // Independently exercise logical request sizes beyond the previous cap.
+  // Whitespace is valid JSON and isolates framing from expensive compilation.
+  const largeInit = Buffer.concat([
+    Buffer.alloc(WORKING_VALIDATION_MAX_REQUEST_BYTES, 0x20),
+    Buffer.from(
+      JSON.stringify({
+        protocolVersion: 1,
+        type: 'init',
+        projectRoot: root,
+        sessionId: 'large-frame-witness',
+      }),
+    ),
+  ]);
+  const large = spawnSync(cli, args, {
+    input: Buffer.concat([frames(largeInit), frame({ protocolVersion: 1, type: 'shutdown' })]),
+    timeout: 30000,
+  });
+  assert.equal(large.status, 0, large.stderr.toString());
+  assert.equal(large.stdout.readUInt32BE(), large.stdout.length - 4);
+  assert.equal(workingValidationAckSchema.parse(JSON.parse(large.stdout.subarray(4))).status, 'ok');
   console.log('Working validation wire contract, projection resync, and label-only reuse passed.');
 } finally {
   if (child && child.exitCode === null && child.signalCode === null) {

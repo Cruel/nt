@@ -6,7 +6,12 @@ import type {
 } from '../../shared/working-validation-worker-contract';
 
 const fixture = String.raw`
-let buffer = Buffer.alloc(0);
+let header = Buffer.alloc(4);
+let headerBytes = 0;
+let frame = null;
+let frameBytes = 0;
+let more = false;
+let parts = [];
 let acknowledged = null;
 function reply(request, status, projection, diagnostics = [], extra = {}) {
   const payload = Buffer.from(JSON.stringify({
@@ -20,11 +25,33 @@ function reply(request, status, projection, diagnostics = [], extra = {}) {
   process.stdout.write(payload);
 }
 process.stdin.on('data', (chunk) => {
-  buffer = Buffer.concat([buffer, chunk]);
-  while (buffer.length >= 4 && buffer.length >= 4 + buffer.readUInt32BE()) {
-    const size = buffer.readUInt32BE();
-    const request = JSON.parse(buffer.subarray(4, 4 + size));
-    buffer = buffer.subarray(4 + size);
+  let offset = 0;
+  while (offset < chunk.length) {
+    if (!frame) {
+      const copied = Math.min(4 - headerBytes, chunk.length - offset);
+      chunk.copy(header, headerBytes, offset, offset + copied);
+      headerBytes += copied;
+      offset += copied;
+      if (headerBytes !== 4) continue;
+      const word = header.readUInt32BE();
+      const size = word & 0x7fffffff;
+      if (!size || size > 32 * 1024 * 1024) process.exit(2);
+      more = Boolean(word & 0x80000000);
+      frame = Buffer.allocUnsafe(size);
+      frameBytes = 0;
+      headerBytes = 0;
+    }
+    const copied = Math.min(frame.length - frameBytes, chunk.length - offset);
+    chunk.copy(frame, frameBytes, offset, offset + copied);
+    frameBytes += copied;
+    offset += copied;
+    if (frameBytes !== frame.length) continue;
+    parts.push(frame);
+    frame = null;
+    if (more) continue;
+    const request = JSON.parse(Buffer.concat(parts));
+    const frameCount = parts.length;
+    parts = [];
     if (request.type === 'init') {
       reply(request, 'ok', null);
       continue;
@@ -54,6 +81,16 @@ process.stdin.on('data', (chunk) => {
       continue;
     }
     acknowledged = request.targetProjectionId;
+    if (acknowledged === 'large-request') {
+      reply(request, 'ok', acknowledged, [{
+        code: 'test.request', path: '/', severity: 'info',
+        message: JSON.stringify({
+          frameCount, text: request.domains.overlays.data['dialogue.yaml'].length,
+          suffix: request.domains.overlays.data['dialogue.yaml'].slice(-4),
+        }),
+      }]);
+      continue;
+    }
     if (acknowledged === 'retained') {
       if (request.knownDiagnosticsId === 'batch-1')
         reply(request, 'ok', acknowledged, [], {
@@ -241,15 +278,31 @@ describe('persistent working validation transport', () => {
     );
   });
 
-  it.each(['request-limit', 'oversized', 'response-limit'])(
+  it('transfers a logical request larger than one frame', async () => {
+    const transport = worker(15000);
+    try {
+      const length = 34 * 1024 * 1024;
+      const target = projection('large-request', 1, 'large-source', 'large');
+      target.domains.overlays.data['dialogue.yaml'] = 'x'.repeat(length - 4) + '끝end';
+      const result = await transport.validate(target, true);
+      if (result.status !== 'complete') throw new Error('Expected complete validation');
+      const witness = JSON.parse(result.ack.diagnostics[0]!.message);
+      expect(witness.text).toBe(length);
+      expect(witness.suffix).toBe('끝end');
+      expect(witness.frameCount).toBeGreaterThan(1);
+    } finally {
+      await transport.close();
+    }
+  }, 20000);
+
+  it.each(['oversized', 'response-limit'])(
     'preserves the payload limit diagnostic and resynchronizes after %s',
     async (fault) => {
       const transport = worker();
       try {
         await request(transport.validate(projection('first', 1, 'old', 'old'), true));
-        const text = fault === 'request-limit' ? 'x'.repeat(32 * 1024 * 1024) : 'new';
         await expect(
-          transport.validate(projection(fault, 2, text, 'new'), true),
+          transport.validate(projection(fault, 2, 'new', 'new'), true),
         ).rejects.toMatchObject({ code: 'editor.native-validation.payload-too-large' });
         expect(
           (await request(transport.validate(projection('restart', 3, 'new', 'new'), true)))

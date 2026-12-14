@@ -6,6 +6,7 @@ import {
   WORKING_VALIDATION_MAX_REQUEST_BYTES,
   WORKING_VALIDATION_MAX_RESPONSE_BYTES,
   WORKING_VALIDATION_PROTOCOL_VERSION,
+  WORKING_VALIDATION_REQUEST_CONTINUATION,
   workingValidationAckSchema,
   workingValidationRequest,
   type WorkingValidationAck,
@@ -233,14 +234,6 @@ export class NativeWorkingValidationWorker {
   ): Promise<WorkingValidationAck> {
     if (connection.failure) throw connection.failure;
     const payload = Buffer.from(JSON.stringify(request), 'utf8');
-    if (payload.length > WORKING_VALIDATION_MAX_REQUEST_BYTES)
-      throw new WorkingValidationError(
-        'editor.native-validation.payload-too-large',
-        'Working validation request exceeds the protocol size limit.',
-      );
-    const frame = Buffer.allocUnsafe(payload.length + 4);
-    frame.writeUInt32BE(payload.length);
-    payload.copy(frame, 4);
     let watchdog: ReturnType<typeof setTimeout> | undefined;
     try {
       const ack = await new Promise<WorkingValidationAck>((resolve, reject) => {
@@ -249,9 +242,30 @@ export class NativeWorkingValidationWorker {
           () => reject(new Error('Working validation worker timed out.')),
           this.options.watchdogMs ?? 30_000,
         );
-        connection.child.stdin.write(frame, (error) => {
-          if (error) reject(error);
-        });
+        // Bound each write and respect pipe backpressure. A large logical
+        // request has no frame-sized Project limit. The same watchdog covers
+        // all chunks and the worker's response.
+        const send = async () => {
+          for (let offset = 0; offset < payload.length;) {
+            if (connection.failure || connection.termination)
+              throw connection.failure ?? new Error('Working validation worker closed.');
+            const size = Math.min(WORKING_VALIDATION_MAX_REQUEST_BYTES, payload.length - offset);
+            const end = offset + size;
+            const frame = Buffer.allocUnsafe(size + 4);
+            frame.writeUInt32BE(
+              size + (end < payload.length ? WORKING_VALIDATION_REQUEST_CONTINUATION : 0),
+            );
+            payload.copy(frame, 4, offset, end);
+            await new Promise<void>((written, failed) => {
+              connection.child.stdin.write(frame, (error) => {
+                if (error) failed(error);
+                else written();
+              });
+            });
+            offset = end;
+          }
+        };
+        void send().catch(reject);
       });
       if (connection.failure && ack.status !== 'error') throw connection.failure;
       return ack;
