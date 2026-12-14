@@ -1180,8 +1180,19 @@ Result<CompiledProject, Diagnostics> CompiledProject::create(compiled::CompiledP
             return definition && (definition->presentation.mesh ||
                                   !definition->presentation.input_regions.empty());
         });
+    const auto has_model_profile = [](const compiled::CharacterDefinition& character) {
+        return std::ranges::any_of(character.profiles,
+                                   [](const auto& profile) { return profile.model.has_value(); });
+    };
+    const bool has_model_characters =
+        std::ranges::any_of(input.characters, has_model_profile) ||
+        std::ranges::any_of(input.archetypes, [&](const auto& archetype) {
+            const auto* character =
+                std::get_if<compiled::CharacterDefinition>(&archetype.configuration);
+            return character && has_model_profile(*character);
+        });
     if (input.spatial || !scene_motion_roots.empty() || !global_resource_roots.empty() ||
-        has_interactable_regions) {
+        has_interactable_regions || has_model_characters) {
         for (const auto& [room, claims] : spatial.room_drop_surfaces)
             if (!rooms_index.contains(room))
                 return Result<CompiledProject, Diagnostics>::failure(
@@ -1263,7 +1274,7 @@ Result<CompiledProject, Diagnostics> CompiledProject::create(compiled::CompiledP
                                        input.material_interfaces, input.typography),
             motion_roots, composition_roots.value(), &asset_kinds, {}, global_resource_roots,
             input.interactables, input.archetypes, input.scenes, &input.localization,
-            compiled_model_ozz_resources(input.assets));
+            compiled_model_ozz_resources(input.assets), input.characters);
         if (!graph)
             return Result<CompiledProject, Diagnostics>::failure(std::move(graph.error()));
         features = std::make_shared<const FeatureContractGraph>(std::move(graph.value()));

@@ -50,15 +50,27 @@ void collect_material_ids(const CompiledProject& project, std::unordered_set<std
         for (const auto& application : layout.dependencies.materials)
             ids.insert(application.material.text());
     for (const auto& character : project.characters()) {
-        for (const auto& profile : character.profiles)
+        for (const auto& profile : character.profiles) {
+            if (profile.model)
+                for (const auto& [slot, application] : profile.model->material_overrides) {
+                    (void)slot;
+                    ids.insert(application.material.text());
+                }
             for (const auto& pose : profile.poses)
                 for (const auto& layer : pose.layers)
                     add(layer.material);
+        }
         const auto add_overrides = [&](const auto& semantic) {
-            for (const auto& profile : semantic.profiles)
+            for (const auto& profile : semantic.profiles) {
+                if (profile.model)
+                    for (const auto& [slot, application] : profile.model->material_overrides) {
+                        (void)slot;
+                        ids.insert(application.material.text());
+                    }
                 for (const auto& layer : profile.layers)
                     if (layer.material.specified)
                         add(layer.material.value);
+            }
         };
         for (const auto& expression : character.expressions)
             add_overrides(expression);

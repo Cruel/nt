@@ -882,9 +882,26 @@ struct CharacterLayerComposition {
     bool visible;
     bool operator==(const CharacterLayerComposition&) const = default;
 };
+using CharacterModelMorphWeights = std::map<std::string, double>;
+using CharacterModelMaterials = std::map<std::string, MaterialApplication>;
+struct CharacterModelNodeOverride {
+    TransformOverride transform;
+    bool additive = false;
+    bool operator==(const CharacterModelNodeOverride&) const = default;
+};
+struct CharacterModelPose {
+    std::optional<std::string> clip;
+    MotionTrackLoop loop_mode = MotionTrackLoop::Loop;
+    double rate = 1;
+    std::map<std::string, CharacterModelNodeOverride> node_overrides;
+    CharacterModelMorphWeights morph_weights;
+    std::uint64_t fade_ms = 0;
+    bool operator==(const CharacterModelPose&) const = default;
+};
 struct CharacterPose {
     CharacterPoseId id;
     std::vector<CharacterLayerComposition> layers;
+    std::optional<CharacterModelPose> model = std::nullopt;
     bool operator==(const CharacterPose&) const = default;
 };
 template<typename T> struct CharacterOptionalOverride {
@@ -941,6 +958,49 @@ struct CharacterAutomaticAnimations {
     std::optional<CharacterAutomaticSpeaking> speaking;
     bool operator==(const CharacterAutomaticAnimations&) const = default;
 };
+struct CharacterModelBlink {
+    CharacterBlinkTiming timing;
+    std::uint64_t close_ms = 70;
+    std::uint64_t hold_ms = 50;
+    std::uint64_t open_ms = 90;
+    std::variant<CharacterModelMorphWeights, std::string> target;
+    bool operator==(const CharacterModelBlink&) const = default;
+};
+struct CharacterModelSpeechMorphs {
+    CharacterModelMorphWeights weights;
+    double attack_ms = 35;
+    double release_ms = 120;
+    double gain = 1;
+    bool operator==(const CharacterModelSpeechMorphs&) const = default;
+};
+struct CharacterModelClip {
+    std::string clip;
+    std::optional<std::string> layer_mask;
+    bool operator==(const CharacterModelClip&) const = default;
+};
+struct CharacterModelSpeaking {
+    SpeechSyncMode sync_mode = SpeechSyncMode::Auto;
+    double voice_threshold = .04;
+    std::variant<CharacterModelSpeechMorphs, CharacterModelClip> target;
+    bool operator==(const CharacterModelSpeaking&) const = default;
+};
+struct CharacterModelProfile {
+    AssetId asset;
+    std::optional<std::string> scene = std::nullopt;
+    std::optional<std::vector<std::string>> roots = std::nullopt;
+    Transform transform = {};
+    CharacterModelMaterials material_overrides = {};
+    std::map<std::string, std::vector<std::string>> layer_masks = {};
+    bool cast_shadows = true;
+    bool receive_shadows = true;
+    std::optional<CharacterModelBlink> blink = std::nullopt;
+    std::optional<CharacterModelSpeaking> speaking = std::nullopt;
+    bool operator==(const CharacterModelProfile&) const = default;
+};
+enum class CharacterProfileKind : std::uint8_t {
+    Layered2D,
+    Model3D
+};
 struct CharacterPresentationProfile {
     CharacterPresentationProfileId id;
     std::vector<CharacterPresentationLayer> layers;
@@ -948,6 +1008,11 @@ struct CharacterPresentationProfile {
     std::vector<CharacterPose> poses;
     std::vector<CharacterAnimationClip> animation_clips;
     CharacterAutomaticAnimations automatic_animations;
+    std::optional<CharacterModelProfile> model = std::nullopt;
+    [[nodiscard]] CharacterProfileKind kind() const
+    {
+        return model ? CharacterProfileKind::Model3D : CharacterProfileKind::Layered2D;
+    }
     bool operator==(const CharacterPresentationProfile&) const = default;
 };
 struct CharacterLayerOverride {
@@ -962,6 +1027,16 @@ struct CharacterLayerOverride {
 struct CharacterProfileLayerOverrides {
     CharacterPresentationProfileId profile_id;
     std::vector<CharacterLayerOverride> layers;
+    struct ModelOverrides {
+        CharacterModelMorphWeights morph_weights;
+        std::optional<std::string> clip;
+        std::optional<std::string> layer_mask;
+        CharacterModelMaterials material_overrides;
+        std::map<std::string, bool> node_visibility;
+        std::uint64_t fade_ms = 0;
+        bool operator==(const ModelOverrides&) const = default;
+    };
+    std::optional<ModelOverrides> model = std::nullopt;
     bool operator==(const CharacterProfileLayerOverrides&) const = default;
 };
 struct CharacterExpression {
@@ -979,12 +1054,20 @@ enum class CharacterIdleKind : std::uint8_t {
     Sway,
     Pulse,
 };
+struct CharacterIdleProfile {
+    CharacterPresentationProfileId profile_id;
+    CharacterModelClip clip;
+    bool additive = false;
+    double weight = 1;
+    bool operator==(const CharacterIdleProfile&) const = default;
+};
 struct CharacterIdle {
     CharacterIdleId id;
     CharacterIdleKind kind;
     double amplitude;
     std::uint64_t period_ms;
     LayoutClockDomain clock;
+    std::vector<CharacterIdleProfile> profiles = {};
     bool operator==(const CharacterIdle&) const = default;
 };
 struct CharacterPresentationGestureCue {
@@ -1004,8 +1087,11 @@ struct CharacterAudioGestureCue {
 using CharacterGestureCue = std::variant<CharacterPresentationGestureCue, CharacterAudioGestureCue>;
 struct CharacterGestureProfile {
     CharacterPresentationProfileId profile_id;
-    CharacterAnimationClipId clip_id;
+    std::optional<CharacterAnimationClipId> clip_id;
     std::vector<CharacterGestureCue> cues;
+    std::optional<CharacterModelClip> model_clip = std::nullopt;
+    std::uint64_t fade_in_ms = 0;
+    std::uint64_t fade_out_ms = 0;
     bool operator==(const CharacterGestureProfile&) const = default;
 };
 struct CharacterGesture {

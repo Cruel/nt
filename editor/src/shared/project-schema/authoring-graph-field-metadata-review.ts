@@ -429,6 +429,8 @@ const EXPLICIT_FIELD_EFFECTS: readonly [RegExp, AuthoringFieldGraphEffect][] = O
   // schema version. Gesture profile mappings, clip references, and presentation/audio cue fields
   // contribute to the Character's compiled presentation and asset dependency surface.
   [/^\/characters\/\*\/data\/gestures\//, OWNER],
+  // #808: Model clip idles are occurrence-local Character presentation inputs.
+  [/^\/characters\/\*\/data\/idles\/\*\/profiles\//, OWNER],
   [/^\/rooms\/\*\/data\/cast\/\*\/(?:profileId|appearanceId)$/, OWNER],
   [/^\/scenes\/\*\/data\/(?:steps|events)\/\*\/(?:profileId|appearanceId)$/, OWNER],
   [/^\/scenes\/\*\/data\/(?:steps|events)\/\*\/children\/\*\/(?:profileId|appearanceId)$/, OWNER],
@@ -1910,7 +1912,7 @@ export const EXPECTED_AUTHORING_GRAPH_FIELD_FINGERPRINTS: Readonly<Record<string
     archetypes: '20458452',
     assets: '244afd1e',
     bootstrapModule: 'd01eb484',
-    characters: '54145cd3',
+    characters: 'fd890db5',
     compositions: 'c52c3ed9',
     dialogues: 'ecbc4186',
     entrypoint: 'a61673d4',

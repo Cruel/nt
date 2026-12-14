@@ -579,6 +579,48 @@ it('normalizes layered Character kind and blink defaults but retains random rang
   expect(() => withBlink({ ...random, maxIntervalMs: 500 })).toThrow();
 });
 
+it('retains model Character profile targets and normalizes sparse automatic defaults', () => {
+  const character = sceneGolden.definitions.characters[0]!;
+  const model = {
+    kind: 'model-3d',
+    id: 'world',
+    asset: { kind: 'asset', id: 'hero-model' },
+    defaultPoseId: 'idle',
+    poses: [{ id: 'idle', clip: 'Idle', morphWeights: { smile: 0.4 } }],
+    layerMasks: { face: ['Head'] },
+  };
+  const wire = (blink: Record<string, unknown>, speaking: Record<string, unknown>) =>
+    parseCompiledProjectWire({
+      ...sceneGolden,
+      definitions: {
+        ...sceneGolden.definitions,
+        characters: [
+          {
+            ...character,
+            profiles: [
+              ...character.profiles,
+              { ...model, automaticAnimations: { blink, speaking } },
+            ],
+          },
+        ],
+      },
+    });
+  const blink = { intervalMs: 3000, morphWeights: { eye: 1 } };
+  const speaking = { morphWeights: { jaw: 1 } };
+  const baseline = wire(blink, speaking);
+  expect(baseline.definitions.characters[0]!.profiles.at(-1)).toMatchObject(model);
+  const hash = computeCompiledProjectSaveContract(baseline);
+  expect(
+    computeCompiledProjectSaveContract(
+      wire({ ...blink, mode: 'interval' }, { ...speaking, syncMode: 'auto', voiceThreshold: 0.04 }),
+    ),
+  ).toBe(hash);
+  expect(
+    computeCompiledProjectSaveContract(wire(blink, { ...speaking, syncMode: 'voice' })),
+  ).not.toBe(hash);
+  expect(() => wire({ ...blink, clip: 'Blink' }, speaking)).toThrow();
+});
+
 it('normalizes automatic speaking defaults but retains authored nondefaults in sc2', () => {
   const fixture = sceneGolden;
   const profile = fixture.definitions.characters[0]!.profiles[0]!;

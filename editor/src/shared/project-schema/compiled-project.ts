@@ -8,7 +8,16 @@ import {
   compositionSignalsSchema,
 } from './authoring-composition-contract';
 import { entityIdSchema, layoutContractIdSchema } from './authoring-common';
-import { layered2dBlinkSchema } from './authoring-characters';
+import {
+  layered2dBlinkSchema,
+  model3dProfileSchema,
+  model3dPoseSchema,
+  model3dBlinkSchema,
+  model3dSpeakingSchema,
+  model3dExpressionOverrideSchema,
+  model3dAppearanceOverrideSchema,
+  characterIdleDataSchema,
+} from './authoring-characters';
 import { audioLoopRangeSchema, imageSamplingValues } from './authoring-assets';
 import { dropSelectionSchema } from './authoring-flow';
 import {
@@ -1240,7 +1249,7 @@ const characterAnimationClipSchema = strict({
     )
     .min(1),
 });
-const characterPresentationProfileSchema = strict({
+const layered2dCharacterProfileSchema = strict({
   id,
   kind: z.literal('layered-2d').optional(),
   layers: z.array(characterPresentationLayerSchema),
@@ -1257,6 +1266,35 @@ const characterPresentationProfileSchema = strict({
     }).nullable(),
   }).optional(),
 });
+const characterModelMaterialOverridesSchema = z.record(
+  z.string().min(1),
+  strict({
+    material: materialReferenceSchema,
+    parameters: z.array(compiledMaterialApplicationParameterOverrideSchema),
+    textures: z.array(compiledMaterialApplicationTextureOverrideSchema),
+  }),
+);
+const model3dCharacterProfileSchema = model3dProfileSchema
+  .omit({
+    label: true,
+    asset: true,
+    poses: true,
+    materialOverrides: true,
+    automaticAnimations: true,
+  })
+  .extend({
+    asset: assetReferenceSchema,
+    poses: z.array(model3dPoseSchema.omit({ label: true })),
+    materialOverrides: characterModelMaterialOverridesSchema.optional(),
+    automaticAnimations: strict({
+      blink: model3dBlinkSchema.nullable(),
+      speaking: model3dSpeakingSchema.nullable(),
+    }).optional(),
+  });
+const characterPresentationProfileSchema = z.union([
+  layered2dCharacterProfileSchema,
+  model3dCharacterProfileSchema,
+]);
 const characterLayerOverrideSchema = strict({
   layerId: id,
   material: materialReferenceSchema.nullable().optional(),
@@ -1272,11 +1310,25 @@ const characterProfileLayerOverridesSchema = strict({
 
 const characterExpressionSchema = strict({
   id,
-  profiles: z.array(characterProfileLayerOverridesSchema),
+  profiles: z.array(
+    z.union([
+      characterProfileLayerOverridesSchema,
+      model3dExpressionOverrideSchema.extend({
+        materialOverrides: characterModelMaterialOverridesSchema.optional(),
+      }),
+    ]),
+  ),
 });
 const characterAppearanceSchema = strict({
   id,
-  profiles: z.array(characterProfileLayerOverridesSchema),
+  profiles: z.array(
+    z.union([
+      characterProfileLayerOverridesSchema,
+      model3dAppearanceOverrideSchema.extend({
+        materialOverrides: characterModelMaterialOverridesSchema.optional(),
+      }),
+    ]),
+  ),
 });
 const characterIdleSchema = strict({
   id,
@@ -1284,6 +1336,7 @@ const characterIdleSchema = strict({
   amplitude: finiteNumber.nonnegative(),
   periodMs: z.number().int().positive(),
   clock: z.enum(['gameplay', 'unscaled-presentation']),
+  profiles: characterIdleDataSchema.shape.profiles,
 });
 const characterGestureCueSchema = z.discriminatedUnion('kind', [
   strict({
@@ -1304,11 +1357,21 @@ const characterGestureCueSchema = z.discriminatedUnion('kind', [
 const characterGestureSchema = strict({
   id,
   profiles: z.array(
-    strict({
-      profileId: id,
-      clipId: id,
-      cues: z.array(characterGestureCueSchema),
-    }),
+    z.union([
+      strict({
+        profileId: id,
+        clipId: id,
+        cues: z.array(characterGestureCueSchema),
+      }),
+      strict({
+        profileId: id,
+        clip: z.string().min(1),
+        layerMask: z.string().min(1).optional(),
+        fadeInMs: z.number().int().min(0).max(10000).optional(),
+        fadeOutMs: z.number().int().min(0).max(10000).optional(),
+        cues: z.array(characterGestureCueSchema),
+      }),
+    ]),
   ),
 });
 
@@ -4137,6 +4200,60 @@ export function computeCompiledProjectSaveContract(
   ) => ({
     ...character,
     profiles: character.profiles.map((profile) => {
+      if (profile.kind === 'model-3d') {
+        const automatic = profile.automaticAnimations;
+        const { castShadows, receiveShadows, poses, ...rest } = profile;
+        const normalizedProfile = {
+          ...rest,
+          ...(castShadows === false ? { castShadows } : {}),
+          ...(receiveShadows === false ? { receiveShadows } : {}),
+          poses: poses.map(({ loopMode, rate, fadeMs, ...pose }) => ({
+            ...pose,
+            ...(loopMode && loopMode !== 'loop' ? { loopMode } : {}),
+            ...(rate !== undefined && rate !== 1 ? { rate } : {}),
+            ...(fadeMs ? { fadeMs } : {}),
+          })),
+        };
+        if (!automatic) return normalizedProfile;
+        const blink = automatic.blink;
+        const speaking = automatic.speaking;
+        const normalizedBlink = blink
+          ? Object.fromEntries(
+              Object.entries(blink).filter(
+                ([key, value]) =>
+                  !(
+                    (key === 'mode' && value === 'interval') ||
+                    (key === 'doubleBlinkChance' && value === 0) ||
+                    (key === 'closeMs' && value === 70) ||
+                    (key === 'holdMs' && value === 50) ||
+                    (key === 'openMs' && value === 90)
+                  ),
+              ),
+            )
+          : null;
+        const normalizedSpeaking = speaking
+          ? Object.fromEntries(
+              Object.entries(speaking).filter(
+                ([key, value]) =>
+                  !(
+                    (key === 'syncMode' && value === 'auto') ||
+                    (key === 'voiceThreshold' && value === 0.04) ||
+                    (key === 'attackMs' && value === 35) ||
+                    (key === 'releaseMs' && value === 120) ||
+                    (key === 'gain' && value === 1)
+                  ),
+              ),
+            )
+          : null;
+        return {
+          ...normalizedProfile,
+          automaticAnimations: {
+            ...automatic,
+            blink: normalizedBlink,
+            speaking: normalizedSpeaking,
+          },
+        };
+      }
       const { kind: _kind, ...rest } = profile;
       const automatic = profile.automaticAnimations;
       if (!automatic) return rest;

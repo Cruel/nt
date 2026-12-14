@@ -57,17 +57,16 @@ import {
   characterAssetRef,
   characterIdleKindValues,
   defaultCharacterData,
+  isLayeredCharacter,
   parseCharacterData,
   presentationClockValues,
-  type CharacterAppearanceData,
-  type CharacterData,
-  type CharacterExpressionData,
-  type CharacterGestureData,
+  type LayeredCharacterData as CharacterData,
+  type CharacterData as AnyCharacterData,
   type CharacterIdleData,
   type CharacterLayerCompositionData,
   type CharacterLayerOverrideData,
   type CharacterPoseData,
-  type CharacterPresentationProfileData,
+  type Layered2dProfileData as CharacterPresentationProfileData,
 } from '../../../shared/project-schema/authoring-characters';
 import { isAuthoringProjectView } from '../../../shared/project-schema/authoring-project-view';
 import type { OwnerLocalProperty } from '../../../shared/project-schema/authoring-properties';
@@ -221,6 +220,10 @@ function mutateCharacterItem<T extends { id: string }>(
   draft.change(toJsonValue(latest.map((entry) => (entry.id === id ? mutate(entry) : entry))));
 }
 
+type CharacterAppearanceData = CharacterData['appearances'][number];
+type CharacterExpressionData = CharacterData['expressions'][number];
+type CharacterGestureData = CharacterData['gestures'][number];
+
 function profileForPreview(data: CharacterData) {
   return (
     data.profiles.find((profile) => profile.id === data.defaults.profileId) ??
@@ -297,13 +300,13 @@ export function CharacterEditor({ tab }: WorkbenchEditorProps) {
     value: toJsonValue(acknowledgedData.gestures),
     label: 'Update character gestures',
   });
-  const data: CharacterData = {
+  const draftData: AnyCharacterData = {
     ...acknowledgedData,
-    profiles: profilesDraft.value as CharacterData['profiles'],
-    expressions: expressionsDraft.value as CharacterData['expressions'],
-    appearances: appearancesDraft.value as CharacterData['appearances'],
+    profiles: profilesDraft.value as typeof acknowledgedData.profiles,
+    expressions: expressionsDraft.value as typeof acknowledgedData.expressions,
+    appearances: appearancesDraft.value as typeof acknowledgedData.appearances,
     idles: idlesDraft.value as CharacterData['idles'],
-    gestures: gesturesDraft.value as CharacterData['gestures'],
+    gestures: gesturesDraft.value as typeof acknowledgedData.gestures,
   };
   const imageAssets = project
     ? Object.entries(project.assets)
@@ -354,6 +357,14 @@ export function CharacterEditor({ tab }: WorkbenchEditorProps) {
 
   if (!characterId || !record || !project)
     return <div className="p-4 text-sm text-muted-foreground">Character record not found.</div>;
+  if (!isLayeredCharacter(draftData))
+    return (
+      <div className="p-4 text-sm text-muted-foreground">
+        Model Character profiles are edited in the source view until the 3D Character workbench is
+        available.
+      </div>
+    );
+  const data = draftData;
 
   const activeCharacterId = characterId;
   const activeRecord = record;

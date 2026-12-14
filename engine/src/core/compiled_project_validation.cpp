@@ -1476,6 +1476,9 @@ private:
                     error("compiled_project.unresolved_nested_reference",
                           "Stage cast profile is absent from its Character.",
                           cast_path + "/profileId");
+                else if (profile->model && entry.second.space != StageSpace::World3D)
+                    error("character.model.canvas", "Model Character requires a World3D Stage.",
+                          cast_path + "/profileId");
                 if (cast.pose_id && profile != definition.profiles.end() &&
                     std::ranges::none_of(
                         profile->poses, [&](const auto& pose) { return pose.id == *cast.pose_id; }))
@@ -3092,6 +3095,161 @@ private:
         validate_direct_entrypoint();
     }
 
+    std::optional<Model> select_character_model(const CharacterModelProfile& profile,
+                                                const CharacterModelMaterials& materials,
+                                                const std::string& path)
+    {
+        const auto* resource = asset(profile.asset);
+        if (!resource || resource->kind != AssetKind::Model || !resource->model_spawn) {
+            error("character.model.asset", "Model Character requires a prepared Model Asset.",
+                  path + "/asset");
+            return std::nullopt;
+        }
+        NamedModelMaterials named;
+        for (const auto& [slot, app] : materials) {
+            named.emplace(slot,
+                          ModelSpawnMaterialOverride{app.material, app.parameters, app.textures,
+                                                     std::nullopt, std::nullopt, std::nullopt});
+            const auto app_path = composition_pointer_child(path + "/materialOverrides", slot);
+            require(m_material_interfaces, app.material, "material interface",
+                    app_path + "/material");
+            for (const auto& texture : app.textures) {
+                const auto* source = asset(texture.source);
+                if (!source || source->kind != AssetKind::Image)
+                    error("compiled_project.invalid_asset_kind",
+                          "Model Character Material texture requires an Image Asset.",
+                          app_path + "/textures");
+            }
+        }
+        auto selected = select_spawn_model(
+            *resource->model_spawn,
+            profile.scene ? std::optional<std::string_view>{*profile.scene} : std::nullopt,
+            profile.roots, {}, {}, named);
+        if (!selected) {
+            for (const auto& diagnostic : selected.error())
+                error(diagnostic.code, diagnostic.message, path);
+            return std::nullopt;
+        }
+        for (const auto& [slot, override] : selected.value().material_overrides)
+            if (override.application) {
+                const auto valid = validate_model_slot_application(
+                    selected.value(), slot, material_interface(override.application->material));
+                if (!valid)
+                    for (const auto& diagnostic : valid.error())
+                        error(diagnostic.code, diagnostic.message, path + "/materialOverrides");
+            }
+        return std::move(selected).value();
+    }
+
+    std::optional<double> character_model_clip(const Model& model, const std::string& selector,
+                                               const std::string& path)
+    {
+        const auto clip = model.resolve_clip(selector);
+        if (!clip || !model.playback_catalog || *clip >= model.playback_catalog->clips.size() ||
+            std::ranges::find(model.excluded_clips, *clip) != model.excluded_clips.end()) {
+            error("character.model.clip", "Unknown or excluded Character Model clip.", path);
+            return std::nullopt;
+        }
+        return model.playback_catalog->clips[*clip].duration;
+    }
+
+    void character_model_morphs(const Model& model, const CharacterModelMorphWeights& morphs,
+                                const std::string& path, double minimum = -4, double maximum = 4)
+    {
+        for (const auto& [key, weight] : morphs) {
+            const auto where = composition_pointer_child(path, key);
+            if (!std::isfinite(weight) || weight < minimum || weight > maximum)
+                error("character.model.morph_weight", "Invalid Character Model morph weight.",
+                      where);
+            if (!model.playback_catalog || !model.playback_catalog->morph_keys.contains(key))
+                error("character.model.morph", "Unknown Character Model morph selector.", where);
+        }
+    }
+
+    void character_model_mask(const CharacterModelProfile& profile,
+                              const std::optional<std::string>& mask, const std::string& path)
+    {
+        if (mask && !profile.layer_masks.contains(*mask))
+            error("character.model.mask", "Unknown Character Model layer mask.", path);
+    }
+
+    void validate_character_model_profile(const CharacterPresentationProfile& profile,
+                                          const Model& selected, const std::string& path)
+    {
+        const auto& model = *profile.model;
+        if (!profile.layers.empty() || !profile.animation_clips.empty() ||
+            profile.automatic_animations.blink || profile.automatic_animations.speaking ||
+            !local_matrix(model.transform))
+            error("character.model.profile", "Invalid Model Character Profile fields.", path);
+        for (const auto& [mask, nodes] : model.layer_masks) {
+            const auto where = composition_pointer_child(path + "/layerMasks", mask);
+            if (mask.empty() || nodes.empty() || nodes.size() > 512)
+                error("character.model.mask", "Invalid Character Model layer mask.", where);
+            std::set<std::uint32_t> seen;
+            for (const auto& node : nodes) {
+                const auto index = selected.resolve_node(node);
+                if (!index || !seen.insert(*index).second)
+                    error("character.model.node", "Unknown or duplicate Model mask node.", where);
+            }
+        }
+        for (std::size_t i = 0; i < profile.poses.size(); ++i) {
+            const auto& pose = profile.poses[i];
+            const auto where = item(path + "/poses", i);
+            if (!pose.model || !pose.layers.empty()) {
+                error("character.model.pose", "Model Character requires a Model pose.", where);
+                continue;
+            }
+            const auto& p = *pose.model;
+            if (p.clip)
+                character_model_clip(selected, *p.clip, where + "/clip");
+            if (!std::isfinite(p.rate) || p.rate <= 0 || p.rate > 64 || p.fade_ms > 10000 ||
+                p.loop_mode > MotionTrackLoop::PingPong)
+                error("character.model.pose", "Invalid Model Character pose playback policy.",
+                      where);
+            for (const auto& [node, override] : p.node_overrides) {
+                const auto location = composition_pointer_child(where + "/nodeOverrides", node);
+                if (!selected.resolve_writable_node(node))
+                    error("character.model.node", "Unknown or unwritable Model pose node.",
+                          location);
+                if (!evaluate_transform(Transform{}, override.transform, {}, {}))
+                    error("character.model.node", "Invalid Model pose transform.", location);
+            }
+            character_model_morphs(selected, p.morph_weights, where + "/morphWeights");
+        }
+        if (model.blink) {
+            const auto where = path + "/automaticAnimations/blink";
+            const auto& blink = *model.blink;
+            if (!valid_character_blink_timing(blink.timing) || !blink.close_ms || !blink.open_ms)
+                error("character.model.blink", "Invalid Model Character blink timing.", where);
+            if (const auto* clip = std::get_if<std::string>(&blink.target))
+                character_model_clip(selected, *clip, where + "/clip");
+            else
+                character_model_morphs(selected, std::get<CharacterModelMorphWeights>(blink.target),
+                                       where + "/morphWeights", 0, 1);
+        }
+        if (model.speaking) {
+            const auto where = path + "/automaticAnimations/speaking";
+            const auto& speaking = *model.speaking;
+            if (speaking.sync_mode > SpeechSyncMode::Always ||
+                !std::isfinite(speaking.voice_threshold) || speaking.voice_threshold < .005 ||
+                speaking.voice_threshold > .5)
+                error("character.model.speaking", "Invalid Model Character speech policy.", where);
+            if (const auto* clip = std::get_if<CharacterModelClip>(&speaking.target)) {
+                character_model_clip(selected, clip->clip, where + "/clip");
+                character_model_mask(model, clip->layer_mask, where + "/layerMask");
+            } else {
+                const auto& morphs = std::get<CharacterModelSpeechMorphs>(speaking.target);
+                if (!std::isfinite(morphs.attack_ms) || morphs.attack_ms < 0 ||
+                    morphs.attack_ms > 1000 || !std::isfinite(morphs.release_ms) ||
+                    morphs.release_ms < 0 || morphs.release_ms > 2000 ||
+                    !std::isfinite(morphs.gain) || morphs.gain <= 0 || morphs.gain > 16)
+                    error("character.model.speaking", "Invalid Model speech envelope policy.",
+                          where);
+                character_model_morphs(selected, morphs.weights, where + "/morphWeights", 0, 1);
+            }
+        }
+    }
+
     void validate_characters()
     {
         for (std::size_t index = 0; index < m_input.characters.size(); ++index) {
@@ -3103,6 +3261,7 @@ private:
             std::unordered_set<CharacterExpressionId> expressions;
             std::unordered_set<CharacterAppearanceId> appearances;
             std::unordered_set<CharacterIdleId> idles;
+            std::map<CharacterPresentationProfileId, Model> model_profiles;
             for (std::size_t profile_index = 0; profile_index < character.profiles.size();
                  ++profile_index) {
                 const auto& profile = character.profiles[profile_index];
@@ -3110,6 +3269,23 @@ private:
                 if (!profiles.insert(profile.id).second)
                     error("compiled_project.duplicate_nested_id",
                           "Duplicate Character presentation profile ID.", profile_path + "/id");
+                if (profile.model) {
+                    std::unordered_set<CharacterPoseId> poses;
+                    for (const auto& pose : profile.poses)
+                        if (!poses.insert(pose.id).second)
+                            error("compiled_project.duplicate_nested_id",
+                                  "Duplicate Character pose ID.", profile_path + "/poses");
+                    if (!poses.contains(profile.default_pose_id))
+                        error("compiled_project.unresolved_nested_reference",
+                              "Character presentation profile default pose is missing.",
+                              profile_path + "/defaultPoseId");
+                    if (auto selected = select_character_model(
+                            *profile.model, profile.model->material_overrides, profile_path)) {
+                        validate_character_model_profile(profile, *selected, profile_path);
+                        model_profiles.emplace(profile.id, std::move(*selected));
+                    }
+                    continue;
+                }
                 std::unordered_set<CharacterPresentationLayerId> layers;
                 std::unordered_set<std::string> roles;
                 for (std::size_t layer_index = 0; layer_index < profile.layers.size();
@@ -3125,6 +3301,9 @@ private:
                 for (std::size_t pose_index = 0; pose_index < profile.poses.size(); ++pose_index) {
                     const auto& pose = profile.poses[pose_index];
                     const auto pose_path = profile_path + "/poses/" + std::to_string(pose_index);
+                    if (pose.model)
+                        error("character.model.pose", "Layered Profile cannot use a Model pose.",
+                              pose_path);
                     if (!poses.insert(pose.id).second)
                         error("compiled_project.duplicate_nested_id",
                               "Duplicate Character pose ID.", pose_path + "/id");
@@ -3248,6 +3427,57 @@ private:
                               override_path + "/profileId");
                         continue;
                     }
+                    if (profile->model) {
+                        if (!profile_override.layers.empty())
+                            error("character.model.override-kind",
+                                  "Model Profile cannot use layered overrides.", override_path);
+                        if (profile_override.model) {
+                            const auto& override = *profile_override.model;
+                            if constexpr (std::is_same_v<std::decay_t<decltype(entry)>,
+                                                         CharacterAppearance>) {
+                                if (override.clip || override.layer_mask || override.fade_ms)
+                                    error("character.model.override-kind",
+                                          "Model Appearance cannot use Expression playback.",
+                                          override_path);
+                            } else if (!override.node_visibility.empty())
+                                error("character.model.override-kind",
+                                      "Model Expression cannot override node visibility.",
+                                      override_path);
+                            if (override.fade_ms > 10000 || override.node_visibility.size() > 512)
+                                error("character.model.override-kind",
+                                      "Invalid Model semantic override bounds.", override_path);
+                            if (const auto model = model_profiles.find(profile->id);
+                                model != model_profiles.end()) {
+                                character_model_morphs(model->second, override.morph_weights,
+                                                       override_path + "/morphWeights");
+                                if (override.clip)
+                                    character_model_clip(model->second, *override.clip,
+                                                         override_path + "/clip");
+                                character_model_mask(*profile->model, override.layer_mask,
+                                                     override_path + "/layerMask");
+                                for (const auto& [node, visible] : override.node_visibility) {
+                                    (void)visible;
+                                    if (!model->second.resolve_node(node))
+                                        error("character.model.node",
+                                              "Unknown Model visibility node.",
+                                              composition_pointer_child(
+                                                  override_path + "/nodeVisibility", node));
+                                }
+                            }
+                            if (!override.material_overrides.empty()) {
+                                auto materials = profile->model->material_overrides;
+                                for (const auto& [slot, material] : override.material_overrides)
+                                    materials.insert_or_assign(slot, material);
+                                select_character_model(*profile->model, materials, override_path);
+                            }
+                        }
+                        continue;
+                    }
+                    if (profile_override.model) {
+                        error("character.model.override-kind",
+                              "Layered Profile cannot use Model overrides.", override_path);
+                        continue;
+                    }
                     std::unordered_set<CharacterPresentationLayerId> seen_layers;
                     for (std::size_t layer_index = 0; layer_index < profile_override.layers.size();
                          ++layer_index) {
@@ -3320,19 +3550,50 @@ private:
                               gesture_profile_path + "/profileId");
                         continue;
                     }
-                    const auto clip =
-                        std::ranges::find_if(profile->animation_clips, [&](const auto& candidate) {
-                            return candidate.id == gesture_profile.clip_id;
-                        });
-                    if (clip == profile->animation_clips.end()) {
-                        error("compiled_project.unresolved_nested_reference",
-                              "Character gesture references a missing animation clip.",
-                              gesture_profile_path + "/clipId");
-                        continue;
-                    }
                     std::uint64_t duration_ms = 0;
-                    for (const auto& frame : clip->frames)
-                        duration_ms += frame.duration_ms;
+                    if (profile->model) {
+                        if (!gesture_profile.model_clip || gesture_profile.clip_id) {
+                            error("character.model.gesture", "Model Gesture requires a Model clip.",
+                                  gesture_profile_path);
+                            continue;
+                        }
+                        const auto& clip = *gesture_profile.model_clip;
+                        character_model_mask(*profile->model, clip.layer_mask,
+                                             gesture_profile_path + "/layerMask");
+                        if (gesture_profile.fade_in_ms > 10000 ||
+                            gesture_profile.fade_out_ms > 10000)
+                            error("character.model.gesture", "Invalid Model Gesture fade timing.",
+                                  gesture_profile_path);
+                        const auto model = model_profiles.find(profile->id);
+                        if (model == model_profiles.end())
+                            continue;
+                        const auto duration = character_model_clip(model->second, clip.clip,
+                                                                   gesture_profile_path + "/clip");
+                        if (!duration || !std::isfinite(*duration) || *duration <= 0 ||
+                            *duration >=
+                                static_cast<double>(std::numeric_limits<std::uint64_t>::max()) /
+                                    1000)
+                            continue;
+                        duration_ms = static_cast<std::uint64_t>(std::ceil(*duration * 1000));
+                    } else {
+                        if (gesture_profile.model_clip || !gesture_profile.clip_id) {
+                            error("character.model.gesture",
+                                  "Layered Gesture requires a layered clip.", gesture_profile_path);
+                            continue;
+                        }
+                        const auto clip = std::ranges::find_if(
+                            profile->animation_clips, [&](const auto& candidate) {
+                                return candidate.id == gesture_profile.clip_id;
+                            });
+                        if (clip == profile->animation_clips.end()) {
+                            error("compiled_project.unresolved_nested_reference",
+                                  "Character gesture references a missing animation clip.",
+                                  gesture_profile_path + "/clipId");
+                            continue;
+                        }
+                        for (const auto& frame : clip->frames)
+                            duration_ms += frame.duration_ms;
+                    }
                     std::unordered_set<CharacterGestureCueId> cues;
                     for (std::size_t cue_index = 0; cue_index < gesture_profile.cues.size();
                          ++cue_index) {
@@ -3356,8 +3617,28 @@ private:
                     }
                 }
             }
-            for (const auto& idle : character.idles)
+            for (const auto& idle : character.idles) {
                 idles.insert(idle.id);
+                std::set<CharacterPresentationProfileId> mapped;
+                for (const auto& mapping : idle.profiles) {
+                    const auto where = path + "/idles/" + idle.id.text() + "/profiles";
+                    const auto profile = std::ranges::find(character.profiles, mapping.profile_id,
+                                                           &CharacterPresentationProfile::id);
+                    if (!mapped.insert(mapping.profile_id).second ||
+                        profile == character.profiles.end() || !profile->model) {
+                        error("character.model.idle", "Idle clip requires a unique Model Profile.",
+                              where);
+                        continue;
+                    }
+                    if (!std::isfinite(mapping.weight) || mapping.weight < 0 || mapping.weight > 1)
+                        error("character.model.idle", "Invalid Model Idle weight.", where);
+                    character_model_mask(*profile->model, mapping.clip.layer_mask,
+                                         where + "/layerMask");
+                    if (const auto model = model_profiles.find(profile->id);
+                        model != model_profiles.end())
+                        character_model_clip(model->second, mapping.clip.clip, where + "/clip");
+                }
+            }
             if (!profiles.contains(character.defaults.profile_id))
                 error("compiled_project.unresolved_nested_reference", "Default profile is missing.",
                       path + "/defaults/profileId");
@@ -3526,6 +3807,10 @@ private:
                     if (profile == definition.profiles.end())
                         error("compiled_project.unresolved_nested_reference",
                               "Room cast profile is absent from its Character.",
+                              cast_path + "/profileId");
+                    else if (profile->model)
+                        error("character.model.canvas",
+                              "Model Character requires a World3D Stage cast slot.",
                               cast_path + "/profileId");
                     if (entry.pose_id && profile != definition.profiles.end() &&
                         std::ranges::none_of(profile->poses, [&](const auto& pose) {

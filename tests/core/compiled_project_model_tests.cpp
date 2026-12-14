@@ -189,6 +189,103 @@ compiled::CompiledProjectInput project_input()
 }
 } // namespace
 
+TEST_CASE("Model Character profiles validate prepared selectors and declare Model dependencies",
+          "[character][model]")
+{
+    auto input = project_input();
+    const auto asset_id = id<AssetId>("hero-model");
+    const auto profile_id = id<CharacterPresentationProfileId>("world");
+    const auto pose_id = id<CharacterPoseId>("idle");
+    const auto expression_id = id<CharacterExpressionId>("neutral");
+    const auto character_id = id<CharacterId>("hero");
+    Model model{asset_id, {0, std::nullopt, false, {}}, {}, {}};
+    model.playback_catalog =
+        ModelPlaybackCatalog{{{1.0, {}, {{0, 0}}}},
+                             {},
+                             {true},
+                             std::vector<std::optional<std::uint32_t>>{std::nullopt},
+                             {},
+                             {{0, 0}},
+                             {{"smile", {{0, 0}}}}};
+    model.ozz_clip_count = 1;
+    model.clip_keys.emplace("Idle", 0);
+    model.node_keys.emplace("Root", 0);
+    model.active_node_count = 1;
+    auto spawn = std::make_shared<ModelSpawnCatalog>(
+        ModelSpawnCatalog{0, {{"Scene", model, {0}, {{0, {}}}, {}, {{"Root", 0}}}}, "revision"});
+    input.assets.push_back({asset_id,
+                            compiled::AssetKind::Model,
+                            "assets/hero.glb",
+                            {},
+                            std::nullopt,
+                            std::nullopt,
+                            std::nullopt,
+                            {},
+                            std::nullopt,
+                            spawn});
+    compiled::CharacterModelProfile profile{asset_id};
+    profile.scene = "Scene";
+    profile.roots = std::vector<std::string>{"Root"};
+    profile.layer_masks.emplace("face", std::vector<std::string>{"Root"});
+    compiled::CharacterModelPose pose{};
+    pose.clip = "Idle";
+    pose.morph_weights.emplace("smile", 0.5);
+    input.characters.push_back(compiled::CharacterDefinition{
+        {character_id, {}, {}},
+        "Hero",
+        {},
+        {"Hero", std::nullopt, "", std::nullopt},
+        {profile_id, expression_id, std::nullopt, std::nullopt},
+        {{profile_id, {}, pose_id, {{pose_id, {}, pose}}, {}, {}, profile}},
+        {{expression_id, {}}},
+        {},
+        {},
+        {},
+        {},
+        {compiled::UnplacedLocation{}, true, true}});
+    const auto valid = CompiledProject::create(input);
+    if (!valid)
+        for (const auto& error : valid.error())
+            WARN(error.code << ": " << error.message);
+    REQUIRE(valid);
+    REQUIRE(valid.value().feature_contract());
+    CHECK(valid.value().feature_contract()->required_features().contains("model-3d"));
+    CHECK(valid.value().feature_contract()->package_inclusion().resources.contains(asset_id));
+    SECTION("Unknown morph selectors are rejected")
+    {
+        input.characters.front().profiles.front().poses.front().model->morph_weights.emplace(
+            "missing", 1);
+    }
+    SECTION("Unknown clip selectors are rejected")
+    {
+        input.characters.front().profiles.front().poses.front().model->clip = "Missing";
+    }
+    SECTION("Unknown layer-mask nodes are rejected")
+    {
+        input.characters.front().profiles.front().model->layer_masks["face"] = {"Missing"};
+    }
+    SECTION("Unknown scene is rejected")
+    {
+        input.characters.front().profiles.front().model->scene = "Missing";
+    }
+    SECTION("Canvas Stage cast is rejected")
+    {
+        const auto stage_id = id<StageId>("canvas");
+        const auto node = id<StageNodeId>("anchor");
+        auto spatial = std::make_shared<SpatialDefinitions>();
+        Stage stage{stage_id, StageSpace::Canvas2D, {{.id = node}}, {}};
+        stage.cast.push_back({id<StageCastEntryId>("hero-slot"), {node}, character_id, {}});
+        spatial->stages.emplace(stage_id, std::move(stage));
+        input.spatial = spatial;
+        const auto rejected = CompiledProject::create(input);
+        REQUIRE_FALSE(rejected);
+        CHECK(std::ranges::any_of(rejected.error(), [](const auto& diagnostic) {
+            return diagnostic.code == "character.model.canvas";
+        }));
+    }
+    CHECK_FALSE(CompiledProject::create(input));
+}
+
 TEST_CASE("compiled wire identity families remain strongly separated")
 {
     STATIC_REQUIRE(!std::is_same_v<InteractableDefinitionId, InteractableInstanceId>);

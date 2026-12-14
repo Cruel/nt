@@ -561,6 +561,20 @@ void lower_controller_model_catalogs(Json& assets, const Json& spatial,
     for (const auto* field : {"stages", "compositions"})
         if (spatial.contains(field))
             visit(visit, spatial.at(field));
+    const auto collect_character = [&](const Json& character) {
+        if (!character.contains("profiles"))
+            return;
+        for (const auto& profile : character.at("profiles"))
+            if (profile.value("kind", "layered-2d") == "model-3d")
+                models.insert(profile.at("asset").at("id").get<std::string>());
+    };
+    if (spatial.contains("definitions") && spatial.at("definitions").contains("characters"))
+        for (const auto& character : spatial.at("definitions").at("characters"))
+            collect_character(character);
+    if (spatial.contains("archetypes"))
+        for (const auto& archetype : spatial.at("archetypes"))
+            if (archetype.value("instanceKind", "") == "character")
+                collect_character(archetype.at("configuration"));
     // A transient Composition can itself carry Models. Prepare those
     // resource closures without granting the caller direct spawn permission.
     if (spatial.contains("compositions")) {
@@ -596,8 +610,9 @@ void lower_controller_model_catalogs(Json& assets, const Json& spatial,
         if (asset.at("kind") != "model" || !models.contains(id))
             continue;
         if (!lower_model)
-            throw NativeCompileDiagnostic("/assets/" + id, "model.preparation_required",
-                                          "Controller Model requires pinned physical preparation.");
+            throw NativeCompileDiagnostic(
+                "/assets/" + id, "model.preparation_required",
+                "Controller or Character Model requires pinned physical preparation.");
         asset["modelSpawn"] =
             lower_model(Json{{"asset", {{"$ref", {{"collection", "assets"}, {"id", id}}}}},
                              {"_controllerSpawnCatalog", true}},

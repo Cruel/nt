@@ -783,7 +783,9 @@ describe.skipIf(!nativeRoomWitness)('native Room preparation', () => {
         ],
       },
     };
-    project.characters.alice!.data.profiles[0]!.poses[0]!.layers[0]!.visual = {
+    const profile = project.characters.alice!.data.profiles[0]!;
+    if (profile.kind === 'model-3d') throw new Error('Expected layered preview profile.');
+    profile.poses[0]!.layers[0]!.visual = {
       kind: 'animation',
       animation: { $ref: { collection: 'animations', id: 'portrait' } },
       motionId: null,

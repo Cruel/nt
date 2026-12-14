@@ -23,7 +23,7 @@ A declared Character authoring record may attach one same-kind Archetype. Archet
 
 Actor cues change desired actor-occurrence state; they do not mutate `CharacterDefinition` or Character gameplay state. An omitted Profile, Pose, Expression, or Appearance selection preserves the current compatible desired value for an existing occurrence; changing Profile falls back to that Profile's default Pose when no Pose is supplied. An explicit Appearance action may clear Appearance. New occurrences start from Character defaults.
 
-Each Presentation Profile declares an ordered list of named layers and an optional semantic role for each layer. A Pose supplies the Profile's base composition for those layers: Visual/Material, transform, anchor, scale, and visibility. An Expression supplies sparse per-Profile layer overrides. If the selected Expression has no override set for the active Profile, resolution deliberately falls back to the Character's default Expression for that Profile. Appearance is an independent optional axis whose sparse per-Profile layer overrides are applied after Expression overrides; omitted layer fields leave the previously resolved layer field unchanged. The renderer consumes the resulting ordered layer vector directly, so trivial one-layer and arbitrary multi-layer Profiles use the same path. Material occurrence addressing uses stable layer IDs rather than hard-coded pose/expression sublayers.
+Each layered-2D Presentation Profile declares an ordered list of named layers and an optional semantic role for each layer. A Pose supplies the Profile's base composition for those layers: Visual/Material, transform, anchor, scale, and visibility. An Expression supplies sparse per-Profile layer overrides. If the selected Expression has no override set for the active Profile, resolution deliberately falls back to the Character's default Expression for that Profile. Appearance is an independent optional axis whose sparse per-Profile layer overrides are applied after Expression overrides; omitted layer fields leave the previously resolved layer field unchanged. The renderer consumes the resulting ordered layer vector directly, so trivial one-layer and arbitrary multi-layer Profiles use the same path. Material occurrence addressing uses stable layer IDs rather than hard-coded pose/expression sublayers.
 
 Presentation projection resolves the selected Profile/Pose/Expression/Appearance composition and selected idle definition into the immutable runtime snapshot. The world backend realizes `bob`, `sway`, and `pulse` loops against the selected gameplay or unscaled-presentation clock. Save state stores only admitted logical desired state: Profile, Pose, Expression, optional Appearance, optional idle, logical placement, visibility, and occurrence identity/ownership. Layer resources are reconstructed from immutable Character content after load. Loop epoch, phase, resolved renderer resources, transitions, and tween internals are excluded, so a fresh backend restarts reconstructible loops at phase zero.
 
@@ -57,13 +57,30 @@ occurrence-local fixed-interval and random-range blink schedules, deterministic 
 blink morph composition, and speech-driven morph envelopes and clip gating. The evaluator owns
 only disposable state and shares the speech envelope implementation with reactive drivers. The
 caller supplies the occurrence seed, gameplay time delta, and reset signal; no gameplay RNG or
-saved state is consumed. The model Profile schema and live Stage wiring are separate implementation
-work; these evaluators do not by themselves change live Profile behavior.
+saved state is consumed. Live Stage wiring is separate implementation work (#812); these
+evaluators do not by themselves change live Profile behavior.
 
 The layered Profile's sparse `kind` defaults to `layered-2d`. Its blink contract defaults to
 `mode: interval` (a positive `intervalMs`); `random-range` instead requires `minIntervalMs` and
 `maxIntervalMs` in the inclusive range 100–60000, with an optional `doubleBlinkChance` in [0, 1].
 Explicit default discriminants and zero double-blink chance do not alter the save contract.
+
+### Model Profiles
+
+The Character authoring and compiled contracts admit a strict `model-3d` Profile alternative.
+It selects a Model Asset, optionally a scene and roots, local alignment transform, named
+node-subtree layer masks, shadow flags, and unified per-slot Material Applications.
+Poses select Model clips, loop policy, rate, sparse node transforms, morph weights and fades.
+Expressions and Appearances contribute their Profile-specific morphs and Material Applications;
+Expressions may also select a facial clip and layer mask, while Appearances may override node
+visibility. Gestures select Model clips with optional masks and fade durations. Existing idle
+definitions retain their Stage-node motion and may additionally map to Model clips per Profile.
+Model automatic blink and speaking each select either morph weights or a Model clip, not both.
+
+The compiled validator checks selectors against the prepared Model catalog, and Model Profiles
+require a World3D Stage. The feature graph includes their Model and Material dependencies.
+This contract does not implement live Model Character realization (#812) or the Model
+Character editor workbench (#814).
 
 ### Gestures and synchronized cues
 
@@ -108,7 +125,8 @@ typed Scene view.
 ### Current presentation authoring shape
 
 Character records live under `/characters/{characterId}` and use the shared authoring wrapper.
-Character-specific presentation data in `record.data` has this conceptual shape:
+Character-specific presentation data in `record.data` has this conceptual layered-2D shape
+(the `model-3d` alternative is described above):
 
 ```ts
 interface CharacterData {

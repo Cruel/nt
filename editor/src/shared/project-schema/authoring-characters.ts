@@ -94,7 +94,7 @@ export const layered2dBlinkSchema = z.union([
   ),
 ]);
 
-export const characterPresentationProfileDataSchema = withSchemaDocumentation(
+export const layered2dProfileSchema = withSchemaDocumentation(
   z
     .object({
       id: entityIdSchema,
@@ -163,6 +163,121 @@ export const characterPresentationProfileDataSchema = withSchemaDocumentation(
   },
 );
 
+const selector = z.string().min(1);
+const vec3 = z.tuple([z.number().finite(), z.number().finite(), z.number().finite()]);
+const fadeMs = z.number().int().min(0).max(10000).optional();
+const morphWeights = z.record(selector, z.number().finite().min(-4).max(4));
+const mouthWeights = z.record(selector, z.number().finite().min(0).max(1));
+const transform = z
+  .object({
+    position: vec3.optional(),
+    rotationDeg: vec3.optional(),
+    scale: vec3.optional(),
+  })
+  .strict();
+const nodeOverrides = z.record(
+  selector,
+  transform.extend({
+    mode: z.enum(['replace', 'additive']).optional(),
+  }),
+);
+const materials = z.record(selector, materialApplicationSchema);
+const modelBlinkTargets = {
+  closeMs: z.number().int().positive().optional(),
+  holdMs: z.number().int().nonnegative().optional(),
+  openMs: z.number().int().positive().optional(),
+  morphWeights: mouthWeights.optional(),
+  clip: selector.optional(),
+};
+const modelBlinkTarget = <T extends z.ZodRawShape>(timing: T) =>
+  nativeOperation(
+    'character.blink-target',
+    z
+      .object({ ...timing, ...modelBlinkTargets })
+      .strict()
+      .refine(
+        (v) => {
+          const target = v as z.infer<z.ZodObject<typeof modelBlinkTargets>>;
+          return (target.morphWeights !== undefined) !== (target.clip !== undefined);
+        },
+        { message: 'Blink requires exactly one morph or clip target.' },
+      ),
+  );
+export const model3dBlinkSchema = z.union([
+  modelBlinkTarget({
+    mode: z.literal('interval').optional(),
+    intervalMs: z.number().int().positive(),
+  }),
+  nativeOperation(
+    'character.blink-range',
+    modelBlinkTarget({
+      mode: z.literal('random-range'),
+      minIntervalMs: z.number().int().min(100).max(60000),
+      maxIntervalMs: z.number().int().min(100).max(60000),
+      doubleBlinkChance: z.number().finite().min(0).max(1).optional(),
+    }).refine((v) => v.minIntervalMs <= v.maxIntervalMs, {
+      message: 'Minimum blink interval must not exceed maximum blink interval.',
+      path: ['minIntervalMs'],
+    }),
+  ),
+]);
+const speechFields = {
+  syncMode: z.enum(['auto', 'voice', 'text', 'always']).optional(),
+  voiceThreshold: z.number().finite().min(0.005).max(0.5).optional(),
+};
+export const model3dSpeakingSchema = z.union([
+  z
+    .object({
+      ...speechFields,
+      morphWeights: mouthWeights,
+      attackMs: z.number().finite().min(0).max(1000).optional(),
+      releaseMs: z.number().finite().min(0).max(2000).optional(),
+      gain: z.number().finite().positive().max(16).optional(),
+    })
+    .strict(),
+  z.object({ ...speechFields, clip: selector, layerMask: selector.optional() }).strict(),
+]);
+export const model3dPoseSchema = z
+  .object({
+    id: entityIdSchema,
+    label: z.string().min(1),
+    clip: selector.optional(),
+    loopMode: z.enum(['loop', 'once', 'ping-pong']).optional(),
+    rate: z.number().finite().positive().max(64).optional(),
+    nodeOverrides: nodeOverrides.optional(),
+    morphWeights: morphWeights.optional(),
+    fadeMs,
+  })
+  .strict();
+export const model3dProfileSchema = z
+  .object({
+    id: entityIdSchema,
+    label: z.string().min(1),
+    kind: z.literal('model-3d'),
+    asset: characterAssetRefSchema,
+    scene: selector.optional(),
+    roots: z.array(selector).min(1).max(512).optional(),
+    transform: transform.optional(),
+    materialOverrides: materials.optional(),
+    layerMasks: z.record(selector, z.array(selector).min(1).max(512)).optional(),
+    castShadows: z.boolean().optional(),
+    receiveShadows: z.boolean().optional(),
+    defaultPoseId: entityIdSchema,
+    poses: z.array(model3dPoseSchema).default([]),
+    automaticAnimations: z
+      .object({
+        blink: model3dBlinkSchema.nullable().default(null),
+        speaking: model3dSpeakingSchema.nullable().default(null),
+      })
+      .strict()
+      .default({ blink: null, speaking: null }),
+  })
+  .strict();
+export const characterPresentationProfileDataSchema = z.union([
+  layered2dProfileSchema,
+  model3dProfileSchema,
+]);
+
 export const characterGestureCueDataSchema = z.discriminatedUnion('kind', [
   z
     .object({
@@ -190,13 +305,25 @@ export const characterGestureDataSchema = z
     label: z.string().min(1, 'Gesture label is required.'),
     profiles: z
       .array(
-        z
-          .object({
-            profileId: entityIdSchema,
-            clipId: entityIdSchema,
-            cues: z.array(characterGestureCueDataSchema).default([]),
-          })
-          .strict(),
+        z.union([
+          z
+            .object({
+              profileId: entityIdSchema,
+              clipId: entityIdSchema,
+              cues: z.array(characterGestureCueDataSchema).default([]),
+            })
+            .strict(),
+          z
+            .object({
+              profileId: entityIdSchema,
+              clip: selector,
+              layerMask: selector.optional(),
+              fadeInMs: fadeMs,
+              fadeOutMs: fadeMs,
+              cues: z.array(characterGestureCueDataSchema).default([]),
+            })
+            .strict(),
+        ]),
       )
       .default([]),
   })
@@ -218,11 +345,37 @@ export const characterProfileLayerOverridesDataSchema = z
   })
   .strict();
 
+export const model3dExpressionOverrideSchema = z
+  .object({
+    profileId: entityIdSchema,
+    morphWeights: morphWeights.optional(),
+    clip: selector.optional(),
+    layerMask: selector.optional(),
+    materialOverrides: materials.optional(),
+    fadeMs,
+  })
+  .strict();
+export const model3dAppearanceOverrideSchema = z
+  .object({
+    profileId: entityIdSchema,
+    morphWeights: morphWeights.optional(),
+    materialOverrides: materials.optional(),
+    nodeVisibility: nativeOperation(
+      'spatial.model-node-visibility-count',
+      z.record(selector, z.boolean()).refine((v) => Object.keys(v).length <= 512, {
+        message: 'Model node visibility supports at most 512 nodes.',
+      }),
+    ).optional(),
+  })
+  .strict();
+
 export const characterExpressionDataSchema = z
   .object({
     id: entityIdSchema,
     label: z.string().min(1, 'Expression label is required.'),
-    profiles: z.array(characterProfileLayerOverridesDataSchema).default([]),
+    profiles: z
+      .array(z.union([characterProfileLayerOverridesDataSchema, model3dExpressionOverrideSchema]))
+      .default([]),
   })
   .strict();
 
@@ -230,7 +383,9 @@ export const characterAppearanceDataSchema = z
   .object({
     id: entityIdSchema,
     label: z.string().min(1, 'Appearance label is required.'),
-    profiles: z.array(characterProfileLayerOverridesDataSchema).default([]),
+    profiles: z
+      .array(z.union([characterProfileLayerOverridesDataSchema, model3dAppearanceOverrideSchema]))
+      .default([]),
   })
   .strict();
 
@@ -242,6 +397,19 @@ export const characterIdleDataSchema = z
     amplitude: z.number().finite().nonnegative(),
     periodMs: z.number().int().positive(),
     clock: z.enum(presentationClockValues),
+    profiles: z
+      .array(
+        z
+          .object({
+            profileId: entityIdSchema,
+            clip: selector,
+            mode: z.enum(['override', 'additive']).optional(),
+            layerMask: selector.optional(),
+            weight: z.number().finite().min(0).max(1).optional(),
+          })
+          .strict(),
+      )
+      .optional(),
   })
   .strict();
 
@@ -315,6 +483,8 @@ export type CharacterPoseData = z.infer<typeof characterPoseDataSchema>;
 export type CharacterPresentationProfileData = z.infer<
   typeof characterPresentationProfileDataSchema
 >;
+export type Layered2dProfileData = z.infer<typeof layered2dProfileSchema>;
+export type Model3dProfileData = z.infer<typeof model3dProfileSchema>;
 export type CharacterLayerOverrideData = z.infer<typeof characterLayerOverrideDataSchema>;
 export type CharacterProfileLayerOverridesData = z.infer<
   typeof characterProfileLayerOverridesDataSchema
@@ -326,6 +496,30 @@ export type CharacterGestureData = z.infer<typeof characterGestureDataSchema>;
 export type CharacterIdleData = z.infer<typeof characterIdleDataSchema>;
 export type CharacterDialogueStyle = z.infer<typeof characterDialogueStyleSchema>;
 export type CharacterData = z.infer<typeof characterDataSchema>;
+export type LayeredCharacterData = Omit<
+  CharacterData,
+  'profiles' | 'expressions' | 'appearances' | 'gestures'
+> & {
+  profiles: Layered2dProfileData[];
+  expressions: (Omit<CharacterExpressionData, 'profiles'> & {
+    profiles: CharacterProfileLayerOverridesData[];
+  })[];
+  appearances: (Omit<CharacterAppearanceData, 'profiles'> & {
+    profiles: CharacterProfileLayerOverridesData[];
+  })[];
+  gestures: (Omit<CharacterGestureData, 'profiles'> & {
+    profiles: Extract<CharacterGestureData['profiles'][number], { clipId: string }>[];
+  })[];
+};
+export function isLayeredCharacter(data: CharacterData): data is LayeredCharacterData {
+  return (
+    data.profiles.every((p) => p.kind !== 'model-3d') &&
+    [...data.expressions, ...data.appearances].every((e) =>
+      e.profiles.every((p) => 'layers' in p),
+    ) &&
+    data.gestures.every((g) => g.profiles.every((p) => 'clipId' in p))
+  );
+}
 
 export interface CharacterSchemaDiagnostic {
   severity: 'error' | 'warning' | 'info';
@@ -347,8 +541,8 @@ export function parseCharacterData(value: unknown): CharacterData | null {
   return parsed.success ? parsed.data : null;
 }
 
-export function defaultCharacterData(label = 'Character'): CharacterData {
-  return characterDataSchema.parse({
+export function defaultCharacterData(label = 'Character'): LayeredCharacterData {
+  const data = characterDataSchema.parse({
     kind: 'character',
     displayName: label,
     dialogue: {
@@ -403,6 +597,8 @@ export function defaultCharacterData(label = 'Character'): CharacterData {
     inventories: [],
     initialWorldState: { location: { kind: 'unplaced' }, enabled: true, visible: true },
   });
+  if (!isLayeredCharacter(data)) throw new Error('Invalid layered Character initializer.');
+  return data;
 }
 
 export function isCharacterRecord(
@@ -449,6 +645,7 @@ function validateMaterialApplication(
   application: z.infer<typeof materialApplicationSchema> | null,
   path: string,
   diagnostics: CharacterSchemaDiagnostic[],
+  role: 'engine-2d' | 'engine-3d' = 'engine-2d',
 ) {
   if (!application) return;
   const id = application.material.$ref.id;
@@ -464,9 +661,12 @@ function validateMaterialApplication(
     );
     return;
   }
-  if (resolved.role !== 'engine-2d')
+  if (resolved.role !== role)
     diagnostics.push(
-      diagnostic(`${path}/material/$ref`, 'Character layer Material must use the engine-2d role.'),
+      diagnostic(
+        `${path}/material/$ref`,
+        `Character ${role === 'engine-2d' ? 'layer' : 'model'} Material must use the ${role} role.`,
+      ),
     );
   for (const [name, texture] of Object.entries(application.textures)) {
     const asset = project.assets[texture.source.$ref.id];
@@ -573,7 +773,9 @@ export function validateCharacterData(
 
   const validateOverrides = (
     entries: Array<{
-      profiles: Array<{ profileId: string; layers: CharacterLayerOverrideData[] }>;
+      profiles: Array<
+        CharacterExpressionData['profiles'][number] | CharacterAppearanceData['profiles'][number]
+      >;
     }>,
     collection: 'expressions' | 'appearances',
   ) => {
@@ -595,6 +797,32 @@ export function validateCharacterData(
               `Missing profile '${profileOverride.profileId}'.`,
             ),
           );
+          return;
+        }
+        const path = `${base}/${collection}/${entryIndex}/profiles/${profileIndex}`;
+        if (profile.kind === 'model-3d') {
+          if ('layers' in profileOverride && profileOverride.layers.length)
+            diagnostics.push(diagnostic(path, 'Model profile cannot use layered overrides.'));
+          if (!('layers' in profileOverride)) {
+            for (const [slot, material] of Object.entries(profileOverride.materialOverrides ?? {}))
+              validateMaterialApplication(
+                project,
+                material,
+                `${path}/materialOverrides/${slot}`,
+                diagnostics,
+                'engine-3d',
+              );
+            if (
+              'layerMask' in profileOverride &&
+              profileOverride.layerMask &&
+              !profile.layerMasks?.[profileOverride.layerMask]
+            )
+              diagnostics.push(diagnostic(`${path}/layerMask`, 'Unknown model layer mask.'));
+          }
+          return;
+        }
+        if (!('layers' in profileOverride)) {
+          diagnostics.push(diagnostic(path, 'Layered profile cannot use model overrides.'));
           return;
         }
         const layerIds = new Set(profile.layers.map((layer) => layer.id));
@@ -624,6 +852,38 @@ export function validateCharacterData(
 
   data.profiles.forEach((profile, profileIndex) => {
     const profilePath = `${base}/profiles/${profileIndex}`;
+    if (profile.kind === 'model-3d') {
+      const asset = project.assets[profile.asset.$ref.id];
+      if (parseAssetData(asset?.data)?.kind !== 'model')
+        diagnostics.push(
+          diagnostic(`${profilePath}/asset/$ref`, 'Model profile requires a Model Asset.'),
+        );
+      validateUniqueIds(profile.poses, `${profilePath}/poses`, 'pose', diagnostics);
+      if (!profile.poses.some((pose) => pose.id === profile.defaultPoseId))
+        diagnostics.push(diagnostic(`${profilePath}/defaultPoseId`, 'Missing default pose.'));
+      for (const [slot, material] of Object.entries(profile.materialOverrides ?? {}))
+        validateMaterialApplication(
+          project,
+          material,
+          `${profilePath}/materialOverrides/${slot}`,
+          diagnostics,
+          'engine-3d',
+        );
+      const speaking = profile.automaticAnimations.speaking;
+      if (
+        speaking &&
+        'layerMask' in speaking &&
+        speaking.layerMask &&
+        !profile.layerMasks?.[speaking.layerMask]
+      )
+        diagnostics.push(
+          diagnostic(
+            `${profilePath}/automaticAnimations/speaking/layerMask`,
+            'Unknown model layer mask.',
+          ),
+        );
+      return;
+    }
     if (profile.layers.length === 0)
       diagnostics.push(diagnostic(`${profilePath}/layers`, 'Profile requires at least one layer.'));
     if (profile.poses.length === 0)
@@ -739,6 +999,22 @@ export function validateCharacterData(
         );
         return;
       }
+      if (profile.kind === 'model-3d') {
+        if (!('clip' in profileGesture))
+          diagnostics.push(diagnostic(path, 'Model gesture requires a model clip.'));
+        else if (profileGesture.layerMask && !profile.layerMasks?.[profileGesture.layerMask])
+          diagnostics.push(diagnostic(`${path}/layerMask`, 'Unknown model layer mask.'));
+        validateUniqueIds(profileGesture.cues, `${path}/cues`, 'gesture cue', diagnostics);
+        profileGesture.cues.forEach((cue, cueIndex) => {
+          if (cue.kind === 'audio')
+            validateAudioRef(project, cue.asset, `${path}/cues/${cueIndex}/asset`, diagnostics);
+        });
+        return;
+      }
+      if (!('clipId' in profileGesture)) {
+        diagnostics.push(diagnostic(path, 'Layered gesture requires a layered clip ID.'));
+        return;
+      }
       if (!profile.animationClips.some((clip) => clip.id === profileGesture.clipId))
         diagnostics.push(
           diagnostic(`${path}/clipId`, `Missing animation clip '${profileGesture.clipId}'.`),
@@ -763,11 +1039,31 @@ export function validateCharacterData(
     });
   });
 
+  data.idles.forEach((idle, i) => {
+    const path = `${base}/idles/${i}/profiles`;
+    validateUniqueIds(
+      (idle.profiles ?? []).map((p) => ({ id: p.profileId })),
+      path,
+      'idle profile',
+      diagnostics,
+    );
+    idle.profiles?.forEach((mapping, j) => {
+      const profile = data.profiles.find((p) => p.id === mapping.profileId);
+      if (profile?.kind !== 'model-3d')
+        diagnostics.push(
+          diagnostic(`${path}/${j}/profileId`, 'Idle clip requires a Model profile.'),
+        );
+      else if (mapping.layerMask && !profile.layerMasks?.[mapping.layerMask])
+        diagnostics.push(diagnostic(`${path}/${j}/layerMask`, 'Unknown model layer mask.'));
+    });
+  });
   const selectedProfile = data.profiles.find((profile) => profile.id === data.defaults.profileId);
   const selectedPose = selectedProfile?.poses.find(
     (pose) => pose.id === selectedProfile.defaultPoseId,
   );
-  const hasVisual = selectedPose?.layers.some((layer) => layer.visual) ?? false;
+  const hasVisual =
+    selectedProfile?.kind === 'model-3d' ||
+    (selectedPose && 'layers' in selectedPose && selectedPose.layers.some((layer) => layer.visual));
   if (selectedProfile && selectedPose && !hasVisual) {
     diagnostics.push(
       diagnostic(`${base}/preview`, 'Selected profile pose has no visual asset yet.', 'warning'),

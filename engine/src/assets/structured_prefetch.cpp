@@ -685,6 +685,22 @@ struct StructuredAssetDependencyIndex::Impl {
             if (appearance != character.appearances.end())
                 appearance_overrides = profile_overrides(*appearance);
         }
+        if (profile->model) {
+            append_asset(output, profile->model->asset, core::compiled::AssetKind::Model,
+                         collection_diagnostics, context);
+            auto materials = profile->model->material_overrides;
+            for (const auto* mapping : {expression_overrides, appearance_overrides})
+                if (mapping && mapping->model)
+                    for (const auto& [slot, application] : mapping->model->material_overrides)
+                        materials.insert_or_assign(slot, application);
+            for (const auto& [slot, application] : materials) {
+                (void)slot;
+                append_material(output, application.material, collection_diagnostics, context);
+                for (const auto& texture : application.textures)
+                    append_asset(output, texture.source, core::compiled::AssetKind::Image,
+                                 collection_diagnostics, context);
+            }
+        }
         for (const auto& layer_definition : profile->layers) {
             const auto layer =
                 std::find_if(pose->layers.begin(), pose->layers.end(), [&](const auto& candidate) {

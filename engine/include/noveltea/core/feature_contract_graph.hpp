@@ -75,7 +75,8 @@ public:
             std::span<const compiled::ArchetypeDefinition> archetypes = {},
             std::span<const compiled::SceneDefinition> scenes = {},
             const compiled::Localization* localization = nullptr,
-            const std::set<FeatureResource>& model_ozz_resources = {});
+            const std::set<FeatureResource>& model_ozz_resources = {},
+            std::span<const compiled::CharacterDefinition> characters = {});
 
     [[nodiscard]] const FeatureClosure& validation() const { return m_declared; }
     // Physical shader metadata is supplied by the authoring/preview adapter.

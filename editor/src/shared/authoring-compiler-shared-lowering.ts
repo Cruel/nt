@@ -3,7 +3,7 @@ import {
   resolveArchetypeConfiguration,
   resolveGameplayInstanceRecord,
 } from './project-schema/authoring-archetypes';
-import { parseCharacterData } from './project-schema/authoring-characters';
+import { parseCharacterData, type Model3dProfileData } from './project-schema/authoring-characters';
 import {
   lowerLayoutContractForWire,
   lowerLayoutStateShapeForWire,
@@ -1283,6 +1283,56 @@ export function lowerSharedAuthoringProject(project: AuthoringProject): SharedLo
     ),
   });
 
+  const compileCharacterModelMaterials = (materials: Record<string, MaterialApplication>) =>
+    Object.fromEntries(
+      Object.entries(materials).map(([slot, application]) => {
+        const overrides = compileMaterialApplicationOverrides(
+          application.parameters,
+          application.textures,
+        );
+        return [
+          slot,
+          {
+            material: materialRef(application.material)!,
+            parameters: overrides.materialParameters ?? [],
+            textures: overrides.materialTextures ?? [],
+          },
+        ];
+      }),
+    );
+  const compileCharacterModelProfile = (profile: Model3dProfileData) => {
+    const {
+      label: _label,
+      asset,
+      poses,
+      materialOverrides,
+      automaticAnimations,
+      ...fields
+    } = profile;
+    return {
+      ...fields,
+      asset: assetRef(asset)!,
+      poses: poses.map(({ label: _poseLabel, ...pose }) => pose),
+      ...(materialOverrides
+        ? { materialOverrides: compileCharacterModelMaterials(materialOverrides) }
+        : {}),
+      ...(automaticAnimations.blink || automaticAnimations.speaking ? { automaticAnimations } : {}),
+    };
+  };
+  const compileCharacterModelOverride = <
+    T extends { profileId: string; materialOverrides?: Record<string, MaterialApplication> },
+  >(
+    profile: T,
+  ) => {
+    const { materialOverrides, ...fields } = profile;
+    return {
+      ...fields,
+      ...(materialOverrides
+        ? { materialOverrides: compileCharacterModelMaterials(materialOverrides) }
+        : {}),
+    };
+  };
+
   const characters: SharedCharacterDefinition[] = [];
   for (const [id, record] of sortedEntries(project.characters)) {
     const effectiveRecord = resolveGameplayInstanceRecord(project, 'character', record);
@@ -1305,84 +1355,98 @@ export function lowerSharedAuthoringProject(project: AuthoringProject): SharedLo
         appearanceId: data.defaults.appearanceId,
         ...(data.defaults.idleId ? { idleId: data.defaults.idleId } : {}),
       },
-      profiles: data.profiles.map((profile) => ({
-        id: profile.id,
-        layers: profile.layers.map((layer) => ({ id: layer.id, role: layer.role })),
-        defaultPoseId: profile.defaultPoseId,
-        poses: profile.poses.map((pose) => ({
-          id: pose.id,
-          layers: pose.layers.map((layer) => ({
-            layerId: layer.layerId,
-            visual: compileVisual(layer.visual),
-            ...compileMaterialApplication(layer.materialApplication),
-            offset: { ...layer.offset },
-            scale: layer.scale,
-            anchor: { ...layer.anchor },
-            visible: layer.visible,
-          })),
-        })),
-        ...(profile.animationClips.length > 0
-          ? {
-              animationClips: profile.animationClips.map((clip) => ({
-                id: clip.id,
-                clock: clip.clock,
-                frames: clip.frames.map((frame) => ({
-                  durationMs: frame.durationMs,
-                  layers: frame.layers.map((layer) => ({
-                    layerId: layer.layerId,
-                    ...(layer.visual !== undefined ? { visual: compileVisual(layer.visual) } : {}),
-                    ...(layer.materialApplication !== undefined
-                      ? compileMaterialApplication(layer.materialApplication)
-                      : {}),
-                    ...(layer.offset !== undefined ? { offset: { ...layer.offset } } : {}),
-                    ...(layer.scale !== undefined ? { scale: layer.scale } : {}),
-                    ...(layer.anchor !== undefined ? { anchor: { ...layer.anchor } } : {}),
-                    ...(layer.visible !== undefined ? { visible: layer.visible } : {}),
-                  })),
+      profiles: data.profiles.map((profile) =>
+        profile.kind === 'model-3d'
+          ? compileCharacterModelProfile(profile)
+          : {
+              id: profile.id,
+              layers: profile.layers.map((layer) => ({ id: layer.id, role: layer.role })),
+              defaultPoseId: profile.defaultPoseId,
+              poses: profile.poses.map((pose) => ({
+                id: pose.id,
+                layers: pose.layers.map((layer) => ({
+                  layerId: layer.layerId,
+                  visual: compileVisual(layer.visual),
+                  ...compileMaterialApplication(layer.materialApplication),
+                  offset: { ...layer.offset },
+                  scale: layer.scale,
+                  anchor: { ...layer.anchor },
+                  visible: layer.visible,
                 })),
               })),
-            }
-          : {}),
-        ...(profile.automaticAnimations.blink || profile.automaticAnimations.speaking
-          ? {
-              automaticAnimations: {
-                blink: profile.automaticAnimations.blink
-                  ? { ...profile.automaticAnimations.blink }
-                  : null,
-                speaking: profile.automaticAnimations.speaking
-                  ? { ...profile.automaticAnimations.speaking }
-                  : null,
-              },
-            }
-          : {}),
-      })),
+              ...(profile.animationClips.length > 0
+                ? {
+                    animationClips: profile.animationClips.map((clip) => ({
+                      id: clip.id,
+                      clock: clip.clock,
+                      frames: clip.frames.map((frame) => ({
+                        durationMs: frame.durationMs,
+                        layers: frame.layers.map((layer) => ({
+                          layerId: layer.layerId,
+                          ...(layer.visual !== undefined
+                            ? { visual: compileVisual(layer.visual) }
+                            : {}),
+                          ...(layer.materialApplication !== undefined
+                            ? compileMaterialApplication(layer.materialApplication)
+                            : {}),
+                          ...(layer.offset !== undefined ? { offset: { ...layer.offset } } : {}),
+                          ...(layer.scale !== undefined ? { scale: layer.scale } : {}),
+                          ...(layer.anchor !== undefined ? { anchor: { ...layer.anchor } } : {}),
+                          ...(layer.visible !== undefined ? { visible: layer.visible } : {}),
+                        })),
+                      })),
+                    })),
+                  }
+                : {}),
+              ...(profile.automaticAnimations.blink || profile.automaticAnimations.speaking
+                ? {
+                    automaticAnimations: {
+                      blink: profile.automaticAnimations.blink
+                        ? { ...profile.automaticAnimations.blink }
+                        : null,
+                      speaking: profile.automaticAnimations.speaking
+                        ? { ...profile.automaticAnimations.speaking }
+                        : null,
+                    },
+                  }
+                : {}),
+            },
+      ),
       expressions: data.expressions.map((expression) => ({
         id: expression.id,
-        profiles: expression.profiles.map((profile) => ({
-          profileId: profile.profileId,
-          layers: profile.layers.map((layer) => ({
-            layerId: layer.layerId,
-            ...(layer.visual !== undefined ? { visual: compileVisual(layer.visual) } : {}),
-            ...(layer.materialApplication !== undefined
-              ? compileMaterialApplication(layer.materialApplication)
-              : {}),
-            ...(layer.visible !== undefined ? { visible: layer.visible } : {}),
-          })),
-        })),
+        profiles: expression.profiles.map((profile) =>
+          'layers' in profile
+            ? {
+                profileId: profile.profileId,
+                layers: profile.layers.map((layer) => ({
+                  layerId: layer.layerId,
+                  ...(layer.visual !== undefined ? { visual: compileVisual(layer.visual) } : {}),
+                  ...(layer.materialApplication !== undefined
+                    ? compileMaterialApplication(layer.materialApplication)
+                    : {}),
+                  ...(layer.visible !== undefined ? { visible: layer.visible } : {}),
+                })),
+              }
+            : compileCharacterModelOverride(profile),
+        ),
       })),
       appearances: data.appearances.map((appearance) => ({
         id: appearance.id,
-        profiles: appearance.profiles.map((profile) => ({
-          profileId: profile.profileId,
-          layers: profile.layers.map((layer) => ({
-            layerId: layer.layerId,
-            ...(layer.visual !== undefined ? { visual: compileVisual(layer.visual) } : {}),
-            ...(layer.materialApplication !== undefined
-              ? compileMaterialApplication(layer.materialApplication)
-              : {}),
-            ...(layer.visible !== undefined ? { visible: layer.visible } : {}),
-          })),
-        })),
+        profiles: appearance.profiles.map((profile) =>
+          'layers' in profile
+            ? {
+                profileId: profile.profileId,
+                layers: profile.layers.map((layer) => ({
+                  layerId: layer.layerId,
+                  ...(layer.visual !== undefined ? { visual: compileVisual(layer.visual) } : {}),
+                  ...(layer.materialApplication !== undefined
+                    ? compileMaterialApplication(layer.materialApplication)
+                    : {}),
+                  ...(layer.visible !== undefined ? { visible: layer.visible } : {}),
+                })),
+              }
+            : compileCharacterModelOverride(profile),
+        ),
       })),
       ...(data.gestures.length > 0
         ? {
@@ -1390,7 +1454,14 @@ export function lowerSharedAuthoringProject(project: AuthoringProject): SharedLo
               id: gesture.id,
               profiles: gesture.profiles.map((profile) => ({
                 profileId: profile.profileId,
-                clipId: profile.clipId,
+                ...('clipId' in profile
+                  ? { clipId: profile.clipId }
+                  : {
+                      clip: profile.clip,
+                      ...(profile.layerMask !== undefined ? { layerMask: profile.layerMask } : {}),
+                      ...(profile.fadeInMs !== undefined ? { fadeInMs: profile.fadeInMs } : {}),
+                      ...(profile.fadeOutMs !== undefined ? { fadeOutMs: profile.fadeOutMs } : {}),
+                    }),
                 cues: profile.cues.map((cue) =>
                   cue.kind === 'presentation'
                     ? {
@@ -1420,6 +1491,7 @@ export function lowerSharedAuthoringProject(project: AuthoringProject): SharedLo
               amplitude: idle.amplitude,
               periodMs: idle.periodMs,
               clock: idle.clock,
+              ...(idle.profiles?.length ? { profiles: idle.profiles } : {}),
             })),
           }
         : {}),
@@ -1831,86 +1903,106 @@ export function lowerSharedAuthoringProject(project: AuthoringProject): SharedLo
             appearanceId: data.defaults.appearanceId,
             ...(data.defaults.idleId ? { idleId: data.defaults.idleId } : {}),
           },
-          profiles: data.profiles.map((profile) => ({
-            id: profile.id,
-            layers: profile.layers.map((layer) => ({ id: layer.id, role: layer.role })),
-            defaultPoseId: profile.defaultPoseId,
-            poses: profile.poses.map((pose) => ({
-              id: pose.id,
-              layers: pose.layers.map((layer) => ({
-                layerId: layer.layerId,
-                visual: compileVisual(layer.visual),
-                ...compileMaterialApplication(layer.materialApplication),
-                offset: { ...layer.offset },
-                scale: layer.scale,
-                anchor: { ...layer.anchor },
-                visible: layer.visible,
-              })),
-            })),
-            ...(profile.animationClips.length > 0
-              ? {
-                  animationClips: profile.animationClips.map((clip) => ({
-                    id: clip.id,
-                    clock: clip.clock,
-                    frames: clip.frames.map((frame) => ({
-                      durationMs: frame.durationMs,
-                      layers: frame.layers.map((layer) => ({
-                        layerId: layer.layerId,
-                        ...(layer.visual !== undefined
-                          ? { visual: compileVisual(layer.visual) }
-                          : {}),
-                        ...(layer.materialApplication !== undefined
-                          ? compileMaterialApplication(layer.materialApplication)
-                          : {}),
-                        ...(layer.offset !== undefined ? { offset: { ...layer.offset } } : {}),
-                        ...(layer.scale !== undefined ? { scale: layer.scale } : {}),
-                        ...(layer.anchor !== undefined ? { anchor: { ...layer.anchor } } : {}),
-                        ...(layer.visible !== undefined ? { visible: layer.visible } : {}),
-                      })),
+          profiles: data.profiles.map((profile) =>
+            profile.kind === 'model-3d'
+              ? compileCharacterModelProfile(profile)
+              : {
+                  id: profile.id,
+                  layers: profile.layers.map((layer) => ({ id: layer.id, role: layer.role })),
+                  defaultPoseId: profile.defaultPoseId,
+                  poses: profile.poses.map((pose) => ({
+                    id: pose.id,
+                    layers: pose.layers.map((layer) => ({
+                      layerId: layer.layerId,
+                      visual: compileVisual(layer.visual),
+                      ...compileMaterialApplication(layer.materialApplication),
+                      offset: { ...layer.offset },
+                      scale: layer.scale,
+                      anchor: { ...layer.anchor },
+                      visible: layer.visible,
                     })),
                   })),
-                }
-              : {}),
-            ...(profile.automaticAnimations.blink || profile.automaticAnimations.speaking
-              ? {
-                  automaticAnimations: {
-                    blink: profile.automaticAnimations.blink
-                      ? { ...profile.automaticAnimations.blink }
-                      : null,
-                    speaking: profile.automaticAnimations.speaking
-                      ? { ...profile.automaticAnimations.speaking }
-                      : null,
-                  },
-                }
-              : {}),
-          })),
+                  ...(profile.animationClips.length > 0
+                    ? {
+                        animationClips: profile.animationClips.map((clip) => ({
+                          id: clip.id,
+                          clock: clip.clock,
+                          frames: clip.frames.map((frame) => ({
+                            durationMs: frame.durationMs,
+                            layers: frame.layers.map((layer) => ({
+                              layerId: layer.layerId,
+                              ...(layer.visual !== undefined
+                                ? { visual: compileVisual(layer.visual) }
+                                : {}),
+                              ...(layer.materialApplication !== undefined
+                                ? compileMaterialApplication(layer.materialApplication)
+                                : {}),
+                              ...(layer.offset !== undefined
+                                ? { offset: { ...layer.offset } }
+                                : {}),
+                              ...(layer.scale !== undefined ? { scale: layer.scale } : {}),
+                              ...(layer.anchor !== undefined
+                                ? { anchor: { ...layer.anchor } }
+                                : {}),
+                              ...(layer.visible !== undefined ? { visible: layer.visible } : {}),
+                            })),
+                          })),
+                        })),
+                      }
+                    : {}),
+                  ...(profile.automaticAnimations.blink || profile.automaticAnimations.speaking
+                    ? {
+                        automaticAnimations: {
+                          blink: profile.automaticAnimations.blink
+                            ? { ...profile.automaticAnimations.blink }
+                            : null,
+                          speaking: profile.automaticAnimations.speaking
+                            ? { ...profile.automaticAnimations.speaking }
+                            : null,
+                        },
+                      }
+                    : {}),
+                },
+          ),
           expressions: data.expressions.map((expression) => ({
             id: expression.id,
-            profiles: expression.profiles.map((profile) => ({
-              profileId: profile.profileId,
-              layers: profile.layers.map((layer) => ({
-                layerId: layer.layerId,
-                ...(layer.visual !== undefined ? { visual: compileVisual(layer.visual) } : {}),
-                ...(layer.materialApplication !== undefined
-                  ? compileMaterialApplication(layer.materialApplication)
-                  : {}),
-                ...(layer.visible !== undefined ? { visible: layer.visible } : {}),
-              })),
-            })),
+            profiles: expression.profiles.map((profile) =>
+              'layers' in profile
+                ? {
+                    profileId: profile.profileId,
+                    layers: profile.layers.map((layer) => ({
+                      layerId: layer.layerId,
+                      ...(layer.visual !== undefined
+                        ? { visual: compileVisual(layer.visual) }
+                        : {}),
+                      ...(layer.materialApplication !== undefined
+                        ? compileMaterialApplication(layer.materialApplication)
+                        : {}),
+                      ...(layer.visible !== undefined ? { visible: layer.visible } : {}),
+                    })),
+                  }
+                : compileCharacterModelOverride(profile),
+            ),
           })),
           appearances: data.appearances.map((appearance) => ({
             id: appearance.id,
-            profiles: appearance.profiles.map((profile) => ({
-              profileId: profile.profileId,
-              layers: profile.layers.map((layer) => ({
-                layerId: layer.layerId,
-                ...(layer.visual !== undefined ? { visual: compileVisual(layer.visual) } : {}),
-                ...(layer.materialApplication !== undefined
-                  ? compileMaterialApplication(layer.materialApplication)
-                  : {}),
-                ...(layer.visible !== undefined ? { visible: layer.visible } : {}),
-              })),
-            })),
+            profiles: appearance.profiles.map((profile) =>
+              'layers' in profile
+                ? {
+                    profileId: profile.profileId,
+                    layers: profile.layers.map((layer) => ({
+                      layerId: layer.layerId,
+                      ...(layer.visual !== undefined
+                        ? { visual: compileVisual(layer.visual) }
+                        : {}),
+                      ...(layer.materialApplication !== undefined
+                        ? compileMaterialApplication(layer.materialApplication)
+                        : {}),
+                      ...(layer.visible !== undefined ? { visible: layer.visible } : {}),
+                    })),
+                  }
+                : compileCharacterModelOverride(profile),
+            ),
           })),
           ...(data.gestures.length > 0
             ? {
@@ -1918,7 +2010,18 @@ export function lowerSharedAuthoringProject(project: AuthoringProject): SharedLo
                   id: gesture.id,
                   profiles: gesture.profiles.map((profile) => ({
                     profileId: profile.profileId,
-                    clipId: profile.clipId,
+                    ...('clipId' in profile
+                      ? { clipId: profile.clipId }
+                      : {
+                          clip: profile.clip,
+                          ...(profile.layerMask !== undefined
+                            ? { layerMask: profile.layerMask }
+                            : {}),
+                          ...(profile.fadeInMs !== undefined ? { fadeInMs: profile.fadeInMs } : {}),
+                          ...(profile.fadeOutMs !== undefined
+                            ? { fadeOutMs: profile.fadeOutMs }
+                            : {}),
+                        }),
                     cues: profile.cues.map((cue) =>
                       cue.kind === 'presentation'
                         ? {
@@ -1948,6 +2051,7 @@ export function lowerSharedAuthoringProject(project: AuthoringProject): SharedLo
                   amplitude: idle.amplitude,
                   periodMs: idle.periodMs,
                   clock: idle.clock,
+                  ...(idle.profiles?.length ? { profiles: idle.profiles } : {}),
                 })),
               }
             : {}),

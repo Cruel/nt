@@ -625,8 +625,33 @@ Json layer(const Json& source, bool optional_fields = false)
     return result;
 }
 
+Json character_model_materials(const Json& source)
+{
+    Json result = Json::object();
+    for (auto it = source.begin(); it != source.end(); ++it) {
+        const auto lowered = material_application(it.value());
+        result[it.key()] = {{"material", lowered.at("material")},
+                            {"parameters", array(lowered, "materialParameters")},
+                            {"textures", array(lowered, "materialTextures")}};
+    }
+    return result;
+}
+
 Json profile(const Json& source)
 {
+    if (source.value("kind", "layered-2d") == "model-3d") {
+        auto result = source;
+        result.erase("label");
+        result["asset"] = reference(source.at("asset"), "asset");
+        for (auto& pose : result.at("poses"))
+            pose.erase("label");
+        if (source.contains("materialOverrides"))
+            result["materialOverrides"] = character_model_materials(source.at("materialOverrides"));
+        const auto& automatic = object(source, "automaticAnimations");
+        if (optional(automatic, "blink").is_null() && optional(automatic, "speaking").is_null())
+            result.erase("automaticAnimations");
+        return result;
+    }
     Json layers = Json::array(), poses = Json::array();
     for (const auto& item : array(source, "layers"))
         layers.push_back({{"id", item.at("id")}, {"role", item.at("role")}});
@@ -660,6 +685,14 @@ Json appearance(const Json& source)
 {
     Json profiles = Json::array();
     for (const auto& profile : array(source, "profiles")) {
+        if (!profile.contains("layers")) {
+            auto result = profile;
+            if (profile.contains("materialOverrides"))
+                result["materialOverrides"] =
+                    character_model_materials(profile.at("materialOverrides"));
+            profiles.push_back(std::move(result));
+            continue;
+        }
         Json layers = Json::array();
         for (const auto& layer_source : array(profile, "layers")) {
             Json value{{"layerId", layer_source.at("layerId")}};
@@ -712,19 +745,23 @@ Json character_data(const Json& project, const NativeMessageProjection& messages
                                         {"gain", cue.at("gain")},
                                         {"pan", cue.at("pan")}});
                 }
-                profiles.push_back(
-                    {{"profileId", p.at("profileId")}, {"clipId", p.at("clipId")}, {"cues", cues}});
+                auto result = p;
+                result["cues"] = std::move(cues);
+                profiles.push_back(std::move(result));
             }
             return Json{{"id", gesture.at("id")}, {"profiles", profiles}};
         });
     }
     if (!array(data, "idles").empty()) {
         result["idles"] = map_array(array(data, "idles"), [](const Json& idle) {
-            return Json{{"id", idle.at("id")},
+            Json result{{"id", idle.at("id")},
                         {"kind", idle.at("kind")},
                         {"amplitude", idle.at("amplitude")},
                         {"periodMs", idle.at("periodMs")},
                         {"clock", idle.at("clock")}};
+            if (!array(idle, "profiles").empty())
+                result["profiles"] = idle.at("profiles");
+            return result;
         });
     }
     if (!archetype) {

@@ -301,8 +301,23 @@ std::string compiled_project_save_contract(const nlohmann::json& compiled_projec
         if (!character.contains("profiles"))
             return;
         for (auto& profile : character.at("profiles")) {
-            if (profile.value("kind", "layered-2d") == "layered-2d")
+            const bool model = profile.value("kind", "layered-2d") == "model-3d";
+            if (!model)
                 profile.erase("kind");
+            else {
+                if (profile.value("castShadows", true))
+                    profile.erase("castShadows");
+                if (profile.value("receiveShadows", true))
+                    profile.erase("receiveShadows");
+                for (auto& pose : profile.at("poses")) {
+                    if (pose.value("loopMode", "loop") == "loop")
+                        pose.erase("loopMode");
+                    if (pose.value("rate", 1.0) == 1.0)
+                        pose.erase("rate");
+                    if (pose.value("fadeMs", 0u) == 0)
+                        pose.erase("fadeMs");
+                }
+            }
             if (!profile.contains("automaticAnimations"))
                 continue;
             auto& automatic = profile.at("automaticAnimations");
@@ -312,6 +327,14 @@ std::string compiled_project_save_contract(const nlohmann::json& compiled_projec
                     blink.erase("mode");
                 if (blink.value("doubleBlinkChance", 0.0) == 0.0)
                     blink.erase("doubleBlinkChance");
+                if (model) {
+                    if (blink.value("closeMs", 70u) == 70)
+                        blink.erase("closeMs");
+                    if (blink.value("holdMs", 50u) == 50)
+                        blink.erase("holdMs");
+                    if (blink.value("openMs", 90u) == 90)
+                        blink.erase("openMs");
+                }
             }
             if (!automatic.contains("speaking") || !automatic.at("speaking").is_object())
                 continue;
@@ -320,6 +343,14 @@ std::string compiled_project_save_contract(const nlohmann::json& compiled_projec
                 speaking.erase("syncMode");
             if (speaking.value("voiceThreshold", .04) == .04)
                 speaking.erase("voiceThreshold");
+            if (model) {
+                if (speaking.value("attackMs", 35.0) == 35.0)
+                    speaking.erase("attackMs");
+                if (speaking.value("releaseMs", 120.0) == 120.0)
+                    speaking.erase("releaseMs");
+                if (speaking.value("gain", 1.0) == 1.0)
+                    speaking.erase("gain");
+            }
         }
     };
     for (auto& character : projection["definitions"]["characters"])

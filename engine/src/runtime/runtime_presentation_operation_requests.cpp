@@ -69,6 +69,10 @@ Result<CharacterGestureOperation, Diagnostics> make_character_gesture_operation(
         return Result<CharacterGestureOperation, Diagnostics>::failure(
             {diagnostic("presentation.character_gesture_profile_missing",
                         "Character Gesture Actor presentation Profile is missing")});
+    if (!gesture_profile->clip_id)
+        return Result<CharacterGestureOperation, Diagnostics>::failure(
+            {diagnostic("presentation.character_gesture_clip_missing",
+                        "Model Character Gestures require the model realization path")});
     const auto clip = std::ranges::find_if(profile->animation_clips, [&](const auto& candidate) {
         return candidate.id == gesture_profile->clip_id;
     });
@@ -95,7 +99,7 @@ Result<CharacterGestureOperation, Diagnostics> make_character_gesture_operation(
         {actor},
         actor_state->character,
         gesture,
-        gesture_profile->clip_id,
+        *gesture_profile->clip_id,
         gesture_profile->cues,
         std::move(completion)});
 }

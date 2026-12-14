@@ -106,6 +106,15 @@ void layer_refs(ValidationResult& result, const Json* layers,
                            path + "/" + std::to_string(i), "layer");
 }
 
+void model_mask(ValidationResult& result, const Json* entry, const Json* profile,
+                const std::string& path)
+{
+    const auto mask = text(entry, "layerMask");
+    if (!mask.empty() && !member(member(profile, "layerMasks"), mask))
+        add(result, path + "/layerMask", "character.model.mask",
+            "Unknown model layer mask '" + mask + "'.");
+}
+
 void overrides(ValidationResult& result, const Json& data, std::string_view collection)
 {
     const auto* entries = member(&data, collection);
@@ -133,6 +142,18 @@ void overrides(ValidationResult& result, const Json& data, std::string_view coll
             if (!target) {
                 add(result, path + "/profileId", "character.missing-local-reference",
                     "Missing profile '" + profile_id + "'.");
+                continue;
+            }
+            if (text(target, "kind") == "model-3d") {
+                if (const auto* layers = member(entry, "layers"); layers && !layers->empty())
+                    add(result, path, "character.model.override-kind",
+                        "Model profile cannot use layered overrides.");
+                model_mask(result, entry, target, path);
+                continue;
+            }
+            if (!member(entry, "layers")) {
+                add(result, path, "character.model.override-kind",
+                    "Layered profile cannot use model overrides.");
                 continue;
             }
             layer_refs(result, member(entry, "layers"), ids(member(target, "layers")),
@@ -387,7 +408,8 @@ std::optional<std::string> material_role(const Json& material,
 }
 
 void check_material(ValidationResult& result, const Json* application, const std::string& path,
-                    const AuthoringRecordResolver& resolve)
+                    const AuthoringRecordResolver& resolve,
+                    std::string_view expected_role = "engine-2d")
 {
     if (!application || application->is_null())
         return;
@@ -405,9 +427,10 @@ void check_material(ValidationResult& result, const Json* application, const std
             "Material '" + id + "' has invalid material data.", "warning");
         return;
     }
-    if (*role != "engine-2d")
+    if (*role != expected_role)
         add(result, path + "/material/$ref", "character.material.role",
-            "Character layer Material must use the engine-2d role.");
+            expected_role == "engine-2d" ? "Character layer Material must use the engine-2d role."
+                                         : "Character model Material must use the engine-3d role.");
     const auto* textures = member(application, "textures");
     if (textures && textures->is_object())
         for (const auto& texture : textures->object_range()) {
@@ -425,6 +448,16 @@ void check_material(ValidationResult& result, const Json* application, const std
                     "Material texture override '" + std::string(texture.key()) +
                         "' must reference an image asset.");
         }
+}
+
+void model_materials(ValidationResult& result, const Json* profile, const std::string& path,
+                     const AuthoringRecordResolver& resolve)
+{
+    if (const auto* materials = member(profile, "materialOverrides");
+        materials && materials->is_object())
+        for (const auto& slot : materials->object_range())
+            check_material(result, &slot.value(), path + "/materialOverrides/" + escape(slot.key()),
+                           resolve, "engine-3d");
 }
 
 void visual_layers(ValidationResult& result, const Json* layers, const std::string& path,
@@ -517,6 +550,14 @@ ValidationResult validate_character_local(std::string_view normalized_record)
                 const auto* layers = member(profile, "layers");
                 const auto* poses = member(profile, "poses");
                 const auto* clips = member(profile, "animationClips");
+                if (text(profile, "kind") == "model-3d") {
+                    unique_ids(result, poses, base + "/poses", "pose");
+                    require_member(result, profile, "defaultPoseId", ids(poses), base,
+                                   "default pose");
+                    model_mask(result, member(member(profile, "automaticAnimations"), "speaking"),
+                               profile, base + "/automaticAnimations/speaking");
+                    continue;
+                }
                 if (!layers || layers->empty())
                     add(result, base + "/layers", "character.layers.required",
                         "Profile requires at least one layer.");
@@ -589,9 +630,21 @@ ValidationResult validate_character_local(std::string_view normalized_record)
                             "Missing profile '" + target_id + "'.");
                         continue;
                     }
+                    unique_ids(result, member(entry, "cues"), path + "/cues", "gesture cue");
+                    if (text(target, "kind") == "model-3d") {
+                        if (!member(entry, "clip"))
+                            add(result, path, "character.model.gesture-kind",
+                                "Model gesture requires a Model clip.");
+                        model_mask(result, entry, target, path);
+                        continue;
+                    }
+                    if (!member(entry, "clipId")) {
+                        add(result, path, "character.model.gesture-kind",
+                            "Layered gesture requires a layered clip ID.");
+                        continue;
+                    }
                     const auto* clips = member(target, "animationClips");
                     require_member(result, entry, "clipId", ids(clips), path, "animation clip");
-                    unique_ids(result, member(entry, "cues"), path + "/cues", "gesture cue");
                     const auto* cues = member(entry, "cues");
                     if (!cues || !cues->is_array() || !clips || !clips->is_array())
                         continue;
@@ -616,11 +669,37 @@ ValidationResult validate_character_local(std::string_view normalized_record)
                                     text(entry, "clipId") + "' ends.");
                 }
             }
+        if (const auto* idles = member(data, "idles"); idles && idles->is_array())
+            for (std::size_t i = 0; i < idles->size(); ++i) {
+                const auto* entries = member(element(idles, i), "profiles");
+                const auto path = "/data/idles/" + std::to_string(i) + "/profiles";
+                unique_ids(result, entries, path, "idle profile", "profileId");
+                if (!entries || !entries->is_array())
+                    continue;
+                for (std::size_t j = 0; j < entries->size(); ++j) {
+                    const auto* entry = element(entries, j);
+                    const Json* target = nullptr;
+                    if (profiles && profiles->is_array())
+                        for (const auto& p : profiles->array_range())
+                            if (text(&p, "id") == text(entry, "profileId")) {
+                                target = &p;
+                                break;
+                            }
+                    const auto p = path + "/" + std::to_string(j);
+                    if (!target || text(target, "kind") != "model-3d")
+                        add(result, p + "/profileId", "character.model.idle-kind",
+                            "Idle clip requires a Model profile.");
+                    else
+                        model_mask(result, entry, target, p);
+                }
+            }
         const auto id = text(defaults, "profileId");
         if (profiles && profiles->is_array())
             for (const auto& profile : profiles->array_range()) {
                 if (text(&profile, "id") != id)
                     continue;
+                if (text(&profile, "kind") == "model-3d")
+                    break;
                 const auto* poses = member(&profile, "poses");
                 if (poses && poses->is_array())
                     for (const auto& pose : poses->array_range()) {
@@ -674,6 +753,15 @@ ValidationResult validate_character_dependencies(std::string_view normalized_rec
             for (std::size_t i = 0; i < profiles->size(); ++i) {
                 const auto* profile = element(profiles, i);
                 const auto path = "/data/profiles/" + std::to_string(i);
+                if (text(profile, "kind") == "model-3d") {
+                    const auto id = ref_id(member(profile, "asset"));
+                    const auto asset = fetched(resolve, "assets", id);
+                    if (!asset || text(member(&*asset, "data"), "kind") != "model")
+                        add(result, path + "/asset/$ref", "character.model.asset",
+                            "Model profile requires a Model Asset.");
+                    model_materials(result, profile, path, resolve);
+                    continue;
+                }
                 const auto* poses = member(profile, "poses");
                 if (poses && poses->is_array())
                     for (std::size_t j = 0; j < poses->size(); ++j)
@@ -699,11 +787,13 @@ ValidationResult validate_character_dependencies(std::string_view normalized_rec
                 const auto* overrides = member(element(entries, i), "profiles");
                 if (!overrides || !overrides->is_array())
                     continue;
-                for (std::size_t j = 0; j < overrides->size(); ++j)
-                    visual_layers(result, member(element(overrides, j), "layers"),
-                                  "/data/" + std::string(name) + "/" + std::to_string(i) +
-                                      "/profiles/" + std::to_string(j) + "/layers",
-                                  resolve);
+                for (std::size_t j = 0; j < overrides->size(); ++j) {
+                    const auto path = "/data/" + std::string(name) + "/" + std::to_string(i) +
+                                      "/profiles/" + std::to_string(j);
+                    const auto* entry = element(overrides, j);
+                    visual_layers(result, member(entry, "layers"), path + "/layers", resolve);
+                    model_materials(result, entry, path, resolve);
+                }
             }
         }
         const auto* gestures = member(data, "gestures");

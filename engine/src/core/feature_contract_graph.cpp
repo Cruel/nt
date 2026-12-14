@@ -538,7 +538,8 @@ Result<FeatureContractGraph, Diagnostics> FeatureContractGraph::compile(
     std::span<const compiled::InteractableDefinition> interactables,
     std::span<const compiled::ArchetypeDefinition> archetypes,
     std::span<const compiled::SceneDefinition> scenes, const compiled::Localization* localization,
-    const std::set<FeatureResource>& model_ozz_resources)
+    const std::set<FeatureResource>& model_ozz_resources,
+    std::span<const compiled::CharacterDefinition> characters)
 {
     FeatureContractGraph graph;
     if (localization)
@@ -611,6 +612,68 @@ Result<FeatureContractGraph, Diagnostics> FeatureContractGraph::compile(
                 std::get_if<compiled::InteractableDefinition>(&archetype.configuration))
             add_interactable(archetype.id, *definition);
 
+    const auto character_profile_edges = [](const compiled::CharacterDefinition& character,
+                                            const compiled::CharacterPresentationProfile& profile) {
+        std::set<FeatureDependency> edges;
+        if (!profile.model)
+            return edges;
+        edges.emplace(profile.model->asset);
+        const auto append_materials = [&](const compiled::CharacterModelMaterials& materials) {
+            for (const auto& [slot, app] : materials) {
+                (void)slot;
+                edges.emplace(app.material);
+                for (const auto& texture : app.textures)
+                    edges.emplace(texture.source);
+            }
+        };
+        append_materials(profile.model->material_overrides);
+        const auto append_overrides = [&](const auto& semantic) {
+            for (const auto& mapping : semantic.profiles)
+                if (mapping.profile_id == profile.id && mapping.model)
+                    append_materials(mapping.model->material_overrides);
+        };
+        for (const auto& expression : character.expressions)
+            append_overrides(expression);
+        for (const auto& appearance : character.appearances)
+            append_overrides(appearance);
+        for (const auto& gesture : character.gestures)
+            for (const auto& mapping : gesture.profiles)
+                if (mapping.profile_id == profile.id)
+                    for (const auto& cue : mapping.cues)
+                        if (const auto* audio =
+                                std::get_if<compiled::CharacterAudioGestureCue>(&cue))
+                            edges.emplace(audio->asset);
+        return edges;
+    };
+    const auto append_character_roots = [&](const compiled::CharacterDefinition& character) {
+        for (const auto& profile : character.profiles) {
+            const auto edges = character_profile_edges(character, profile);
+            declared.insert(declared.end(), edges.begin(), edges.end());
+        }
+    };
+    for (const auto& character : characters)
+        append_character_roots(character);
+    for (const auto& archetype : archetypes)
+        if (const auto* character =
+                std::get_if<compiled::CharacterDefinition>(&archetype.configuration))
+            append_character_roots(*character);
+    const auto append_stage_cast = [&](Node& entry, const Stage& stage) {
+        for (const auto& cast : stage.cast) {
+            const auto character = std::ranges::find_if(characters, [&](const auto& candidate) {
+                return candidate.identity.id == cast.character;
+            });
+            if (character == characters.end())
+                continue;
+            const auto profile = std::ranges::find(
+                character->profiles, cast.profile_id.value_or(character->defaults.profile_id),
+                &compiled::CharacterPresentationProfile::id);
+            if (profile == character->profiles.end())
+                continue;
+            const auto edges = character_profile_edges(*character, *profile);
+            entry.edges.insert(edges.begin(), edges.end());
+        }
+    };
+
     const auto collect = [&](const auto& self, Node& entry, const std::vector<StageNode>& nodes,
                              std::size_t depth, const std::string& owner,
                              const std::string& owner_code) -> Result<void, Diagnostics> {
@@ -652,6 +715,7 @@ Result<FeatureContractGraph, Diagnostics> FeatureContractGraph::compile(
         declared.emplace_back(id);
         auto& entry = graph.m_nodes[id];
         entry.requires_spatial_3d = stage.space == StageSpace::World3D;
+        append_stage_cast(entry, stage);
         if (id != stage.id)
             return graph_error<FeatureContractGraph>("spatial.invalid_stage",
                                                      "Invalid Stage: " + id.text());
@@ -1031,6 +1095,7 @@ Result<FeatureContractGraph, Diagnostics> FeatureContractGraph::compile(
     for (const auto& [id, stage] : definitions.stages) {
         Node effective;
         effective.requires_spatial_3d = stage.space == StageSpace::World3D;
+        append_stage_cast(effective, stage);
         FeatureClosure identities;
         identities.reachable.insert(id);
         const auto checked = visit_effective_stage_nodes(

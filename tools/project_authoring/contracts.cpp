@@ -98,6 +98,7 @@ const std::set<std::string> implemented_operations{"value.default",
                                                    "asset.attachment-path",
                                                    "asset.validate",
                                                    "character.blink-range",
+                                                   "character.blink-target",
                                                    "hotspot.bounds",
                                                    "hotspot.motion-track",
                                                    "material.application-parameter",
@@ -853,6 +854,11 @@ class Validator {
                 report("morphWeight", "Only set-morph-weight requires a morph weight.");
             if (command.contains("visible") != (action == "set-node-visibility"))
                 report("visible", "Only set-node-visibility requires a visibility value.");
+        } else if (id == "character.blink-target") {
+            if (value && value->is_object() &&
+                value->contains("morphWeights") == value->contains("clip"))
+                issue(errors, path, "semantic." + id,
+                      "Blink requires exactly one morph or clip target.");
         } else if (id == "character.blink-range") {
             if (value && value->is_object() && value->contains("minIntervalMs") &&
                 value->contains("maxIntervalMs") &&

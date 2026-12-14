@@ -14,6 +14,7 @@ export const nativeOperationCatalog = {
   'asset.attachment-path': 'refinement',
   'asset.validate': 'refinement',
   'character.blink-range': 'refinement',
+  'character.blink-target': 'refinement',
   'editor.recovery-pointer': 'refinement',
   'export.android-profile': 'refinement',
   'export.localization-policy': 'refinement',

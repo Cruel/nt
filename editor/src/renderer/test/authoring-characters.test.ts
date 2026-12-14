@@ -47,6 +47,44 @@ describe('authoring characters schema', () => {
     ])
       expect(layered2dBlinkSchema.safeParse(invalid).success).toBe(false);
   });
+  it('validates the model profile shape without admitting layered or ambiguous targets', () => {
+    const profile = {
+      id: 'world',
+      label: 'World',
+      kind: 'model-3d',
+      asset: characterAssetRef('hero-model'),
+      scene: 'Scene',
+      roots: ['Rig'],
+      defaultPoseId: 'idle',
+      poses: [{ id: 'idle', label: 'Idle', clip: 'Idle', morphWeights: { smile: 0.5 } }],
+      layerMasks: { face: ['Head'] },
+      automaticAnimations: {
+        blink: { intervalMs: 3000, morphWeights: { blink: 1 } },
+        speaking: { clip: 'Talk', layerMask: 'face' },
+      },
+    };
+    expect(characterPresentationProfileDataSchema.safeParse(profile).success).toBe(true);
+    for (const invalid of [
+      { ...profile, layers: [] },
+      { ...profile, poses: [{ id: 'idle', label: 'Idle', morphWeights: { smile: 5 } }] },
+      { ...profile, automaticAnimations: { blink: { intervalMs: 3000 } } },
+      {
+        ...profile,
+        automaticAnimations: {
+          blink: { intervalMs: 3000, clip: 'Blink', morphWeights: { blink: 1 } },
+        },
+      },
+      {
+        ...profile,
+        automaticAnimations: {
+          blink: { mode: 'random-range', minIntervalMs: 900, maxIntervalMs: 100, clip: 'Blink' },
+        },
+      },
+      { ...profile, automaticAnimations: { speaking: { clip: 'Talk', morphWeights: { jaw: 1 } } } },
+    ])
+      expect(characterPresentationProfileDataSchema.safeParse(invalid).success).toBe(false);
+  });
+
   it('accepts Animation Visuals in poses and choreography and rejects obsolete sprite inputs', () => {
     const project = createAuthoringProject();
     project.animations.portrait = {

@@ -2183,7 +2183,9 @@ export function canonicalVocabularyGoldenProject(): AuthoringProject {
   renameProject(project, 'golden-canonical-vocabulary', 'Golden Canonical Vocabulary');
 
   const hero = project.characters.hero!.data;
-  hero.profiles[0]!.animationClips.push({
+  const profile = hero.profiles[0]!;
+  if (profile.kind === 'model-3d') throw new Error('Expected layered golden profile.');
+  profile.animationClips.push({
     id: 'nod-clip',
     label: 'Nod',
     clock: 'gameplay',

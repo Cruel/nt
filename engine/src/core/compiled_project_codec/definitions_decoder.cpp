@@ -552,6 +552,341 @@ decode_region_highlight(Decoder& decoder, const nlohmann::json& value, std::stri
     return decode_hotspot_highlight(decoder, value, pointer);
 }
 
+namespace {
+// Character model selectors remain logical names until the selected Model Asset
+// and scene are resolved. The compiled decoder still enforces the strict wire shape.
+struct CharacterModelWireReader {
+    Decoder& decoder;
+    const nlohmann::json& value;
+    std::string path;
+
+    [[nodiscard]] const nlohmann::json* field(const char* name) const
+    {
+        return json_access::member(value, name);
+    }
+    [[nodiscard]] std::optional<std::string> selector(const char* name, bool required = false)
+    {
+        const auto* raw = required ? decoder.member(value, name, path) : field(name);
+        if (!raw)
+            return std::nullopt;
+        const auto result = decoder.string(*raw, pointer_child(path, name));
+        if (result && result->empty()) {
+            decoder.error(k_code_type, "Model selector must not be empty.",
+                          pointer_child(path, name));
+            return std::nullopt;
+        }
+        return result;
+    }
+    [[nodiscard]] double number(const char* name, double fallback, double min, double max,
+                                bool exclusive_min = false)
+    {
+        if (const auto* raw = field(name)) {
+            const auto result = decoder.finite_number(*raw, pointer_child(path, name));
+            if (result && *result >= min && *result <= max && (!exclusive_min || *result > min))
+                return *result;
+            if (result)
+                decoder.error(k_code_number, "Character model number is outside its bounds.",
+                              pointer_child(path, name));
+        }
+        return fallback;
+    }
+    [[nodiscard]] std::uint64_t milliseconds(const char* name, std::uint64_t fallback,
+                                             std::uint64_t min = 0, std::uint64_t max = 10000,
+                                             bool required = false)
+    {
+        const auto* raw = required ? decoder.member(value, name, path) : field(name);
+        if (raw) {
+            const auto result =
+                decoder.unsigned_integer<std::uint64_t>(*raw, pointer_child(path, name));
+            if (result && *result >= min && *result <= max)
+                return *result;
+            if (result)
+                decoder.error(k_code_number, "Character model timing is outside its bounds.",
+                              pointer_child(path, name));
+        }
+        return fallback;
+    }
+    [[nodiscard]] bool boolean(const char* name, bool fallback)
+    {
+        const auto* raw = field(name);
+        return raw ? decoder.boolean(*raw, pointer_child(path, name)).value_or(fallback) : fallback;
+    }
+    [[nodiscard]] bool mode(const char* name, std::string_view first, std::string_view second)
+    {
+        const auto result = selector(name);
+        if (!result || *result == first)
+            return false;
+        if (*result == second)
+            return true;
+        decoder.error(k_code_enum, "Invalid Character model mode.", pointer_child(path, name));
+        return false;
+    }
+    template<class T, class Decode>
+    [[nodiscard]] std::map<std::string, T> map(const char* name, Decode decode)
+    {
+        std::map<std::string, T> result;
+        const auto* raw = field(name);
+        if (!raw)
+            return result;
+        const auto map_path = pointer_child(path, name);
+        if (!raw->is_object()) {
+            decoder.error(k_code_type, "Expected a string-keyed object.", map_path);
+            return result;
+        }
+        for (auto it = raw->begin(); it != raw->end(); ++it) {
+            const auto item_path = pointer_child(map_path, it.key());
+            if (it.key().empty()) {
+                decoder.error(k_code_type, "Model selector must not be empty.", item_path);
+                continue;
+            }
+            if (auto decoded = decode(it.value(), item_path))
+                result.emplace(it.key(), std::move(*decoded));
+        }
+        return result;
+    }
+    [[nodiscard]] std::optional<std::vector<std::string>> strings(const nlohmann::json& raw,
+                                                                  const std::string& where)
+    {
+        auto result = decoder.array<std::string>(
+            raw, where, [&](const auto& item, const auto& p) -> std::optional<std::string> {
+                auto decoded = decoder.string(item, p);
+                if (decoded && decoded->empty()) {
+                    decoder.error(k_code_type, "Model selector must not be empty.", p);
+                    return std::nullopt;
+                }
+                return decoded;
+            });
+        if (result && (result->empty() || result->size() > 512)) {
+            decoder.error(k_code_number, "Model selector list requires 1 to 512 entries.", where);
+            return std::nullopt;
+        }
+        return result;
+    }
+    [[nodiscard]] CharacterModelMorphWeights morphs(double min = -4, double max = 4)
+    {
+        return map<double>("morphWeights", [&](const auto& raw, const auto& p) {
+            auto result = decoder.finite_number(raw, p);
+            if (result && (*result < min || *result > max)) {
+                decoder.error(k_code_number, "Character model morph weight is outside its bounds.",
+                              p);
+                result.reset();
+            }
+            return result;
+        });
+    }
+    [[nodiscard]] CharacterModelMaterials materials()
+    {
+        return map<MaterialApplication>("materialOverrides", [&](const auto& raw, const auto& p) {
+            return decode_material_application(decoder, raw, p);
+        });
+    }
+    [[nodiscard]] CharacterBlinkTiming blink_timing()
+    {
+        CharacterBlinkTiming timing;
+        timing.mode = mode("mode", "interval", "random-range") ? CharacterBlinkMode::RandomRange
+                                                               : CharacterBlinkMode::Interval;
+        constexpr auto max_ms = std::numeric_limits<std::uint64_t>::max();
+        if (timing.mode == CharacterBlinkMode::Interval) {
+            timing.interval_ms = milliseconds("intervalMs", 0, 1, max_ms, true);
+            if (field("minIntervalMs") || field("maxIntervalMs") || field("doubleBlinkChance"))
+                decoder.error(k_code_variant, "Interval blink cannot use random-range fields.",
+                              path);
+        } else {
+            timing.min_interval_ms = milliseconds("minIntervalMs", 0, 100, 60000, true);
+            timing.max_interval_ms = milliseconds("maxIntervalMs", 0, 100, 60000, true);
+            timing.double_blink_chance = number("doubleBlinkChance", 0, 0, 1);
+            if (field("intervalMs"))
+                decoder.error(k_code_variant, "Random-range blink cannot use intervalMs.", path);
+        }
+        if (!valid_character_blink_timing(timing))
+            decoder.error(k_code_number, "Invalid automatic blink timing.", path);
+        return timing;
+    }
+    [[nodiscard]] SpeechSyncMode speech_mode()
+    {
+        if (const auto* raw = field("syncMode"))
+            return decoder
+                .enumeration<SpeechSyncMode>(*raw, pointer_child(path, "syncMode"),
+                                             {{"auto", SpeechSyncMode::Auto},
+                                              {"voice", SpeechSyncMode::Voice},
+                                              {"text", SpeechSyncMode::Text},
+                                              {"always", SpeechSyncMode::Always}})
+                .value_or(SpeechSyncMode::Auto);
+        return SpeechSyncMode::Auto;
+    }
+};
+
+std::optional<CharacterModelBlink> decode_character_model_blink(CharacterModelWireReader r)
+{
+    if (!r.decoder.object(r.value, r.path,
+                          {"mode", "intervalMs", "minIntervalMs", "maxIntervalMs",
+                           "doubleBlinkChance", "closeMs", "holdMs", "openMs", "clip",
+                           "morphWeights"}))
+        return std::nullopt;
+    CharacterModelBlink result;
+    result.timing = r.blink_timing();
+    constexpr auto max_ms = std::numeric_limits<std::uint64_t>::max();
+    result.close_ms = r.milliseconds("closeMs", 70, 1, max_ms);
+    result.hold_ms = r.milliseconds("holdMs", 50, 0, max_ms);
+    result.open_ms = r.milliseconds("openMs", 90, 1, max_ms);
+    if (bool(r.field("clip")) == bool(r.field("morphWeights"))) {
+        r.decoder.error(k_code_variant, "Blink requires exactly one morph or clip target.", r.path);
+        return std::nullopt;
+    }
+    if (r.field("clip")) {
+        const auto clip = r.selector("clip", true);
+        if (!clip)
+            return std::nullopt;
+        result.target = *clip;
+    } else
+        result.target = r.morphs(0, 1);
+    return result;
+}
+
+std::optional<CharacterModelSpeaking> decode_character_model_speaking(CharacterModelWireReader r)
+{
+    const bool clip_target = r.field("clip") != nullptr;
+    if (clip_target) {
+        if (!r.decoder.object(r.value, r.path, {"clip", "layerMask", "syncMode", "voiceThreshold"}))
+            return std::nullopt;
+    } else if (!r.decoder.object(
+                   r.value, r.path,
+                   {"morphWeights", "syncMode", "voiceThreshold", "attackMs", "releaseMs", "gain"}))
+        return std::nullopt;
+    CharacterModelSpeaking result;
+    result.sync_mode = r.speech_mode();
+    result.voice_threshold = r.number("voiceThreshold", .04, .005, .5);
+    if (clip_target) {
+        const auto clip = r.selector("clip", true);
+        if (!clip)
+            return std::nullopt;
+        result.target = CharacterModelClip{*clip, r.selector("layerMask")};
+    } else {
+        if (!r.decoder.member(r.value, "morphWeights", r.path))
+            return std::nullopt;
+        result.target = CharacterModelSpeechMorphs{
+            r.morphs(0, 1), r.number("attackMs", 35, 0, 1000), r.number("releaseMs", 120, 0, 2000),
+            r.number("gain", 1, 0, 16, true)};
+    }
+    return result;
+}
+
+std::optional<CharacterPose>
+decode_character_model_pose(Decoder& decoder, const nlohmann::json& value, const std::string& path)
+{
+    if (!decoder.object(
+            value, path,
+            {"id", "clip", "loopMode", "rate", "nodeOverrides", "morphWeights", "fadeMs"}))
+        return std::nullopt;
+    const auto* id_value = decoder.member(value, "id", path);
+    auto id =
+        id_value ? decoder.id<CharacterPoseId>(*id_value, pointer_child(path, "id")) : std::nullopt;
+    if (!id)
+        return std::nullopt;
+    CharacterModelWireReader r{decoder, value, path};
+    CharacterModelPose pose;
+    pose.clip = r.selector("clip");
+    if (const auto* loop = r.field("loopMode"))
+        pose.loop_mode =
+            decoder
+                .enumeration<MotionTrackLoop>(*loop, pointer_child(path, "loopMode"),
+                                              {{"loop", MotionTrackLoop::Loop},
+                                               {"once", MotionTrackLoop::Once},
+                                               {"ping-pong", MotionTrackLoop::PingPong}})
+                .value_or(MotionTrackLoop::Loop);
+    pose.rate = r.number("rate", 1, 0, 64, true);
+    pose.fade_ms = r.milliseconds("fadeMs", 0);
+    pose.morph_weights = r.morphs();
+    pose.node_overrides = r.map<CharacterModelNodeOverride>(
+        "nodeOverrides",
+        [&](const auto& raw, const auto& p) -> std::optional<CharacterModelNodeOverride> {
+            if (!decoder.object(raw, p, {"position", "rotationDeg", "scale", "mode"}))
+                return std::nullopt;
+            auto spatial = raw;
+            spatial.erase("mode");
+            const auto decoded = decode_spatial_transform(decoder, spatial, p);
+            CharacterModelNodeOverride result;
+            if (raw.contains("position"))
+                result.transform.position = decoded.position;
+            if (raw.contains("rotationDeg"))
+                result.transform.rotation = decoded.rotation;
+            if (raw.contains("scale"))
+                result.transform.scale = decoded.scale;
+            result.additive =
+                CharacterModelWireReader{decoder, raw, p}.mode("mode", "replace", "additive");
+            return result;
+        });
+    return CharacterPose{*id, {}, std::move(pose)};
+}
+
+std::optional<CharacterPresentationProfile>
+decode_character_model_profile(Decoder& decoder, const nlohmann::json& value,
+                               const std::string& path)
+{
+    if (!decoder.object(value, path,
+                        {"kind", "id", "asset", "scene", "roots", "transform", "materialOverrides",
+                         "layerMasks", "castShadows", "receiveShadows", "defaultPoseId", "poses",
+                         "automaticAnimations"}))
+        return std::nullopt;
+    const auto* id_value = decoder.member(value, "id", path);
+    const auto* asset_value = decoder.member(value, "asset", path);
+    const auto* default_value = decoder.member(value, "defaultPoseId", path);
+    const auto* poses_value = decoder.member(value, "poses", path);
+    auto id = id_value
+                  ? decoder.id<CharacterPresentationProfileId>(*id_value, pointer_child(path, "id"))
+                  : std::nullopt;
+    auto asset = asset_value ? decode_reference<AssetId>(decoder, *asset_value,
+                                                         pointer_child(path, "asset"), "asset")
+                             : std::nullopt;
+    auto default_pose =
+        default_value
+            ? decoder.id<CharacterPoseId>(*default_value, pointer_child(path, "defaultPoseId"))
+            : std::nullopt;
+    auto poses =
+        poses_value
+            ? decoder.array<CharacterPose>(*poses_value, pointer_child(path, "poses"),
+                                           [&](const auto& raw, const auto& p) {
+                                               return decode_character_model_pose(decoder, raw, p);
+                                           })
+            : std::nullopt;
+    if (!id || !asset || !default_pose || !poses)
+        return std::nullopt;
+    decoder.duplicate_ids(
+        *poses, pointer_child(path, "poses"),
+        [](const CharacterPose& pose) -> const CharacterPoseId& { return pose.id; });
+    CharacterModelWireReader r{decoder, value, path};
+    CharacterModelProfile model{.asset = *asset};
+    model.scene = r.selector("scene");
+    if (const auto* roots = r.field("roots"))
+        model.roots = r.strings(*roots, pointer_child(path, "roots"));
+    if (const auto* transform = r.field("transform")) {
+        const auto p = pointer_child(path, "transform");
+        if (decoder.object(*transform, p, {"position", "rotationDeg", "scale"}))
+            model.transform = decode_spatial_transform(decoder, *transform, p);
+    }
+    model.material_overrides = r.materials();
+    model.layer_masks = r.map<std::vector<std::string>>(
+        "layerMasks", [&](const auto& raw, const auto& p) { return r.strings(raw, p); });
+    model.cast_shadows = r.boolean("castShadows", true);
+    model.receive_shadows = r.boolean("receiveShadows", true);
+    if (const auto* automatic = r.field("automaticAnimations")) {
+        const auto p = pointer_child(path, "automaticAnimations");
+        if (decoder.object(*automatic, p, {"blink", "speaking"})) {
+            if (const auto* blink = decoder.member(*automatic, "blink", p);
+                blink && !blink->is_null())
+                model.blink =
+                    decode_character_model_blink({decoder, *blink, pointer_child(p, "blink")});
+            if (const auto* speech = decoder.member(*automatic, "speaking", p);
+                speech && !speech->is_null())
+                model.speaking = decode_character_model_speaking(
+                    {decoder, *speech, pointer_child(p, "speaking")});
+        }
+    }
+    return CharacterPresentationProfile{*id, {}, *default_pose,   std::move(*poses),
+                                        {},  {}, std::move(model)};
+}
+} // namespace
+
 std::optional<CharacterDefinition> decode_character(Decoder& decoder, const nlohmann::json& value,
                                                     std::string_view pointer)
 {
@@ -826,6 +1161,8 @@ std::optional<CharacterDefinition> decode_character(Decoder& decoder, const nloh
                   *profiles_value, pointer_child(pointer, "profiles"),
                   [&](const nlohmann::json& profile, const std::string& profile_pointer)
                       -> std::optional<CharacterPresentationProfile> {
+                      if (json_access::member(profile, "kind") && profile.at("kind") == "model-3d")
+                          return decode_character_model_profile(decoder, profile, profile_pointer);
                       if (!decoder.object(profile, profile_pointer,
                                           {"animationClips", "automaticAnimations", "defaultPoseId",
                                            "id", "kind", "layers", "poses"}))
@@ -1241,8 +1578,44 @@ std::optional<CharacterDefinition> decode_character(Decoder& decoder, const nloh
                   })
             : std::nullopt;
     const auto decode_profile_overrides =
-        [&](const nlohmann::json& profile,
-            const std::string& profile_pointer) -> std::optional<CharacterProfileLayerOverrides> {
+        [&](const nlohmann::json& profile, const std::string& profile_pointer,
+            bool appearance) -> std::optional<CharacterProfileLayerOverrides> {
+        if (!json_access::member(profile, "layers")) {
+            const bool valid =
+                appearance ? decoder.object(profile, profile_pointer,
+                                            {"profileId", "morphWeights", "materialOverrides",
+                                             "nodeVisibility"})
+                           : decoder.object(profile, profile_pointer,
+                                            {"profileId", "morphWeights", "materialOverrides",
+                                             "clip", "layerMask", "fadeMs"});
+            if (!valid)
+                return std::nullopt;
+            const auto* id_value = decoder.member(profile, "profileId", profile_pointer);
+            auto id = id_value ? decoder.id<CharacterPresentationProfileId>(
+                                     *id_value, pointer_child(profile_pointer, "profileId"))
+                               : std::nullopt;
+            if (!id)
+                return std::nullopt;
+            CharacterModelWireReader r{decoder, profile, profile_pointer};
+            CharacterProfileLayerOverrides::ModelOverrides model;
+            model.morph_weights = r.morphs();
+            model.material_overrides = r.materials();
+            if (appearance) {
+                model.node_visibility =
+                    r.map<bool>("nodeVisibility", [&](const auto& raw, const auto& p) {
+                        return decoder.boolean(raw, p);
+                    });
+                if (model.node_visibility.size() > 512)
+                    decoder.error(k_code_number,
+                                  "Model node visibility supports at most 512 nodes.",
+                                  pointer_child(profile_pointer, "nodeVisibility"));
+            } else {
+                model.clip = r.selector("clip");
+                model.layer_mask = r.selector("layerMask");
+                model.fade_ms = r.milliseconds("fadeMs", 0);
+            }
+            return CharacterProfileLayerOverrides{*id, {}, std::move(model)};
+        }
         if (!decoder.object(profile, profile_pointer, {"layers", "profileId"}))
             return std::nullopt;
         const auto* profile_id_value = decoder.member(profile, "profileId", profile_pointer);
@@ -1343,7 +1716,9 @@ std::optional<CharacterDefinition> decode_character(Decoder& decoder, const nloh
                           profiles_value
                               ? decoder.array<CharacterProfileLayerOverrides>(
                                     *profiles_value, pointer_child(expression_pointer, "profiles"),
-                                    decode_profile_overrides)
+                                    [&](const auto& raw, const auto& p) {
+                                        return decode_profile_overrides(raw, p, false);
+                                    })
                               : std::nullopt;
                       if (!id || !profile_overrides)
                           return std::nullopt;
@@ -1372,7 +1747,9 @@ std::optional<CharacterDefinition> decode_character(Decoder& decoder, const nloh
                           profiles_value
                               ? decoder.array<CharacterProfileLayerOverrides>(
                                     *profiles_value, pointer_child(appearance_pointer, "profiles"),
-                                    decode_profile_overrides)
+                                    [&](const auto& raw, const auto& p) {
+                                        return decode_profile_overrides(raw, p, true);
+                                    })
                               : std::nullopt;
                       if (!id || !profile_overrides)
                           return std::nullopt;
@@ -1383,252 +1760,459 @@ std::optional<CharacterDefinition> decode_character(Decoder& decoder, const nloh
                       return CharacterAppearance{std::move(*id), std::move(*profile_overrides)};
                   })
             : std::nullopt;
-    auto gestures =
-        gestures_value
-            ? decoder.array<CharacterGesture>(
-                  *gestures_value, pointer_child(pointer, "gestures"),
-                  [&](const nlohmann::json& gesture,
-                      const std::string& gesture_pointer) -> std::optional<CharacterGesture> {
-                      if (!decoder.object(gesture, gesture_pointer, {"id", "profiles"}))
-                          return std::nullopt;
-                      const auto* id_value = decoder.member(gesture, "id", gesture_pointer);
-                      const auto* profiles_value =
-                          decoder.member(gesture, "profiles", gesture_pointer);
-                      auto id = id_value ? decoder.id<CharacterGestureId>(
-                                               *id_value, pointer_child(gesture_pointer, "id"))
-                                         : std::nullopt;
-                      auto gesture_profiles =
-                          profiles_value
-                              ? decoder.array<CharacterGestureProfile>(
-                                    *profiles_value, pointer_child(gesture_pointer, "profiles"),
-                                    [&](const nlohmann::json& profile,
-                                        const std::string& profile_pointer)
-                                        -> std::optional<CharacterGestureProfile> {
-                                        if (!decoder.object(profile, profile_pointer,
-                                                            {"clipId", "cues", "profileId"}))
-                                            return std::nullopt;
-                                        const auto* profile_id_value =
-                                            decoder.member(profile, "profileId", profile_pointer);
-                                        const auto* clip_id_value =
-                                            decoder.member(profile, "clipId", profile_pointer);
-                                        const auto* cues_value =
-                                            decoder.member(profile, "cues", profile_pointer);
-                                        auto profile_id =
-                                            profile_id_value
-                                                ? decoder.id<CharacterPresentationProfileId>(
-                                                      *profile_id_value,
-                                                      pointer_child(profile_pointer, "profileId"))
-                                                : std::nullopt;
-                                        auto clip_id =
-                                            clip_id_value
-                                                ? decoder.id<CharacterAnimationClipId>(
-                                                      *clip_id_value,
-                                                      pointer_child(profile_pointer, "clipId"))
-                                                : std::nullopt;
-                                        auto cues =
-                                            cues_value
-                                                ? decoder.array<CharacterGestureCue>(
-                                                      *cues_value,
-                                                      pointer_child(profile_pointer, "cues"),
-                                                      [&](const nlohmann::json& cue,
-                                                          const std::string& cue_pointer)
-                                                          -> std::optional<CharacterGestureCue> {
-                                                          if (!cue.is_object()) {
-                                                              decoder.error(
-                                                                  k_code_type,
-                                                                  "Expected a gesture cue object.",
-                                                                  cue_pointer);
-                                                              return std::nullopt;
-                                                          }
-                                                          const auto* kind_value = decoder.member(
-                                                              cue, "kind", cue_pointer);
-                                                          auto kind =
-                                                              kind_value
-                                                                  ? decoder.string(
-                                                                        *kind_value,
-                                                                        pointer_child(cue_pointer,
-                                                                                      "kind"))
-                                                                  : std::nullopt;
-                                                          if (!kind)
-                                                              return std::nullopt;
-                                                          if (*kind == "presentation") {
-                                                              if (!decoder.object(cue, cue_pointer,
-                                                                                  {"atMs", "event",
-                                                                                   "id", "kind"}))
-                                                                  return std::nullopt;
-                                                              const auto* cue_id_value =
-                                                                  decoder.member(cue, "id",
-                                                                                 cue_pointer);
-                                                              const auto* at_value = decoder.member(
-                                                                  cue, "atMs", cue_pointer);
-                                                              const auto* event_value =
-                                                                  decoder.member(cue, "event",
-                                                                                 cue_pointer);
-                                                              auto cue_id =
-                                                                  cue_id_value
-                                                                      ? decoder.id<
-                                                                            CharacterGestureCueId>(
-                                                                            *cue_id_value,
-                                                                            pointer_child(
-                                                                                cue_pointer, "id"))
-                                                                      : std::nullopt;
-                                                              auto at =
-                                                                  at_value
-                                                                      ? decoder.unsigned_integer<
-                                                                            std::uint64_t>(
-                                                                            *at_value,
-                                                                            pointer_child(
-                                                                                cue_pointer,
-                                                                                "atMs"))
-                                                                      : std::nullopt;
-                                                              auto event =
-                                                                  event_value
-                                                                      ? decoder.id<
-                                                                            CharacterGestureEventId>(
-                                                                            *event_value,
-                                                                            pointer_child(
-                                                                                cue_pointer,
-                                                                                "event"))
-                                                                      : std::nullopt;
-                                                              if (!cue_id || !at || !event)
-                                                                  return std::nullopt;
-                                                              return CharacterPresentationGestureCue{
-                                                                  std::move(*cue_id), *at,
-                                                                  std::move(*event)};
-                                                          }
-                                                          if (*kind == "audio") {
-                                                              if (!decoder.object(cue, cue_pointer,
-                                                                                  {"asset", "atMs",
-                                                                                   "gain", "id",
-                                                                                   "kind", "pan"}))
-                                                                  return std::nullopt;
-                                                              const auto* cue_id_value =
-                                                                  decoder.member(cue, "id",
-                                                                                 cue_pointer);
-                                                              const auto* at_value = decoder.member(
-                                                                  cue, "atMs", cue_pointer);
-                                                              const auto* asset_value =
-                                                                  decoder.member(cue, "asset",
-                                                                                 cue_pointer);
-                                                              const auto* gain_value =
-                                                                  decoder.member(cue, "gain",
-                                                                                 cue_pointer);
-                                                              const auto* pan_value =
-                                                                  decoder.member(cue, "pan",
-                                                                                 cue_pointer);
-                                                              auto cue_id =
-                                                                  cue_id_value
-                                                                      ? decoder.id<
-                                                                            CharacterGestureCueId>(
-                                                                            *cue_id_value,
-                                                                            pointer_child(
-                                                                                cue_pointer, "id"))
-                                                                      : std::nullopt;
-                                                              auto at =
-                                                                  at_value
-                                                                      ? decoder.unsigned_integer<
-                                                                            std::uint64_t>(
-                                                                            *at_value,
-                                                                            pointer_child(
-                                                                                cue_pointer,
-                                                                                "atMs"))
-                                                                      : std::nullopt;
-                                                              auto asset =
-                                                                  asset_value
-                                                                      ? decode_reference<AssetId>(
-                                                                            decoder, *asset_value,
-                                                                            pointer_child(
-                                                                                cue_pointer,
-                                                                                "asset"),
-                                                                            "asset")
-                                                                      : std::nullopt;
-                                                              auto gain =
-                                                                  gain_value
-                                                                      ? decoder.finite_number(
-                                                                            *gain_value,
-                                                                            pointer_child(
-                                                                                cue_pointer,
-                                                                                "gain"))
-                                                                      : std::nullopt;
-                                                              auto pan =
-                                                                  pan_value
-                                                                      ? decoder.finite_number(
-                                                                            *pan_value,
-                                                                            pointer_child(
-                                                                                cue_pointer, "pan"))
-                                                                      : std::nullopt;
-                                                              if (gain &&
-                                                                  (*gain < 0.0 || *gain > 1.0)) {
-                                                                  decoder.error(
-                                                                      k_code_number,
-                                                                      "Gesture audio gain must be "
-                                                                      "in "
-                                                                      "[0, 1].",
-                                                                      pointer_child(cue_pointer,
-                                                                                    "gain"));
-                                                                  gain.reset();
-                                                              }
-                                                              if (pan &&
-                                                                  (*pan < -1.0 || *pan > 1.0)) {
-                                                                  decoder.error(
-                                                                      k_code_number,
-                                                                      "Gesture audio pan must be "
-                                                                      "in "
-                                                                      "[-1, 1].",
-                                                                      pointer_child(cue_pointer,
-                                                                                    "pan"));
-                                                                  pan.reset();
-                                                              }
-                                                              if (!cue_id || !at || !asset ||
-                                                                  !gain || !pan)
-                                                                  return std::nullopt;
-                                                              return CharacterAudioGestureCue{
-                                                                  std::move(*cue_id), *at,
-                                                                  std::move(*asset), *gain, *pan};
-                                                          }
-                                                          decoder.error(
-                                                              k_code_variant,
-                                                              "Unknown gesture cue variant '" +
-                                                                  *kind + "'.",
-                                                              pointer_child(cue_pointer, "kind"));
-                                                          return std::nullopt;
-                                                      })
-                                                : std::nullopt;
-                                        if (!profile_id || !clip_id || !cues)
-                                            return std::nullopt;
-                                        decoder.duplicate_ids(
-                                            *cues, pointer_child(profile_pointer, "cues"),
-                                            [](const CharacterGestureCue& cue)
-                                                -> const CharacterGestureCueId& {
-                                                return std::visit(
-                                                    [](const auto& value)
-                                                        -> const CharacterGestureCueId& {
-                                                        return value.id;
-                                                    },
-                                                    cue);
-                                            });
-                                        return CharacterGestureProfile{std::move(*profile_id),
-                                                                       std::move(*clip_id),
-                                                                       std::move(*cues)};
-                                    })
-                              : std::nullopt;
-                      if (!id || !gesture_profiles)
-                          return std::nullopt;
-                      decoder.duplicate_ids(
-                          *gesture_profiles, pointer_child(gesture_pointer, "profiles"),
-                          [](const CharacterGestureProfile& item)
-                              -> const CharacterPresentationProfileId& { return item.profile_id; });
-                      return CharacterGesture{std::move(*id), std::move(*gesture_profiles)};
-                  })
-            : std::optional<std::vector<CharacterGesture>>{std::in_place};
+    auto
+        gestures =
+            gestures_value
+                ? decoder
+                      .array<CharacterGesture>(
+                          *gestures_value, pointer_child(pointer, "gestures"),
+                          [&](const nlohmann::json& gesture, const std::string& gesture_pointer)
+                              -> std::optional<CharacterGesture> {
+                              if (!decoder.object(gesture, gesture_pointer, {"id", "profiles"}))
+                                  return std::nullopt;
+                              const auto* id_value = decoder.member(gesture, "id", gesture_pointer);
+                              const auto* profiles_value =
+                                  decoder.member(gesture, "profiles", gesture_pointer);
+                              auto id = id_value
+                                            ? decoder.id<CharacterGestureId>(
+                                                  *id_value, pointer_child(gesture_pointer, "id"))
+                                            : std::nullopt;
+                              auto gesture_profiles =
+                                  profiles_value
+                                      ? decoder.array<CharacterGestureProfile>(
+                                            *profiles_value,
+                                            pointer_child(gesture_pointer, "profiles"),
+                                            [&](const nlohmann::json& profile,
+                                                const std::string& profile_pointer) -> std::
+                                                                                        optional<
+                                                                                            CharacterGestureProfile> {
+                                                                                            const bool model =
+                                                                                                json_access::member(
+                                                                                                    profile,
+                                                                                                    "clip") !=
+                                                                                                nullptr;
+                                                                                            const bool valid =
+                                                                                                model
+                                                                                                    ? decoder
+                                                                                                          .object(
+                                                                                                              profile,
+                                                                                                              profile_pointer,
+                                                                                                              {"clip",
+                                                                                                               "layerMask",
+                                                                                                               "fadeInMs",
+                                                                                                               "fadeOutMs",
+                                                                                                               "cues",
+                                                                                                               "profileId"})
+                                                                                                    : decoder
+                                                                                                          .object(
+                                                                                                              profile,
+                                                                                                              profile_pointer,
+                                                                                                              {"clipId",
+                                                                                                               "cues",
+                                                                                                               "profileId"});
+                                                                                            if (!valid)
+                                                                                                return std::
+                                                                                                    nullopt;
+                                                                                            const auto* profile_id_value =
+                                                                                                decoder
+                                                                                                    .member(
+                                                                                                        profile,
+                                                                                                        "profileId",
+                                                                                                        profile_pointer);
+                                                                                            const auto* clip_id_value =
+                                                                                                model
+                                                                                                    ? nullptr
+                                                                                                    : decoder
+                                                                                                          .member(
+                                                                                                              profile,
+                                                                                                              "clipId",
+                                                                                                              profile_pointer);
+                                                                                            const auto* cues_value =
+                                                                                                decoder
+                                                                                                    .member(
+                                                                                                        profile,
+                                                                                                        "cues",
+                                                                                                        profile_pointer);
+                                                                                            auto profile_id =
+                                                                                                profile_id_value
+                                                                                                    ? decoder
+                                                                                                          .id<CharacterPresentationProfileId>(
+                                                                                                              *profile_id_value,
+                                                                                                              pointer_child(
+                                                                                                                  profile_pointer,
+                                                                                                                  "profileId"))
+                                                                                                    : std::
+                                                                                                          nullopt;
+                                                                                            auto clip_id =
+                                                                                                clip_id_value
+                                                                                                    ? decoder
+                                                                                                          .id<CharacterAnimationClipId>(
+                                                                                                              *clip_id_value,
+                                                                                                              pointer_child(
+                                                                                                                  profile_pointer,
+                                                                                                                  "clipId"))
+                                                                                                    : std::
+                                                                                                          nullopt;
+                                                                                            auto cues =
+                                                                                                cues_value
+                                                                                                    ? decoder
+                                                                                                          .array<
+                                                                                                              CharacterGestureCue>(
+                                                                                                              *cues_value,
+                                                                                                              pointer_child(
+                                                                                                                  profile_pointer,
+                                                                                                                  "cues"),
+                                                                                                              [&](const nlohmann::
+                                                                                                                      json&
+                                                                                                                          cue,
+                                                                                                                  const std::
+                                                                                                                      string&
+                                                                                                                          cue_pointer) -> std::
+                                                                                                                                           optional<
+                                                                                                                                               CharacterGestureCue> {
+                                                                                                                                               if (!cue.is_object()) {
+                                                                                                                                                   decoder
+                                                                                                                                                       .error(
+                                                                                                                                                           k_code_type,
+                                                                                                                                                           "Expected a gesture cue object.",
+                                                                                                                                                           cue_pointer);
+                                                                                                                                                   return std::
+                                                                                                                                                       nullopt;
+                                                                                                                                               }
+                                                                                                                                               const auto* kind_value =
+                                                                                                                                                   decoder
+                                                                                                                                                       .member(
+                                                                                                                                                           cue,
+                                                                                                                                                           "kind",
+                                                                                                                                                           cue_pointer);
+                                                                                                                                               auto kind =
+                                                                                                                                                   kind_value
+                                                                                                                                                       ? decoder
+                                                                                                                                                             .string(
+                                                                                                                                                                 *kind_value,
+                                                                                                                                                                 pointer_child(
+                                                                                                                                                                     cue_pointer,
+                                                                                                                                                                     "kind"))
+                                                                                                                                                       : std::
+                                                                                                                                                             nullopt;
+                                                                                                                                               if (!kind)
+                                                                                                                                                   return std::
+                                                                                                                                                       nullopt;
+                                                                                                                                               if (*kind ==
+                                                                                                                                                   "presentation") {
+                                                                                                                                                   if (!decoder
+                                                                                                                                                            .object(
+                                                                                                                                                                cue,
+                                                                                                                                                                cue_pointer,
+                                                                                                                                                                {"atMs",
+                                                                                                                                                                 "event",
+                                                                                                                                                                 "id",
+                                                                                                                                                                 "kind"}))
+                                                                                                                                                       return std::
+                                                                                                                                                           nullopt;
+                                                                                                                                                   const auto* cue_id_value =
+                                                                                                                                                       decoder
+                                                                                                                                                           .member(
+                                                                                                                                                               cue,
+                                                                                                                                                               "id",
+                                                                                                                                                               cue_pointer);
+                                                                                                                                                   const auto* at_value =
+                                                                                                                                                       decoder
+                                                                                                                                                           .member(
+                                                                                                                                                               cue,
+                                                                                                                                                               "atMs",
+                                                                                                                                                               cue_pointer);
+                                                                                                                                                   const auto* event_value =
+                                                                                                                                                       decoder
+                                                                                                                                                           .member(
+                                                                                                                                                               cue,
+                                                                                                                                                               "event",
+                                                                                                                                                               cue_pointer);
+                                                                                                                                                   auto cue_id =
+                                                                                                                                                       cue_id_value
+                                                                                                                                                           ? decoder
+                                                                                                                                                                 .id<CharacterGestureCueId>(
+                                                                                                                                                                     *cue_id_value,
+                                                                                                                                                                     pointer_child(
+                                                                                                                                                                         cue_pointer,
+                                                                                                                                                                         "id"))
+                                                                                                                                                           : std::
+                                                                                                                                                                 nullopt;
+                                                                                                                                                   auto at =
+                                                                                                                                                       at_value
+                                                                                                                                                           ? decoder
+                                                                                                                                                                 .unsigned_integer<
+                                                                                                                                                                     std::
+                                                                                                                                                                         uint64_t>(
+                                                                                                                                                                     *at_value,
+                                                                                                                                                                     pointer_child(
+                                                                                                                                                                         cue_pointer,
+                                                                                                                                                                         "atMs"))
+                                                                                                                                                           : std::
+                                                                                                                                                                 nullopt;
+                                                                                                                                                   auto event =
+                                                                                                                                                       event_value
+                                                                                                                                                           ? decoder
+                                                                                                                                                                 .id<CharacterGestureEventId>(
+                                                                                                                                                                     *event_value,
+                                                                                                                                                                     pointer_child(
+                                                                                                                                                                         cue_pointer,
+                                                                                                                                                                         "event"))
+                                                                                                                                                           : std::
+                                                                                                                                                                 nullopt;
+                                                                                                                                                   if (!cue_id ||
+                                                                                                                                                       !at ||
+                                                                                                                                                       !event)
+                                                                                                                                                       return std::
+                                                                                                                                                           nullopt;
+                                                                                                                                                   return CharacterPresentationGestureCue{
+                                                                                                                                                       std::move(
+                                                                                                                                                           *cue_id),
+                                                                                                                                                       *at,
+                                                                                                                                                       std::move(
+                                                                                                                                                           *event)};
+                                                                                                                                               }
+                                                                                                                                               if (*kind ==
+                                                                                                                                                   "audio") {
+                                                                                                                                                   if (!decoder
+                                                                                                                                                            .object(
+                                                                                                                                                                cue,
+                                                                                                                                                                cue_pointer,
+                                                                                                                                                                {"asset",
+                                                                                                                                                                 "atMs",
+                                                                                                                                                                 "gain",
+                                                                                                                                                                 "id",
+                                                                                                                                                                 "kind",
+                                                                                                                                                                 "pan"}))
+                                                                                                                                                       return std::
+                                                                                                                                                           nullopt;
+                                                                                                                                                   const auto* cue_id_value =
+                                                                                                                                                       decoder
+                                                                                                                                                           .member(
+                                                                                                                                                               cue,
+                                                                                                                                                               "id",
+                                                                                                                                                               cue_pointer);
+                                                                                                                                                   const auto* at_value =
+                                                                                                                                                       decoder
+                                                                                                                                                           .member(
+                                                                                                                                                               cue,
+                                                                                                                                                               "atMs",
+                                                                                                                                                               cue_pointer);
+                                                                                                                                                   const auto* asset_value =
+                                                                                                                                                       decoder
+                                                                                                                                                           .member(
+                                                                                                                                                               cue,
+                                                                                                                                                               "asset",
+                                                                                                                                                               cue_pointer);
+                                                                                                                                                   const auto* gain_value =
+                                                                                                                                                       decoder
+                                                                                                                                                           .member(
+                                                                                                                                                               cue,
+                                                                                                                                                               "gain",
+                                                                                                                                                               cue_pointer);
+                                                                                                                                                   const auto* pan_value =
+                                                                                                                                                       decoder
+                                                                                                                                                           .member(
+                                                                                                                                                               cue,
+                                                                                                                                                               "pan",
+                                                                                                                                                               cue_pointer);
+                                                                                                                                                   auto cue_id =
+                                                                                                                                                       cue_id_value
+                                                                                                                                                           ? decoder
+                                                                                                                                                                 .id<CharacterGestureCueId>(
+                                                                                                                                                                     *cue_id_value,
+                                                                                                                                                                     pointer_child(
+                                                                                                                                                                         cue_pointer,
+                                                                                                                                                                         "id"))
+                                                                                                                                                           : std::
+                                                                                                                                                                 nullopt;
+                                                                                                                                                   auto at =
+                                                                                                                                                       at_value
+                                                                                                                                                           ? decoder
+                                                                                                                                                                 .unsigned_integer<
+                                                                                                                                                                     std::
+                                                                                                                                                                         uint64_t>(
+                                                                                                                                                                     *at_value,
+                                                                                                                                                                     pointer_child(
+                                                                                                                                                                         cue_pointer,
+                                                                                                                                                                         "atMs"))
+                                                                                                                                                           : std::
+                                                                                                                                                                 nullopt;
+                                                                                                                                                   auto asset =
+                                                                                                                                                       asset_value
+                                                                                                                                                           ? decode_reference<
+                                                                                                                                                                 AssetId>(
+                                                                                                                                                                 decoder,
+                                                                                                                                                                 *asset_value,
+                                                                                                                                                                 pointer_child(
+                                                                                                                                                                     cue_pointer,
+                                                                                                                                                                     "asset"),
+                                                                                                                                                                 "asset")
+                                                                                                                                                           : std::
+                                                                                                                                                                 nullopt;
+                                                                                                                                                   auto gain =
+                                                                                                                                                       gain_value
+                                                                                                                                                           ? decoder
+                                                                                                                                                                 .finite_number(
+                                                                                                                                                                     *gain_value,
+                                                                                                                                                                     pointer_child(
+                                                                                                                                                                         cue_pointer,
+                                                                                                                                                                         "gain"))
+                                                                                                                                                           : std::
+                                                                                                                                                                 nullopt;
+                                                                                                                                                   auto pan =
+                                                                                                                                                       pan_value
+                                                                                                                                                           ? decoder
+                                                                                                                                                                 .finite_number(
+                                                                                                                                                                     *pan_value,
+                                                                                                                                                                     pointer_child(
+                                                                                                                                                                         cue_pointer,
+                                                                                                                                                                         "pan"))
+                                                                                                                                                           : std::
+                                                                                                                                                                 nullopt;
+                                                                                                                                                   if (gain &&
+                                                                                                                                                       (*gain <
+                                                                                                                                                            0.0 ||
+                                                                                                                                                        *gain >
+                                                                                                                                                            1.0)) {
+                                                                                                                                                       decoder
+                                                                                                                                                           .error(
+                                                                                                                                                               k_code_number,
+                                                                                                                                                               "Gesture audio gain must be "
+                                                                                                                                                               "in "
+                                                                                                                                                               "[0, 1].",
+                                                                                                                                                               pointer_child(
+                                                                                                                                                                   cue_pointer,
+                                                                                                                                                                   "gain"));
+                                                                                                                                                       gain.reset();
+                                                                                                                                                   }
+                                                                                                                                                   if (pan &&
+                                                                                                                                                       (*pan <
+                                                                                                                                                            -1.0 ||
+                                                                                                                                                        *pan >
+                                                                                                                                                            1.0)) {
+                                                                                                                                                       decoder
+                                                                                                                                                           .error(
+                                                                                                                                                               k_code_number,
+                                                                                                                                                               "Gesture audio pan must be "
+                                                                                                                                                               "in "
+                                                                                                                                                               "[-1, 1].",
+                                                                                                                                                               pointer_child(
+                                                                                                                                                                   cue_pointer,
+                                                                                                                                                                   "pan"));
+                                                                                                                                                       pan.reset();
+                                                                                                                                                   }
+                                                                                                                                                   if (!cue_id ||
+                                                                                                                                                       !at ||
+                                                                                                                                                       !asset ||
+                                                                                                                                                       !gain ||
+                                                                                                                                                       !pan)
+                                                                                                                                                       return std::
+                                                                                                                                                           nullopt;
+                                                                                                                                                   return CharacterAudioGestureCue{
+                                                                                                                                                       std::move(
+                                                                                                                                                           *cue_id),
+                                                                                                                                                       *at,
+                                                                                                                                                       std::move(
+                                                                                                                                                           *asset),
+                                                                                                                                                       *gain,
+                                                                                                                                                       *pan};
+                                                                                                                                               }
+                                                                                                                                               decoder
+                                                                                                                                                   .error(
+                                                                                                                                                       k_code_variant,
+                                                                                                                                                       "Unknown gesture cue variant '" +
+                                                                                                                                                           *kind +
+                                                                                                                                                           "'.",
+                                                                                                                                                       pointer_child(
+                                                                                                                                                           cue_pointer,
+                                                                                                                                                           "kind"));
+                                                                                                                                               return std::
+                                                                                                                                                   nullopt;
+                                                                                                                                           })
+                                                                                                    : std::
+                                                                                                          nullopt;
+                                                                                            if (!profile_id ||
+                                                                                                (!model &&
+                                                                                                 !clip_id) ||
+                                                                                                !cues)
+                                                                                                return std::
+                                                                                                    nullopt;
+                                                                                            decoder.duplicate_ids(
+                                                                                                *cues,
+                                                                                                pointer_child(
+                                                                                                    profile_pointer,
+                                                                                                    "cues"),
+                                                                                                [](const CharacterGestureCue&
+                                                                                                       cue)
+                                                                                                    -> const CharacterGestureCueId& {
+                                                                                                    return std::visit(
+                                                                                                        [](const auto&
+                                                                                                               value)
+                                                                                                            -> const CharacterGestureCueId& {
+                                                                                                            return value
+                                                                                                                .id;
+                                                                                                        },
+                                                                                                        cue);
+                                                                                                });
+                                                                                            CharacterGestureProfile result{
+                                                                                                std::move(
+                                                                                                    *profile_id),
+                                                                                                std::move(
+                                                                                                    clip_id),
+                                                                                                std::move(
+                                                                                                    *cues)};
+                                                                                            if (model) {
+                                                                                                CharacterModelWireReader
+                                                                                                    r{decoder,
+                                                                                                      profile,
+                                                                                                      profile_pointer};
+                                                                                                auto clip =
+                                                                                                    r.selector(
+                                                                                                        "clip",
+                                                                                                        true);
+                                                                                                if (!clip)
+                                                                                                    return std::
+                                                                                                        nullopt;
+                                                                                                result
+                                                                                                    .model_clip = CharacterModelClip{
+                                                                                                    *clip,
+                                                                                                    r.selector(
+                                                                                                        "layerMask")};
+                                                                                                result
+                                                                                                    .fade_in_ms =
+                                                                                                    r.milliseconds(
+                                                                                                        "fadeInMs",
+                                                                                                        0);
+                                                                                                result
+                                                                                                    .fade_out_ms =
+                                                                                                    r.milliseconds(
+                                                                                                        "fadeOutMs",
+                                                                                                        0);
+                                                                                            }
+                                                                                            return result;
+                                                                                        })
+                                      : std::nullopt;
+                              if (!id || !gesture_profiles)
+                                  return std::nullopt;
+                              decoder.duplicate_ids(*gesture_profiles,
+                                                    pointer_child(gesture_pointer, "profiles"),
+                                                    [](const CharacterGestureProfile& item)
+                                                        -> const CharacterPresentationProfileId& {
+                                                        return item.profile_id;
+                                                    });
+                              return CharacterGesture{std::move(*id), std::move(*gesture_profiles)};
+                          })
+                : std::optional<std::vector<CharacterGesture>>{std::in_place};
     auto idles =
         idles_value
             ? decoder.array<CharacterIdle>(
                   *idles_value, pointer_child(pointer, "idles"),
                   [&](const nlohmann::json& idle,
                       const std::string& idle_pointer) -> std::optional<CharacterIdle> {
-                      if (!decoder.object(idle, idle_pointer,
-                                          {"amplitude", "clock", "id", "kind", "periodMs"}))
+                      if (!decoder.object(
+                              idle, idle_pointer,
+                              {"amplitude", "clock", "id", "kind", "periodMs", "profiles"}))
                           return std::nullopt;
                       const auto* id_value = decoder.member(idle, "id", idle_pointer);
                       const auto* kind_value = decoder.member(idle, "kind", idle_pointer);
@@ -1668,8 +2252,46 @@ std::optional<CharacterDefinition> decode_character(Decoder& decoder, const nloh
                               ? decode_presentation_clock(decoder, *clock_value,
                                                           pointer_child(idle_pointer, "clock"))
                               : std::nullopt;
-                      if (id && kind && amplitude && period && clock)
-                          return CharacterIdle{std::move(*id), *kind, *amplitude, *period, *clock};
+                      if (id && kind && amplitude && period && clock) {
+                          CharacterIdle result{std::move(*id), *kind, *amplitude, *period, *clock};
+                          if (const auto* profiles = json_access::member(idle, "profiles")) {
+                              auto decoded = decoder.array<CharacterIdleProfile>(
+                                  *profiles, pointer_child(idle_pointer, "profiles"),
+                                  [&](const auto& raw,
+                                      const auto& p) -> std::optional<CharacterIdleProfile> {
+                                      if (!decoder.object(
+                                              raw, p,
+                                              {"profileId", "clip", "mode", "layerMask", "weight"}))
+                                          return std::nullopt;
+                                      const auto* profile_value =
+                                          decoder.member(raw, "profileId", p);
+                                      auto profile =
+                                          profile_value
+                                              ? decoder.id<CharacterPresentationProfileId>(
+                                                    *profile_value, pointer_child(p, "profileId"))
+                                              : std::nullopt;
+                                      CharacterModelWireReader r{decoder, raw, p};
+                                      auto clip = r.selector("clip", true);
+                                      if (!profile || !clip)
+                                          return std::nullopt;
+                                      return CharacterIdleProfile{
+                                          *profile,
+                                          {*clip, r.selector("layerMask")},
+                                          r.mode("mode", "override", "additive"),
+                                          r.number("weight", 1, 0, 1)};
+                                  });
+                              if (!decoded)
+                                  return std::nullopt;
+                              decoder.duplicate_ids(*decoded,
+                                                    pointer_child(idle_pointer, "profiles"),
+                                                    [](const CharacterIdleProfile& p)
+                                                        -> const CharacterPresentationProfileId& {
+                                                        return p.profile_id;
+                                                    });
+                              result.profiles = std::move(*decoded);
+                          }
+                          return result;
+                      }
                       return std::nullopt;
                   })
             : std::optional<std::vector<CharacterIdle>>{std::in_place};

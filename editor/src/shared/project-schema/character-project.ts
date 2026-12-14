@@ -68,7 +68,7 @@ function selectedProfile(data: CharacterData): CharacterPresentationProfileData 
 }
 
 function selectedPose(profile: CharacterPresentationProfileData | null): CharacterPoseData | null {
-  if (!profile) return null;
+  if (!profile || profile.kind === 'model-3d') return null;
   return (
     profile.poses.find((pose) => pose.id === profile.defaultPoseId) ?? profile.poses[0] ?? null
   );
@@ -104,7 +104,7 @@ function expressionPayload(
 }
 
 function profileOverrides<
-  T extends { profiles: Array<{ profileId: string; layers: CharacterLayerOverrideData[] }> },
+  T extends { profiles: Array<{ profileId: string; layers?: CharacterLayerOverrideData[] }> },
 >(entry: T | null | undefined, profileId: string): CharacterLayerOverrideData[] | null {
   return entry?.profiles.find((candidate) => candidate.profileId === profileId)?.layers ?? null;
 }
@@ -142,7 +142,7 @@ export function resolveCharacterPresentationLayers(
   visible: boolean;
 }> {
   const profile = data.profiles.find((candidate) => candidate.id === profileId) ?? data.profiles[0];
-  if (!profile) return [];
+  if (!profile || profile.kind === 'model-3d') return [];
   const pose =
     profile.poses.find((candidate) => candidate.id === (poseId ?? profile.defaultPoseId)) ??
     profile.poses[0];
@@ -199,7 +199,16 @@ function dependencyRevision(project: AuthoringProject, data: CharacterData): str
     }
   };
   const materialIds = new Set<string>();
+  const addApplication = (application: MaterialApplication) => {
+    materialIds.add(application.material.$ref.id);
+    for (const texture of Object.values(application.textures)) assetIds.add(texture.source.$ref.id);
+  };
   for (const profile of data.profiles) {
+    if (profile.kind === 'model-3d') {
+      assetIds.add(profile.asset.$ref.id);
+      Object.values(profile.materialOverrides ?? {}).forEach(addApplication);
+      continue;
+    }
     for (const pose of profile.poses) {
       for (const layer of pose.layers) {
         addVisual(layer.visual);
@@ -225,6 +234,10 @@ function dependencyRevision(project: AuthoringProject, data: CharacterData): str
   }
   for (const entry of [...data.expressions, ...data.appearances]) {
     for (const profile of entry.profiles) {
+      if (!('layers' in profile)) {
+        Object.values(profile.materialOverrides ?? {}).forEach(addApplication);
+        continue;
+      }
       for (const layer of profile.layers) {
         addVisual(layer.visual);
         if (layer.materialApplication) {
@@ -311,15 +324,16 @@ export function buildCharacterPreviewDocumentData(
       expressionId: expression?.id ?? data.defaults.expressionId,
       appearanceId: data.defaults.appearanceId,
     },
-    profile: profile
-      ? {
-          id: profile.id,
-          label: profile.label,
-          layers: profile.layers,
-          animationClips: profile.animationClips,
-          automaticAnimations: profile.automaticAnimations,
-        }
-      : null,
+    profile:
+      profile && profile.kind !== 'model-3d'
+        ? {
+            id: profile.id,
+            label: profile.label,
+            layers: profile.layers,
+            animationClips: profile.animationClips,
+            automaticAnimations: profile.automaticAnimations,
+          }
+        : null,
     gestures: data.gestures,
     pose: posePayload(pose),
     expression: expressionPayload(project, expression),
