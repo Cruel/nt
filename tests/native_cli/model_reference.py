@@ -264,9 +264,11 @@ def witness(cli, source, project, package_export, render=False, preparation=None
     try:
         static_path.write_bytes(original[:len(original) // 2])
         rejected("model.invalid_source", "asset", "inspect", "static-multimaterial")
-        mutate_source(lambda doc: doc.update(skins=[{"joints": [0]}]))
+        # Skinning and morph targets are supported by the current Model
+        # contract. Exercise malformed indices, not their mere presence.
+        mutate_source(lambda doc: doc.update(skins=[{"joints": [len(doc["nodes"])]}]))
         mutate_source(lambda doc: doc["meshes"][0]["primitives"][0].update(
-            targets=[{"POSITION": 0}]))
+            targets=[{"POSITION": len(doc["accessors"])}]))
         mutate_source(lambda doc: doc["extensionsUsed"].append("KHR_draco_mesh_compression"))
         mutate_source(lambda doc: doc["meshes"][0]["primitives"][0].update(mode=1))
         def over_budget(doc):

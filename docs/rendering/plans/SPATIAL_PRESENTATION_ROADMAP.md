@@ -359,8 +359,11 @@ All 3DA decisions are consolidated in [MODEL_FOUNDATION_SPEC.md](MODEL_FOUNDATIO
 **Status:** Specified, EGM-revised & ticketed (`Cruel/nt#795`, `#796`–`#805`, `ready-for-agent`; Wave 1 `#796` & `#797` unblocked, `#800` gated by `#786`, V2 certification owner `#805`; proposed ADR [`0015-world3d-lighting-materials-and-shadows.md`](../../adr/0015-world3d-lighting-materials-and-shadows.md) and `CONTEXT.md` `Light` glossary entry recorded).
 
 V2 [certification ledger](../../architecture/certifications/lighting-materials-certification.md):
-the permanent Lighting Reference and initial semantic/parity drivers are in development;
-candidate qualification and ADR acceptance remain pending.
+the permanent Lighting Reference has passed all five native/WebGL2 regions,
+12 auxiliary counterfactuals and 13 live-player witnesses. Matched 2D performance,
+remaining regression qualification and ADR acceptance remain pending.
+Android certification for #805 is explicitly waived by the maintainer; Android
+qualification is not claimed.
 
 **Settled Scope (3DB grilling + EGM review revisions):**
 - **`3D World` `Light` Attachment (`hemisphere`, `directional`, `point`, `spot`):** Max 1 `Light` per `Stage Node` (coexisting with `Mesh`, `Model`, `Visual`, `InputRegion`, `DropSurface`, `StageController`; pose and `-Z` forward derived solely from node `Transform`). Stage-scoped illumination: unlimited `hemisphere` lights summed linearly on CPU (`+Y` blend) + up to **8 active direct lights** (`directional`, `point`, `spot`) per `3D World` Stage with `KHR_lights_punctual` attenuation/spot curves and deterministic `(castShadows desc, directional first, authored tree order)` overflow ranking and diagnostic. Unlit surfaces bypass lighting and tone mapping; lit surfaces with zero active lights receive zero direct or ambient irradiance (emissive-only); new `3D World` Stage creation templates and `noveltea stage import-gltf` (all three modes) seed an opt-out default `hemisphere` + `directional` light pair.

@@ -247,9 +247,10 @@ data:
         # Removing the declaration leaves the constructed icon string opaque
         # to static inclusion. It must not retain the otherwise unused Asset.
         scene_path = scenes / "icon-proof.yaml"
-        scene_path.write_text(scene_path.read_text().replace(
-            "targets:\n              - {kind: record, collection: assets, id: icon-lua}",
-            "targets: []"))
+        authored = scene_path.read_text()
+        declaration = "targets:\n            - {kind: record, collection: assets, id: icon-lua}"
+        assert authored.count(declaration) == 1
+        scene_path.write_text(authored.replace(declaration, "targets: []"))
         undeclared = invoke([str(binary), str(fixture), "--emit-native-prepared"])
         assert undeclared["status"] == "prepared", undeclared.get("diagnostics", [])
         assert "icon-lua" not in undeclared["referencedAssetIds"]
