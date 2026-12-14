@@ -441,7 +441,7 @@ bool GeometrySubmission::submit_world_mesh(std::uint16_t view, const WorldMeshCo
             bgfx::setUniform(uniform, data, 3);
             bgfx::setTexture(0, bgfx::UniformHandle{m_sampler}, texture);
         }
-        if (!m_render_host->bind_model_skin(&part, {m_white_texture}))
+        if (!command.material_binding && !m_render_host->bind_model_skin(&part, {m_white_texture}))
             return false;
         bgfx::setTransform(command.world.data());
         auto state = BGFX_STATE_WRITE_RGB | BGFX_STATE_WRITE_A | BGFX_STATE_DEPTH_TEST_LEQUAL;
@@ -498,8 +498,6 @@ bool GeometrySubmission::submit_world_mesh(std::uint16_t view, const WorldMeshCo
         if (!bound || !bound.value().ok || !bound.value().pipeline_state)
             return false;
         prepared.bind();
-        if (!m_render_host->bind_model_skin(nullptr, {m_white_texture}))
-            return false;
         return submit_indexed_world_mesh(*m_render_host, view, command, bound.value().program.idx,
                                          m_world_surface_program, m_white_texture, m_sampler,
                                          bound.value().pipeline_state, true);

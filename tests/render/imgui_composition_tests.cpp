@@ -1863,10 +1863,11 @@ TEST_CASE("World Stage surfaces depth test indexed primitives and composite with
                             .type = ShaderUniformType::Vec4,
                             .default_value = std::array<float, 4>{0, 0, 0, 1}}};
         shader.samplers = {
-            {.name = "s_baseColor", .stage = 0},   {.name = "s_metallicRoughness", .stage = 1},
-            {.name = "s_normal", .stage = 2},      {.name = "s_occlusion", .stage = 3},
-            {.name = "s_emissive", .stage = 4},    {.name = "s_shadowMap0", .stage = 12},
-            {.name = "s_shadowMap1", .stage = 13}, {.name = "s_shadowMap2", .stage = 14}};
+            {.name = "s_baseColor", .stage = 0},    {.name = "s_metallicRoughness", .stage = 1},
+            {.name = "s_normal", .stage = 2},       {.name = "s_occlusion", .stage = 3},
+            {.name = "s_emissive", .stage = 4},     {.name = "s_shadowMap0", .stage = 12},
+            {.name = "s_shadowMap1", .stage = 13},  {.name = "s_shadowMap2", .stage = 14},
+            {.name = "s_skinMatrices", .stage = 15}};
         MaterialDefinition material;
         material.id = noveltea::MaterialId("test-world-pbr");
         material.role = ShaderRole::Engine3D;
@@ -2036,7 +2037,11 @@ TEST_CASE("World Stage surfaces depth test indexed primitives and composite with
     bgfx::setViewFrameBuffer(ViewWorldTargetContent, fixture.framebuffer);
     bgfx::setViewClear(ViewWorldTargetContent, BGFX_CLEAR_COLOR, 0x000000ff);
     const auto depth_before = fixture.renderer.spatial_render_counters().depth_target_allocations;
-    REQUIRE(fixture.renderer.draw_stage_surface_passes(passes));
+    const auto submitted = fixture.renderer.draw_stage_surface_passes(passes);
+    if (!submitted)
+        for (const auto& diagnostic : submitted.error())
+            UNSCOPED_INFO(diagnostic.code << ": " << diagnostic.message);
+    REQUIRE(submitted);
     CHECK(fixture.renderer.spatial_render_counters().dynamic_morph_vertex_buffer_allocations ==
           (morph_caster ? 1 : 0));
     if (shadow) {
