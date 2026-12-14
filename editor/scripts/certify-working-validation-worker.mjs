@@ -241,6 +241,81 @@ try {
   assert.equal(located[0].sourcePath, 'project:/records/rooms/unrelated.yaml');
   assert.equal(located[0].line, 2);
   assert.equal(await readFile(room, 'utf8'), saved);
+  // Test catalog lowering is independently demand-driven. A change to an
+  // enabled Test step cannot invalidate the admitted gameplay or prediction.
+  const demand = async (id, base) => {
+    const target = projection();
+    const reply = await send({
+      ...workingValidationRequest(id, target, base, true),
+      includePrediction: true,
+      includeTestCatalog: true,
+    });
+    assert.equal(reply.status, 'ok', JSON.stringify(reply));
+    assert.deepEqual(reply.prediction, warm.prediction);
+    if (reply.work) assert.equal(reply.work.semanticCompilations, 0, id);
+    return { target, reply };
+  };
+  const catalog = await demand('first-test-catalog', dirty);
+  assert.equal(catalog.reply.testCatalog.schema, 'noveltea.runtime-test-catalog');
+  if (catalog.reply.work) assert.equal(catalog.reply.work.testCatalogCompilations, 1);
+  patch([{ operation: 'replace', path: '/tests/probe-smoke/data/steps/0/enabled', value: false }]);
+  const changedTest = await demand('test-only-edit', catalog.target);
+  assert.notDeepEqual(changedTest.reply.testCatalog, catalog.reply.testCatalog);
+  if (changedTest.reply.work) assert.equal(changedTest.reply.work.testCatalogCompilations, 1);
+  const savedTest = JSON.parse(
+    native.saveOwners(
+      handle,
+      snapshot().workingRevision,
+      JSON.stringify(['tests/probe-smoke']),
+      false,
+      'keep',
+    ),
+  );
+  assert.equal(savedTest.accepted, true, JSON.stringify(savedTest));
+  const equivalentSave = await demand('equivalent-test-save', changedTest.target);
+  assert.deepEqual(equivalentSave.reply.testCatalog, changedTest.reply.testCatalog);
+  if (equivalentSave.reply.work) assert.equal(equivalentSave.reply.work.testCatalogCompilations, 0);
+  patch([
+    {
+      operation: 'add',
+      path: '/editor/tags/records/probe',
+      value: { name: 'Probe', color: '#112233' },
+    },
+  ]);
+  const metadata = await demand('editor-metadata-only', equivalentSave.target);
+  assert.deepEqual(metadata.reply.testCatalog, equivalentSave.reply.testCatalog);
+  if (metadata.reply.work) assert.equal(metadata.reply.work.testCatalogCompilations, 0);
+  const dataPath = path.join(root, 'assets/data/probe.txt');
+  await writeFile(dataPath, (await readFile(dataPath, 'utf8')) + '\nChanged runtime data.\n');
+  const data = await demand('unrelated-physical-data', metadata.target);
+  assert.deepEqual(data.reply.testCatalog, metadata.reply.testCatalog);
+  if (data.reply.work) assert.equal(data.reply.work.testCatalogCompilations, 0);
+  // The child receives the obsolete request and cancellation on the same
+  // framed stream. Its fully applied generation is acknowledged even when
+  // native validation is interrupted, and a repair needs no resynchronization.
+  patch([
+    { operation: 'replace', path: '/rooms/unrelated/data/displayName', value: 'Cancelled Room' },
+  ]);
+  const obsolete = projection();
+  child.stdin.write(
+    Buffer.concat([
+      frame({
+        ...workingValidationRequest('cancelled-generation', obsolete, data.target, true),
+        includePrediction: true,
+      }),
+      frame({ protocolVersion: 1, type: 'cancel', requestId: 'cancelled-generation' }),
+    ]),
+  );
+  const cancelled = (await reply.next()).value;
+  assert.equal(cancelled.status, 'superseded', JSON.stringify(cancelled));
+  assert.equal(cancelled.acknowledgedProjectionId, obsolete.projectionId);
+  assert.equal(cancelled.prediction, undefined);
+  acknowledged = { projectionId: obsolete.projectionId };
+  patch([
+    { operation: 'replace', path: '/rooms/unrelated/data/displayName', value: 'Unrelated Room' },
+  ]);
+  const afterCancel = await demand('repair-cancelled-generation', obsolete);
+  assert.equal(afterCancel.target.baseProjectionId, obsolete.projectionId);
   const fullOffer = projection(null);
   const full = await send(workingValidationRequest('full-resync', fullOffer, null, true));
   assert.equal(full.status, 'ok', JSON.stringify(full));

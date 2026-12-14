@@ -71,6 +71,7 @@ struct NativeDownstreamValidationOptions {
     // Working-only semantic identity, assembled from changed native fragments
     // and admitted physical source identities, never a complete Project dump.
     const SourceRevisions* working_semantic_identity = nullptr;
+    std::function<void()> checkpoint = {};
 };
 
 struct NativeDownstreamValidationCache {
@@ -173,6 +174,8 @@ struct NativeDownstreamValidationCache {
     std::optional<Json> spatial_diagnostics;
     struct RetainedSemanticCompilation {
         SourceRevisions identity;
+        SourceRevisions physical_sources;
+        SourceRevisions shader_sources;
         Json material_inputs;
         Json shader_evidence;
         Json wire;
@@ -185,6 +188,7 @@ struct NativeDownstreamValidationCache {
     // Failed compilations still have exact diagnostic reuse evidence. Keep
     // that separately so an invalid edit does not evict the last good wire.
     SourceRevisions failed_semantic_identity;
+    SourceRevisions failed_semantic_sources;
     Json failed_semantic_material_inputs;
     Json failed_semantic_shader_evidence;
     std::optional<Json> failed_semantic_diagnostics;
@@ -216,6 +220,7 @@ struct NativeDownstreamValidationCache {
         semantic_compilation.reset();
         semantic_candidate.reset();
         failed_semantic_identity.clear();
+        failed_semantic_sources.clear();
         failed_semantic_material_inputs = Json();
         failed_semantic_shader_evidence = Json();
         failed_semantic_diagnostics.reset();

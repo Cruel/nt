@@ -27,6 +27,7 @@ type Job = {
   resolve: (result: Outcome) => void;
   reject: (error: Error) => void;
   superseded?: boolean;
+  cancelDispatched?: () => void;
 };
 type Connection = {
   child: ChildProcessWithoutNullStreams;
@@ -95,6 +96,14 @@ export class NativeWorkingValidationWorker {
     this.pending = null;
   }
 
+  /** Promote a compatible pending generation without replacing its promise
+   * or resetting the acknowledged native base. */
+  prioritizePending(): void {
+    if (this.settle) clearTimeout(this.settle);
+    this.settle = undefined;
+    this.pump();
+  }
+
   /** The authoring revision no longer needs this result. A dispatched
    * generation may still be acknowledged; don't turn ordinary supersession
    * into a lost synchronization or restart a healthy worker. */
@@ -104,11 +113,12 @@ export class NativeWorkingValidationWorker {
     if (!job || job.superseded) return;
     job.superseded = true;
     job.resolve({ status: 'superseded' });
+    if (!this.closed) job.cancelDispatched?.();
     // A preparation still in the authoring queue cannot be interrupted;
     // its eventual return must not dispatch work for the superseded job.
     // A true worker failure or watchdog expiry still terminates the
-    // connection. The scheduling/compilation owner can later add cooperative
-    // cancellation without sacrificing the admitted generation.
+    // connection. Dispatched work cooperatively acknowledges the applied
+    // generation even when its remaining validation stages are skipped.
   }
 
   private pump(): void {
@@ -228,13 +238,15 @@ export class NativeWorkingValidationWorker {
   private async exchange(
     connection: Connection,
     request: Exclude<WorkingValidationRequest, { type: 'validate' }> | Uint8Array[],
+    cancellation?: { job: Job; requestId: string },
   ): Promise<WorkingValidationAck> {
     if (connection.failure) throw connection.failure;
     const parts = Array.isArray(request) ? request : [Buffer.from(JSON.stringify(request), 'utf8')];
     let watchdog: ReturnType<typeof setTimeout> | undefined;
     try {
       const ack = await new Promise<WorkingValidationAck>((resolve, reject) => {
-        connection.exchange = { resolve, reject };
+        const activeExchange = { resolve, reject };
+        connection.exchange = activeExchange;
         watchdog = setTimeout(
           () => reject(new Error('Working validation worker timed out.')),
           this.options.watchdogMs ?? 30_000,
@@ -269,12 +281,38 @@ export class NativeWorkingValidationWorker {
             }
           }
         };
-        void send().catch(reject);
+        void send()
+          .then(() => {
+            if (!cancellation || connection.exchange !== activeExchange) return;
+            const { job, requestId } = cancellation;
+            job.cancelDispatched = () => {
+              if (connection.exchange !== activeExchange || connection.termination || this.closed)
+                return;
+              job.cancelDispatched = undefined;
+              const payload = Buffer.from(
+                JSON.stringify({
+                  protocolVersion: WORKING_VALIDATION_PROTOCOL_VERSION,
+                  type: 'cancel',
+                  requestId,
+                }),
+              );
+              const header = Buffer.allocUnsafe(4);
+              header.writeUInt32BE(payload.length);
+              // The logical validation frame has been completely written. A
+              // cancellation cannot interleave with its continuation frames.
+              connection.child.stdin.write(Buffer.concat([header, payload]), (error) => {
+                if (error && connection.exchange === activeExchange) reject(error);
+              });
+            };
+            if (job.superseded) job.cancelDispatched();
+          })
+          .catch(reject);
       });
       if (connection.failure && ack.status !== 'error') throw connection.failure;
       return ack;
     } finally {
       if (watchdog) clearTimeout(watchdog);
+      if (cancellation) cancellation.job.cancelDispatched = undefined;
       connection.exchange = undefined;
     }
   }
@@ -329,9 +367,26 @@ export class NativeWorkingValidationWorker {
             connection.retainedDiagnostics?.diagnosticsId ?? null,
             job.includePrediction,
           ),
+          { job, requestId: id },
         );
         if (ack.requestId !== id)
           throw new Error('Working validation response request identity mismatch.');
+        if (ack.status === 'superseded') {
+          if (
+            !job.superseded ||
+            ack.acknowledgedProjectionId !== offer.projectionId ||
+            ack.diagnostics.length ||
+            ack.diagnosticsId ||
+            ack.prediction !== undefined ||
+            ack.diagnosticsUnchanged ||
+            ack.testCatalog !== undefined
+          )
+            throw new Error('Invalid working validation cancellation acknowledgment.');
+          connection.acknowledged = offer.projectionId;
+          connection.retainedDiagnostics = undefined;
+          transportUncertain = false;
+          return null;
+        }
         if (ack.status === 'resync-required' && attempt === 0) {
           connection.acknowledged = null;
           connection.retainedDiagnostics = undefined;

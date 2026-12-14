@@ -39,3 +39,41 @@ Asset binding to the Material interface and resulting Save Contract change.
 This explains the native-only evidence omitted by the retired TypeScript
 lowering; the old differential tests have not been suppressed. It does not
 certify #805's independent performance gate or the #832 integrated matrix.
+
+## Feature Lab targeted post-cutover sample
+
+Measured on lawdeep, Linux 6.1.0-35-amd64, Ryzen 7 5700G (16 logical
+CPUs), Node 24.18.0, Linux Debug. The binaries include the dependency-key
+and Test catalog changes based on `156202203`, before cooperative cancellation.
+CLI SHA-256: `571cfd76261595c25b707545322797415b55057fef17585be42fb6c1b41a0337`;
+addon SHA-256: `d9a488487a2e9b47bce51d40bbfe1f7668e4d2d68890d765dceed80a578fcc1c`.
+
+```sh
+node editor/scripts/benchmark-native-working-validation-transport.mjs \
+  build/linux-debug/tools/editor_tool/native-cli/noveltea \
+  build/linux-debug/tools/project_authoring/noveltea-authoring-node.node \
+  tests/projects/feature-lab feature-lab prediction
+```
+
+| State | Total ms | Worker ms | Request bytes | Semantic compilations |
+| --- | ---: | ---: | ---: | ---: |
+| Cold saved | 24036.03 | 18960.29 | 1512234 | 1 |
+| Warm saved | 175.51 | 164.09 | 332 | 0 |
+| Warm saved prediction | 179.77 | 168.04 | 368 | 0 |
+| Dirty text edit | 7493.87 | 7476.48 | 3717 | 1 |
+| Warm dirty | 162.04 | 150.93 | 332 | 0 |
+| Warm dirty prediction | 173.30 | 162.40 | 368 | 0 |
+| Invalid-reference repair | 528.87 | 146.29 | 328 | 0 |
+| Equivalent scoped Save | 6760.33 | 2153.06 | 391 | 0 |
+
+Both demanded predictions returned 1244 slices and 371830 response bytes
+including framing. Normal warm validation remained diagnostics-only. No
+ordinary update sent a complete Project. Synchronous text patch, invalid
+reference patch, repair patch and scoped Save took 2419.42, 507.13, 545.11
+and 282.22 ms respectively. These improved on the matching pre-cutover
+single samples but the text patch remains slow; these are not renderer frame
+or keystroke-to-paint measurements. Post-Save validation spent 4585.34 ms
+in Stage 1 despite zero gameplay compilations, and the baseline had no
+comparable post-Save measurement. Warm prediction and validation samples
+are inside the provisional budgets; this is not statistical certification
+and does not establish the large-project or interactive responsiveness gates.

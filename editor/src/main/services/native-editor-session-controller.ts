@@ -111,6 +111,17 @@ export class NativeEditorSessionController {
   private readonly workingSourcePublisher: NativeWorkingSourcePublisher;
   private validationWorker: NativeWorkingValidationWorker | null = null;
   private validationSequence = 0;
+  private validationFlight: {
+    sessionId: string;
+    generation: number;
+    workingRevision: number;
+    projectionRevision: number;
+    physicalSequence: number;
+    includePrediction: boolean;
+    immediate: boolean;
+    publish?: (result: NativeProjectValidationResponse) => void;
+    promise?: Promise<NativeProjectValidationResponse>;
+  } | null = null;
   private validationDiagnosticSequence = 0;
   private retainedValidationDiagnostics: {
     projection: WorkingValidationProjection;
@@ -1553,6 +1564,49 @@ export class NativeEditorSessionController {
   ): Promise<NativeProjectValidationResponse> {
     if (!this.isAdmitted(projectSessionId))
       throw new Error('Native Project is not admitted for this editor session.');
+    if (this.working.workingRevision() !== expectedRevision)
+      throw new Error('Stale native validation working revision.');
+    const prior = this.validationFlight;
+    if (
+      prior?.promise &&
+      prior.sessionId === projectSessionId &&
+      prior.generation === this.generation &&
+      prior.workingRevision === expectedRevision &&
+      prior.projectionRevision === projectionRevision &&
+      prior.physicalSequence === this.validationPhysicalSequence &&
+      prior.includePrediction === includePrediction
+    ) {
+      if (fullStages) {
+        prior.immediate = true;
+        this.validationWorker?.prioritizePending();
+      }
+      prior.publish ??= publish;
+      return prior.promise;
+    }
+    const flight: NonNullable<NativeEditorSessionController['validationFlight']> = {
+      sessionId: projectSessionId,
+      generation: this.generation,
+      workingRevision: expectedRevision,
+      projectionRevision,
+      physicalSequence: this.validationPhysicalSequence,
+      includePrediction,
+      immediate: fullStages,
+      publish,
+    };
+    this.validationFlight = flight;
+    flight.promise = this.validateGeneration(flight).finally(() => {
+      if (this.validationFlight === flight) this.validationFlight = null;
+    });
+    return flight.promise;
+  }
+
+  private async validateGeneration(
+    flight: NonNullable<NativeEditorSessionController['validationFlight']>,
+  ): Promise<NativeProjectValidationResponse> {
+    const { sessionId: projectSessionId, includePrediction } = flight;
+    let { workingRevision: expectedRevision, projectionRevision } = flight;
+    if (!this.isAdmitted(projectSessionId))
+      throw new Error('Native Project is not admitted for this editor session.');
     const generation = this.generation;
     const root = this.authority.requireActiveProjectRoot(projectSessionId);
     if (this.working.workingRevision() !== expectedRevision)
@@ -1609,7 +1663,7 @@ export class NativeEditorSessionController {
           ? { prediction: success ? prediction : null }
           : {}),
       };
-      if (current() && validationStatus !== 'superseded') publish?.(response);
+      if (current() && validationStatus !== 'superseded') flight.publish?.(response);
       return response;
     };
     for (let attempt = 0; attempt < 2; attempt++) {
@@ -1726,7 +1780,7 @@ export class NativeEditorSessionController {
               result('pending', validated.diagnostics);
               return projection;
             },
-            fullStages,
+            flight.immediate,
             includePrediction,
           )
           .catch(async (error: unknown) => {

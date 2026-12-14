@@ -113,10 +113,17 @@ findings and the final source-generation admission proof return to the serialize
 owner; the potentially large downstream diagnostic batch does not. Stage 1 resolves dirty YAML
 origins inside its own source-generation fence, including rejected semantic projections; it does
 not need an admitted downstream projection. The validation child uses below-normal process
-priority where supported. Supersession immediately revokes publication of the
-obsolete result, but an already dispatched healthy exchange may finish and
-acknowledge its generation; the newest pending job synchronizes against that
-base. A crashed or timed-out connection is terminated and readmitted.
+priority where supported. Compatible requests for the same revision, source
+observation and prediction demand join in-flight validation; explicit requests
+promote a pending compatible job. Supersession immediately revokes publication
+of the obsolete result. After the complete logical request has been written,
+the host sends a request-ID-scoped `cancel` control frame. The native transport
+reader signals the running request, which cooperatively stops at stage and
+compiler checkpoints. The original request acknowledges the fully applied
+projection as `superseded` without diagnostics or prediction; the newest job
+synchronizes against that base and readmits independent stage evidence. A race
+with a completed exchange is harmless. A crashed or timed-out connection is
+terminated and readmitted.
 Changed-revision Stage 1 semantic validation runs on a read-only native fork
 with independently armed source watches, outside the serialized authoring
 lane. The live owner captures the working revision and admitted sources;
@@ -138,13 +145,18 @@ requires an unchanged nonzero watcher epoch and identical exact source evidence 
 diagnostic routing and location query, including absent paths and working overlays. Main and renderer retain a single complete
 batch each; unknown identities cannot authorize reuse. The working worker also retains a
 successful native semantic Compiled Project in memory, separately from diagnostics. Changed
-fragment identities, physical source proofs, resolved Material inputs and reflected sampler
+fragment identities, consumed Controller and Model source proofs, localized Drop Surface
+mask closure, shader source membership, resolved Material inputs and reflected sampler
 evidence establish compatibility; a rejected candidate does not replace the last valid wire.
 Independent downstream stages still run or prove their own reuse. The pinned Save Contract
 is finalized only after successful physical validation, without preparing or exporting a package.
 An opt-in prediction request returns only the Flow Prediction Index; the main process reduces
 it to the display projection and fences publication against the source generation. No prediction
-is transferred for ordinary diagnostics-only validation. Only progressive pending events cross
+is transferred for ordinary diagnostics-only validation. Test catalog identity is independent
+of gameplay. The internal `includeTestCatalog` demand lowers only admitted Test fragments and
+Test-scoped error evidence using the CLI's Test catalog lowerer; no Test execution or runtime
+artifact preparation occurs. The editor Test consumer and its admission diagnostics wiring
+belong to the subsequent Test slice. Only progressive pending events cross
 the notification channel; complete results are delivered once by the invoke response. The main-process controller
 owns the subprocess and publishes pending and terminal validation status with session, working
 revision and renderer projection identity. The existing validation request awaits a terminal

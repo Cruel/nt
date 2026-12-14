@@ -21,9 +21,12 @@ const [cliArg, addonArg, fixtureArg, selected = 'all', mode = 'transport', repea
   process.argv.slice(2);
 assert.ok(
   cliArg && addonArg && fixtureArg,
-  'Expected <cli> <addon> <Feature Lab> [workload] [transport|delta|admission] [paragraph repeats]',
+  'Expected <cli> <addon> <Feature Lab> [workload] [transport|delta|admission|prediction] [paragraph repeats]',
 );
-assert.ok(['transport', 'delta', 'admission'].includes(mode), 'Unknown measurement mode');
+assert.ok(
+  ['transport', 'delta', 'admission', 'prediction'].includes(mode),
+  'Unknown measurement mode',
+);
 const paragraphRepeats = Number(repeatArg);
 assert.ok(Number.isSafeInteger(paragraphRepeats) && paragraphRepeats > 0);
 const [cli, addon, fixture] = [cliArg, addonArg, fixtureArg].map((file) => path.resolve(file));
@@ -216,7 +219,7 @@ async function measure(workload) {
         .status,
       'ok',
     );
-    const observe = async (state) => {
+    const observe = async (state, includePrediction = false) => {
       const start = performance.now();
       const validated = JSON.parse(native.validateWorking(handle, revision));
       const stage1Ms = ms(start);
@@ -240,10 +243,20 @@ async function measure(workload) {
       const target = { ...JSON.parse(raw.metadata), payload: raw.payload };
       assert.equal(target.status, 'ok', raw.metadata);
       const projectionMs = ms(projectionStart);
-      const request = workingValidationRequestParts(state, target, true, knownDiagnosticsId);
+      const request = workingValidationRequestParts(
+        state,
+        target,
+        true,
+        knownDiagnosticsId,
+        includePrediction,
+      );
       const exchangeStart = performance.now();
       const ack = await send(request, state);
       const workerMs = ms(exchangeStart);
+      if (includePrediction) {
+        assert.ok(ack.prediction, 'Missing native prediction index');
+        assert.equal(ack.work?.semanticCompilations, 0, 'Warm prediction recompiled gameplay');
+      }
       if (ack.status === 'ok') {
         assert.equal(ack.acknowledgedProjectionId, target.projectionId);
         acknowledged = target.projectionId;
@@ -278,6 +291,7 @@ async function measure(workload) {
         attemptedBytes: ack.attemptedBytes,
         diagnosticCount: ack.diagnostics?.length,
         diagnosticReuse: ack.diagnosticsUnchanged,
+        predictionSlices: ack.prediction?.slices?.length,
         stage1Work: validated.work,
         downstreamWork: ack.work,
         addonPeakRss: memory(process.pid),
@@ -297,6 +311,7 @@ async function measure(workload) {
     const first = await observe('cold-saved');
     assert.equal(first, 'ok', 'Initial generation was not acknowledged');
     if (mode !== 'delta') assert.equal(await observe('warm-saved'), 'ok');
+    if (mode === 'prediction') assert.equal(await observe('prediction-warm-saved', true), 'ok');
     const prefix = `/dialogues/${dataset.id}`;
     // Replace the actual line rather than edit only its label.
     if (mode === 'delta' && editedPassage) {
@@ -311,6 +326,7 @@ async function measure(workload) {
     assert.equal(await observe('dirty-edit'), 'ok');
     if (mode === 'delta') return;
     assert.equal(await observe('warm-dirty'), 'ok');
+    if (mode === 'prediction') assert.equal(await observe('prediction-warm-dirty', true), 'ok');
     patch('replace', `${prefix}/data/defaultSpeaker`, 'transport-missing-character');
     assert.equal(await observe('invalid'), 'invalid');
     patch('replace', `${prefix}/data/defaultSpeaker`, 'pilot-guide');

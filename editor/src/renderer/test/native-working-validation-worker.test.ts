@@ -13,6 +13,7 @@ let frameBytes = 0;
 let more = false;
 let parts = [];
 let acknowledged = null;
+let slow = null;
 function reply(request, status, projection, diagnostics = [], extra = {}) {
   const payload = Buffer.from(JSON.stringify({
     protocolVersion: 1, requestId: request.requestId ?? '',
@@ -56,13 +57,25 @@ process.stdin.on('data', (chunk) => {
       reply(request, 'ok', null);
       continue;
     }
+    if (request.type === 'cancel') {
+      if (slow?.request.requestId === request.requestId) {
+        clearTimeout(slow.timer);
+        const cancelled = slow.request;
+        slow = null;
+        acknowledged = cancelled.targetProjectionId;
+        reply(cancelled, 'superseded', acknowledged);
+      }
+      continue;
+    }
     if (request.targetProjectionId === 'crash') process.exit(11);
     if (request.targetProjectionId === 'hang') continue;
     if (request.targetProjectionId === 'slow') {
-      setTimeout(() => {
+      const timer = setTimeout(() => {
+        slow = null;
         acknowledged = request.targetProjectionId;
         reply(request, 'ok', acknowledged);
       }, 100);
+      slow = { request, timer };
       continue;
     }
     if (request.targetProjectionId === 'oversized') {

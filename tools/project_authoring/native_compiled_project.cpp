@@ -638,16 +638,25 @@ Json compile_native_compiled_project(const Json& project, const Json* source_rev
                                      const ControllerSourceReader& read_source,
                                      const ModelAttachmentLowerer& lower_model,
                                      const Json* effective_materials, core::Diagnostics* warnings,
-                                     const Json* shader_compiler_result)
+                                     const Json* shader_compiler_result,
+                                     const std::function<void()>& checkpoint)
 {
+    const auto check = [&] {
+        if (checkpoint)
+            checkpoint();
+    };
+    check();
     if (!project.contains("entrypoint") || project.at("entrypoint").is_null())
         throw std::runtime_error("at /entrypoint: A Room, Scene, or Dialogue entrypoint is "
                                  "required for compiled gameplay.");
     const auto messages = lower_authoring_messages(project);
-    Json wire = lower_dialogue_interaction_programs(
-        project, messages,
-        lower_room_scene_programs(project, messages,
-                                  lower_shared_authoring_project(project, messages)));
+    check();
+    auto shared = lower_shared_authoring_project(project, messages);
+    check();
+    auto rooms = lower_room_scene_programs(project, messages, std::move(shared));
+    check();
+    Json wire = lower_dialogue_interaction_programs(project, messages, std::move(rooms));
+    check();
     const Json identity = lower_static_authoring_identity(project);
     const Json static_resources = lower_static_authoring_resources(messages.lowered_project);
     for (const auto* field : {"bootstrapModule", "entrypoint"})
@@ -659,7 +668,9 @@ Json compile_native_compiled_project(const Json& project, const Json* source_rev
         wire["typography"] = lower_typography(project.at("typography"));
     wire["schema"] = "noveltea.compiled.project";
     wire["schemaVersion"] = 1;
+    check();
     wire.update(lower_spatial_authoring_project(project, messages, true, lower_model));
+    check();
     if (shader_compiler_result && shader_compiler_result->value("ok", false) &&
         shader_compiler_result->value("success", false)) {
         for (auto& interface : wire["resources"]["materialInterfaces"]) {
@@ -689,11 +700,15 @@ Json compile_native_compiled_project(const Json& project, const Json* source_rev
     infer_stage_controller_resources(wire, wire["resources"]["scripts"], read_source,
                                      object(project, "inputActions"));
     lower_controller_model_catalogs(wire["resources"]["assets"], wire, lower_model);
+    check();
     validate_closure(wire);
+    check();
     if (const auto flow = compile_native_flow_prediction(wire, object(project, "prefetchHints")))
         wire["flowPrediction"] = *flow;
     wire["saveContract"] = compiled_project_save_contract(wire, source_revisions);
+    check();
     const auto decoded = noveltea::core::decode_compiled_project(wire, "native-cold-compiler");
+    check();
     if (!decoded) {
         // Preserve actionable, deterministic engine diagnostics instead of
         // returning a generic decoder rejection to the source owner.

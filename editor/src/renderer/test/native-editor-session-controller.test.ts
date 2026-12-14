@@ -865,6 +865,46 @@ describe('native admission at the editor main Project lifecycle', () => {
       await test.controller.disposeAndWait();
     }
   });
+  it('joins compatible explicit validation with speculative work and promotes its priority', async () => {
+    const test = fixture();
+    const validate = vi.spyOn(NativeWorkingValidationWorker.prototype, 'validate');
+    const prioritize = vi.spyOn(NativeWorkingValidationWorker.prototype, 'prioritizePending');
+    try {
+      await test.controller.admit('one', test.saved);
+      const { payload: _payload, ...projection } = await test.workingValidationProjection(null);
+      let finish!: (value: Awaited<ReturnType<NativeWorkingValidationWorker['validate']>>) => void;
+      validate.mockImplementationOnce(async (capture) => {
+        await capture(null);
+        return new Promise((resolve) => {
+          finish = resolve;
+        });
+      });
+      const speculative = test.controller.validate('one', 0, false, 17);
+      await vi.waitFor(() => expect(finish).toBeDefined());
+      const explicit = test.controller.validate('one', 0, true, 17);
+      expect(prioritize).toHaveBeenCalledTimes(1);
+      finish({
+        status: 'complete',
+        projection,
+        ack: {
+          protocolVersion: 1,
+          requestId: '1',
+          status: 'ok',
+          acknowledgedProjectionId: projection.projectionId,
+          diagnostics: [],
+        },
+      });
+      const [first, second] = await Promise.all([speculative, explicit]);
+      expect(first).toBe(second);
+      expect(second).toMatchObject({ validationStatus: 'complete', success: true });
+      expect(validate).toHaveBeenCalledTimes(1);
+      expect(test.validateWorking).toHaveBeenCalledTimes(1);
+    } finally {
+      prioritize.mockRestore();
+      validate.mockRestore();
+      await test.controller.disposeAndWait();
+    }
+  });
   it('guards source Save schema and resolves revisioned Stage/Save through the admitted owner', async () => {
     const id = 'b107a86e-0e36-472d-8db1-1ab0de300e04';
     const hash = 'xxh3-128:' + '1'.repeat(32);

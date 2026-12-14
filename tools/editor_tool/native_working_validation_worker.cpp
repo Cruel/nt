@@ -1,4 +1,5 @@
 #include "native_working_validation_worker.hpp"
+#include "native_cli_test_catalog.hpp"
 #include "tooling_native_project_downstream_validation.hpp"
 #include "tooling_native_project_bundle.hpp"
 #include "tooling_native_project_localization.hpp"
@@ -9,11 +10,17 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
+#include <condition_variable>
 #include <cstdio>
+#include <cstdlib>
 #include <filesystem>
 #include <iostream>
+#include <memory>
+#include <mutex>
 #include <stdexcept>
 #include <string>
+#include <thread>
 #include <type_traits>
 #include <utility>
 #include <vector>
@@ -321,7 +328,7 @@ void apply_fragment(Projection& next, SemanticChanges& semantic, std::set<std::s
 
 class Worker {
 public:
-    Json handle(const Json& request)
+    Json handle(const Json& request, const std::atomic_bool& cancelled)
     {
         if (!request.is_object() || request.at("protocolVersion") != 1)
             throw std::runtime_error("Unsupported working validation protocol.");
@@ -345,8 +352,10 @@ public:
             throw std::runtime_error("Worker requires initialization and a validation request.");
         const bool retain_diagnostics = request.contains("knownDiagnosticsId");
         const bool prediction_requested = request.value("includePrediction", false);
+        const bool catalog_requested = request.value("includeTestCatalog", false);
         if (request.size() != 10 + request.contains("includeWorkCounters") + retain_diagnostics +
-                                  request.contains("includePrediction") ||
+                                  request.contains("includePrediction") +
+                                  request.contains("includeTestCatalog") ||
             !request.contains("changes") ||
             (request.contains("includeWorkCounters") &&
              !request.at("includeWorkCounters").is_boolean()) ||
@@ -418,17 +427,48 @@ public:
             (next.project.contains("entrypoint") && !next.project.at("entrypoint").is_null()))
             throw std::runtime_error("Conflicting working entrypoint eligibility.");
         Json result{{"valid", true}, {"work", Json::object()}};
-        if (semantic) {
-            if (!next.project.is_object())
-                throw std::runtime_error("Missing complete working Project.");
-            validate(next, entrypoint, epoch, base.is_null(), semantic_changes, result);
-        } else {
-            // A skipped generation never supplies reuse authority.
+        const auto checkpoint = [&] {
+            if (cancelled.load(std::memory_order_relaxed))
+                throw authoring::WorkingValidationSuperseded{};
+        };
+        try {
+            checkpoint();
+            validate(next, entrypoint, epoch, base.is_null(), semantic_changes, result, checkpoint);
+            checkpoint();
+        } catch (const authoring::WorkingValidationSuperseded&) {
+            // A complete admitted delta remains acknowledged. A partially
+            // executed pipeline cannot supply current validation evidence.
+            auto retained = std::move(cache_.semantic_compilation);
             cache_.clear_preparations(false);
+            cache_.semantic_compilation = std::move(retained);
+            retained_diagnostics_id_.reset();
+            retained_raw_diagnostics_.clear();
+            retained_location_evidence_.clear();
+            projection_id_ = target;
+            watch_epoch_ = epoch;
+            readmit_after_cancel_ = true;
+            return ack(id, "superseded", projection_id_);
         }
+        readmit_after_cancel_ = false;
         auto diagnostics = result.contains("downstreamDiagnostics")
                                ? std::move(result.at("downstreamDiagnostics"))
                                : Json::array();
+        Json test_catalog;
+        if (catalog_requested) {
+            noveltea::cli::RetainedTestCatalog::Identity identity;
+            for (auto it = next.fragment_identities.lower_bound("/project/tests/");
+                 it != next.fragment_identities.end() && it->first.starts_with("/project/tests/");
+                 ++it)
+                identity.insert(*it);
+            // Include the collection fragment for a full-leaf offer as well.
+            if (const auto it = next.fragment_identities.find("/project/tests");
+                it != next.fragment_identities.end())
+                identity.insert(*it);
+            bool reused = false;
+            test_catalog = test_catalog_.get(next.project, identity, diagnostics, reused);
+            result["work"]["testCatalogCompilations"] = reused ? 0 : 1;
+            result["work"]["testCatalogReuses"] = reused ? 1 : 0;
+        }
         // Validate downstream evidence first, including external font and
         // compiler proofs. Only elide location work/transport if the caller
         // actually holds the previous batch and exact source identity agrees.
@@ -480,17 +520,21 @@ public:
                 response["prediction"] =
                     cache_.semantic_compilation->wire.value("flowPrediction", Json());
         }
+        if (catalog_requested)
+            response["testCatalog"] = std::move(test_catalog);
         return response;
     }
 
     Json failed(const Json& request, const std::string& message)
     {
         cache_.clear_preparations();
+        test_catalog_ = {};
         projection_id_.reset();
         retained_diagnostics_id_.reset();
         retained_raw_diagnostics_.clear();
         retained_location_evidence_.clear();
         projection_ = {};
+        readmit_after_cancel_ = false;
         const auto id = request.is_object() && request.contains("requestId") &&
                                 request.at("requestId").is_string()
                             ? request.at("requestId").get<std::string>()
@@ -575,7 +619,8 @@ private:
     }
 
     void validate(const Projection& next, bool entrypoint, std::uint64_t epoch, bool full,
-                  const SemanticChanges& changes, Json& result)
+                  const SemanticChanges& changes, Json& result,
+                  const std::function<void()>& checkpoint)
     {
         if (cache_.portable_check) {
             // New loose scripts and Layout companions were not members of an
@@ -638,26 +683,11 @@ private:
             &next.overlays,
             &next.deletions};
         NativeDownstreamValidationOptions options;
-        auto semantic_identity = next.gameplay_fragment_identities;
-        // Conservative physical dependency coverage: until the compiler
-        // reports its precise read set, every admitted physical source is
-        // part of this proof. No source bytes are hashed here.
-        const auto authored_record = [](const std::string& path) {
-            return path == "project.yaml" || path == "editor.yaml" || path == "traits.yaml" ||
-                   path == "typography.yaml" ||
-                   (path.starts_with("records/") && path.ends_with(".yaml")) ||
-                   (path.starts_with("i18n/") &&
-                    (path.ends_with(".yaml") || path.ends_with(".json")));
-        };
-        for (const auto& [path, revision] : next.revisions)
-            if (!authored_record(path))
-                semantic_identity.emplace("source:" + path, revision);
-        for (const auto& path : next.deletions)
-            if (!authored_record(path))
-                semantic_identity.emplace("deleted:" + path, "true");
-        options.working_semantic_identity = &semantic_identity;
+        options.working_semantic_identity = &next.gameplay_fragment_identities;
+        options.checkpoint = checkpoint;
         options.compiled_eligible = entrypoint;
-        options.readmitted = full || epoch != watch_epoch_ || !projection_id_;
+        options.readmitted =
+            full || epoch != watch_epoch_ || !projection_id_ || readmit_after_cancel_;
         options.working_font_inputs_unchanged = !options.readmitted && epoch != 0 &&
                                                 cache_.font_inputs && changes.font_inputs_unchanged;
         if (!options.readmitted && changes.unchanged) {
@@ -675,13 +705,139 @@ private:
 
     fs::path root_;
     NativeDownstreamValidationCache cache_;
+    noveltea::cli::RetainedTestCatalog test_catalog_;
     Projection projection_;
     std::optional<std::string> projection_id_;
     std::uint64_t watch_epoch_ = 0;
+    bool readmit_after_cancel_ = false;
     std::uint64_t diagnostics_sequence_ = 0;
     std::optional<std::string> retained_diagnostics_id_;
     std::string retained_raw_diagnostics_;
     LocationEvidence retained_location_evidence_;
+};
+
+// Only the transport reader runs concurrently. It never touches Project or
+// cache state. One queued request bounds read-ahead while allowing a small
+// cancellation frame to interrupt the active request at compiler checkpoints.
+class RequestInbox {
+public:
+    struct Request {
+        Json value;
+        std::string id;
+        std::shared_ptr<std::atomic_bool> cancelled;
+    };
+
+    void read() noexcept
+    {
+        try {
+            read_frames();
+        } catch (...) {
+            finish(2);
+        }
+    }
+
+    std::optional<Request> take()
+    {
+        std::unique_lock lock(mutex_);
+        ready_.wait(lock, [&] { return pending_ || finished_; });
+        if (!pending_)
+            return std::nullopt;
+        auto request = std::move(*pending_);
+        pending_.reset();
+        active_id_ = request.id;
+        active_cancelled_ = request.cancelled;
+        ready_.notify_all();
+        return request;
+    }
+
+    int exit_code() const { return exit_code_; }
+    bool oversized() const { return oversized_; }
+
+private:
+    void finish(int code, bool oversized = false)
+    {
+        std::lock_guard lock(mutex_);
+        exit_code_ = code;
+        oversized_ = oversized;
+        finished_ = true;
+        ready_.notify_all();
+    }
+
+    void read_frames()
+    {
+        for (;;) {
+            std::string bytes;
+            bool more = false;
+            do {
+                std::array<unsigned char, 4> header{};
+                std::cin.read(reinterpret_cast<char*>(header.data()), header.size());
+                if (std::cin.gcount() == 0 && std::cin.eof() && !more) {
+                    finish(0);
+                    return;
+                }
+                if (std::cin.gcount() != static_cast<std::streamsize>(header.size())) {
+                    finish(2);
+                    return;
+                }
+                const std::uint32_t word = (std::uint32_t(header[0]) << 24) |
+                                           (std::uint32_t(header[1]) << 16) |
+                                           (std::uint32_t(header[2]) << 8) | header[3];
+                more = (word & request_continuation) != 0;
+                const auto size = word & ~request_continuation;
+                if (size == 0 || size > max_request || size > bytes.max_size() - bytes.size()) {
+                    finish(2, true);
+                    return;
+                }
+                const auto offset = bytes.size();
+                bytes.resize(offset + size);
+                if (!std::cin.read(bytes.data() + offset, static_cast<std::streamsize>(size))) {
+                    finish(2);
+                    return;
+                }
+            } while (more);
+            auto request = Json::parse(bytes, nullptr, false);
+            if (request.is_discarded()) {
+                finish(2);
+                return;
+            }
+            if (request.is_object() && request.size() == 2 && request.contains("protocolVersion") &&
+                request.at("protocolVersion") == 1 && request.contains("type") &&
+                request.at("type") == "shutdown") {
+                finish(0);
+                return;
+            }
+            const auto id = request.is_object() && request.contains("requestId") &&
+                                    request.at("requestId").is_string()
+                                ? request.at("requestId").get<std::string>()
+                                : std::string{};
+            if (request.is_object() && request.contains("type") && request.at("type") == "cancel") {
+                if (request.size() != 3 || request.value("protocolVersion", 0) != 1 || id.empty()) {
+                    finish(2);
+                    return;
+                }
+                std::lock_guard lock(mutex_);
+                if (active_cancelled_ && active_id_ == id)
+                    active_cancelled_->store(true, std::memory_order_relaxed);
+                if (pending_ && pending_->id == id)
+                    pending_->cancelled->store(true, std::memory_order_relaxed);
+                continue; // The original validate request owns the acknowledgment.
+            }
+            std::unique_lock lock(mutex_);
+            ready_.wait(lock, [&] { return !pending_; });
+            pending_.emplace(
+                Request{std::move(request), id, std::make_shared<std::atomic_bool>(false)});
+            ready_.notify_all();
+        }
+    }
+
+    std::mutex mutex_;
+    std::condition_variable ready_;
+    std::optional<Request> pending_;
+    std::string active_id_;
+    std::shared_ptr<std::atomic_bool> active_cancelled_;
+    bool finished_ = false;
+    int exit_code_ = 0;
+    bool oversized_ = false;
 };
 } // namespace
 
@@ -689,42 +845,13 @@ int run_working_validation_worker()
 {
     ProtocolOutput output;
     Worker worker;
-    for (;;) {
-        std::string bytes;
-        bool more = false;
-        do {
-            std::array<unsigned char, 4> header{};
-            std::cin.read(reinterpret_cast<char*>(header.data()), header.size());
-            if (std::cin.gcount() == 0 && std::cin.eof() && !more)
-                return 0;
-            if (std::cin.gcount() != static_cast<std::streamsize>(header.size()))
-                return 2;
-            const std::uint32_t word = (std::uint32_t(header[0]) << 24) |
-                                       (std::uint32_t(header[1]) << 16) |
-                                       (std::uint32_t(header[2]) << 8) | header[3];
-            more = (word & request_continuation) != 0;
-            const auto size = word & ~request_continuation;
-            if (size == 0 || size > max_request || size > bytes.max_size() - bytes.size()) {
-                auto error = ack("", "error", {});
-                error["error"] = "editor.native-validation.payload-too-large";
-                (void)output.write(error);
-                return 2;
-            }
-            const auto offset = bytes.size();
-            bytes.resize(offset + size);
-            if (!std::cin.read(bytes.data() + offset, static_cast<std::streamsize>(size)))
-                return 2;
-        } while (more);
-        const auto request = Json::parse(bytes, nullptr, false);
-        if (request.is_discarded())
-            return 2;
-        if (request.is_object() && request.size() == 2 && request.contains("protocolVersion") &&
-            request.at("protocolVersion") == 1 && request.contains("type") &&
-            request.at("type") == "shutdown")
-            return 0;
+    RequestInbox inbox;
+    std::thread reader([&] { inbox.read(); });
+    while (auto queued = inbox.take()) {
+        const auto& request = queued->value;
         Json response;
         try {
-            response = worker.handle(request);
+            response = worker.handle(request, *queued->cancelled);
         } catch (const authoring::WorkingValidationSourceGenerationUnproved& error) {
             response = worker.failed(request, error.code);
         } catch (const std::exception& error) {
@@ -736,8 +863,17 @@ int run_working_validation_worker()
                 auto error = worker.failed(request, "editor.native-validation.payload-too-large");
                 (void)output.write(error);
             }
-            return 2;
+            // A fatal transport failure cannot wait for a blocked stdin
+            // reader. The error frame (if any) was flushed above.
+            std::_Exit(2);
         }
     }
+    reader.join();
+    if (inbox.oversized()) {
+        auto error = ack("", "error", {});
+        error["error"] = "editor.native-validation.payload-too-large";
+        (void)output.write(error);
+    }
+    return inbox.exit_code();
 }
 } // namespace noveltea::tooling

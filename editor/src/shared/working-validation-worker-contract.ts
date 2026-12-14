@@ -70,6 +70,7 @@ export const workingValidationRequestSchema = z.discriminatedUnion('type', [
       sourceWatchEpoch: revision,
       includeWorkCounters: z.boolean().optional(),
       includePrediction: z.boolean().optional(),
+      includeTestCatalog: z.boolean().optional(),
       knownDiagnosticsId: identity.nullable().optional(),
       changes: z
         .object({
@@ -80,6 +81,7 @@ export const workingValidationRequestSchema = z.discriminatedUnion('type', [
     })
     .strict(),
   z.object({ ...protocol, type: z.literal('shutdown') }).strict(),
+  z.object({ ...protocol, type: z.literal('cancel'), requestId: identity }).strict(),
 ]);
 export type WorkingValidationRequest = z.infer<typeof workingValidationRequestSchema>;
 
@@ -100,7 +102,7 @@ export const workingValidationAckSchema = z
   .object({
     ...protocol,
     requestId: z.string(),
-    status: z.enum(['ok', 'resync-required', 'error']),
+    status: z.enum(['ok', 'superseded', 'resync-required', 'error']),
     acknowledgedProjectionId: identity.nullable(),
     diagnostics: z.array(workingValidationDiagnosticSchema),
     diagnosticsId: identity.optional(),
@@ -108,6 +110,7 @@ export const workingValidationAckSchema = z
     // The native-only Node certification harness imports this protocol
     // directly. Main validates the complete compiled index before projection.
     prediction: z.record(z.string(), z.unknown()).nullable().optional(),
+    testCatalog: z.record(z.string(), z.unknown()).optional(),
     work: z.record(z.string(), revision).optional(),
     error: z.string().optional(),
   })
