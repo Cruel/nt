@@ -662,7 +662,8 @@ framebuffer bindings use the same operation. A transition can reuse its previous
 if allocation at the resized extent fails.
 The RenderHost reserves 24 pairs of Stage producer views ahead of the normal presentation views, including
 on Web. Each admitted LayoutSurface document owns a stable, independent 20-view reservation
-from the 24 pooled producer slots. Native video conversion retains its original 232-view budget.
+from 24 independent producer slots. The leased surface pool has 32 slots. Native video conversion
+uses views 0–215; views 216–231 are reserved for pre-Stage shadow producers.
 The reservation contains one scratch clear, eighteen private RmlUi views, and one final
 replace-copy view. Private scratch storage is reused by the RenderHost independently of
 the public leased surface pool. A slot cannot be reconfigured until its queued GPU frame

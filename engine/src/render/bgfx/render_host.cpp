@@ -60,14 +60,53 @@ void make_pixel_ortho(float* out, float width, float height)
 
 void destroy_surface_resource(RenderSurfaceResource resource)
 {
-    bgfx::destroy(bgfx::FrameBufferHandle{resource.framebuffer});
-    bgfx::destroy(bgfx::TextureHandle{resource.texture});
+    if (resource.framebuffer != UINT16_MAX)
+        bgfx::destroy(bgfx::FrameBufferHandle{resource.framebuffer});
+    if (resource.texture != UINT16_MAX)
+        bgfx::destroy(bgfx::TextureHandle{resource.texture});
     if (resource.depth_texture != UINT16_MAX)
         bgfx::destroy(bgfx::TextureHandle{resource.depth_texture});
 #if NOVELTEA_ENABLE_EDITOR_VIEWPORT
     if (resource.editor_bounds_texture != UINT16_MAX)
         bgfx::destroy(bgfx::TextureHandle{resource.editor_bounds_texture});
 #endif
+}
+
+std::optional<RenderSurfaceResource> allocate_shadow_resource(RenderSurfaceExtent size)
+{
+    const auto* caps = bgfx::getCaps();
+    if (!caps || !size.width || !size.height || size.width > caps->limits.maxTextureSize ||
+        size.height > caps->limits.maxTextureSize)
+        return std::nullopt;
+    constexpr auto required = BGFX_CAPS_FORMAT_TEXTURE_FRAMEBUFFER | BGFX_CAPS_FORMAT_TEXTURE_2D;
+    constexpr auto flags = BGFX_TEXTURE_RT | BGFX_SAMPLER_MIN_POINT | BGFX_SAMPLER_MAG_POINT |
+                           BGFX_SAMPLER_MIP_POINT | BGFX_SAMPLER_U_CLAMP | BGFX_SAMPLER_V_CLAMP;
+    for (const auto format : {bgfx::TextureFormat::D32F, bgfx::TextureFormat::D24,
+                              bgfx::TextureFormat::D24S8, bgfx::TextureFormat::D16}) {
+        if ((caps->formats[format] & required) != required ||
+            !bgfx::isTextureValid(0, false, 1, format, flags))
+            continue;
+        const auto depth = bgfx::createTexture2D(size.width, size.height, false, 1, format, flags);
+        if (!bgfx::isValid(depth))
+            continue;
+        bgfx::Attachment attachment;
+        attachment.init(depth, bgfx::Access::Write, 0, 1, 0, BGFX_ATTACHMENT_NONE);
+        if (!bgfx::isFrameBufferValid(1, &attachment)) {
+            bgfx::destroy(depth);
+            continue;
+        }
+        const auto framebuffer = bgfx::createFrameBuffer(1, &attachment, false);
+        if (!bgfx::isValid(framebuffer)) {
+            bgfx::destroy(depth);
+            continue;
+        }
+        RenderSurfaceResource resource;
+        resource.framebuffer = framebuffer.idx;
+        resource.depth_texture = depth.idx;
+        resource.depth16 = format == bgfx::TextureFormat::D16;
+        return resource;
+    }
+    return std::nullopt;
 }
 std::optional<RenderSurfaceResource> allocate_surface_resource(RenderSurfaceExtent size,
                                                                bool with_depth
@@ -698,6 +737,17 @@ RenderHost::create_color_depth_surface(RenderSurfaceExtent extent)
     return create_surface(extent, true);
 }
 
+core::DiagnosticResult<RenderSurface> RenderHost::create_shadow_surface(RenderSurfaceExtent extent)
+{
+    using Result = core::DiagnosticResult<RenderSurface>;
+    if (!m_initialized)
+        return Result::failure({"render_host.uninitialized", "Render host is not initialized"});
+    auto result = m_surfaces.acquire(extent, allocate_shadow_resource);
+    if (result)
+        ++m_spatial_counters.depth_target_allocations;
+    return result;
+}
+
 #if NOVELTEA_ENABLE_EDITOR_VIEWPORT
 core::DiagnosticResult<RenderSurface>
 RenderHost::create_editor_mask_surface(RenderSurfaceExtent extent)
@@ -726,7 +776,6 @@ core::DiagnosticResult<RenderSurfaceResource>
 RenderHost::layout_surface_scratch(std::uint16_t slot, RenderSurfaceExtent extent)
 {
     using Result = core::DiagnosticResult<RenderSurfaceResource>;
-    static_assert(RenderSurfacePool::capacity == layout_surface_producer_capacity);
     if (!m_initialized || slot >= m_layout_surface_scratch.size() || !extent.width ||
         !extent.height)
         return Result::failure(
@@ -762,15 +811,17 @@ RenderHost::layout_surface_scratch(std::uint16_t slot, RenderSurfaceExtent exten
 
 void RenderHost::retire_idle_layout_surface_scratch()
 {
-    for (auto* cache : {&m_layout_surface_scratch, &m_stage_surface_scratch}) {
-        for (auto& scratch : *cache) {
+    const auto retire = [](auto& cache) {
+        for (auto& scratch : cache) {
             if (!scratch.used && scratch.resource) {
                 destroy_surface_resource(*scratch.resource);
                 scratch.resource.reset();
             }
             scratch.used = false;
         }
-    }
+    };
+    retire(m_layout_surface_scratch);
+    retire(m_stage_surface_scratch);
 }
 
 core::DiagnosticResult<RenderSurfaceResource>
@@ -856,7 +907,10 @@ RenderHost::sampler_texture(RenderSurface surface, bgfx::ViewId view,
     const auto resource = m_frame_producers.sample(m_surfaces, surface, view, output);
     if (!resource)
         return Result::failure(resource.error());
-    return Result::success(bgfx::TextureHandle{resource.value().texture});
+    const auto texture = resource.value().sampler_texture();
+    if (texture == UINT16_MAX)
+        return Result::failure({"render_surface.no_sampler", "Surface has no readable texture"});
+    return Result::success(bgfx::TextureHandle{texture});
 }
 
 void RenderHost::reset(bool vsync, IntegerSize size, void* native_window)

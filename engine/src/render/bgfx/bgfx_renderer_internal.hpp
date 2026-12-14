@@ -7,16 +7,19 @@ namespace noveltea::bgfx_backend {
 
 // Native media conversions run before consumers. This is a per-frame GPU work budget,
 // not an occurrence count: held videos use no conversion view.
-inline constexpr bgfx::ViewId native_video_view_capacity = 232;
-inline constexpr bgfx::ViewId layout_surface_view_begin = native_video_view_capacity;
+inline constexpr bgfx::ViewId native_video_view_capacity = 216;
+inline constexpr bgfx::ViewId shadow_producer_begin = native_video_view_capacity;
+inline constexpr bgfx::ViewId shadow_producer_capacity = 16;
+inline constexpr bgfx::ViewId layout_surface_view_begin =
+    shadow_producer_begin + shadow_producer_capacity;
 inline constexpr bgfx::ViewId layout_surface_view_end =
     layout_surface_view_begin +
     layout_surface_producer_capacity * layout_surface_views_per_producer - 1;
 // Each Stage geometry producer owns a scratch render and a promotion view.
 inline constexpr bgfx::ViewId presentation_view_base = layout_surface_view_end + 49;
 inline constexpr bgfx::ViewId render_view_capacity = 1024;
-// At most one producer per pooled surface. Keep these views before all screen
-// composition consumers and after native media conversion.
+// Keep geometry producers before all screen composition consumers and after
+// shadow and LayoutSurface producers, independently of the leased pool size.
 inline constexpr bgfx::ViewId stage_producer_capacity = 24;
 inline constexpr bgfx::ViewId stage_producer_begin =
     presentation_view_base - 2 * stage_producer_capacity;
@@ -26,6 +29,8 @@ inline constexpr bgfx::ViewId editor_gizmo_view_count = 3;
 inline constexpr bgfx::ViewId editor_gizmo_view_count = 0;
 #endif
 static_assert(presentation_view_base + 255 + editor_gizmo_view_count < render_view_capacity);
+static_assert(shadow_producer_begin == 216 && layout_surface_view_begin == 232);
+static_assert(layout_surface_view_end < stage_producer_begin);
 [[nodiscard]] constexpr bgfx::ViewId layout_surface_first_view(std::uint16_t slot) noexcept
 {
     return layout_surface_view_begin + slot * layout_surface_views_per_producer;
