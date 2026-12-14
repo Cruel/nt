@@ -99,6 +99,15 @@ export function modelBindingTargets(model: ModelInspectionMetadata): ModelBindin
         target: { kind: 'morph', target: { name } },
       });
   }
+  for (const [node, info] of model.nodes.entries()) {
+    if (info.mesh === null) continue;
+    for (const [ordinal, morph] of (model.meshes?.[info.mesh]?.morphTargets ?? []).entries())
+      targets.push({
+        id: `morph:node:${node}:${ordinal}`,
+        label: `${morph.name || '—'} · Node ${info.name || '#' + (node + 1)} [${node + 1}] / ${ordinal + 1}`,
+        target: { kind: 'morph', target: { node, ordinal } },
+      });
+  }
   return targets;
 }
 

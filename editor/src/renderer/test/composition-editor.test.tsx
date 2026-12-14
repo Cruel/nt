@@ -99,6 +99,7 @@ const tab = {
 
 describe('basic Composition editor', () => {
   afterEach(() => {
+    Reflect.deleteProperty(window.noveltea, 'nativeProjectInspectModelAsset');
     useWorkbenchStore.getState().resetWorkbench();
     useProjectStore.getState().clearProject();
     useCommandStore.getState().resetCommandHistory();
@@ -633,6 +634,64 @@ data:
     expect(preview.inputs).toMatchObject({
       testInputs: { appearance: { kind: 'text-style', id: 'accent' } },
     });
+  });
+
+  it('binds a numeric input to a logical Model morph with Undo and Redo', async () => {
+    const project = createAuthoringProject();
+    project.assets.hero = {
+      id: 'hero',
+      label: 'Hero',
+      data: {
+        kind: 'model',
+        source: { type: 'project-file', path: 'assets/hero.glb' },
+        aliases: [],
+        imageMetadata: null,
+        modelBindings: [
+          { kind: 'morph', bindingKey: 'smile', target: { name: 'Smile' } },
+          { kind: 'clip', bindingKey: 'idle', clip: { name: 'Idle' } },
+        ],
+      },
+    };
+    project.compositions.panel = {
+      id: 'panel',
+      label: 'Panel',
+      data: {
+        kind: 'composition',
+        nodes: [{ id: 'root', model: { asset: { $ref: { collection: 'assets', id: 'hero' } } } }],
+        inputs: { emotion: { type: 'number', default: 0.5 } },
+      },
+    };
+    admitNativeRendererCommandFixture(project);
+    Object.defineProperty(window.noveltea, 'nativeProjectInspectModelAsset', {
+      configurable: true,
+      value: vi.fn(async () => ({ ok: false, diagnostics: [] })),
+    });
+    render(<CompositionEditor tab={tab} />);
+    fireEvent.change(screen.getByRole('combobox', { name: 'Preview space' }), {
+      target: { value: 'world-3d' },
+    });
+    fireEvent.click(screen.getByText('Composition Contract'));
+    fireEvent.click(screen.getByRole('button', { name: 'root' }));
+    fireEvent.change(screen.getByRole('combobox', { name: 'Binding input' }), {
+      target: { value: 'emotion' },
+    });
+    const target = screen.getByRole('combobox', { name: 'Binding target' }) as HTMLSelectElement;
+    expect(Array.from(target.options, (option) => option.value)).toContain(
+      'model.morphWeight.smile',
+    );
+    expect(Array.from(target.options, (option) => option.value)).not.toContain(
+      'model.morphWeight.idle',
+    );
+    fireEvent.change(target, { target: { value: 'model.morphWeight.smile' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Bind input' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Apply contract' }));
+    const read = () =>
+      useProjectStore.getState().admittedProject!.compositions.panel!.data.nodes[0]?.bindings;
+    await waitFor(() => expect(read()).toEqual({ 'model.morphWeight.smile': 'emotion' }));
+    await act(async () => expect((await useCommandStore.getState().undoAsync()).ok).toBe(true));
+    expect(read()).toBeUndefined();
+    await act(async () => expect((await useCommandStore.getState().redoAsync()).ok).toBe(true));
+    expect(read()).toEqual({ 'model.morphWeight.smile': 'emotion' });
   });
 
   it('binds kind-compatible Light inputs through Composition-owned history', async () => {

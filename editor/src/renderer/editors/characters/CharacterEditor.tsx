@@ -243,11 +243,13 @@ function profileForPreview(data: CharacterData) {
   );
 }
 
-function poseForPreview(data: CharacterData) {
-  const profile = profileForPreview(data);
+function poseForPreview(profile: AnyProfile | null, poseId?: string) {
   if (!profile) return null;
   return (
-    profile.poses.find((pose) => pose.id === profile.defaultPoseId) ?? profile.poses[0] ?? null
+    profile.poses.find((pose) => pose.id === (poseId ?? profile.defaultPoseId)) ??
+    profile.poses.find((pose) => pose.id === profile.defaultPoseId) ??
+    profile.poses[0] ??
+    null
   );
 }
 
@@ -322,6 +324,16 @@ export function CharacterEditor({ tab }: WorkbenchEditorProps) {
   const inspections = useModelCharacterInspections(draftData.profiles);
   const [newModelAsset, setNewModelAsset] = useState('');
   const [newProfileKind, setNewProfileKind] = useState<'layered-2d' | 'model-3d'>('layered-2d');
+  const [previewSelection, setPreviewSelection] = useState<{
+    characterId?: string;
+    profileId?: string;
+    poseId?: string;
+    expressionId?: string;
+    appearanceId?: string;
+    idleId?: string;
+    gestureId?: string;
+    speechPreviewLevel?: number;
+  }>({});
   const modelAssets = Object.entries(project?.assets ?? {})
     .filter(([, asset]) => asset.data.kind === 'model')
     .map(([id, asset]) => ({ id, label: asset.label }));
@@ -415,9 +427,33 @@ export function CharacterEditor({ tab }: WorkbenchEditorProps) {
     revision,
     data: buildCharacterPreviewDocumentData(activeProject, activeCharacterId),
   };
-  const previewProfile = profileForPreview(data);
-  const previewPose = poseForPreview(data);
-  const previewExpression = expressionForPreview(data);
+  // Preview selection is disposable; only acknowledged profiles/semantic IDs
+  // may be sent to the native focused graph.
+  const selection = previewSelection.characterId === activeCharacterId ? previewSelection : {};
+  const previewProfile =
+    acknowledgedData.profiles.find(
+      (profile) => profile.id === selection.profileId && profile.kind === 'model-3d',
+    ) ?? profileForPreview(acknowledgedData);
+  const previewPose = poseForPreview(previewProfile, selection.poseId);
+  const previewExpression =
+    acknowledgedData.expressions.find((expression) => expression.id === selection.expressionId) ??
+    expressionForPreview(acknowledgedData);
+  const previewAppearance = acknowledgedData.appearances.find(
+    (appearance) =>
+      appearance.id === (selection.appearanceId ?? acknowledgedData.defaults.appearanceId),
+  );
+  const previewIdle = acknowledgedData.idles.find(
+    (idle) => idle.id === (selection.idleId ?? acknowledgedData.defaults.idleId),
+  );
+  const previewGesture = acknowledgedData.gestures.find(
+    (gesture) =>
+      gesture.id === selection.gestureId &&
+      gesture.profiles.some(
+        (mapping) => mapping.profileId === previewProfile?.id && 'clip' in mapping,
+      ),
+  );
+  const setPreview = (patch: Partial<typeof previewSelection>) =>
+    setPreviewSelection({ ...selection, characterId: activeCharacterId, ...patch });
   const previewLayers = resolveCharacterPresentationLayers(data);
 
   function commit(next: CharacterData, label = 'Update character') {
@@ -2974,6 +3010,30 @@ export function CharacterEditor({ tab }: WorkbenchEditorProps) {
         </div>
 
         <aside className="rounded border bg-muted/20 p-4" data-workbench-anchor="character.preview">
+          {acknowledgedData.profiles.some((profile) => profile.kind === 'model-3d') && (
+            <label className="mb-2 block text-xs">
+              Preview profile
+              <select
+                className="block w-full rounded border bg-background p-1"
+                value={selection.profileId ?? ''}
+                onChange={(event) =>
+                  setPreviewSelection({
+                    characterId: activeCharacterId,
+                    profileId: event.currentTarget.value || undefined,
+                  })
+                }
+              >
+                <option value="">Character default</option>
+                {acknowledgedData.profiles
+                  .filter((profile) => profile.kind === 'model-3d')
+                  .map((profile) => (
+                    <option key={profile.id} value={profile.id}>
+                      {profile.label}
+                    </option>
+                  ))}
+              </select>
+            </label>
+          )}
           <div className="h-72 overflow-hidden rounded border bg-background">
             {previewProfile?.kind === 'model-3d' && previewPose && previewExpression ? (
               <DerivedPreviewPane
@@ -2985,8 +3045,10 @@ export function CharacterEditor({ tab }: WorkbenchEditorProps) {
                   profileId: previewProfile.id,
                   poseId: previewPose.id,
                   expressionId: previewExpression.id,
-                  appearanceId: data.defaults.appearanceId ?? undefined,
-                  idleId: data.defaults.idleId ?? undefined,
+                  appearanceId: previewAppearance?.id,
+                  idleId: previewIdle?.id,
+                  gestureId: previewGesture?.id,
+                  speechPreviewLevel: selection.speechPreviewLevel,
                   sampleTimeMs: null,
                 }}
               />
@@ -2998,6 +3060,73 @@ export function CharacterEditor({ tab }: WorkbenchEditorProps) {
               />
             )}
           </div>
+          {previewProfile?.kind === 'model-3d' && (
+            <div className="mt-2 space-y-2">
+              {(
+                [
+                  ['Preview pose', 'poseId', previewPose?.id, previewProfile.poses],
+                  [
+                    'Preview expression',
+                    'expressionId',
+                    previewExpression?.id,
+                    acknowledgedData.expressions,
+                  ],
+                  [
+                    'Preview appearance',
+                    'appearanceId',
+                    previewAppearance?.id,
+                    acknowledgedData.appearances,
+                  ],
+                  ['Preview idle', 'idleId', previewIdle?.id, acknowledgedData.idles],
+                  [
+                    'Preview gesture',
+                    'gestureId',
+                    previewGesture?.id,
+                    acknowledgedData.gestures.filter((gesture) =>
+                      gesture.profiles.some(
+                        (mapping) => mapping.profileId === previewProfile.id && 'clip' in mapping,
+                      ),
+                    ),
+                  ],
+                ] as const
+              ).map(([label, field, value, options]) => (
+                <label key={field} className="block text-xs">
+                  {label}
+                  <select
+                    className="block w-full rounded border bg-background p-1"
+                    value={value ?? ''}
+                    onChange={(event) =>
+                      setPreview({ [field]: event.currentTarget.value || undefined })
+                    }
+                  >
+                    <option value="">{field === 'gestureId' ? '—' : 'Character default'}</option>
+                    {options.map((item) => (
+                      <option key={item.id} value={item.id}>
+                        {item.label}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              ))}
+              <label className="block text-xs">
+                Speech preview level
+                <input
+                  className="block w-full"
+                  type="range"
+                  min={0}
+                  max={1}
+                  step={0.01}
+                  value={selection.speechPreviewLevel ?? 0}
+                  onChange={(event) =>
+                    setPreview({ speechPreviewLevel: event.currentTarget.valueAsNumber })
+                  }
+                />
+              </label>
+              <Button size="sm" variant="outline" onClick={() => setPreviewSelection({})}>
+                Reset preview
+              </Button>
+            </div>
+          )}
           <div className="mt-3 space-y-2 text-xs text-muted-foreground">
             <div>
               <span className="font-medium text-foreground">Profile:</span>{' '}
@@ -3013,18 +3142,21 @@ export function CharacterEditor({ tab }: WorkbenchEditorProps) {
             </div>
             <div>
               <span className="font-medium text-foreground">Appearance:</span>{' '}
-              {data.defaults.appearanceId ?? 'None'}
+              {previewProfile?.kind === 'model-3d'
+                ? (previewAppearance?.label ?? 'None')
+                : (data.defaults.appearanceId ?? 'None')}
             </div>
-            {previewLayers.map((layer) => (
-              <div key={layer.id}>
-                <span className="font-medium text-foreground">{layer.id}:</span>{' '}
-                {layer.visible
-                  ? layer.visual
-                    ? visualValue(layer.visual)
-                    : 'No visual'
-                  : 'Hidden'}
-              </div>
-            ))}
+            {previewProfile?.kind !== 'model-3d' &&
+              previewLayers.map((layer) => (
+                <div key={layer.id}>
+                  <span className="font-medium text-foreground">{layer.id}:</span>{' '}
+                  {layer.visible
+                    ? layer.visual
+                      ? visualValue(layer.visual)
+                      : 'No visual'
+                    : 'Hidden'}
+                </div>
+              ))}
           </div>
           <div className="mt-3 overflow-hidden font-mono text-[10px] text-muted-foreground">
             revision {revision.slice(0, 80)}

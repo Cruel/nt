@@ -24,10 +24,22 @@ import {
   parseCharacterData,
 } from '../../shared/project-schema/authoring-characters';
 import { defaultRoomData } from '../../shared/project-schema/authoring-rooms';
+import type { CharacterPreviewInputs } from '../../shared/focused-preview-contracts';
+import { createCharacterProfile } from '@/project/character-operations';
 
 vi.mock('@/preview/DerivedPreviewPane', () => ({
-  DerivedPreviewPane: ({ root }: { root?: { kind: string } }) => (
-    <div data-testid="character-derived-preview" data-preview-kind={root?.kind ?? 'legacy'} />
+  DerivedPreviewPane: ({
+    root,
+    inputs,
+  }: {
+    root?: { kind: string };
+    inputs?: CharacterPreviewInputs;
+  }) => (
+    <div
+      data-testid="character-derived-preview"
+      data-preview-kind={root?.kind ?? 'legacy'}
+      data-inputs={JSON.stringify(inputs)}
+    />
   ),
 }));
 
@@ -79,6 +91,25 @@ describe('CharacterEditor', () => {
         asset: { $ref: { id: 'hero' } },
         defaultPoseId: 'default',
       }),
+    );
+    const historyBeforeAudition = useCommandStore.getState().history.entries.length;
+    fireEvent.change(screen.getByLabelText('Preview profile'), { target: { value: 'profile' } });
+    await waitFor(() =>
+      expect(screen.getByTestId('character-derived-preview')).toHaveAttribute(
+        'data-preview-kind',
+        'character-preview',
+      ),
+    );
+    fireEvent.change(screen.getByLabelText('Speech preview level'), { target: { value: '0.7' } });
+    expect(
+      JSON.parse(screen.getByTestId('character-derived-preview').getAttribute('data-inputs')!),
+    ).toMatchObject({ profileId: 'profile', speechPreviewLevel: 0.7 });
+    expect(read().defaults.profileId).toBe('stage');
+    expect(useCommandStore.getState().history.entries).toHaveLength(historyBeforeAudition);
+    fireEvent.click(screen.getByRole('button', { name: 'Reset preview' }));
+    expect(screen.getByTestId('character-derived-preview')).toHaveAttribute(
+      'data-preview-kind',
+      'legacy',
     );
     await act(async () => {
       const request = projectEdits.recordField({
@@ -445,5 +476,108 @@ describe('CharacterEditor', () => {
     expect(threshold).toBeEnabled();
     await act(async () => expect((await useCommandStore.getState().redoAsync()).ok).toBe(true));
     expect(read()).toMatchObject({ syncMode: 'text' });
+  });
+
+  it('authors shared random-range blink and 3D mouth controls in mixed profiles with history', async () => {
+    const project = createAuthoringProject();
+    const data = defaultCharacterData('Iris');
+    data.profiles[0]!.animationClips = [
+      { id: 'blink', label: 'Blink', clock: 'gameplay', frames: [{ durationMs: 100, layers: [] }] },
+    ];
+    data.profiles[0]!.automaticAnimations.blink = {
+      clipId: 'blink',
+      role: 'body',
+      intervalMs: 3000,
+    };
+    project.assets.hero = {
+      id: 'hero',
+      label: 'Hero',
+      data: {
+        kind: 'model',
+        source: { type: 'project-file', path: 'assets/hero.glb' },
+        aliases: [],
+        imageMetadata: null,
+      },
+    };
+    const model = createCharacterProfile('world', 'World', 'model-3d', 'hero');
+    if (model.kind !== 'model-3d') throw new Error('Expected model profile');
+    model.automaticAnimations = {
+      blink: { morphWeights: { eyes: 1 }, intervalMs: 2000 },
+      speaking: { morphWeights: { mouth: 1 } },
+    };
+    project.characters.iris = {
+      id: 'iris',
+      label: 'Iris',
+      data: { ...data, profiles: [...data.profiles, model] },
+    };
+    admitNativeRendererCommandFixture(project);
+    render(<CharacterEditor tab={tab} />);
+    const pane = (id: string) =>
+      within(
+        document.querySelector<HTMLElement>(`[data-workbench-anchor="character.profile.${id}"]`)!,
+      );
+    const read = (id: string) =>
+      parseCharacterData(
+        useProjectStore.getState().admittedProject!.characters.iris!.data,
+      )!.profiles.find((profile) => profile.id === id)!;
+    const flush = async () => {
+      await act(async () => {
+        projectEdits.endFieldSession('/characters/iris/data/profiles');
+        await projectEdits.flushField('/characters/iris/data/profiles');
+      });
+    };
+    fireEvent.change(pane('stage').getByLabelText('Blink mode'), {
+      target: { value: 'random-range' },
+    });
+    await waitFor(() =>
+      expect(read('stage').automaticAnimations.blink).toMatchObject({
+        mode: 'random-range',
+        minIntervalMs: 3000,
+        maxIntervalMs: 3000,
+      }),
+    );
+    await flush();
+    fireEvent.change(pane('world').getByLabelText('Blink mode'), {
+      target: { value: 'random-range' },
+    });
+    await waitFor(() =>
+      expect(read('world').automaticAnimations.blink).toMatchObject({
+        mode: 'random-range',
+        minIntervalMs: 2000,
+        maxIntervalMs: 2000,
+        morphWeights: { eyes: 1 },
+      }),
+    );
+    await flush();
+    fireEvent.change(pane('world').getByLabelText('Speaking sync mode'), {
+      target: { value: 'voice' },
+    });
+    await waitFor(() =>
+      expect(read('world').automaticAnimations.speaking).toMatchObject({
+        syncMode: 'voice',
+        morphWeights: { mouth: 1 },
+      }),
+    );
+    await flush();
+    await act(async () => expect((await useCommandStore.getState().undoAsync()).ok).toBe(true));
+    expect(read('world').automaticAnimations.speaking).not.toHaveProperty('syncMode');
+    await act(async () => expect((await useCommandStore.getState().undoAsync()).ok).toBe(true));
+    expect(read('world').automaticAnimations.blink).toEqual({
+      morphWeights: { eyes: 1 },
+      intervalMs: 2000,
+    });
+    await act(async () => expect((await useCommandStore.getState().undoAsync()).ok).toBe(true));
+    expect(read('stage').automaticAnimations.blink).toEqual({
+      clipId: 'blink',
+      role: 'body',
+      intervalMs: 3000,
+    });
+    for (let i = 0; i < 3; i++)
+      await act(async () => expect((await useCommandStore.getState().redoAsync()).ok).toBe(true));
+    expect(read('world').automaticAnimations.speaking).toMatchObject({
+      syncMode: 'voice',
+      morphWeights: { mouth: 1 },
+    });
+    expect(read('stage').automaticAnimations.blink).toMatchObject({ mode: 'random-range' });
   });
 });

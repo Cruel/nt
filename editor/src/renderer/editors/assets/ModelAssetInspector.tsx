@@ -801,7 +801,22 @@ function BindingEditor({
 }) {
   const { t } = useTranslation('workspace');
   const [key, setKey] = useState(existing?.bindingKey ?? '');
-  const [targetId, setTargetId] = useState<string | null>(initialTarget ?? null);
+  const [targetId, setTargetId] = useState<string | null>(() => {
+    if (initialTarget) return initialTarget;
+    // A rename of a current morph binding must not force a new selector.
+    // A stale ordinal must still be explicitly reconfirmed against this source.
+    if (
+      existing?.kind !== 'morph' ||
+      (existing.sourceRevision && existing.sourceRevision !== sourceRevision)
+    )
+      return null;
+    const selector = existing.target;
+    return 'name' in selector
+      ? `morph:name:${selector.name}`
+      : 'mesh' in selector
+        ? `morph:${selector.mesh}:${selector.ordinal}`
+        : `morph:node:${selector.node}:${selector.ordinal}`;
+  });
   const [channelIds, setChannelIds] = useState<Partial<Record<ModelTextureChannel, string>>>(
     existing?.kind === 'material'
       ? Object.fromEntries(
