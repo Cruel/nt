@@ -969,7 +969,7 @@ TEST_CASE("editor preview protocol decodes resolved documents and scalar tooling
 }
 
 TEST_CASE("focused Layout Shader and Stage envelopes preserve kind-specific native visual payloads",
-          "[focused-preview]")
+          "[focused-preview][editor-protocol]")
 {
     const std::string revision = "sha256:" + std::string(64, 'a');
     const nlohmann::json environment = {
@@ -1103,6 +1103,21 @@ TEST_CASE("focused Layout Shader and Stage envelopes preserve kind-specific nati
         invalid_audition["previewInputs"]["modelLayers"][0]);
     CHECK_FALSE(decode_editor_stage_preview_document_text(invalid_audition.dump()));
     CHECK_FALSE(decode_editor_stage_preview_document_text(audition.dump(), {}, false, true));
+    auto character = stage_data;
+    character["previewInputs"] = {{"character",
+                                   {{"characterId", "fixture-record"},
+                                    {"gestureId", nullptr},
+                                    {"speechPreviewLevel", 0.5},
+                                    {"project", nlohmann::json::object()}}}};
+    auto character_request = decode_focused_editor_document_request_text(
+        envelope("character-preview", character).dump());
+    REQUIRE(character_request);
+    CHECK(character_request.value().character_adapter);
+    CHECK_FALSE(character_request.value().room_adapter);
+    // An envelope alone cannot grant a compiled Character catalog.
+    CHECK_FALSE(decode_editor_stage_preview_document_text(character.dump()));
+    character["previewInputs"]["modelLayers"] = nlohmann::json::array();
+    CHECK_FALSE(decode_editor_stage_preview_document_text(character.dump()));
     auto inline_stage = stage_data;
     inline_stage["mounts"][0]["slotId"] = "fixture-record";
     inline_stage["inlineStageRoom"] = "hall";

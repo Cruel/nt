@@ -1,6 +1,7 @@
 #include "noveltea/core/compiled_project_codec.hpp"
 #include "noveltea/core/editor_runtime_protocol.hpp"
 #include "noveltea/engine_tooling.hpp"
+#include "noveltea/stage_presentation.hpp"
 #include "noveltea/renderer.hpp"
 #include "noveltea/runtime_preview_controller.hpp"
 #include "noveltea/presentation/room_stage_projection.hpp"
@@ -157,6 +158,65 @@ TEST_CASE("Detached Room resolution uses initial world and compose without enter
         CHECK(stages.value().snapshot().stages.front().key.owner == source.owner);
     }
     CHECK_FALSE(runtime.state().room_visit());
+}
+
+TEST_CASE("Native focused Model Character uses the projected semantic cast",
+          "[.][character-audition][gpu]")
+{
+    const auto* directory = std::getenv("NOVELTEA_CHARACTER_FOCUSED");
+    REQUIRE(directory);
+    const std::filesystem::path root(directory);
+    std::ifstream input(root / "focused-document.json");
+    REQUIRE(input.good());
+    const auto envelope = nlohmann::json::parse(input);
+    auto decoded = editor::decode_focused_editor_document_request_text(envelope.dump());
+    REQUIRE(decoded);
+    auto request = std::move(decoded).value();
+    REQUIRE(request.character_adapter);
+    REQUIRE_FALSE(request.static_only);
+    const auto revision = request.revision;
+    Engine engine;
+    struct Shutdown {
+        Engine& engine;
+        ~Shutdown() { engine.shutdown(); }
+    } shutdown{engine};
+    const std::filesystem::path runtime_assets{NOVELTEA_TEST_RUNTIME_ASSET_ROOT};
+    REQUIRE(EngineTooling::initialize(engine,
+                                      {.title = "Model Character audition",
+                                       .width = 1280,
+                                       .height = 720,
+                                       .resizable = false,
+                                       .vsync = false},
+                                      {.system_asset_root = runtime_assets / "system",
+                                       .project_asset_root = root,
+                                       .load_title_screen = false,
+                                       .enable_audio = false},
+                                      {.fixed_delta_seconds = 1.0 / 60.0, .preview_widget = true}));
+    auto& preview = EngineTooling::preview(engine);
+    REQUIRE(preview.apply_focused_editor_document(std::move(request)));
+    for (int frame = 0; frame < 240 && !EngineTooling::focused_stage_view(engine); ++frame)
+        REQUIRE(engine.tick());
+    for (const auto& diagnostic : preview.preview_diagnostics())
+        INFO(diagnostic.code << ": " << diagnostic.message);
+    const auto view = EngineTooling::focused_stage_view(engine);
+    REQUIRE(view);
+    CHECK(view->revision == revision);
+    REQUIRE(view->frame->character_model_playbacks.size() == 1);
+    const auto& character = view->frame->character_model_playbacks.begin()->second;
+    CHECK(character.semantic.character.text() == "audition-hero");
+    REQUIRE(character.semantic.pose_id);
+    CHECK(character.semantic.pose_id->text() == "slide");
+    REQUIRE(character.semantic.idle_id);
+    CHECK(character.semantic.idle_id->text() == "idle");
+    REQUIRE(character.preview_gesture);
+    CHECK(character.preview_gesture->fade_in_ms == 100);
+    CHECK(character.preview_gesture->fade_out_ms == 100);
+    CHECK(view->frame->snapshot->model_playback.empty());
+    const auto inputs = view->frame->ambient_samples.eval.model_pose_inputs.begin();
+    REQUIRE(inputs != view->frame->ambient_samples.eval.model_pose_inputs.end());
+    CHECK(inputs->second->automatic_morphs.empty());
+    CHECK(inputs->second->blink_morphs.empty());
+    CHECK(inputs->second->automatic_nodes.empty());
 }
 
 TEST_CASE("Native interactive Engine3D swatch matches static render",

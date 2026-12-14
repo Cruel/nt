@@ -10,6 +10,7 @@
 #include "noveltea/presentation/runtime_presentation_model.hpp"
 #include "noveltea/runtime/runtime_capabilities.hpp"
 #include "noveltea/runtime/runtime_executor.hpp"
+#include "noveltea/runtime/runtime_world.hpp"
 #include "noveltea/runtime/runtime_query_provider.hpp"
 #include "noveltea/render/shader_manifest.hpp"
 #include "noveltea/text/font.hpp"
@@ -3091,7 +3092,8 @@ bool FocusedPreviewPresenter::apply_transform_delta(
 {
     const auto& delta = request.delta;
     auto& owner = m_committed.owner;
-    if (m_committed.static_only || m_candidate || m_non_room_candidate ||
+    if (m_committed.static_only || m_committed.character_audition ||
+        m_committed.model_preview_fades || m_candidate || m_non_room_candidate ||
         owner.kind != FocusedContentKind::Stage || owner.room_adapter ||
         owner.composition_adapter || owner.project_instance_id != delta.project_instance_id ||
         owner.record_id != delta.record_id || owner.revision != delta.base_revision ||
@@ -3675,6 +3677,95 @@ bool FocusedPreviewPresenter::apply(core::editor::FocusedEditorDocumentRequest r
                 return core::Result<FocusedState, core::Diagnostics>::failure(
                     {error("editor_preview.invalid_text_playback",
                            "Interactive text playback is restricted to Text Style previews.")});
+            if (request.character_adapter || decoded.value().character_preview) {
+                using Result = core::Result<FocusedState, core::Diagnostics>;
+                const auto invalid = [] {
+                    return Result::failure({error("editor_preview.invalid_character_audition",
+                                                  "Invalid detached Model Character preview.")});
+                };
+                const auto& data = decoded.value();
+                const auto& audition = data.character_preview;
+                if (!request.character_adapter || request.static_only || !audition ||
+                    audition->character.text() != request.record_id || data.controllers ||
+                    !data.layouts.empty() || data.mounts.size() != 1 ||
+                    data.definitions->stages.size() != 1 || !data.definitions->compositions.empty())
+                    return invalid();
+                const auto& project = *audition->project;
+                const auto* spatial = project.spatial();
+                const auto room_id = core::RoomId::create(request.record_id);
+                if (!spatial || !room_id || spatial->stages.size() != 1 ||
+                    !spatial->compositions.empty())
+                    return invalid();
+                const auto* room = project.find_room(room_id.value());
+                const auto& mount = data.mounts.front();
+                const auto stage = spatial->stages.find(mount.stage);
+                if (!room || stage == spatial->stages.end() ||
+                    stage->second.space != core::StageSpace::World3D ||
+                    stage->second.cast.size() != 1 ||
+                    stage->second.cast.front().character != audition->character ||
+                    stage->second.nodes.size() != 2)
+                    return invalid();
+                // Admit only the private camera/anchor topology, never arbitrary
+                // gameplay attachments, script Controllers or nested Compositions.
+                for (const auto& node : stage->second.nodes)
+                    if (!node.children.empty() || node.composition || node.motion ||
+                        node.attachments.size() > 1 ||
+                        (!node.attachments.empty() &&
+                         !std::holds_alternative<core::Camera>(node.attachments.front())))
+                        return invalid();
+                auto session = core::SessionState::create(project);
+                if (!session)
+                    return Result::failure(std::move(session).error());
+                runtime::RuntimeWorld world(project, session.value());
+                const core::PresentationOwner owner =
+                    core::SessionPresentationOwner{core::PresentationSessionId::from_number(1)};
+                const core::RoomStageResolveDraft resolved{
+                    mount.stage, mount.slot, {}, {stage->second.cast.front().id}};
+                auto cast = core::build_stage_cast_visuals(project, world, session.value(), owner,
+                                                           std::span{&resolved, 1});
+                if (!cast)
+                    return Result::failure(std::move(cast).error());
+                if (cast.value().size() != 1 || !cast.value().front().actor.model ||
+                    !cast.value().front().actor.model->attachment.character)
+                    return invalid();
+                auto& actor = cast.value().front().actor;
+                actor.model->attachment.character->actor_speaking =
+                    audition->speech_level.value_or(0) > 0;
+                const core::PresentationLoweringDraft draft;
+                const core::RoomStageSource source{.owner = owner,
+                                                   .room = room_id.value(),
+                                                   .definition = room,
+                                                   .presentation = draft,
+                                                   .overlays = {},
+                                                   .mounts = {{mount.slot, mount.stage}},
+                                                   .stage_drafts = std::span{&resolved, 1},
+                                                   .stage_cast = cast.value()};
+                auto projected = core::RoomStageProjection::prepare(
+                    m_committed.occurrences, project, world, {source}, *spatial);
+                if (!projected)
+                    return Result::failure(std::move(projected).error());
+                auto prepared = prepare_stage_state(request, data, mounted_layouts, std::nullopt,
+                                                    std::move(projected).value());
+                if (!prepared)
+                    return prepared;
+                auto& state = prepared.value();
+                state.character_audition = FocusedCharacterAudition{audition->speech_level, {}};
+                if (audition->gesture) {
+                    auto operation = core::make_character_gesture_operation(
+                        project, *state.snapshot, actor.key, *audition->gesture,
+                        core::PresentationOperationId::from_number(1), std::nullopt, false);
+                    if (!operation) {
+                        release_state(state);
+                        return Result::failure(std::move(operation).error());
+                    }
+                    if (!operation.value().model) {
+                        release_state(state);
+                        return invalid();
+                    }
+                    state.character_audition->gesture = operation.value().model;
+                }
+                return prepared;
+            }
             if (const auto& fades = decoded.value().model_preview_fades) {
                 const auto& data = decoded.value();
                 const auto stage_id = core::StageId::create(request.record_id);
@@ -4200,7 +4291,8 @@ void FocusedPreviewPresenter::commit_candidate(assets::StructuredAssetLeaseSet l
         *candidate.prepared_world_resources, *candidate.state.snapshot,
         {static_cast<float>(candidate.state.environment->reference_resolution.width),
          static_cast<float>(candidate.state.environment->reference_resolution.height)},
-        {}, candidate.state.sample_time_ms, candidate.state.model_preview_fades);
+        {}, candidate.state.sample_time_ms, candidate.state.model_preview_fades,
+        candidate.state.character_audition);
     if (world_result && m_dependencies.admit_stage) {
         auto admitted = m_dependencies.admit_stage(*world_result.value(), candidate.request);
         if (!admitted)

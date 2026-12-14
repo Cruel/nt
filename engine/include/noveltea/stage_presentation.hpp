@@ -155,6 +155,12 @@ compose_canvas_groups(const RealizedStageOutput& output, const CanvasHighlight* 
 
 using StageMotionNodeSamples = core::StageMotionNodeSamples;
 
+// Disposable editor audition policy; not part of a gameplay snapshot.
+struct FocusedCharacterAudition {
+    std::optional<double> speech_level;
+    std::optional<core::ModelGesturePlayback> gesture;
+};
+
 struct RealizedStageFrame {
     std::shared_ptr<const core::StageSnapshot> snapshot;
     Size viewport;
@@ -199,6 +205,7 @@ struct RealizedStageFrame {
         std::optional<std::chrono::microseconds> automatic_sampled_at = std::nullopt;
         std::optional<core::ModelMorphPose> expression_from = std::nullopt;
         double expression_fade_elapsed = 0;
+        std::optional<core::ModelGesturePlayback> preview_gesture = std::nullopt;
     };
     std::map<core::StageOccurrenceId, CharacterModelPlayback> character_model_playbacks = {};
     bool focused_model_sample_clips = false;
@@ -314,7 +321,8 @@ public:
         SpriteResourceResolver& resources, const core::RuntimePresentationSnapshot& snapshot,
         Size viewport, const Admission& admit = {},
         std::optional<std::uint64_t> sample_time_ms = std::nullopt,
-        std::optional<core::ModelPreviewFadePolicy> model_preview_fades = std::nullopt);
+        std::optional<core::ModelPreviewFadePolicy> model_preview_fades = std::nullopt,
+        std::optional<FocusedCharacterAudition> character_audition = std::nullopt);
     void adopt_replacement(StagePresentationBackend& prepared);
     // Focused-only publication: evaluate new authored transforms using the
     // current frame's leases, without changing its resource generation.
@@ -463,6 +471,8 @@ private:
     bool m_focused_replacement = false;
     bool m_focused_model_live = false;
     std::optional<core::ModelPreviewFadePolicy> m_model_preview_fades;
+    std::optional<FocusedCharacterAudition> m_character_audition;
+    bool m_character_audition_live = false;
     struct ReactiveEpoch {
         core::ReactiveDriver driver;
         core::ReactiveFilterState filter;

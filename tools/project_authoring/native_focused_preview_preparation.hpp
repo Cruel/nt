@@ -52,6 +52,9 @@ struct FocusedStageOptions {
     std::optional<std::string> character_pose;
     std::optional<std::string> character_expression;
     std::optional<std::string> character_appearance;
+    std::optional<std::string> character_idle;
+    std::optional<std::string> character_gesture;
+    std::optional<double> character_speech_preview;
     bool explicit_time_ms = false;
 };
 

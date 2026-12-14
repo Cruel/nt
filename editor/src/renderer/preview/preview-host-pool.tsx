@@ -404,6 +404,7 @@ function PreviewHostSlot({
     : retainedKind === 'stage-preview' ||
       retainedKind === 'composition-preview' ||
       retainedKind === 'material-preview' ||
+      retainedKind === 'character-preview' ||
       retainedKind === 'model-preview';
   useWorldViewportStyle(
     spatialHost && styleGeneration ? controller.setStageViewportStyle : null,

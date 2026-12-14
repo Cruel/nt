@@ -160,8 +160,87 @@ data:
         assert not invoke(asset_args, request={**layered, "clipIndex": 0})["ok"]
         assert not invoke(asset_args, request={**layered, "layers": [
             {**layered["layers"][0], "fadeMs": 10001}]})["ok"]
+        character_dir = project / "records/characters"
+        character_dir.mkdir(exist_ok=True)
+        character = character_dir / "audition-hero.yaml"
+        character.write_text(f"""id: audition-hero
+label: Audition Hero
+data:
+  displayName: Audition Hero
+  defaults: {{profileId: world, expressionId: neutral}}
+  profiles:
+    - id: world
+      label: World
+      kind: model-3d
+      asset: {asset_id}
+      scene: First
+      defaultPoseId: rest
+      poses:
+        - {{id: rest, label: Rest}}
+        - {{id: slide, label: Slide, clip: Slide, loopMode: once}}
+  expressions:
+    - {{id: neutral, label: Neutral, profiles: []}}
+  appearances:
+    - id: hidden
+      label: Hidden
+      profiles:
+        - {{profileId: world, nodeVisibility: {{Triangle: false}}}}
+  gestures:
+    - id: wave
+      label: Wave
+      profiles:
+        - {{profileId: world, clip: Slide, fadeInMs: 100, fadeOutMs: 100}}
+  idles:
+    - id: idle
+      label: Idle
+      kind: bob
+      amplitude: 0
+      periodMs: 1000
+      clock: gameplay
+      profiles:
+        - {{profileId: world, clip: Slide, mode: additive, weight: 0.25}}
+  inventories: []
+""", encoding="utf-8")
+        original_character = character.read_bytes()
+        character_args = [focused, "--model-audition-witness", project, "character", "audition-hero", "en"]
+        character_request = {"characterId": "audition-hero", "profileId": "world",
+                             "poseId": "slide", "expressionId": "neutral", "idleId": "idle",
+                             "gestureId": "wave", "sampleTimeMs": 500, "speechPreviewLevel": 0.5}
+        character_result = invoke(character_args, request=character_request)
+        assert character_result["ok"], character_result
+        assert character_result["document"]["kind"] == "character-preview"
+        data = character_result["document"]["data"]
+        assert data["sampleTimeMs"] == 500
+        assert data["previewInputs"]["character"]["gestureId"] == "wave"
+        assert invoke(character_args, request={**character_request, "appearanceId": "hidden"})["ok"]
+        assert not invoke(character_args, request={**character_request, "poseId": "missing"})["ok"]
+        assert not invoke(character_args, request={**character_request, "idleId": "missing"})["ok"]
+        assert not invoke(character_args, request={**character_request, "gestureId": "missing"})["ok"]
+        assert character.read_bytes() == original_character
+        native_host = os.environ.get("NOVELTEA_MODEL_NATIVE_HOST_TESTS")
+        if native_host:
+            witness = root / "character-native"
+            witness.mkdir()
+            result = invoke([*character_args, witness], request=character_request)
+            assert result["ok"], result
+            for index, entry in enumerate(result["document"]["resources"]):
+                logical = entry["logicalPath"]
+                assert logical.startswith("project:/")
+                destination = witness / logical[len("project:/"):]
+                destination.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(witness / "__focused-prepared" / ("a" * 32) / str(index), destination)
+            env["NOVELTEA_CHARACTER_FOCUSED"] = str(witness)
+            invoke(["xvfb-run", "-a", native_host, "[character-audition]"], json_output=False)
+            env.pop("NOVELTEA_CHARACTER_FOCUSED")
         web = os.environ.get("NOVELTEA_MODEL_WASM_ROOT")
         if web:
+            witness = root / "character-wasm"
+            witness.mkdir()
+            result = invoke([*character_args, witness], request=character_request)
+            assert result["ok"], result
+            invoke(["xvfb-run", "-a", repo / "editor/node_modules/.bin/electron",
+                    "--no-sandbox", repo / "editor/scripts/certify-stage-transform-delta.cjs",
+                    web, witness, "--native-prepared-only", "--character-audition"], json_output=False)
             stage.write_text(original, encoding="utf-8")
             for subject, args, inputs in (("stage", stage_args, request),
                                           ("asset", asset_args, asset_request)):
@@ -412,6 +491,23 @@ data:
   inventories: []
 """, encoding="utf-8")
         original_character = character_record.read_bytes()
+        character_args = [focused, "--model-audition-witness", project, "character", "preview-hero", "en"]
+        character_inputs = {"characterId": "preview-hero", "profileId": "world",
+                            "poseId": "rest", "expressionId": "neutral",
+                            "sampleTimeMs": 500, "speechPreviewLevel": 0.5}
+        character_witness = invoke(character_args, request=character_inputs)
+        assert character_witness["ok"], character_witness
+        assert character_witness["document"]["kind"] == "character-preview"
+        character_data = character_witness["document"]["data"]
+        assert character_data["sampleTimeMs"] == 500
+        assert character_data["previewInputs"]["character"]["characterId"] == "preview-hero"
+        assert character_data["previewInputs"]["character"]["speechPreviewLevel"] == 0.5
+        assert not invoke(character_args, request={**character_inputs, "poseId": "missing"})["ok"]
+        assert not invoke(character_args, request={**character_inputs, "gestureId": "missing"})["ok"]
+        assert not invoke(character_args, request={**character_inputs, "speechPreviewLevel": 2})["ok"]
+        hidden_inputs = {**character_inputs, "appearanceId": "hidden"}
+        assert invoke(character_args, request=hidden_inputs)["ok"]
+        assert character_record.read_bytes() == original_character
         def render_character(name, *args):
             output = root / (name + ".png")
             response = invoke([*base, "render", "character", "preview-hero", "--output", output,

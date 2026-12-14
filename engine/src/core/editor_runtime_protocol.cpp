@@ -2506,13 +2506,14 @@ decode_focused_editor_document_request_text(std::string_view request_text,
             result.kind = FocusedEditorDocumentKind::Stage;
         else if (*kind == "stage-preview" || *kind == "composition-preview" ||
                  *kind == "text-style-preview" || *kind == "model-preview" ||
-                 *kind == "material-preview") {
+                 *kind == "material-preview" || *kind == "character-preview") {
             result.kind = FocusedEditorDocumentKind::Stage;
             result.room_adapter = false;
             result.composition_adapter = *kind == "composition-preview";
             result.text_style_adapter = *kind == "text-style-preview";
             result.material_adapter = *kind == "material-preview";
             result.model_adapter = *kind == "model-preview";
+            result.character_adapter = *kind == "character-preview";
         } else
             diagnostics.push_back(error("editor_preview.invalid_kind",
                                         "Focused preview document kind is unsupported.", "/kind"));
@@ -3421,9 +3422,61 @@ decode_editor_stage_preview_document_json(const nlohmann::json& document,
     if (const auto* inputs = json_access::member(document, "previewInputs")) {
         const std::string path = "/previewInputs";
         if (composition_preview || room_stack ||
-            !exact_fields(*inputs, {"modelLayers"}, diagnostics, path)) {
+            !exact_fields(*inputs, {"modelLayers", "character"}, diagnostics, path) ||
+            inputs->size() != 1) {
             diagnostics.push_back(error("editor_preview.invalid_model_audition",
                                         "Invalid Model audition context.", path));
+        } else if (const auto* character = json_access::member(*inputs, "character")) {
+            const auto invalid = [&] {
+                diagnostics.push_back(error("editor_preview.invalid_character_audition",
+                                            "Invalid Character audition catalog or selectors.",
+                                            path));
+            };
+            if (!exact_fields(*character,
+                              {"characterId", "project", "gestureId", "speechPreviewLevel"},
+                              diagnostics, path))
+                invalid();
+            else {
+                const auto id = json_access::member_as<std::string>(*character, "characterId");
+                const auto* project_json = json_access::member(*character, "project");
+                const auto* gesture_json = json_access::member(*character, "gestureId");
+                const auto* speech_json = json_access::member(*character, "speechPreviewLevel");
+                const auto character_id = CharacterId::create(id.value_or(""));
+                std::optional<CharacterGestureId> gesture;
+                std::optional<double> speech;
+                bool valid = character_id && project_json && gesture_json && speech_json;
+                if (gesture_json && !gesture_json->is_null()) {
+                    const auto text = json_access::member_as<std::string>(*character, "gestureId");
+                    auto parsed = CharacterGestureId::create(text.value_or(""));
+                    if (!parsed)
+                        valid = false;
+                    else
+                        gesture = std::move(parsed).value();
+                }
+                if (speech_json && !speech_json->is_null()) {
+                    if (!speech_json->is_number())
+                        valid = false;
+                    else {
+                        speech = speech_json->get<double>();
+                        valid &= std::isfinite(*speech) && *speech >= 0 && *speech <= 1;
+                    }
+                }
+                if (!valid)
+                    invalid();
+                else {
+                    auto project = decode_compiled_project(*project_json, "character-preview");
+                    if (!project)
+                        append_diagnostics(diagnostics, std::move(project).error());
+                    else if (!project.value().find_character(character_id.value()) ||
+                             !project.value().spatial())
+                        invalid();
+                    else
+                        result.character_preview =
+                            TypedEditorStagePreviewDocument::CharacterPreview{
+                                std::make_shared<const CompiledProject>(std::move(project).value()),
+                                character_id.value(), std::move(gesture), speech};
+                }
+            }
         } else if (const auto* layers = json_access::member(*inputs, "modelLayers");
                    !layers || !layers->is_array() || layers->size() > model_limits::clips) {
             diagnostics.push_back(error("editor_preview.invalid_model_audition",

@@ -196,6 +196,39 @@ evaluate_frame_ambient_samples(RealizedStageFrame& frame,
                 character.sampled_at = clock->gameplay_time;
         }
         auto sampled = std::make_shared<core::ModelPoseInputs>(*input->second);
+        if (character.preview_gesture) {
+            const auto& gesture = *character.preview_gesture;
+            const auto id = character.playback.find_clip(gesture.clip, 4);
+            if (!id)
+                return Result::failure(
+                    {{"model.character_gesture_invalid", "Missing preview Gesture."}});
+            const auto entry = character.playback.entries().find(*id);
+            if (entry == character.playback.entries().end())
+                return Result::failure(
+                    {{"model.character_gesture_invalid", "Missing preview Gesture entry."}});
+            const auto time = entry->second.elapsed * 1000;
+            const auto remaining = entry->second.definition.duration * 1000 - time;
+            const auto weight =
+                std::clamp(std::min(gesture.fade_in_ms ? time / gesture.fade_in_ms : 1.0,
+                                    gesture.fade_out_ms ? remaining / gesture.fade_out_ms
+                                                        : (remaining > 0 ? 1.0 : 0.0)),
+                           0.0, 1.0);
+            // The initial request already validated the mask and selected clip.
+            // Use the mounted catalog for the per-sample layer weight.
+            const core::Model* model = nullptr;
+            for (const auto& stage : frame.snapshot->stages)
+                for (const auto& node : stage.nodes)
+                    if (node.occurrence == occurrence)
+                        for (const auto& attachment : node.attachments)
+                            if (const auto* candidate = std::get_if<core::Model>(&attachment))
+                                model = candidate;
+            if (!model || !model->playback_catalog ||
+                !character.playback.set_layer(
+                    *model->playback_catalog, 4,
+                    {core::ModelLayerMode::Override, weight, gesture.mask}))
+                return Result::failure(
+                    {{"model.character_gesture_invalid", "Invalid preview Gesture weight."}});
+        }
         // Automatic channels are produced only by the post-picking sampler.
         sampled->automatic_nodes.clear();
         sampled->blink_morphs.clear();
@@ -507,7 +540,8 @@ StagePresentationBackend::prepare(std::shared_ptr<const core::StageSnapshot> sna
     candidate->snapshot = std::move(snapshot);
     candidate->viewport = viewport;
     candidate->workspace_viewport = workspace_viewport;
-    candidate->focused_model_sample_clips = m_focused_model_live || m_fixed_sample;
+    candidate->focused_model_sample_clips =
+        m_focused_model_live || m_fixed_sample || m_character_audition || m_model_preview_fades;
     const Rect full_viewport{0, 0, viewport.width, viewport.height};
     // A structural transient edit must not reset the admitted pose of retained
     // occurrences while rebuilding the render and picking data.
@@ -582,6 +616,19 @@ StagePresentationBackend::prepare(std::shared_ptr<const core::StageSnapshot> sna
                             return Result::failure({initial.error()});
                         RealizedStageFrame::CharacterModelPlayback character{
                             *model->character, initial.value(), std::move(initial).value()};
+                        if (m_character_audition && m_character_audition->gesture) {
+                            character.preview_gesture = m_character_audition->gesture;
+                            const auto& gesture = *character.preview_gesture;
+                            auto started = character.initial.play(
+                                model->effective_playback_catalog(),
+                                {.clip = gesture.clip,
+                                 .layer = 4,
+                                 .layer_settings = core::ModelLayerSettings{
+                                     core::ModelLayerMode::Override, 1, gesture.mask}});
+                            if (!started)
+                                return Result::failure({started.error()});
+                            character.playback = character.initial;
+                        }
                         if (previous && !m_focused_replacement) {
                             const auto old =
                                 previous->character_model_playbacks.find(node.occurrence);
@@ -1807,14 +1854,18 @@ core::Result<std::unique_ptr<StagePresentationBackend>, core::Diagnostics>
 StagePresentationBackend::prepare_replacement(
     SpriteResourceResolver& resources, const core::RuntimePresentationSnapshot& snapshot,
     Size viewport, const Admission& admit, std::optional<std::uint64_t> sample_time_ms,
-    std::optional<core::ModelPreviewFadePolicy> model_preview_fades)
+    std::optional<core::ModelPreviewFadePolicy> model_preview_fades,
+    std::optional<FocusedCharacterAudition> character_audition)
 {
     using Result = core::Result<std::unique_ptr<StagePresentationBackend>, core::Diagnostics>;
     auto candidate =
         std::make_unique<StagePresentationBackend>(resources, m_surfaces, m_depth_surfaces);
     candidate->m_focused_replacement = true;
     candidate->m_model_preview_fades = std::move(model_preview_fades);
-    candidate->m_focused_model_live = candidate->m_model_preview_fades.has_value();
+    candidate->m_character_audition = std::move(character_audition);
+    candidate->m_character_audition_live = candidate->m_character_audition && !sample_time_ms;
+    candidate->m_focused_model_live =
+        candidate->m_model_preview_fades.has_value() || candidate->m_character_audition.has_value();
     candidate->m_clock = sample_time_ms ? std::optional{core::RuntimeClockUpdate{}}
                                         : (m_fixed_sample ? std::nullopt : m_clock);
     auto prepared =
@@ -1886,7 +1937,9 @@ bool StagePresentationBackend::set_focused_preview_sample_time(std::optional<std
     if (found == m_frames.end())
         return false;
     auto& frame = *found->second;
-    frame.focused_model_sample_clips = time_ms.has_value() || m_focused_model_live;
+    m_character_audition_live = m_character_audition && !time_ms;
+    frame.focused_model_sample_clips = time_ms.has_value() || m_focused_model_live ||
+                                       m_character_audition || m_model_preview_fades;
     if (!time_ms && !m_fixed_sample)
         return true;
     reset_reactive();
@@ -1948,7 +2001,8 @@ void StagePresentationBackend::set_focused_model_live(bool live)
     if (found == m_frames.end())
         return;
     auto& frame = *found->second;
-    frame.focused_model_sample_clips = live || m_fixed_sample;
+    frame.focused_model_sample_clips =
+        live || m_fixed_sample || m_character_audition || m_model_preview_fades;
     for (auto& [_, playback] : frame.focused_model_playbacks)
         playback.gameplay_start = playback.ambient_start = std::nullopt;
 }
@@ -1987,6 +2041,8 @@ void StagePresentationBackend::adopt_replacement(StagePresentationBackend& prepa
     m_fixed_sample = prepared.m_fixed_sample;
     m_focused_model_live = prepared.m_focused_model_live;
     m_model_preview_fades = std::move(prepared.m_model_preview_fades);
+    m_character_audition = std::move(prepared.m_character_audition);
+    m_character_audition_live = prepared.m_character_audition_live;
     m_focused_replacement = true;
     m_clock = prepared.m_clock;
     m_resources_dirty = false;
@@ -2130,6 +2186,8 @@ void StagePresentationBackend::reset() noexcept
     m_focused_replacement = false;
     m_focused_model_live = false;
     m_model_preview_fades.reset();
+    m_character_audition.reset();
+    m_character_audition_live = false;
     m_diagnostics.clear();
     m_light_cap_reports.clear();
     m_blend_shadow_checked.clear();
@@ -2200,7 +2258,12 @@ void StagePresentationBackend::realize(const core::RuntimeClockUpdate& live_cloc
                         .count())))
             return;
     }
-    const auto clock = m_fixed_sample ? *m_clock : live_clock;
+    auto clock = m_fixed_sample ? *m_clock : live_clock;
+    if (!m_fixed_sample && (m_character_audition_live || m_model_preview_fades)) {
+        clock.gameplay_time = clock.unscaled_presentation_time;
+        clock.gameplay_delta = clock.unscaled_presentation_delta;
+        clock.gameplay_paused = false;
+    }
     m_clock = clock;
     const auto* live_sprites = frame() ? &frame()->sprites : nullptr;
     // Aliased revisions of an unchanged Stage share one realized frame.
@@ -2364,18 +2427,31 @@ void StagePresentationBackend::realize(const core::RuntimeClockUpdate& live_cloc
             ++m_clock_batch_rebuilds;
         }
     }
+    if (m_character_audition_live && m_character_audition->speech_level && !m_fixed_sample) {
+        core::SpeechSignalFrame speech;
+        if (const auto* current = frame())
+            for (const auto& [_, character] : current->character_model_playbacks) {
+                const auto speaker = character.semantic.character;
+                const auto level = *m_character_audition->speech_level;
+                speech.include_voice(speaker, level);
+                speech.include_text(speaker, level);
+            }
+        sample_character_speech(clock, speech);
+    }
 }
 
 void StagePresentationBackend::sample_character_speech(const core::RuntimeClockUpdate& clock,
                                                        const core::SpeechSignalFrame& speech)
 {
-    if (!m_revision || m_fixed_sample || m_focused_replacement)
+    if (!m_revision || m_fixed_sample || (m_focused_replacement && !m_character_audition_live))
         return;
     const auto current = m_frames.find(*m_revision);
     if (current == m_frames.end())
         return;
     const auto& live = current->second->sprites;
     for (auto it = m_frames.begin(); it != m_frames.end(); ++it) {
+        if (m_focused_replacement && it->first != m_revision)
+            continue;
         auto& frame = it->second;
         // Retained revision aliases share a frame. Avoid both double
         // advancement and a separate per-frame allocation for alias tracking.

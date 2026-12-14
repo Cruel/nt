@@ -660,12 +660,59 @@ bool GeometrySubmission::submit_shadow_caster(std::uint16_t view, const WorldMes
 bool GeometrySubmission::editor_outline_ready() const noexcept
 {
     return bgfx::isValid(bgfx::ProgramHandle{m_editor_mask_program}) &&
+           bgfx::isValid(bgfx::ProgramHandle{m_editor_model_mask_program}) &&
            bgfx::isValid(bgfx::ProgramHandle{m_editor_outline_program}) &&
            bgfx::isValid(bgfx::ProgramHandle{m_editor_bounds_program}) &&
            bgfx::isValid(bgfx::UniformHandle{m_editor_bounds_sampler}) &&
            bgfx::isValid(bgfx::UniformHandle{m_editor_outline_colors}) &&
            bgfx::isValid(bgfx::UniformHandle{m_editor_mask_uniform}) &&
            bgfx::isValid(bgfx::UniformHandle{m_editor_outline_uniform});
+}
+
+bool GeometrySubmission::submit_editor_outline_geometry(std::uint16_t view,
+                                                        const WorldMeshCommand& command,
+                                                        std::uint64_t state)
+{
+    if (command.model) {
+#if NOVELTEA_ENABLE_MODEL_3D
+        const auto& part = *command.model;
+        auto texture =
+            bgfx::TextureHandle{command.texture.valid() ? command.texture.handle : m_white_texture};
+        if (part.pbr && part.pbr->textures[0].valid())
+            texture = {part.pbr->textures[0].handle};
+        if (part.vertices == UINT16_MAX || part.indices == UINT16_MAX || !bgfx::isValid(texture) ||
+            !m_render_host->bind_model_skin(&part, {m_white_texture}))
+            return false;
+        const auto& uv = part.uv_transform;
+        const auto& c = command.color;
+        const float data[]{c.r,
+                           c.g,
+                           c.b,
+                           c.a,
+                           uv[0],
+                           uv[1],
+                           uv[2],
+                           uv[3],
+                           std::cos(part.rotation),
+                           std::sin(part.rotation),
+                           static_cast<float>(part.alpha_mode),
+                           part.alpha_cutoff};
+        bgfx::setUniform(bgfx::UniformHandle{m_model_uniform}, data, 3);
+        bgfx::setTexture(0, bgfx::UniformHandle{m_sampler}, texture);
+        if (!part.double_sided)
+            state |= core::model_transform_mirrored(command.world) ? BGFX_STATE_CULL_CCW
+                                                                   : BGFX_STATE_CULL_CW;
+        bgfx::setTransform(command.world.data());
+        bgfx::setState(state);
+        bgfx::setScissor(UINT16_MAX);
+        m_render_host->pass(view).submit_model({m_editor_model_mask_program}, part);
+        return true;
+#else
+        return false;
+#endif
+    }
+    return submit_indexed_world_mesh(*m_render_host, view, command, m_editor_mask_program,
+                                     m_editor_mask_program, m_white_texture, m_sampler, state);
 }
 
 bool GeometrySubmission::submit_editor_outline_depth(std::uint16_t view,
@@ -676,9 +723,8 @@ bool GeometrySubmission::submit_editor_outline_depth(std::uint16_t view,
     // translucency do not. Opaque geometry uses the silhouette threshold.
     const float channels[4]{command.transparent ? -1.f : 0.f, 0, 0, 0};
     bgfx::setUniform(bgfx::UniformHandle{m_editor_mask_uniform}, channels);
-    return submit_indexed_world_mesh(*m_render_host, view, command, m_editor_mask_program,
-                                     m_editor_mask_program, m_white_texture, m_sampler,
-                                     BGFX_STATE_WRITE_Z | BGFX_STATE_DEPTH_TEST_LEQUAL);
+    return submit_editor_outline_geometry(view, command,
+                                          BGFX_STATE_WRITE_Z | BGFX_STATE_DEPTH_TEST_LEQUAL);
 }
 
 bool GeometrySubmission::submit_editor_outline_mask(std::uint16_t view,
@@ -695,8 +741,7 @@ bool GeometrySubmission::submit_editor_outline_mask(std::uint16_t view,
         (occluded ? BGFX_STATE_DEPTH_TEST_GREATER : BGFX_STATE_DEPTH_TEST_LEQUAL) |
         BGFX_STATE_BLEND_FUNC(BGFX_STATE_BLEND_ONE, BGFX_STATE_BLEND_ONE) |
         BGFX_STATE_BLEND_EQUATION(BGFX_STATE_BLEND_EQUATION_MAX);
-    return submit_indexed_world_mesh(*m_render_host, view, command, m_editor_mask_program,
-                                     m_editor_mask_program, m_white_texture, m_sampler, state);
+    return submit_editor_outline_geometry(view, command, state);
 }
 
 bool GeometrySubmission::submit_editor_bounds(std::uint16_t view,
@@ -1154,6 +1199,8 @@ void GeometrySubmission::initialize(const assets::AssetManager* assets,
         "system:/editor-viewport/shaders/bgfx/" + std::string(shader_loader.shader_variant()) + "/";
     m_editor_mask_program =
         shader_loader.load_resolved_program(editor_base + "editor_outline_mask").idx;
+    m_editor_model_mask_program =
+        shader_loader.load_resolved_program(editor_base + "editor_model_outline_mask").idx;
     m_editor_outline_program =
         shader_loader.load_resolved_program(editor_base + "editor_outline_composite").idx;
     m_editor_mask_uniform = bgfx::createUniform("u_editorMask", bgfx::UniformType::Vec4).idx;
@@ -1273,8 +1320,8 @@ void GeometrySubmission::shutdown(const assets::AssetManager* assets)
     if (bgfx::isValid(bgfx::ProgramHandle{m_world_surface_program}))
         bgfx::destroy(bgfx::ProgramHandle{m_world_surface_program});
 #if NOVELTEA_ENABLE_EDITOR_VIEWPORT
-    for (auto program : {m_editor_mask_program, m_editor_outline_program, m_editor_grid_program,
-                         m_editor_bounds_program})
+    for (auto program : {m_editor_mask_program, m_editor_model_mask_program,
+                         m_editor_outline_program, m_editor_grid_program, m_editor_bounds_program})
         if (bgfx::isValid(bgfx::ProgramHandle{program}))
             bgfx::destroy(bgfx::ProgramHandle{program});
     for (auto uniform : {m_editor_mask_uniform, m_editor_outline_uniform, m_editor_grid_rotation,
@@ -1283,6 +1330,7 @@ void GeometrySubmission::shutdown(const assets::AssetManager* assets)
         if (bgfx::isValid(bgfx::UniformHandle{uniform}))
             bgfx::destroy(bgfx::UniformHandle{uniform});
     m_editor_mask_program = m_editor_outline_program = UINT16_MAX;
+    m_editor_model_mask_program = UINT16_MAX;
     m_editor_mask_uniform = m_editor_outline_uniform = UINT16_MAX;
     m_editor_bounds_program = m_editor_bounds_sampler = m_editor_outline_colors = UINT16_MAX;
     m_editor_grid_program = m_editor_grid_rotation = m_editor_grid_camera = m_editor_grid_lens =

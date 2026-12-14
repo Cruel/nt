@@ -2,6 +2,7 @@
 #include "noveltea/platform.hpp"
 #include "noveltea/renderer.hpp"
 #include "render/bgfx/bgfx_renderer_internal.hpp"
+#include "render/bgfx/bgfx_world_mesh.hpp"
 
 #include <bgfx/bgfx.h>
 #include <catch2/catch_test_macros.hpp>
@@ -143,6 +144,77 @@ struct Fixture {
     }
 };
 } // namespace
+
+TEST_CASE("Editor selection outline replays the same morphed and skinned Model triangles",
+          "[gpu][editor-viewport][model]")
+{
+    Fixture fixture;
+    fixture.initialize();
+    const auto target = fixture.renderer.allocate_stage_surface(viewport, true);
+    REQUIRE(target);
+    const auto camera = camera_matrices(Orthographic3D{4, .1f, 20}, identity_matrix, viewport);
+    REQUIRE(camera);
+    const auto selected = StageOccurrenceId::from_number(1);
+    auto primitive = std::make_shared<PreparedModelPrimitive>();
+    primitive->vertices = {{{-1.4f, -.4f, 0}}, {{-.6f, -.4f, 0}}, {{-1, .4f, 0}}};
+    for (auto& vertex : primitive->vertices)
+        vertex.normal = {0, 0, 1};
+    primitive->indices = {0, 1, 2};
+    primitive->morph_deltas = {{{0, {.75f, 0, 0}}, {1, {.75f, 0, 0}}, {2, {.75f, 0, 0}}}};
+    struct Buffers {
+        bgfx::VertexBufferHandle vertices = BGFX_INVALID_HANDLE;
+        bgfx::IndexBufferHandle indices = BGFX_INVALID_HANDLE;
+        ~Buffers()
+        {
+            if (bgfx::isValid(vertices))
+                bgfx::destroy(vertices);
+            if (bgfx::isValid(indices))
+                bgfx::destroy(indices);
+        }
+    } buffers;
+    buffers.vertices = bgfx::createVertexBuffer(
+        bgfx::copy(
+            primitive->vertices.data(),
+            static_cast<std::uint32_t>(primitive->vertices.size() * sizeof(PreparedModelVertex))),
+        bgfx_backend::engine_3d_vertex_layout());
+    buffers.indices = bgfx::createIndexBuffer(
+        bgfx::copy(primitive->indices.data(),
+                   static_cast<std::uint32_t>(primitive->indices.size() * sizeof(std::uint32_t))),
+        BGFX_BUFFER_INDEX32);
+    REQUIRE(bgfx::isValid(buffers.vertices));
+    REQUIRE(bgfx::isValid(buffers.indices));
+    auto world = identity_matrix;
+    world[14] = -4;
+    StageSurfacePass pass{target.value(), viewport,
+                          WorldMeshBatch{*camera,
+                                         {{.shape = Rect{-1.4f, -.4f, .8f, .8f},
+                                           .world = world,
+                                           .model = ModelDrawBuffers{buffers.vertices.idx,
+                                                                     buffers.indices.idx,
+                                                                     ModelAlphaMode::Opaque,
+                                                                     .5f,
+                                                                     true,
+                                                                     {0, 0, 1, 1},
+                                                                     0},
+                                           .editor_occurrence = selected}}}};
+    auto& model = *std::get<WorldMeshBatch>(pass.content).commands.front().model;
+    model.morph_source = primitive;
+    model.occurrence = selected.number();
+    const auto rest = fixture.draw(pass, {}, false);
+    const auto rest_outline = fixture.draw(pass, {{selected, true, false, false}}, true);
+    CHECK(Fixture::changed_region(rest, rest_outline, 12, 52, 40, 88) > 20);
+    auto joint = identity_matrix;
+    joint[12] = 1.25f;
+    model.skin = 0;
+    model.skin_matrices = std::make_shared<const std::vector<Mat4>>(std::vector<Mat4>{joint});
+    model.morph_weights = {{0, 1}};
+    const auto deformed = fixture.draw(pass, {}, false);
+    const auto deformed_outline = fixture.draw(pass, {{selected, true, false, false}}, true);
+    CHECK(Fixture::changed_region(rest, deformed, 76, 116, 40, 88) > 100);
+    CHECK(Fixture::changed_region(deformed, deformed_outline, 76, 116, 40, 88) > 20);
+    CHECK(Fixture::changed_region(deformed, deformed_outline, 12, 52, 40, 88) == 0);
+    CHECK(fixture.draw(pass, {{selected, true, false, false}}, true) == deformed_outline);
+}
 
 TEST_CASE("World editor depth replay retains visible and hidden coverage and releases mask leases",
           "[gpu][editor-viewport]")

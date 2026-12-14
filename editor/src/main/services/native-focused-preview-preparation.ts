@@ -79,6 +79,8 @@ export async function prepareNativeFocusedWorking(
   options: Options,
 ): Promise<PreparedFocusedWorking> {
   const request = nativeFocusedWorkingRequestSchema.parse(options.request);
+  if (request.subject === 'character' && request.previewInputs.characterId !== request.recordId)
+    throw new Error('Character preview identity does not match its owning record.');
   const { projectSessionId, expectedWorkingRevision, previewServer } = options;
   const generation = previewServer.captureFocusedGeneration(projectSessionId);
   const assertCurrent = () => {

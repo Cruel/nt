@@ -1198,7 +1198,7 @@ napi_value call(napi_env env, napi_callback_info info)
             const auto locale = request.at("locale").as<std::string>();
             if ((subject != "stage" && subject != "composition" && subject != "room" &&
                  subject != "layout" && subject != "text-style" && subject != "model" &&
-                 subject != "material") ||
+                 subject != "material" && subject != "character") ||
                 id.empty() || id.size() > 256 || locale.size() > 256)
                 throw std::runtime_error("Invalid focused working subject, ID or locale.");
             std::set<std::string> input_owners;

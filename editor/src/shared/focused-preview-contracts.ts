@@ -47,6 +47,7 @@ export const focusedPreviewDocumentKindValues = [
   'room-preview',
   'stage-preview',
   'model-preview',
+  'character-preview',
   'material-preview',
   'composition-preview',
   'text-style-preview',
@@ -139,6 +140,17 @@ export const modelPreviewInputsSchema = strict({
 export const materialPreviewInputsSchema = spatialPreviewInputsSchema.extend({
   shape: z.enum(['cube', 'plane']).default('cube'),
 });
+export const characterPreviewInputsSchema = spatialPreviewInputsSchema.extend({
+  characterId: entityIdSchema,
+  profileId: entityIdSchema,
+  poseId: entityIdSchema,
+  expressionId: entityIdSchema,
+  appearanceId: entityIdSchema.optional(),
+  idleId: entityIdSchema.optional(),
+  gestureId: entityIdSchema.optional(),
+  speechPreviewLevel: z.number().finite().min(0).max(1).optional(),
+});
+export type CharacterPreviewInputs = z.infer<typeof characterPreviewInputsSchema>;
 export const compositionPreviewInputsSchema = spatialPreviewInputsSchema.extend({
   modelAudition: modelAuditionSchema.optional(),
   space: z.enum(['canvas-2d', 'world-3d']).default('canvas-2d'),

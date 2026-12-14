@@ -308,6 +308,21 @@ int main(int argc, char** argv)
                 for (const auto* key : {"morphWeights", "nodeVisibility", "layers"})
                     if (request.contains(key))
                         options.model_preview_inputs[key] = request.at(key);
+            } else if (options.subject == "character") {
+                options.character_profile = request.at("profileId").get<std::string>();
+                options.character_pose = request.at("poseId").get<std::string>();
+                options.character_expression = request.at("expressionId").get<std::string>();
+                if (request.contains("appearanceId"))
+                    options.character_appearance = request.at("appearanceId").get<std::string>();
+                if (request.contains("idleId"))
+                    options.character_idle = request.at("idleId").get<std::string>();
+                if (request.contains("gestureId"))
+                    options.character_gesture = request.at("gestureId").get<std::string>();
+                if (request.contains("sampleTimeMs") && !request.at("sampleTimeMs").is_null())
+                    options.editor_sample_time_ms = request.at("sampleTimeMs").get<std::uint64_t>();
+                if (request.contains("speechPreviewLevel"))
+                    options.character_speech_preview =
+                        request.at("speechPreviewLevel").get<double>();
             } else {
                 options.model_audition = request;
             }

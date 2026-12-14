@@ -170,6 +170,37 @@ describe('focused main-owned preparation', () => {
 });
 
 describe('native focused working transport admission', () => {
+  it('admits Character profile axes and bounded speech without a new imperative command', () => {
+    const request = {
+      ...stageRequest,
+      recordId: 'hero',
+      subject: 'character',
+      previewInputs: {
+        characterId: 'hero',
+        profileId: 'world',
+        poseId: 'rest',
+        expressionId: 'neutral',
+        appearanceId: 'costume',
+        idleId: 'idle',
+        gestureId: 'wave',
+        sampleTimeMs: 125,
+        speechPreviewLevel: 0.5,
+      },
+    };
+    expect(nativeFocusedWorkingRequestSchema.safeParse(request).success).toBe(true);
+    expect(
+      nativeFocusedWorkingRequestSchema.safeParse({
+        ...request,
+        previewInputs: { ...request.previewInputs, speechPreviewLevel: 1.01 },
+      }).success,
+    ).toBe(false);
+    expect(
+      nativeFocusedWorkingRequestSchema.safeParse({
+        ...request,
+        previewInputs: { ...request.previewInputs, profileId: undefined },
+      }).success,
+    ).toBe(false);
+  });
   it('validates declarative Model audition inputs and their bounds', () => {
     const request = {
       ...stageRequest,

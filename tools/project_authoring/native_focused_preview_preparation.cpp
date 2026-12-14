@@ -373,8 +373,8 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
                 throw Failure(4, "Invalid focused inline Stage source origin.");
             local_id = origin->local;
         }
-        if (interactive && (character || animation || options.camera || options.motion ||
-                            options.width || options.height))
+        if (interactive &&
+            (animation || options.camera || options.motion || options.width || options.height))
             throw Failure(4, "Unsupported interactive focused preparation options.");
         const auto* collection = character           ? "characters"
                                  : standalone_model  ? "assets"
@@ -539,6 +539,10 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
         // realization route. The synthetic cast is private to this prepared
         // document; neither the source records nor their proof are changed.
         if (character) {
+            if (options.character_speech_preview &&
+                (!std::isfinite(*options.character_speech_preview) ||
+                 *options.character_speech_preview < 0 || *options.character_speech_preview > 1))
+                throw Failure(4, "Invalid Character speech preview level.");
             // The Character graph admits presentation resources, not the
             // application's bootstrap script or its gameplay side effects.
             // A compiled Room still requires a bootstrap identity; supply a
@@ -578,6 +582,14 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
                 !contains_id(data.at("appearances"), *options.character_appearance))
                 throw Failure(4, "Unknown Character Appearance: " + *options.character_appearance);
             const bool world = profile->value("kind", "layered-2d") == "model-3d";
+            if (interactive && !world)
+                throw Failure(4, "Native Character audition requires a model-3d Profile.");
+            if (options.character_idle &&
+                !contains_id(data.value("idles", Json::array()), *options.character_idle))
+                throw Failure(4, "Unknown Character Idle: " + *options.character_idle);
+            if (options.character_gesture &&
+                !contains_id(data.value("gestures", Json::array()), *options.character_gesture))
+                throw Failure(4, "Unknown Character Gesture: " + *options.character_gesture);
             Json camera, anchor{{"id", "actor-anchor"}};
             if (world) {
                 const auto asset_id = profile->at("asset").at("$ref").at("id").get<std::string>();
@@ -641,6 +653,8 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
                       {"visible", true}};
             if (options.character_appearance)
                 cast["appearanceId"] = *options.character_appearance;
+            if (options.character_idle)
+                cast["idleId"] = *options.character_idle;
             const auto stage_id = options.id;
             project["stages"][stage_id] = {{"id", stage_id},
                                            {"label", "Character preview"},
@@ -817,7 +831,7 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
                 {"data", {{"space", "world-3d"}, {"nodes", Json::array({camera, object_node})}}}};
         }
         auto presentation_project = project;
-        if (room && !interactive) {
+        if (room && (!interactive || character)) {
             // The pinned manifest already resolves localized assets to the
             // selected locale's bytes at their original logical paths.
             // Do not introduce dependencies on unselected locale variants.
@@ -843,7 +857,8 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
             presentation_project["prefetchHints"] = Json::object();
         }
         auto resources = lower_static_authoring_resources(presentation_project);
-        const auto messages = lower_authoring_messages(presentation_project, !room || interactive);
+        const auto messages =
+            lower_authoring_messages(presentation_project, !room || (interactive && !character));
         const auto layouts = lower_focused_layout_resources(presentation_project, messages);
         auto compiled_localization = lower_compiled_localization(presentation_project, messages);
         // The worker is a detached one-shot locale, not a running game.
@@ -936,7 +951,7 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
         std::optional<FocusedRoomSemantics> room_semantics;
         std::optional<FocusedRoomExecution> room_execution;
         std::optional<Json> room_lua_project;
-        if (room && interactive) {
+        if (room && interactive && !character) {
             room_semantics = lower_focused_room_semantics(project, options.id, locale);
             if (!messages.rewritten_sources.empty())
                 room_lua_project = lower_focused_room_managed_lua(project, messages, locale);
@@ -1178,7 +1193,7 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
                      {"pointerCursor", "none"},
                      {"hotspotCursor", "none"},
                      {"named", Json::array()}};
-        if (interactive && (room || !layouts.empty())) {
+        if (interactive && !character && (room || !layouts.empty())) {
             const auto& authored = settings.at("cursors");
             const auto& defaults = authored.at("defaults");
             const auto cursor_name = [](const Json& target) -> std::string {
@@ -1357,9 +1372,9 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
                         return true;
             return false;
         };
-        const bool controller_preview = interactive && !standalone_layout && !animation &&
-                                        !text_style && options.hotspot_focus.is_null() &&
-                                        contains_controller(contains_controller, spatial);
+        const bool controller_preview =
+            interactive && !character && !standalone_layout && !animation && !text_style &&
+            options.hotspot_focus.is_null() && contains_controller(contains_controller, spatial);
         if (controller_preview) {
             const auto queries = lower_focused_controller_queries(
                 controller_query_project.empty() ? project : controller_query_project);
@@ -1650,7 +1665,7 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
         }
         if (room) {
             std::vector<core::FeatureDependency> roots;
-            if (interactive) {
+            if (interactive && !character) {
                 for (const auto& mount : data.at("mounts")) {
                     const auto id = mount.at("stageId").get<std::string>();
                     const auto stage =
@@ -1670,13 +1685,13 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
             // roots only. Implicit Canvas Room visuals are a separate typed
             // Room contract, not synthetic Stage dependencies. Retain their
             // already-admitted Animation resources alongside the Stage closure.
-            if (interactive)
+            if (interactive && !character)
                 animations = room_semantics->animation_ids;
             for (const auto& resource : closure.value().resources)
                 if (const auto* id = std::get_if<core::AnimationId>(&resource))
                     animations.insert(id->text());
             auto& catalog_animations = data["animations"];
-            if (interactive)
+            if (interactive && !character)
                 for (const auto& id : room_semantics->animation_ids)
                     if (std::ranges::none_of(catalog_animations, [&](const auto& animation) {
                             return animation.at("id") == id;
@@ -1804,7 +1819,24 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
                 throw Failure(4, diagnostic_message(decoded.error()));
             data = std::move(layout);
         }
-        if (room && interactive) {
+        if (character && interactive) {
+            // A detached, inert compiled Character catalog supplies semantic
+            // selection and model spawn bindings; no authored Lua is run.
+            data.erase("roomStageMounts");
+            data["previewInputs"] = {
+                {"character",
+                 {{"characterId", options.id},
+                  {"project", std::move(initial_room_project)},
+                  {"gestureId",
+                   options.character_gesture ? Json(*options.character_gesture) : Json(nullptr)},
+                  {"speechPreviewLevel", options.character_speech_preview
+                                             ? Json(*options.character_speech_preview)
+                                             : Json(nullptr)}}}};
+            const auto decoded =
+                core::editor::decode_editor_stage_preview_document_text(data.dump());
+            if (!decoded)
+                throw Failure(4, diagnostic_message(decoded.error()));
+        } else if (room && interactive) {
             auto& semantics = *room_semantics;
             auto& execution = *room_execution;
             for (const auto& animation : data.at("animations")) {
@@ -1879,7 +1911,8 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
                   {"applySequence", 1},
                   {"projectInstanceId", source_revision},
                   {"resourceStageGeneration", 1},
-                  {"kind", room                              ? "room-preview"
+                  {"kind", character && interactive          ? "character-preview"
+                           : room                            ? "room-preview"
                            : standalone_layout               ? "layout-preview"
                            : composition                     ? "composition-preview"
                            : text_style                      ? "text-style-preview"
@@ -2009,6 +2042,7 @@ nlohmann::json prepare_editor_focused_working(std::string_view request_text)
                             : options.subject == "room"        ? "rooms/"
                             : options.subject == "model"       ? "assets/"
                             : options.subject == "material"    ? "materials/"
+                            : options.subject == "character"   ? "characters/"
                                                                : "";
         const auto owns_subject =
             snapshot.inline_stage_origin
@@ -2020,6 +2054,26 @@ nlohmann::json prepare_editor_focused_working(std::string_view request_text)
         if (!owns_subject)
             throw Failure(4, "Focused request does not match its admitted graph root.");
         const auto& inputs = object(preview, "previewInputs");
+        if (options.subject == "character") {
+            if (string(inputs, "characterId") != options.id)
+                throw Failure(4, "Character preview must match its owning record.");
+            options.character_profile = string(inputs, "profileId");
+            options.character_pose = string(inputs, "poseId");
+            options.character_expression = string(inputs, "expressionId");
+            if (inputs.contains("appearanceId"))
+                options.character_appearance = string(inputs, "appearanceId");
+            if (inputs.contains("idleId"))
+                options.character_idle = string(inputs, "idleId");
+            if (inputs.contains("gestureId"))
+                options.character_gesture = string(inputs, "gestureId");
+            if (inputs.contains("speechPreviewLevel")) {
+                const auto& level = inputs.at("speechPreviewLevel");
+                if (!level.is_number() || !std::isfinite(level.get<double>()) ||
+                    level.get<double>() < 0 || level.get<double>() > 1)
+                    throw Failure(4, "Invalid Character speech preview level.");
+                options.character_speech_preview = level.get<double>();
+            }
+        }
         if (options.subject == "material")
             options.material_shape = string(inputs, "shape");
         if (options.subject == "model") {

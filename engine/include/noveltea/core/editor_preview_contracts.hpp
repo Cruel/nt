@@ -80,6 +80,7 @@ struct FocusedEditorDocumentRequest {
     bool text_style_adapter = false;
     bool material_adapter = false;
     bool model_adapter = false;
+    bool character_adapter = false;
 };
 
 enum class FocusedApplyState : std::uint8_t {
@@ -619,6 +620,13 @@ struct TypedEditorStagePreviewDocument {
     // Presence identifies declarative Model audition. All settled channels
     // are in the privately lowered Model attachment; only fades are transient.
     std::optional<ModelPreviewFadePolicy> model_preview_fades;
+    struct CharacterPreview {
+        std::shared_ptr<const CompiledProject> project;
+        CharacterId character;
+        std::optional<CharacterGestureId> gesture;
+        std::optional<double> speech_level;
+    };
+    std::optional<CharacterPreview> character_preview;
     bool text_style_playback = false;
     // Optional pinned locale and typography projection for Stage Text.
     // Non-text interactive documents may omit both fields.

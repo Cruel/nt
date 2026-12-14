@@ -1565,6 +1565,57 @@ TEST_CASE("Model Character Gesture is finite, faded, cue-crossed and never persi
     REQUIRE(backend.restore_revision(revision));
     backend.realize(clock);
     CHECK(weight() == Catch::Approx(.2));
+
+    // The detached preview consumes the same semantic gesture layer and
+    // speech sampler but cannot emit gameplay cues or persist operation state.
+    model.playback_catalog->morph_keys = {{"mouth", {{0, 0}}}};
+    model.character->speaking = compiled::CharacterModelSpeaking{
+        .sync_mode = SpeechSyncMode::Auto,
+        .target = compiled::CharacterModelSpeechMorphs{{{"mouth", 1}}, 1, 1, 1}};
+    model.character->actor_speaking = true;
+    definitions.stages.find(stage)->second.nodes[1].attachments = {model};
+    REQUIRE(occurrences.recompose(definitions, {{{owner, id<StageMountSlotId>("world")}, stage}}));
+    RuntimePresentationSnapshot snapshot;
+    snapshot.revision = PresentationSnapshotRevision::from_number(2);
+    snapshot.stages = std::make_shared<const StageSnapshot>(occurrences.snapshot());
+    auto fixed = backend.prepare_replacement(
+        resources, snapshot, {100, 100}, {}, 100, std::nullopt,
+        FocusedCharacterAudition{.8, ModelGesturePlayback{0, {}, 200, 200}});
+    REQUIRE(fixed);
+    backend.adopt_replacement(*fixed.value());
+    const auto preview_weight = [&]() {
+        const auto& command =
+            std::get<WorldMeshBatch>(backend.frame()->outputs.front().world->pass.content)
+                .commands.front();
+        REQUIRE(command.model);
+        return command.model->morph_weights.at(0);
+    };
+    CHECK(preview_weight() == Catch::Approx(.6));
+    REQUIRE(backend.set_focused_preview_sample_time(500));
+    CHECK(preview_weight() == Catch::Approx(1));
+    REQUIRE(backend.set_focused_preview_sample_time(1000));
+    CHECK(preview_weight() == Catch::Approx(.2));
+    REQUIRE(backend.set_focused_preview_sample_time(100));
+    CHECK(preview_weight() == Catch::Approx(.6));
+    snapshot.revision = PresentationSnapshotRevision::from_number(3);
+    auto live = backend.prepare_replacement(resources, snapshot, {100, 100}, {}, std::nullopt,
+                                            std::nullopt, FocusedCharacterAudition{.8, {}});
+    REQUIRE(live);
+    backend.adopt_replacement(*live.value());
+    backend.realize(RuntimeClockUpdate{.unscaled_presentation_time = 100ms});
+    backend.realize(RuntimeClockUpdate{.unscaled_presentation_time = 200ms});
+    CHECK(preview_weight() == Catch::Approx(.8));
+    REQUIRE(backend.set_focused_preview_sample_time(200));
+    CHECK(preview_weight() == Catch::Approx(.2));
+    snapshot.revision = PresentationSnapshotRevision::from_number(4);
+    auto neutral = backend.prepare_replacement(resources, snapshot, {100, 100}, {}, std::nullopt,
+                                               std::nullopt, FocusedCharacterAudition{});
+    REQUIRE(neutral);
+    backend.adopt_replacement(*neutral.value());
+    backend.realize(RuntimeClockUpdate{.unscaled_presentation_time = 300ms});
+    backend.realize(RuntimeClockUpdate{.unscaled_presentation_time = 400ms});
+    CHECK(preview_weight() == Catch::Approx(.2));
+    CHECK(backend.frame()->snapshot->model_playback.empty());
 }
 
 TEST_CASE("Models share the World transparent order but never block gameplay hits",

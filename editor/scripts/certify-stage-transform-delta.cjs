@@ -1002,11 +1002,16 @@ async function main() {
     const ack = await send({
       type: 'apply-focused-editor-document',
       document,
-      ...(document.kind === 'model-preview' ? {} : { retiredOverlayIds: [] }),
+      ...(['model-preview', 'character-preview'].includes(document.kind)
+        ? {}
+        : { retiredOverlayIds: [] }),
     });
     assert.equal(ack.disposition, 'applied');
     assert.equal(ack.projectInstanceId, document.projectInstanceId);
-    if (process.argv.includes('--model-audition')) {
+    if (
+      process.argv.includes('--model-audition') ||
+      process.argv.includes('--character-audition')
+    ) {
       const generation = ack.sampleGeneration ?? sequence;
       let sampleSequence = 0;
       let controllerSequence = 0;
@@ -1083,6 +1088,23 @@ async function main() {
       const half = await sample(500);
       const end = await sample(1000);
       const repeated = await sample(500);
+      if (document.kind === 'character-preview') {
+        assert.ok(Math.abs(neutral.x - half.x) < 1, 'Initial Character scrub matches 500 ms');
+        assert.ok(half.x > zero.x + 10, 'Character Gesture/Pose changes visible geometry');
+        assert.ok(end.x > half.x + 10, 'Character Pose remains after the Gesture ends');
+        assert.ok(Math.abs(repeated.x - half.x) < 0.1, 'Repeated Character scrub is deterministic');
+        console.log(
+          JSON.stringify({
+            phase: 'character-audition-wasm',
+            zero: zero.x,
+            half: half.x,
+            end: end.x,
+            repeated: repeated.x,
+          }),
+        );
+        win.destroy();
+        return;
+      }
       assert.ok(Math.abs(neutral.x - zero.x) < 1, 'Neutral pose matches authored rest');
       assert.ok(half.x > zero.x + 10, 'Model clip visibly translates at 500 ms');
       assert.ok(end.x > half.x + 10, 'Model clip visibly translates at 1000 ms');

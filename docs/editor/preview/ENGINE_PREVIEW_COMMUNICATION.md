@@ -1852,6 +1852,21 @@ disposable layer crossfades. A changed asset or scene starts fresh. Fixed-time
 samples instead use the declared clips without transition history, so scrubbing
 is independent of the order of earlier preview requests.
 
+### Declarative Model Character audition
+
+The `character-preview` focused root accepts the Character identity, Profile,
+Pose, Expression, optional Appearance, Idle and Gesture, display preference,
+sample time and optional speech level (0–1). It is restricted to Model-backed
+Profiles; legacy layered 2D Character previews keep their original path.
+The native preparation service pins the Character graph and constructs a private
+compiled camera/anchor Stage and cast. The presenter builds a fresh inert
+SessionState and resolves the cast through RoomStageProjection; no project
+bootstrap or gameplay Lua is executed. Gesture selection uses the normal
+Character Gesture contract and samples its finite clip and fade envelope, but
+never emits gameplay cues. Live speech uses only the declared synthetic signal.
+Fixed-time scrubbing and omitted speech levels keep automatic speech and blink
+neutral. All audition values and clocks are disposable, never authored or saved.
+
 ### Focused Controller playback
 
 Stage, Composition and Room Preview expose an independent Controller toolbar. Edit,

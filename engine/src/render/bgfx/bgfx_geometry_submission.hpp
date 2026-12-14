@@ -70,6 +70,8 @@ public:
 #if NOVELTEA_ENABLE_EDITOR_VIEWPORT
     [[nodiscard]] bool editor_outline_ready() const noexcept;
     bool submit_editor_outline_depth(std::uint16_t view, const WorldMeshCommand&);
+    bool submit_editor_outline_geometry(std::uint16_t view, const WorldMeshCommand&,
+                                        std::uint64_t state);
     bool submit_editor_outline_mask(std::uint16_t view, const WorldMeshCommand&,
                                     const EditorWorldOutlineTarget&, bool occluded);
     bool submit_editor_bounds(std::uint16_t view, std::span<const EditorWorldBoundsEdge> edges,
@@ -146,6 +148,7 @@ private:
     uint16_t m_world_surface_program = UINT16_MAX;
 #if NOVELTEA_ENABLE_EDITOR_VIEWPORT
     uint16_t m_editor_mask_program = UINT16_MAX;
+    uint16_t m_editor_model_mask_program = UINT16_MAX;
     uint16_t m_editor_outline_program = UINT16_MAX;
     uint16_t m_editor_mask_uniform = UINT16_MAX;
     uint16_t m_editor_outline_uniform = UINT16_MAX;
