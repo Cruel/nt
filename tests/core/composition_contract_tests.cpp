@@ -202,6 +202,8 @@ TEST_CASE("Composition Light bindings are occurrence-local and kind-checked",
     second.inputs.emplace("enabled", false);
     const auto stage = id<StageId>("stage");
     definitions.stages.emplace(stage, Stage{stage, StageSpace::World3D, {first, second}, {}});
+    const FeatureResources resources{{model.asset, {}}};
+    REQUIRE(FeatureContractGraph::compile(definitions, resources));
     StageOccurrences occurrences;
     const StageMount mount{{ShellPresentationOwner{ShellPresentationScopeId::from_number(1)},
                             id<StageMountSlotId>("main")},
@@ -257,6 +259,12 @@ TEST_CASE("Composition morph bindings resolve logical multi-mesh keys per occurr
     definitions.compositions.at(component).nodes.front().bindings = {
         {"model.morphWeight.missing", "expression"}};
     CHECK_FALSE(occurrences.recompose(definitions, {mount}));
+    CHECK_FALSE(FeatureContractGraph::compile(definitions, resources));
+    auto& authored = definitions.compositions.at(component);
+    authored.nodes.front().bindings = {{"model.morphWeight.smile", "expression"}};
+    authored.contract.inputs.at("expression") = {{CompositionInputKind::Boolean}, true};
+    definitions.stages.at(stage).nodes.front().inputs.clear();
+    CHECK_FALSE(FeatureContractGraph::compile(definitions, resources));
 }
 
 TEST_CASE("Stage Text Composition bindings replace content literally and clamp reveal",
