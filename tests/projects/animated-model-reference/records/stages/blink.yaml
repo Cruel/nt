@@ -1,0 +1,38 @@
+id: blink
+label: Occurrence-local interval and random double blink
+data:
+  space: world-3d
+  nodes:
+    - id: camera
+      transform: {position: [0, 0, 10]}
+      camera: {projection: orthographic-3d, verticalSize: 9, near: 0.1, far: 100}
+    - id: upper
+      transform: {position: [0, 2.8, 0]}
+    - id: middle
+    - id: lower
+      transform: {position: [0, -2.8, 0]}
+  cast:
+    - id: interval
+      node: [upper]
+      character: animated-hero
+      condition: always
+      profileId: blink-interval
+      poseId: rest
+      expressionId: neutral
+    - id: random-a
+      node: [middle]
+      character: animated-hero
+      condition: always
+      profileId: blink-random
+      poseId: rest
+      expressionId: neutral
+    - id: random-b
+      node: [lower]
+      character: animated-hero
+      condition: always
+      profileId: blink-random
+      poseId: rest
+      expressionId: neutral
+  outputs:
+    - camera: {compositionInstances: [], terminal: [camera]}
+      target: {kind: viewport}

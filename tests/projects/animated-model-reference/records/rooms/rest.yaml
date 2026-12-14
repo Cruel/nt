@@ -6,3 +6,4 @@ data:
     - {slotId: witness, stage: rest}
   exits:
     - {id: six-axis, label: Six-axis, direction: east, target: six-axis}
+    - {id: blink, label: Character blink, direction: north, target: blink}

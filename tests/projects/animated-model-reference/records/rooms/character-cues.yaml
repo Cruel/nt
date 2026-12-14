@@ -1,0 +1,6 @@
+id: character-cues
+label: World Character cue witness
+data:
+  displayName: World Character cue witness
+  stages:
+    - {slotId: actors, stage: character-cues}

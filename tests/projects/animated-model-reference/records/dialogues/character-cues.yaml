@@ -1,0 +1,38 @@
+id: character-cues
+label: Model Character Dialogue cue witness
+data:
+  displayName: Model Character Dialogue cue witness
+  defaultSpeaker: animated-hero
+  stageSlots:
+    - id: hero
+      initial:
+        character: animated-hero
+        profileId: world
+        poseId: rest
+        expressionId: neutral
+        position: center
+        offset: {x: 0, "y": 0}
+        scale: 1
+  entryBlockId: main
+  blocks:
+    - id: main
+      type: sequence
+      segments:
+        - id: speech
+          type: line
+          speaker: animated-hero
+          text: {text: "Animating the mouth[pause 1s lock] after a deliberate pause. [wait]The last words.", markup: active-text}
+        - id: gesture
+          type: line
+          text: Gesture and appearance.
+          cues:
+            - id: hide
+              kind: stage
+              mutation: {slotId: hero, action: update, appearanceId: hide-right}
+            - id: move
+              kind: gesture
+              position: {offset: 0, order: 1}
+              slotId: hero
+              gestureId: slide
+              waitForCompletion: true
+              skippable: false

@@ -58,8 +58,11 @@ xvfb-run -a python3 tests/native_cli/animated_model_reference_player.py \
 Use a new output directory for each run (or `--output-root` for automatic
 unique directories). The Linux Debug CTest registration requires a bound CLI
 compiler identity, Model and Ozz support and `xvfb-run`.
-The six-axis live witness passed; the separate live Character and
-crossfade witnesses remain to be completed.
+The player harness also verifies interrupted TRS/morph crossfades,
+authoritative picking during fades, live World3D Scene/Dialogue
+Character cues, text-driven mouth morphs, Gesture and Appearance changes,
+and interval/random double-blink timing and reconstruction. Voice,
+speech-clip and remaining acceptance gates are tracked in the ledger.
 
 See [the certification ledger](../../../docs/architecture/certifications/animated-models-certification.md)
 for coverage and outstanding gates. The existence of a record is not proof

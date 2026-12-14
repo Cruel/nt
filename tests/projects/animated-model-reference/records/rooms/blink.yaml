@@ -1,0 +1,8 @@
+id: blink
+label: Character blink clocks
+data:
+  displayName: Character blink clocks
+  stages:
+    - {slotId: actors, stage: blink}
+  exits:
+    - {id: rest, label: Rest, direction: west, target: rest}

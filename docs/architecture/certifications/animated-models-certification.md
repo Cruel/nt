@@ -19,10 +19,10 @@ These are development results, not a complete clean-revision V2 matrix.
 | Procedural fixture | Generated GLB byte check passed. Two meshes, joint 255 of a 256-joint skin, sparse position/normal/tangent deltas, all three scalar interpolation types, lit and shadow Stage records, a singular weighted-skin-basis asset, and a semantic 3D Character Room. |
 | Native admission and deformation | `animated_model_reference_native` passed (90.04 s): asset inspection, multi-mesh morph binding, pinned binding rejection, analytical position and silhouette checks, eight layers with masked additive contributions, STEP/LINEAR/CUBICSPLINE, mirrored and non-uniform skin transforms, mesh visibility, repeated scrub, focused Model and Character pose/appearance renders. |
 | Lit and shadow Stages | Expanded native CTest passed (309.10 s). Independent normal/tangent encoding, mirrored/nonuniform skinning and singular weighted-basis fallback passed. Lit opaque and masked shadows passed; disabling casting or removing the silhouette morph removed the corresponding shadow. |
-| Editor WebGL2 | Fresh `web-editor-preview` build and `cxx-policy` passed. Deformation, layered-blend, skinning-lit and morph-shadows passed at 500 and 1200 ms, with repeat scrubs: all 56 compared subregions had 100% matching pixels and zero maximum channel error (thresholds: 99.5%, 3/255). After correcting interactive Model Character preparation, a separate fresh Web build and targeted Character Room parity run passed all six additional regions with exact pixel matches. An aggregate clean-revision run and six-axis parity remain open. |
+| Editor WebGL2 | Fresh `web-editor-preview` build and `cxx-policy` passed. Aggregate native/Web readbacks at clean checkout `4b1eb55b3` passed all 70 compared regions, with 100% matching pixels and zero maximum channel error (thresholds: 99.5%, 3/255); six Stages, 500 and 1200 ms, repeated scrub. Rebuild the Web artifact and rerun on the final acceptance revision. |
 | Renderer lifetime/counters | Actual Debug-player rest witness passed: zero dynamic morph vertex-buffer allocations across 11 observed frames with two independent zero-weight Model occurrences. Transition Material dual-revision buffer isolation remains open. |
-| Runtime Model semantics | Actual Debug-player two-mesh Composition morph binding, analytically expanded dynamic bounds and authoritative joint-tracked input region hit passed at 500 and 1200 ms. Recorded durable morph override replay also passed. Crossfade interruption and the broader blocked-tracking negative witness remain open. |
-| Character semantics | Focused CLI pose/appearance and native plus interactive Web Room cast readbacks at 500 and 1200 ms passed independent position, Idle additive translation, Expression morph and Appearance visibility expectations. Scene/Dialogue cues, Gesture/SFX, shared blink PRNG, Voice and ActiveText speech require the integrated live witness. |
+| Runtime Model semantics | Actual Debug-player two-mesh Composition morph binding, analytically expanded dynamic bounds and authoritative joint-tracked input region hit passed at 500 and 1200 ms. Recorded durable morph override replay passed. Live interrupted TRS and scalar crossfades passed 97 samples, preserving the visual result at both admission cuts while gameplay picking follows the incoming pose; Save/Load and Semantic Skip settle the incoming writers. The broader blocked-tracking negative witness remains open. |
+| Character semantics | Focused CLI pose/appearance and native plus interactive Web Room cast readbacks at 500 and 1200 ms passed independent position, Idle additive translation, Expression morph and Appearance visibility expectations. Live Scene actor Pose, Dialogue text-driven mouth morph with locked pause and input wait, finite Gesture, appearance hiding and return to Rest passed. Live fixed interval, independent random double-blink streams, Save preservation and Load reset passed 220 samples across three model-3d cast occurrences. Gesture SFX, Voice RMS, looping speech clip, separate non-mouth expression preservation, layered-2d random blink and further automatic clock history checks remain open. |
 | Six-axis and tooling | Permanent six-axis Stage with a two-mesh Composition morph binding passed targeted native/Web parity (eight exact region matches). Actual Debug-player Save/Load, Rollback, Semantic Skip, Replay and Pause passed, with independent static-scrub and live 30/60 Hz cadence oracles at 500 and 1200 ms. Feature gating, graphics-free link closure, release symbol exclusion and editor viewport raycasting remain to be certified. |
 | Feature Lab applicability | Dedicated animated Model certification belongs here. Feature Lab must pass all authored 2D regression tests with unchanged `sc2:` Save Contract hashes; not yet run. |
 | Matched #653 baseline | Two-leg matched `--check-phase4-gates` report not yet produced. |
@@ -74,7 +74,35 @@ while draw bounds are in Model occurrence space. Assertions independently
 predict the exact translated and morph-expanded bounds for both meshes.
 The replay issues the recorded durable Controller batch at 30 Hz rather
 than replaying the physical key; both morph targets retain weight .25.
-The CTest registration and final exact-revision matrix remain to be run.
+The registered Debug player and aggregate Web parity tests subsequently
+passed together in 107.73 s at clean checkout `4b1eb55b3`:
+`build/linux-debug/reports/animated-model-reference/player-x8jbwiht/witness/player/report.json`
+and `build/linux-debug/reports/animated-model-reference/run-_z6qjg39/report.json`.
+The latter records 70/70 exact region comparisons. The Web artifact identity
+is retained in the report; rebuild it at the final acceptance revision.
+
+Expanded live development evidence (CLI and player from the identity-bound
+`4b1eb55b3` build, subsequently authored fixture and test changes):
+
+- `nt815-cue-verify-iq7c0k5u/player/crossfade*.log`: analytical incoming and
+  outgoing translations, scalar STEP and CUBICSPLINE interpolation during
+  two consecutive 1000 ms fades; 97 samples, no visual discontinuity, no
+  gameplay hit displacement from the visual blend, and settled reconstruction
+  via Load and Semantic Skip.
+- `nt815-cue-verify-iq7c0k5u/character-cues/player/report.json`: live
+  upright Scene actor, scoped Dialogue actor, mouth morph rise/release
+  correlated with actual ActiveText reveal and waits, finite Gesture
+  and appearance visibility, no durable Character clip phases.
+- `nt815-blink-jrt7usxq/verified-player/blink-*.log`: 220 samples, fixed
+  600 ms interval with a 300 ms blink; two independent 500–900 ms streams
+  with forced secondary blinks separated by the 140 ms gap; Save leaves
+  schedules untouched and Load restarts them. All three cast actors
+  remain upright and at Rest. These are Model blink morph witnesses,
+  not voice or layered-2d blink certification.
+
+All three development evidence directories are beneath
+`build/linux-debug/reports/animated-model-reference/`. The expanded
+registered player test must be rerun on the clean checkout.
 
 ## Acceptance
 

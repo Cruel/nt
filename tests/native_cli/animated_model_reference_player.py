@@ -62,7 +62,33 @@ def oracle(record, t, morph=None):
         equal(draw["bounds"]["max"], [x + .5, 1.25, 0])
 
 
-def run(cli, player, directory):
+def capture(player, config, name, actions, end):
+    schedule = config.parent / f"{name}.txt"
+    schedule.write_text("".join(f"{frame} {json.dumps(action)}\n"
+                                for frame, action in sorted(actions, key=lambda x: x[0])))
+    env = {key: value for key, value in os.environ.items()
+           if not key.startswith("NOVELTEA_PLAYER_SMOKE_")}
+    env.update({"XDG_DATA_HOME": str(config.parent / f"{name}-profile"),
+                "SDL_AUDIODRIVER": "dummy", "LIBGL_ALWAYS_SOFTWARE": "1",
+                "NOVELTEA_PLAYER_HEADLESS_ERRORS": "1",
+                "NOVELTEA_PLAYER_SMOKE_FRAMES": str(end),
+                "NOVELTEA_PLAYER_SMOKE_SCREENSHOT": str(config.parent / f"{name}.png"),
+                "NOVELTEA_PLAYER_SMOKE_ACTIONS": str(schedule),
+                "NOVELTEA_PLAYER_SMOKE_VIEWPORT": "1280x720"})
+    result = subprocess.run([str(player), "--player-config", str(config), "--smoke-run-runtime"],
+                            env=env, capture_output=True, text=True, timeout=180)
+    log = result.stdout + result.stderr
+    (config.parent / f"{name}.log").write_text(log)
+    assert result.returncode == 0, (name, log[-12000:])
+    assert f"NOVELTEA_SMOKE_ACTIONS_EXECUTED={len(actions)}\n" in log
+    prefix = "NOVELTEA_SMOKE_MODELS "
+    records = [json.loads(line[len(prefix):]) for line in log.splitlines()
+               if line.startswith(prefix)]
+    assert records, name
+    return {record["frame"]: record for record in records}
+
+
+def export_fixture(cli, directory, entry_kind, entry):
     directory.mkdir(parents=True, exist_ok=False)
     project = directory / "project"
     shutil.copytree(SOURCE, project, ignore=shutil.ignore_patterns(".noveltea", "__pycache__"))
@@ -70,10 +96,201 @@ def run(cli, player, directory):
     source = manifest.read_text()
     assert source.count("entrypoint: {kind: room, id: deformation}") == 1
     manifest.write_text(source.replace("entrypoint: {kind: room, id: deformation}",
-                                       "entrypoint: {kind: room, id: rest}"))
+                                       f"entrypoint: {{kind: {entry_kind}, id: {entry}}}"))
     call(cli, project, "validate")
     package = directory / "fixture.ntpkg"
     call(cli, project, "package", "export", "--output", package, "--allow-localization-warnings")
+    return project, package
+
+
+def verify_crossfade(player, config):
+    records = capture(player, config, "crossfade",
+                      [(10, "navigate:six-axis"), (40, "key:f"), (70, "key:g")] +
+                      observe(range(38, 135)), 136)
+    # The old clip phase is analytically known at each admission. The
+    # outgoing sample advances during the first fade. The interruption
+    # instead freezes the instantaneous blend as a single outgoing source.
+    start = phase(records[40])
+    halfway = phase(records[70])
+    x_interrupt = (start + halfway) * (1 - halfway) + halfway * halfway
+    w_interrupt = (start + halfway) * (1 - halfway)
+    for frame, record in records.items():
+        t = phase(record)
+        if frame <= 40:
+            x, weight = t, t
+        elif frame <= 70:
+            a = min(t, 1)
+            x = (start + t) * (1 - a) + t * a
+            weight = (start + t) * (1 - a) + weight_at(round(t * 1000), "Step") * a
+        else:
+            a = min(t, 1)
+            x = x_interrupt * (1 - a) + t * a
+            weight = w_interrupt * (1 - a) + weight_at(round(t * 1000), "Cubic") * a
+        item = model(record)
+        equal(item["pose"]["Joint255"][12:15], [t, 2, 0])
+        region = stage(record)["regions"][0]
+        equal(region["world"][12:15], [t, 2, 0])
+        assert region["hit"], frame
+        equal(weights(item), [weight] * 2, .004)
+        for draw in item["draws"]:
+            center = -2 if draw["node"] == "Left" else 2
+            equal(draw["bounds"]["min"], [center + x - .5, -.5, 0], .004)
+            equal(draw["bounds"]["max"], [center + x + .5, .5 + weight, 0], .004)
+    # In particular both admission cuts must preserve the preceding
+    # visual result even though authoritative translation resets to zero.
+    for frame in (41, 71):
+        equal(phase(records[frame]), 0, .001)
+        equal(weights(model(records[frame])), weights(model(records[frame - 1])))
+        equal([d["bounds"] for d in model(records[frame])["draws"]],
+              [d["bounds"] for d in model(records[frame - 1])["draws"]])
+
+    restored = capture(player, config, "crossfade-restore", [
+        (10, "navigate:six-axis"), (40, "key:f"), (70, "key:g"),
+        (85, "observe-models"), (85, "save"), (95, "load"),
+        (95, "observe-models")], 97)
+    t = phase(restored[85])
+    # Only the settled incoming cubic/Slide writers survive Save/Load.
+    equal(phase(restored[95]), t, .001)
+    oracle(restored[95], t, weight_at(round(t * 1000), "Cubic"))
+    assert abs(weights(model(restored[85]))[0] - weights(model(restored[95]))[0]) > .1
+    skipped = capture(player, config, "crossfade-skip", [
+        (10, "navigate:six-axis"), (40, "key:f"), (70, "key:g"),
+        (85, "observe-models"), (85, "skip"), (86, "observe-models")], 88)
+    oracle(skipped[86], 2, 0)
+    return {"logs": ["crossfade.log", "crossfade-restore.log", "crossfade-skip.log"],
+            "samples": len(records)}
+
+
+def verify_character_cues(cli, player, directory):
+    _, package = export_fixture(cli, directory, "scene", "character-cues")
+    config, evidence = prepare_package(player, package, directory / "player",
+                                       project_name="Animated Character Cues",
+                                       application_id="org.noveltea.animated-model-reference")
+    records = capture(player, config, "character-cues", [
+        (40, "continue"), (250, "continue")] +
+        observe([8, 20, 32] + list(range(45, 400, 5))), 401)
+
+    def actor(frame):
+        models = stage(records[frame], "character-cues")["models"]
+        assert len(models) == 1, frame
+        value = models[0]
+        # Upright unmirrored World3D actor (identity orientation).
+        equal(value["stageWorld"][:12], [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0])
+        assert not value["clips"], "Character clip phases leaked into durable playback"
+        return value
+
+    for frame in (8, 20, 32):
+        value = actor(frame)
+        assert value["node"].startswith("scene-actor-")
+        equal(value["pose"]["Joint255"][12], (frame - 4) / 60)
+        equal(weights(value), [0, 0])
+    for frame in range(45, 250, 5):
+        value = actor(frame)
+        assert value["node"].startswith("scoped-actor-")
+        equal(value["pose"]["Joint255"][12:15], [0, 0, 0])
+        a, b = weights(value)
+        equal(a, b)
+    def mouth(frame):
+        return weights(actor(frame))[0]
+    assert mouth(70) > .5 and mouth(130) < .003
+    assert mouth(140) > .3 and mouth(165) > .5 and mouth(240) < .003
+    # The actual player text observer proves a locked pause and then [wait]
+    # rather than inferring text admission from morph weights.
+    log = (config.parent / "character-cues.log").read_text()
+    text_samples = {}
+    for line in log.splitlines():
+        if line.startswith("NOVELTEA_SMOKE_TEXT "):
+            fields = dict(item.split("=", 1) for item in line.split()[1:])
+            text_samples[int(fields["frame"])] = fields
+    equal(float(text_samples[85]["reveal"]), float(text_samples[125]["reveal"]), 0)
+    assert float(text_samples[165]["reveal"]) > float(text_samples[125]["reveal"])
+    equal(float(text_samples[205]["reveal"]), float(text_samples[240]["reveal"]), 0)
+    # The finite Gesture writes layer four while the appearance hides only
+    # the right mesh. After completion the lower Rest pose is recovered.
+    for frame in (260, 280, 300, 320, 340):
+        value = actor(frame)
+        assert [d["node"] for d in value["draws"]] == ["Left"]
+        equal(value["pose"]["Joint255"][12], (frame - 252) / 60)
+    for frame in (380, 390, 395):
+        value = actor(frame)
+        assert [d["node"] for d in value["draws"]] == ["Left"]
+        equal(value["pose"]["Joint255"][12], 0)
+    assert not any(record["diagnostics"] for record in records.values())
+    evidence.update({"passed": True, "witnesses": {
+        "scene-actor-pose": True, "dialogue-speech-and-text-pauses": True,
+        "dialogue-gesture-and-appearance": True}})
+    (config.parent / "report.json").write_text(json.dumps(evidence, indent=2) + "\n")
+    return {"report": "character-cues/player/report.json"}
+
+
+def verify_blink(player, config):
+    frames = range(12, 231, 2)
+    enter = [(10, "navigate:blink")]
+    baseline = capture(player, config, "blink-baseline", enter + observe(frames), 232)
+    restored = capture(player, config, "blink-save-load", enter +
+                       [(68, "save"), (110, "load")] + observe(frames), 232)
+
+    def values(record):
+        models = sorted(stage(record, "blink")["models"], key=lambda m: -m["stageWorld"][13])
+        assert len(models) == 3
+        output = []
+        for item, y in zip(models, (2.8, 0, -2.8)):
+            equal(item["pose"]["Joint255"][12:15], [0, y, 0])
+            assert not item["clips"]
+            a, b = weights(item)
+            equal(a, b)
+            assert 0 <= a <= .80001
+            output.append(a)
+        return output
+
+    def interval_oracle(samples, origin):
+        for frame, value in samples.items():
+            elapsed = max(0, frame - origin) * 16.666
+            blink = elapsed % 900 - 600
+            expected = .8 * max(0, min(1, blink / 100, (300 - blink) / 100))
+            equal(value[0], expected, .004)
+
+    def pulse_starts(samples, index):
+        starts, active = [], False
+        for frame, value in samples.items():
+            now = value[index] > .01
+            if now and not active:
+                starts.append(frame)
+            active = now
+        return starts
+
+    def random_oracle(samples, origin, complete_pairs):
+        a, b = (pulse_starts(samples, i) for i in (1, 2))
+        assert a != b, "Distinct occurrences shared a random blink schedule"
+        for starts in (a, b):
+            assert len(starts) >= 2 * complete_pairs, starts
+            assert 500 <= (starts[0] - origin) * 16.666 <= 935, starts
+            for i in range(0, 2 * complete_pairs, 2):
+                # The 300 ms primary blink is followed by a 140 ms
+                # secondary gap. Sampling every 33 ms bounds the error.
+                equal((starts[i + 1] - starts[i]) * 16.666, 440, 35)
+                if i:
+                    wait = (starts[i] - starts[i - 1]) * 16.666 - 300
+                    assert 465 <= wait <= 935, starts
+
+    live = {frame: values(record) for frame, record in baseline.items()}
+    load = {frame: values(record) for frame, record in restored.items()}
+    interval_oracle(live, 11)
+    random_oracle(live, 11, 2)
+    # A Save alone must not reset the live scheduler; Load must discard
+    # the in-flight automatic animation and start a new waiting interval.
+    for frame in range(12, 110, 2):
+        equal(live[frame], load[frame])
+    equal(load[110], [0, 0, 0])
+    reset_samples = {frame: value for frame, value in load.items() if frame >= 110}
+    interval_oracle(reset_samples, 111)
+    random_oracle(reset_samples, 111, 1)
+    return {"logs": ["blink-baseline.log", "blink-save-load.log"],
+            "samples": len(live) + len(load)}
+
+
+def run(cli, player, directory):
+    project, package = export_fixture(cli, directory, "room", "rest")
     config, report = prepare_package(player, package, directory / "player",
                                      project_name="Animated Model Reference",
                                      application_id="org.noveltea.animated-model-reference")
@@ -90,30 +307,8 @@ def run(cli, player, directory):
         report["witnesses"][name] = {"passed": True, **details}
         save()
 
-    def capture(name, actions, end):
-        schedule = config.parent / f"{name}.txt"
-        schedule.write_text("".join(f"{frame} {json.dumps(action)}\n"
-                                    for frame, action in sorted(actions, key=lambda x: x[0])))
-        env = {key: value for key, value in os.environ.items()
-               if not key.startswith("NOVELTEA_PLAYER_SMOKE_")}
-        env.update({"XDG_DATA_HOME": str(config.parent / f"{name}-profile"),
-                    "SDL_AUDIODRIVER": "dummy", "LIBGL_ALWAYS_SOFTWARE": "1",
-                    "NOVELTEA_PLAYER_HEADLESS_ERRORS": "1",
-                    "NOVELTEA_PLAYER_SMOKE_FRAMES": str(end),
-                    "NOVELTEA_PLAYER_SMOKE_SCREENSHOT": str(config.parent / f"{name}.png"),
-                    "NOVELTEA_PLAYER_SMOKE_ACTIONS": str(schedule),
-                    "NOVELTEA_PLAYER_SMOKE_VIEWPORT": "1280x720"})
-        result = subprocess.run([str(player), "--player-config", str(config), "--smoke-run-runtime"],
-                                env=env, capture_output=True, text=True, timeout=180)
-        log = result.stdout + result.stderr
-        (config.parent / f"{name}.log").write_text(log)
-        assert result.returncode == 0, (name, log[-12000:])
-        assert f"NOVELTEA_SMOKE_ACTIONS_EXECUTED={len(actions)}\n" in log
-        prefix = "NOVELTEA_SMOKE_MODELS "
-        records = [json.loads(line[len(prefix):]) for line in log.splitlines()
-                   if line.startswith(prefix)]
-        assert records, name
-        return {record["frame"]: record for record in records}
+    def capture_run(name, actions, end):
+        return capture(player, config, name, actions, end)
 
     def sample(records, t):
         record = min(records.values(), key=lambda record: abs(phase(record) - t))
@@ -122,7 +317,7 @@ def run(cli, player, directory):
 
     save()
     enter = [(10, "navigate:six-axis")]
-    rest = capture("rest", observe(range(5, 16)), 17)
+    rest = capture_run("rest", observe(range(5, 16)), 17)
     for record in rest.values():
         models = stage(record, "rest")["models"]
         assert len(models) == 2
@@ -130,8 +325,8 @@ def run(cli, player, directory):
         assert record["dynamicMorphAllocations"] == 0, record["frame"]
     mark("zero-rest-morph-allocations", frames=list(rest), log="rest.log")
 
-    reference = capture("live", enter + observe(range(12, 140)), 141)
-    slow = capture("cadence-30", [(5, "rate-30")] + enter + observe(range(12, 80)), 81)
+    reference = capture_run("live", enter + observe(range(12, 140)), 141)
+    slow = capture_run("cadence-30", [(5, "rate-30")] + enter + observe(range(12, 80)), 81)
     for ms in (500, 1200):
         t = ms / 1000
         live = sample(reference, t)
@@ -142,7 +337,7 @@ def run(cli, player, directory):
         verify_six_axis(pixels, ms)
         mark(f"live-static-cadence-{ms}", frame=frame, log="live.log")
 
-        paused = capture(f"pause-{ms}", enter + [(frame, "pause")] +
+        paused = capture_run(f"pause-{ms}", enter + [(frame, "pause")] +
                          observe([frame + 2, frame + 20]) +
                          [(frame + 21, "resume")] + observe([frame + 27]), frame + 28)
         before, after = paused[frame + 2], paused[frame + 20]
@@ -154,7 +349,7 @@ def run(cli, player, directory):
         assert phase(paused[frame + 27]) > t
         mark(f"pause-{ms}", log=f"pause-{ms}.log")
 
-        durable = capture(f"save-load-rollback-{ms}", enter + [
+        durable = capture_run(f"save-load-rollback-{ms}", enter + [
             (frame, "observe-models"), (frame, "save"), (frame + 8, "observe-models"),
             (frame + 10, "load"), (frame + 10, "observe-models"),
             (frame + 12, "navigate:rest"), (frame + 18, "observe-models"),
@@ -166,7 +361,7 @@ def run(cli, player, directory):
         oracle(durable[frame + 20], t)
         mark(f"save-load-rollback-{ms}", log=f"save-load-rollback-{ms}.log")
 
-        skipped = capture(f"skip-{ms}", enter + [
+        skipped = capture_run(f"skip-{ms}", enter + [
             (frame, "observe-models"), (frame, "skip"),
             (frame + 1, "observe-models")], frame + 3)
         oracle(skipped[frame], t)
@@ -176,7 +371,7 @@ def run(cli, player, directory):
     # A recorded Controller commit is replayed without repeating the
     # physical input. A different cadence must preserve the explicit morph
     # override as well as the independently sampled joint phase.
-    replay = capture("semantic-replay", enter + [
+    replay = capture_run("semantic-replay", enter + [
         (20, "record-begin"), (22, "save"), (30, "key:c"),
         (35, "observe-models"), (35, "record-capture"),
         (45, "load"), (45, "rate-30"), (45, "replay-begin"), (46, "replay-batches"),
@@ -186,6 +381,9 @@ def run(cli, player, directory):
     for record in reproduced:
         oracle(record, phase(record), morph=.25)
     mark("semantic-replay-morph", log="semantic-replay.log")
+    mark("crossfade-interruption-and-history", **verify_crossfade(player, config))
+    mark("character-cues", **verify_character_cues(cli, player, directory / "character-cues"))
+    mark("character-blink-clocks", **verify_blink(player, config))
     report["passed"] = True
     save()
     print("Animated Model actual-player six-axis, Composition, tracked input and rest allocation passed.")

@@ -1,0 +1,39 @@
+id: character-cues
+label: Scene and Dialogue Character cue witness
+data:
+  displayName: Scene and Dialogue Character cue witness
+  stage: {kind: staged-room, room: character-cues}
+  events:
+    - id: show
+      type: actor-cue
+      slotId: hero
+      character: animated-hero
+      action: show
+      profileId: world
+      poseId: slide
+      expressionId: neutral
+      appearanceId: null
+      position: center
+      offset: {x: 0, "y": 0}
+      scale: 1
+    - id: hold
+      type: wait
+      waitKind: input
+      skippable: true
+    - id: hide
+      type: actor-cue
+      slotId: hero
+      character: animated-hero
+      action: hide
+      profileId: world
+      poseId: slide
+      expressionId: neutral
+      appearanceId: null
+      position: center
+      offset: {x: 0, "y": 0}
+      scale: 1
+    - id: dialogue
+      type: call-dialogue
+      dialogue: character-cues
+      startBlockId: null
+  terminal: {kind: complete-game}

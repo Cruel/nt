@@ -17,6 +17,26 @@ data:
       automaticAnimations:
         blink: {mode: random-range, minIntervalMs: 1000, maxIntervalMs: 2000, doubleBlinkChance: 0.5, clip: Step}
         speaking: {syncMode: text, morphWeights: {stretch: 1}, attackMs: 100, releaseMs: 150}
+    - id: blink-interval
+      label: Interval blink
+      kind: model-3d
+      asset: animated
+      scene: Main
+      defaultPoseId: rest
+      poses:
+        - {id: rest, label: Rest}
+      automaticAnimations:
+        blink: {mode: interval, intervalMs: 600, closeMs: 100, holdMs: 100, openMs: 100, morphWeights: {stretch: 0.8}}
+    - id: blink-random
+      label: Random double blink
+      kind: model-3d
+      asset: animated
+      scene: Main
+      defaultPoseId: rest
+      poses:
+        - {id: rest, label: Rest}
+      automaticAnimations:
+        blink: {mode: random-range, minIntervalMs: 500, maxIntervalMs: 900, doubleBlinkChance: 1, closeMs: 100, holdMs: 100, openMs: 100, morphWeights: {stretch: 0.8}}
   expressions:
     - {id: neutral, label: Neutral, profiles: []}
     - id: stretched
