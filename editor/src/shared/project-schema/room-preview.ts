@@ -2,6 +2,8 @@ import { z } from 'zod';
 import { motionPlaybackPolicySchema, animationMarkerSchema } from './authoring-animations';
 import { shaderMaterialProjectWireSchema } from './shader-material-project';
 import {
+  assetResourceSchema,
+  characterDefinitionSchema,
   compiledMaterialApplicationParameterOverrideSchema,
   compiledMaterialApplicationTextureOverrideSchema,
 } from './compiled-project';
@@ -193,6 +195,7 @@ const focusedVisualSchema = z.discriminatedUnion('kind', [
   }),
 ]);
 const focusedCharacterVisualSchema = strict({
+  kind: z.literal('model-3d').optional(),
   profileId: z.string().min(1),
   requestedPoseId: z.string().min(1),
   resolvedPoseId: z.string().min(1),
@@ -538,6 +541,10 @@ export const roomPreviewDocumentSchema = strict({
   layouts: z.array(focusedRoomLayoutDefinitionSchema),
   ui: focusedRoomUiDefinitionSchema,
   composition: focusedRoomCompositionDefinitionSchema.nullable(),
+  modelCharacterCatalog: strict({
+    characters: z.array(characterDefinitionSchema).max(8192),
+    assets: z.array(assetResourceSchema).max(16384),
+  }).optional(),
   // The native spatial decoder validates compiled definitions and resource
   // closure. Empty stacks are explicit; implicit Room Canvases are not admitted.
   spatial: strict({
@@ -554,6 +561,22 @@ export const roomPreviewDocumentSchema = strict({
 }).superRefine((document, context) => {
   const issue = (path: (string | number)[], message: string) =>
     context.addIssue({ code: 'custom', path, message });
+  document.world.cast.forEach((cast, index) => {
+    if (cast.visual.kind !== 'model-3d') return;
+    const path = ['world', 'cast', index, 'visual'];
+    const character = document.modelCharacterCatalog?.characters.find(
+      (value) => value.id === cast.characterId,
+    );
+    const profile = character?.profiles.find((value) => value.id === cast.visual.profileId);
+    if (!profile || profile.kind !== 'model-3d' || cast.visual.layers.length)
+      issue(path, 'Model Character requires its compiled profile and no layered visuals.');
+    else if (
+      !document.modelCharacterCatalog?.assets.some(
+        (asset) => asset.kind === 'model' && asset.id === profile.asset.id && asset.modelSpawn,
+      )
+    )
+      issue(path, 'Model Character requires its prepared Model asset.');
+  });
   if (!Object.hasOwn(document.spatial.roomStageMounts, document.room.roomId))
     issue(['spatial', 'roomStageMounts'], 'Room requires its own Stage stack.');
   else {

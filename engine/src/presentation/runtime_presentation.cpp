@@ -492,13 +492,12 @@ resolve_actor_layers(const CompiledProject* project, const compiled::CharacterDe
     return layers;
 }
 
-std::optional<PresentationActorModel>
-resolve_actor_model(const CompiledProject& project, const compiled::CharacterDefinition& character,
-                    const compiled::CharacterPresentationProfile& profile,
-                    const CharacterPoseId& pose_id, const CharacterExpressionId& expression_id,
-                    const std::optional<CharacterAppearanceId>& appearance_id,
-                    const std::optional<compiled::CharacterIdle>& idle, bool speaking,
-                    Diagnostics& diagnostics)
+std::optional<PresentationActorModel> resolve_actor_model(
+    const compiled::AssetResource* asset, const compiled::CharacterDefinition& character,
+    const compiled::CharacterPresentationProfile& profile, const CharacterPoseId& pose_id,
+    const CharacterExpressionId& expression_id,
+    const std::optional<CharacterAppearanceId>& appearance_id,
+    const std::optional<compiled::CharacterIdle>& idle, bool speaking, Diagnostics& diagnostics)
 {
     if (!profile.model)
         return std::nullopt;
@@ -507,9 +506,9 @@ resolve_actor_model(const CompiledProject& project, const compiled::CharacterDef
         diagnostics.push_back(invalid("presentation.character_model", std::move(message)));
         return std::nullopt;
     };
-    const auto* asset = project.find_asset(header.asset);
     const auto pose = std::ranges::find(profile.poses, pose_id, &compiled::CharacterPose::id);
-    if (!asset || !asset->model_spawn || pose == profile.poses.end() || !pose->model)
+    if (!asset || asset->id != header.asset || !asset->model_spawn || pose == profile.poses.end() ||
+        !pose->model)
         return fail("Model Character requires a prepared Model and resolved Pose.");
     const auto expression =
         std::ranges::find(character.expressions, expression_id, &compiled::CharacterExpression::id);
@@ -703,8 +702,9 @@ void append_actor(const CompiledProject& project, const runtime::RuntimeWorld& w
         }
         idle = *found;
     }
-    auto model = resolve_actor_model(project, *character, *profile, actor.pose, actor.expression,
-                                     actor.appearance, idle, actor.speaking, diagnostics);
+    auto model = resolve_actor_model(
+        profile->model ? project.find_asset(profile->model->asset) : nullptr, *character, *profile,
+        actor.pose, actor.expression, actor.appearance, idle, actor.speaking, diagnostics);
     if (profile->model && !model)
         return;
     result.actors.push_back(PresentationActor{actor.key,
@@ -832,8 +832,9 @@ build_room_visual_catalog_impl(const CompiledProject* project, const runtime::Ru
         if (profile != character->profiles.end() && profile->model) {
             if (!project)
                 continue;
-            model = resolve_actor_model(*project, *character, *profile, actor.pose,
-                                        actor.expression, actor.appearance, idle, false, ignored);
+            model = resolve_actor_model(project->find_asset(profile->model->asset), *character,
+                                        *profile, actor.pose, actor.expression, actor.appearance,
+                                        idle, false, ignored);
             if (!model)
                 continue;
         }
@@ -852,6 +853,24 @@ build_room_visual_catalog_impl(const CompiledProject* project, const runtime::Ru
     return catalog;
 }
 } // namespace
+
+Result<PresentationActorModel, Diagnostics> resolve_focused_character_model(
+    const compiled::AssetResource& asset, const compiled::CharacterDefinition& character,
+    const compiled::CharacterPresentationProfile& profile, const CharacterPoseId& pose,
+    const CharacterExpressionId& expression, const std::optional<CharacterAppearanceId>& appearance,
+    const std::optional<compiled::CharacterIdle>& idle)
+{
+    Diagnostics diagnostics;
+    auto model = resolve_actor_model(&asset, character, profile, pose, expression, appearance, idle,
+                                     false, diagnostics);
+    if (!model) {
+        if (diagnostics.empty())
+            diagnostics.push_back(
+                invalid("presentation.character_model", "Expected a Model Character Profile."));
+        return Result<PresentationActorModel, Diagnostics>::failure(std::move(diagnostics));
+    }
+    return Result<PresentationActorModel, Diagnostics>::success(std::move(*model));
+}
 
 Result<std::vector<StageCastVisual>, Diagnostics>
 build_stage_cast_visuals(const CompiledProject& project, const runtime::RuntimeWorld& world,

@@ -378,9 +378,10 @@ qualification is not claimed.
 
 **V2 certification progress:** The permanent animated Model reference has
 native deformation, blending, lit/shadow and focused Character evidence, and
-pixel-identical native/WebGL2 comparisons for four Stages. Native semantic Room
-cast renders passed; interactive model-3d Room preparation is blocked by the
-layered-2d visual contract. Full parity, live six-axis/semantic certification,
+pixel-identical native/WebGL2 comparisons for four Stages and the semantic
+Character Room in separate development runs. Interactive model-3d Room
+preparation now uses the typed Model catalog and shared semantic resolver.
+Aggregate parity, live six-axis/semantic certification,
 regression gates and ADR acceptance remain open. See the
 [animated Models certification ledger](../../architecture/certifications/animated-models-certification.md).
 

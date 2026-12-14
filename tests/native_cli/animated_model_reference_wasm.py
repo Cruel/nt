@@ -112,6 +112,18 @@ def main():
         subprocess.run([str(preparation), "--emit-interactive-witness", str(project),
                         subject, stage, "en", str(transport), "essl-300"],
                        check=True, timeout=180)
+        if subject == "room":
+            document = json.loads((transport / "focused-document.json").read_text())["data"]
+            catalog = document["modelCharacterCatalog"]
+            assert [character["id"] for character in catalog["characters"]] == ["animated-hero"]
+            assert [asset["id"] for asset in catalog["assets"]] == ["animated"]
+            assert catalog["assets"][0]["modelSpawn"]["scenes"]
+            assert all(not catalog["characters"][0][field] for field in
+                       ("traits", "properties", "propertyAssignments", "inventories"))
+            assert all(cast["visual"]["kind"] == "model-3d" and not cast["visual"]["layers"]
+                       for cast in document["world"]["cast"])
+            assert len(document["world"]["cast"]) == 2
+            assert "staticProject" not in document
         with (directory / "electron.log").open("w") as log:
             subprocess.run([str(electron), "--no-sandbox", str(harness), str(web),
                             str(transport), "--native-prepared-only", "--animated-model-reference-parity"],

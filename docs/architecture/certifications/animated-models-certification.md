@@ -19,10 +19,10 @@ These are development results, not a complete clean-revision V2 matrix.
 | Procedural fixture | Generated GLB byte check passed. Two meshes, joint 255 of a 256-joint skin, sparse position/normal/tangent deltas, all three scalar interpolation types, lit and shadow Stage records, a singular weighted-skin-basis asset, and a semantic 3D Character Room. |
 | Native admission and deformation | `animated_model_reference_native` passed (90.04 s): asset inspection, multi-mesh morph binding, pinned binding rejection, analytical position and silhouette checks, eight layers with masked additive contributions, STEP/LINEAR/CUBICSPLINE, mirrored and non-uniform skin transforms, mesh visibility, repeated scrub, focused Model and Character pose/appearance renders. |
 | Lit and shadow Stages | Expanded native CTest passed (309.10 s). Independent normal/tangent encoding, mirrored/nonuniform skinning and singular weighted-basis fallback passed. Lit opaque and masked shadows passed; disabling casting or removing the silhouette morph removed the corresponding shadow. |
-| Editor WebGL2 | Fresh `web-editor-preview` build and `cxx-policy` passed. Deformation, layered-blend, skinning-lit and morph-shadows passed at 500 and 1200 ms, with repeat scrubs: all 56 compared subregions had 100% matching pixels and zero maximum channel error (thresholds: 99.5%, 3/255). Full CTest remains failing because interactive Character Room preparation cannot lower a model-3d cast; six-axis parity is not yet implemented. |
+| Editor WebGL2 | Fresh `web-editor-preview` build and `cxx-policy` passed. Deformation, layered-blend, skinning-lit and morph-shadows passed at 500 and 1200 ms, with repeat scrubs: all 56 compared subregions had 100% matching pixels and zero maximum channel error (thresholds: 99.5%, 3/255). After correcting interactive Model Character preparation, a separate fresh Web build and targeted Character Room parity run passed all six additional regions with exact pixel matches. An aggregate clean-revision run and six-axis parity remain open. |
 | Renderer lifetime/counters | Rest morph allocation and Transition Material dual-revision buffer isolation not yet certified. |
 | Runtime Model semantics | Crossfade interruption, Composition morph bindings, dynamic bounds and authoritative joint-tracked input interaction remain to be certified. |
-| Character semantics | Focused CLI pose/appearance and native Room cast readbacks at 500 and 1200 ms passed independent position, Idle additive translation, Expression morph and Appearance visibility expectations. Interactive Room preview is blocked by the layered-2d-only visual projection described below. Scene/Dialogue cues, Gesture/SFX, shared blink PRNG, Voice and ActiveText speech require the integrated live witness. |
+| Character semantics | Focused CLI pose/appearance and native plus interactive Web Room cast readbacks at 500 and 1200 ms passed independent position, Idle additive translation, Expression morph and Appearance visibility expectations. Scene/Dialogue cues, Gesture/SFX, shared blink PRNG, Voice and ActiveText speech require the integrated live witness. |
 | Six-axis and tooling | Static scrub tested; Save/Load, Rollback, Semantic Skip, Replay, Pause, feature gating, graphics-free link closure, release symbol exclusion and editor viewport raycasting remain to be certified. |
 | Feature Lab applicability | Dedicated animated Model certification belongs here. Feature Lab must pass all authored 2D regression tests with unchanged `sc2:` Save Contract hashes; not yet run. |
 | Matched #653 baseline | Two-leg matched `--check-phase4-gates` report not yet produced. |
@@ -42,12 +42,21 @@ failed, not a full parity pass. The Character Room's two native samples passed,
 but the interactive preparation helper aborted before a Web document was emitted.
 The debugger located the abort in `character_visual` in
 `native_focused_room_projection.cpp`, indexing absent layered-2D `layers` on a
-`model-3d` profile. The interactive Room visual contract and focused presenter
-still need the typed Model branch. An explicit rejection prevents the abort
-without pretending an empty Character is a valid preview. The rebuilt helper
-was exercised against the same Room and returned exit 1 with the explicit
-unsupported-profile diagnostic instead of SIGABRT. Full support remains a
-certification blocker.
+`model-3d` profile. An initial explicit rejection prevented SIGABRT.
+
+The subsequent fix adds a typed presentation-only Model Character catalog to
+interactive Room documents, deduplicated by Character and prepared Model Asset,
+and reuses the runtime semantic Model resolver. It excludes gameplay property,
+trait and inventory authority and does not transport `staticProject`. The Room
+sample-time command admits Model Character Rooms while retaining the existing
+generation and request sequence checks. Layered-2D Room wire behavior is unchanged.
+The native focused preparation CTest passed (6.52 s), the editor shared contract
+tests passed (10/10), and the rebuilt Web editor passed the targeted
+`--stage character-3d` witness. The separate development evidence is
+`build/linux-debug/reports/animated-model-reference/run-gtx1tnxv/report.json`
+(checkout `3ab8308cc`, dirty): all six regions matched exactly with independent
+geometry/visibility checks at 500 and 1200 ms and a repeat scrub. This resolves
+the observed interactive Room parity blocker, not the full V2 matrix.
 
 ## Acceptance
 

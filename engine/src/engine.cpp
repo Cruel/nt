@@ -6658,7 +6658,7 @@ void EngineTooling::reset_focused_controller_preview(Engine& engine)
 bool EngineTooling::set_focused_preview_sample_time(
     Engine& engine, const core::editor::FocusedPreviewSampleTimeRequest& request)
 {
-    if (!focused_stage_view(engine))
+    if (!focused_stage_view(engine) && !focused_room_view(engine))
         return false;
     auto& impl = *engine.m_impl;
     if (!impl.m_preview_host.set_focused_preview_sample_time(request))

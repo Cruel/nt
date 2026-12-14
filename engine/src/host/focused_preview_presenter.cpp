@@ -367,6 +367,15 @@ validate_room_manifest_closure(const core::editor::FocusedEditorDocumentRequest&
     require_asset(document.world.background.asset_id, "/world/background/assetId");
     require_material_textures(document.world.background.material_textures,
                               "/world/background/materialTextures");
+    for (const auto& asset : document.model_assets)
+        if (std::ranges::none_of(request.resources, [&](const auto& resource) {
+                return resource.source_kind == "authoring-asset" && resource.kind == "model" &&
+                       resource.asset_id == asset.id.text() &&
+                       resource.logical_path == "project:/" + asset.path;
+            }))
+            diagnostics.push_back(error("editor_preview.manifest_asset_missing",
+                                        "Focused Character Model is outside its prepared manifest.",
+                                        "/modelCharacterCatalog/assets"));
     for (std::size_t index = 0; index < document.world.persistent_characters.size(); ++index) {
         const auto& value = document.world.persistent_characters[index];
         for (std::size_t layer = 0; layer < value.visual.layers.size(); ++layer) {
@@ -1428,11 +1437,13 @@ std::vector<core::PresentationMaterialTextureOverride> focused_material_textures
     return result;
 }
 
-core::RoomPresentationVisualCatalog
+core::Result<core::RoomPresentationVisualCatalog, core::Diagnostics>
 focused_visual_catalog(const core::editor::TypedEditorRoomPreviewDocument& document,
                        const std::vector<core::editor::FocusedEditorManifestProjection>& resources)
 {
+    using Result = core::Result<core::RoomPresentationVisualCatalog, core::Diagnostics>;
     core::RoomPresentationVisualCatalog result;
+    core::Diagnostics diagnostics;
     for (const auto& placement : document.world.placements)
         result.placements.push_back({decoded_id<core::RoomPlacementId>(placement.id),
                                      {placement.bounds.x, placement.bounds.y,
@@ -1466,6 +1477,59 @@ focused_visual_catalog(const core::editor::TypedEditorRoomPreviewDocument& docum
                  {layer.offset.x, layer.offset.y},
                  layer.scale,
                  layer.visible});
+        std::optional<core::PresentationActorModel> model;
+        if (visual.model_3d) {
+            const auto character =
+                std::ranges::find_if(document.model_characters, [&](const auto& item) {
+                    return item.identity.id.text() == character_id;
+                });
+            if (character == document.model_characters.end()) {
+                diagnostics.push_back(error("editor_preview.invalid_character_catalog",
+                                            "Model Character is absent from the focused catalog."));
+                return;
+            }
+            const auto profile = std::ranges::find_if(character->profiles, [&](const auto& item) {
+                return item.id.text() == visual.profile_id;
+            });
+            if (profile == character->profiles.end() || !profile->model) {
+                diagnostics.push_back(error("editor_preview.invalid_character_catalog",
+                                            "Focused Model Character Profile is missing."));
+                return;
+            }
+            const auto asset = std::ranges::find(document.model_assets, profile->model->asset,
+                                                 &core::compiled::AssetResource::id);
+            if (asset == document.model_assets.end()) {
+                diagnostics.push_back(error("editor_preview.invalid_character_catalog",
+                                            "Focused Character Model Asset is missing."));
+                return;
+            }
+            // Use the full compiled Idle mapping, including its Model clip.
+            if (visual.idle_id) {
+                const auto found = std::ranges::find_if(character->idles, [&](const auto& item) {
+                    return item.id.text() == *visual.idle_id;
+                });
+                if (found == character->idles.end()) {
+                    diagnostics.push_back(error("editor_preview.invalid_character_catalog",
+                                                "Focused Model Character Idle is missing."));
+                    return;
+                }
+                idle = *found;
+            }
+            auto resolved = core::resolve_focused_character_model(
+                *asset, *character, *profile,
+                decoded_id<core::CharacterPoseId>(visual.resolved_pose_id),
+                decoded_id<core::CharacterExpressionId>(visual.expression_id),
+                visual.appearance_id
+                    ? std::optional{decoded_id<core::CharacterAppearanceId>(*visual.appearance_id)}
+                    : std::nullopt,
+                idle);
+            if (!resolved) {
+                auto errors = std::move(resolved).error();
+                diagnostics.insert(diagnostics.end(), errors.begin(), errors.end());
+                return;
+            }
+            model = std::move(resolved).value();
+        }
         result.characters.push_back(
             {decoded_id<core::CharacterId>(character_id),
              decoded_id<core::CharacterPresentationProfileId>(visual.profile_id),
@@ -1476,7 +1540,7 @@ focused_visual_catalog(const core::editor::TypedEditorRoomPreviewDocument& docum
                  : std::nullopt,
              visual.idle_id ? std::optional{decoded_id<core::CharacterIdleId>(*visual.idle_id)}
                             : std::nullopt,
-             std::move(layers), std::move(idle)});
+             std::move(layers), std::move(idle), std::move(model)});
     };
     for (const auto& character : document.world.persistent_characters)
         append_character(character.character_id, character.visual);
@@ -1504,7 +1568,9 @@ focused_visual_catalog(const core::editor::TypedEditorRoomPreviewDocument& docum
         result.hotspots.push_back(
             {ref, hotspot.source_asset, hotspot.source_width, hotspot.source_height});
     }
-    return result;
+    if (!diagnostics.empty())
+        return Result::failure(std::move(diagnostics));
+    return Result::success(std::move(result));
 }
 
 } // namespace
@@ -2247,8 +2313,13 @@ FocusedPreviewPresenter::prepare_room_state(
     }
     state.room_resolution = std::move(resolution.value_if()->first);
     mounted_layouts = std::move(resolution.value_if()->second);
-    auto snapshot = core::RoomLoweringDraftBuilder::prepare(
-        *state.room_resolution, focused_visual_catalog(document, request.resources));
+    auto visuals = focused_visual_catalog(document, request.resources);
+    if (!visuals) {
+        release_state(state);
+        return Result::failure(std::move(visuals).error());
+    }
+    auto snapshot =
+        core::RoomLoweringDraftBuilder::prepare(*state.room_resolution, visuals.value());
     if (!snapshot) {
         release_state(state);
         return core::Result<FocusedState, core::Diagnostics>::failure(std::move(snapshot).error());
@@ -3133,9 +3204,14 @@ bool FocusedPreviewPresenter::set_sample_time(
     const core::editor::FocusedPreviewSampleTimeRequest& request)
 {
     auto& state = m_committed;
+    const bool model_room = state.owner.room_adapter && state.world &&
+                            std::ranges::any_of(state.world->cast, [](const auto& cast) {
+                                return cast.visual.model_3d;
+                            });
     if (state.static_only || m_candidate || m_non_room_candidate ||
-        state.owner.kind != FocusedContentKind::Stage || state.owner.room_adapter ||
-        request.generation == 0 || request.generation != state.sample_generation ||
+        state.owner.kind != FocusedContentKind::Stage ||
+        (state.owner.room_adapter && !model_room) || request.generation == 0 ||
+        request.generation != state.sample_generation ||
         request.generation != m_latest_apply_sequence ||
         request.request_seq <= state.sample_request_seq)
         return false;

@@ -943,16 +943,44 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
         infer_stage_controller_resources(spatial, resources.at("scripts"), controller_source_reader,
                                          project.value("inputActions", Json::object()));
         lower_controller_model_catalogs(resources["assets"], spatial, model_lowerer);
+        Json room_model_catalog;
+        std::optional<FocusedRoomSemantics> room_semantics;
+        if (room && interactive && !character) {
+            room_semantics = lower_focused_room_semantics(project, options.id, locale);
+            std::set<std::string> characters, assets;
+            for (const auto& cast : room_semantics->world.at("cast"))
+                if (cast.at("visual").value("kind", "") == "model-3d")
+                    characters.insert(cast.at("characterId").get<std::string>());
+            if (!characters.empty()) {
+                room_model_catalog = {{"characters", Json::array()}, {"assets", Json::array()}};
+                for (const auto& id : characters) {
+                    auto definition = lower_focused_character_definition(project, messages, id);
+                    for (const auto& profile : definition.at("profiles"))
+                        if (profile.value("kind", "") == "model-3d")
+                            assets.insert(profile.at("asset").at("id").get<std::string>());
+                    room_model_catalog["characters"].push_back(std::move(definition));
+                }
+                for (auto& asset : resources["assets"]) {
+                    const auto id = asset.at("id").get<std::string>();
+                    if (!assets.contains(id))
+                        continue;
+                    if (!asset.contains("modelSpawn"))
+                        asset["modelSpawn"] = model_lowerer(
+                            Json{{"asset", {{"$ref", {{"collection", "assets"}, {"id", id}}}}},
+                                 {"_controllerSpawnCatalog", true}},
+                            "/assets/" + id + "/data");
+                    room_model_catalog["assets"].push_back(asset);
+                }
+            }
+        }
         const auto typed_catalog = core::editor::decode_focused_resource_catalog_text(
             Json{{"assets", resources.at("assets")}, {"layouts", layouts}}.dump());
         if (!typed_catalog)
             throw Failure(4, diagnostic_message(typed_catalog.error()));
         Json initial_room_project;
-        std::optional<FocusedRoomSemantics> room_semantics;
         std::optional<FocusedRoomExecution> room_execution;
         std::optional<Json> room_lua_project;
         if (room && interactive && !character) {
-            room_semantics = lower_focused_room_semantics(project, options.id, locale);
             if (!messages.rewritten_sources.empty())
                 room_lua_project = lower_focused_room_managed_lua(project, messages, locale);
             room_execution = lower_focused_room_execution(
@@ -1882,6 +1910,8 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
                                {"layouts", mounted_layouts},
                                {"cursors", cursors},
                                {"shaderMaterials", materials}};
+            if (!room_model_catalog.is_null())
+                room_document["modelCharacterCatalog"] = std::move(room_model_catalog);
             if (spatial.contains("roomStageMounts") &&
                 spatial.at("roomStageMounts").contains(options.id)) {
                 Json stack = Json::object();

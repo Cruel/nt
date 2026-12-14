@@ -1375,7 +1375,7 @@ const characterGestureSchema = strict({
   ),
 });
 
-const characterDefinitionSchema = strict({
+export const characterDefinitionSchema = strict({
   ...propertyBearingDefinition,
   properties: z.array(ownerPropertyContractSchema),
   defaults: strict({
@@ -2648,7 +2648,7 @@ const localizedAssetRealizationSchema = z.discriminatedUnion('state', [
   strict({ locale: z.string().min(1), state: z.literal('source') }),
   strict({ locale: z.string().min(1), state: z.literal('variant'), asset: assetReferenceSchema }),
 ]);
-const assetResourceSchema = z
+export const assetResourceSchema = z
   .discriminatedUnion('kind', [
     strict({
       aliases: z.array(z.string().min(1)),

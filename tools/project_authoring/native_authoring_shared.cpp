@@ -710,7 +710,8 @@ Json appearance(const Json& source)
 }
 
 Json character_data(const Json& project, const NativeMessageProjection& messages,
-                    const std::string& path, const Json& data, bool archetype)
+                    const std::string& path, const Json& data, bool archetype,
+                    bool presentation_only = false)
 {
     Json defaults{{"profileId", data.at("defaults").at("profileId")},
                   {"expressionId", data.at("defaults").at("expressionId")},
@@ -718,14 +719,17 @@ Json character_data(const Json& project, const NativeMessageProjection& messages
     const auto idle = optional(data.at("defaults"), "idleId");
     if (idle.is_string() && !idle.get<std::string>().empty())
         defaults["idleId"] = idle;
-    Json result{{"displayName",
-                 label_text(project, messages, data.at("displayName"), path + "/displayName")},
-                {"dialogue", data.at("dialogue")},
-                {"defaults", defaults},
-                {"profiles", map_array(array(data, "profiles"), profile)},
-                {"expressions", map_array(array(data, "expressions"), appearance)},
-                {"appearances", map_array(array(data, "appearances"), appearance)},
-                {"inventories", array(data, "inventories")}};
+    Json result{
+        {"displayName",
+         presentation_only
+             ? Json{{"markup", "plain"}, {"source", {{"kind", "inline"}, {"text", ""}}}}
+             : label_text(project, messages, data.at("displayName"), path + "/displayName")},
+        {"dialogue", data.at("dialogue")},
+        {"defaults", defaults},
+        {"profiles", map_array(array(data, "profiles"), profile)},
+        {"expressions", map_array(array(data, "expressions"), appearance)},
+        {"appearances", map_array(array(data, "appearances"), appearance)},
+        {"inventories", presentation_only ? Json::array() : array(data, "inventories")}};
     if (!array(data, "gestures").empty()) {
         result["gestures"] = map_array(array(data, "gestures"), [](const Json& gesture) {
             Json profiles = Json::array();
@@ -1506,6 +1510,22 @@ Json compiled_instance(const Json& project, const NativeMessageProjection& messa
     return result;
 }
 } // namespace
+
+Json lower_focused_character_definition(const Json& admitted_project,
+                                        const NativeMessageProjection& messages,
+                                        const std::string& id)
+{
+    const auto& project = messages.lowered_project;
+    const auto& record = project.at("characters").at(id);
+    const Json effective = effective_record(project, "character", record);
+    Json item{{"id", id},
+              {"traits", Json::array()},
+              {"propertyAssignments", Json::array()},
+              {"properties", Json::array()}};
+    item.update(character_data(admitted_project, messages, "/characters/" + escape(id) + "/data",
+                               effective.at("data"), false, true));
+    return item;
+}
 
 Json lower_shared_authoring_project(const Json& admitted_project,
                                     const NativeMessageProjection& messages)
