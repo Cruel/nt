@@ -635,6 +635,52 @@ data:
     });
   });
 
+  it('binds kind-compatible Light inputs through Composition-owned history', async () => {
+    const project = createAuthoringProject();
+    project.compositions.panel = {
+      id: 'panel',
+      label: 'Panel',
+      data: {
+        kind: 'composition',
+        nodes: [{ id: 'root', light: { kind: 'spot' } }],
+        inputs: { brightness: { type: 'number', default: 1.5 } },
+      },
+    };
+    admitNativeRendererCommandFixture(project);
+    render(<CompositionEditor tab={tab} />);
+    fireEvent.change(screen.getByRole('combobox', { name: 'Preview space' }), {
+      target: { value: 'world-3d' },
+    });
+    fireEvent.click(screen.getByText('Composition Contract'));
+    fireEvent.click(screen.getByRole('button', { name: 'root' }));
+    fireEvent.change(screen.getByRole('combobox', { name: 'Binding input' }), {
+      target: { value: 'brightness' },
+    });
+    const target = screen.getByRole('combobox', { name: 'Binding target' }) as HTMLSelectElement;
+    const options = Array.from(target.options, (option) => option.value);
+    expect(options).toEqual(
+      expect.arrayContaining([
+        'light.intensity',
+        'light.range',
+        'light.innerConeAngleDeg',
+        'light.outerConeAngleDeg',
+      ]),
+    );
+    expect(options).not.toContain('light.groundColor');
+    fireEvent.change(target, { target: { value: 'light.intensity' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Bind input' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Apply contract' }));
+    const data = () => useProjectStore.getState().admittedProject!.compositions.panel!.data;
+    await waitFor(() =>
+      expect(data().nodes[0]?.bindings).toEqual({ 'light.intensity': 'brightness' }),
+    );
+    expect(useCommandStore.getState().history.entries.at(-1)?.originSaveUnitId).toBe(
+      'record:compositions:panel',
+    );
+    await act(async () => expect((await useCommandStore.getState().undoAsync()).ok).toBe(true));
+    expect(data().nodes[0]?.bindings).toBeUndefined();
+  });
+
   it('changes preview space and typed test inputs without editing authoring state', async () => {
     const project = createAuthoringProject();
     project.compositions.panel = {

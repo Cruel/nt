@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test';
 import { useEffect } from 'react';
 import { StageEditor } from '@/editors/stages/StageEditor';
@@ -13,6 +13,7 @@ import { getJsonAtPointer } from '@/project/json-pointer';
 import { toJsonValue } from '@/project/json-value';
 import { createAuthoringProject } from '../../shared/project-schema/authoring-project';
 import { defaultRoomData } from '../../shared/project-schema/authoring-rooms';
+import { defaultMaterialData } from '../../shared/project-schema/authoring-materials';
 import { useWorkbenchStore } from '@/workbench/workbench-store';
 import { usePendingInputStore } from '@/workbench/pending-input-store';
 import { admitNativeRendererCommandFixture } from '../test-support/native-acknowledged-command-fixture';
@@ -36,6 +37,12 @@ const host = vi.hoisted(() => ({
   publish: null as (() => void) | null,
   fail: null as ((message: string) => void) | null,
   prepareRetirement: null as ((revision: number) => StageOverlayRetirement | undefined) | null,
+}));
+
+const materialResource = vi.hoisted(() => ({ value: null as unknown }));
+vi.mock('@/material-preview/material-preview-provider', async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  useMaterialPreviewResource: () => materialResource.value,
 }));
 
 vi.mock('@/preview/DerivedPreviewPane', () => {
@@ -119,6 +126,45 @@ const tab = {
 };
 
 describe('Stage editor viewport command boundary', () => {
+  it('preserves Mesh application overrides on Engine3D Material changes and isolates shadow edits', async () => {
+    const project = createAuthoringProject();
+    for (const id of ['first', 'second']) {
+      project.materials[id] = { id, label: id, data: defaultMaterialData(id, 'engine-3d-pbr') };
+    }
+    project.materials.flat = { id: 'flat', label: 'Flat', data: defaultMaterialData('Flat') };
+    const application = {
+      material: { $ref: { collection: 'materials' as const, id: 'first' } },
+      parameters: {
+        u_test: { type: 'float' as const, source: { kind: 'literal' as const, value: 0.5 } },
+      },
+      textures: {},
+    };
+    project.stages.hall = {
+      id: 'hall',
+      label: 'Hall',
+      data: {
+        kind: 'stage',
+        space: 'world-3d',
+        nodes: [{ id: 'sprite', mesh: { primitive: 'box', materialApplication: application } }],
+      },
+    };
+    admitNativeRendererCommandFixture(project);
+    render(<StageEditor tab={tab} />);
+    fireEvent.click(screen.getByRole('button', { name: 'sprite' }));
+    const mesh = () => useProjectStore.getState().admittedProject!.stages.hall!.data.nodes[0]!.mesh;
+    const material = screen.getByLabelText('Material') as HTMLSelectElement;
+    expect(Array.from(material.options, (option) => option.value)).toEqual(['', 'first', 'second']);
+    fireEvent.change(material, { target: { value: 'second' } });
+    await waitFor(() => expect(mesh()?.materialApplication?.material.$ref.id).toBe('second'));
+    expect(mesh()?.materialApplication?.parameters).toEqual(application.parameters);
+    fireEvent.click(screen.getByLabelText('Receive shadows'));
+    await waitFor(() => expect(mesh()?.receiveShadows).toBe(false));
+    expect(mesh()?.materialApplication?.parameters).toEqual(application.parameters);
+    await act(async () => expect((await useCommandStore.getState().undoAsync()).ok).toBe(true));
+    expect(mesh()?.receiveShadows).toBeUndefined();
+    await act(async () => expect((await useCommandStore.getState().undoAsync()).ok).toBe(true));
+    expect(mesh()?.materialApplication).toEqual(application);
+  });
   it('authors World3D tone mapping and kind-specific Light fields in native history', async () => {
     const project = createAuthoringProject();
     project.stages.hall = {
@@ -268,6 +314,7 @@ describe('Stage editor viewport command boundary', () => {
   });
 
   afterEach(() => {
+    materialResource.value = null;
     cleanup();
     usePendingInputStore.getState().resetPendingInputs();
     Reflect.deleteProperty(window.noveltea, 'nativeProjectPatch');
@@ -605,6 +652,21 @@ describe('Stage editor viewport command boundary', () => {
 
   it('commits Model Node gestures as sparse additive overrides and preserves Stage transforms through Undo/Redo', async () => {
     const project = createAuthoringProject();
+    project.materials.wood = {
+      id: 'wood',
+      label: 'Wood Material',
+      data: defaultMaterialData('Wood Material', 'engine-3d-pbr'),
+    };
+    project.assets.paint = {
+      id: 'paint',
+      label: 'Paint',
+      data: {
+        kind: 'image',
+        source: { type: 'project-file', path: 'assets/images/paint.png' },
+        aliases: [],
+        imageMetadata: { width: 1, height: 1, hasAlpha: false, orientation: 1 },
+      },
+    };
     project.assets.cabinet = {
       id: 'cabinet',
       label: 'Cabinet',
@@ -706,6 +768,50 @@ describe('Stage editor viewport command boundary', () => {
       await act(async () => expect((await useCommandStore.getState().undoAsync()).ok).toBe(true));
       expect(read().model?.materialOverrides?.Wood).toEqual({ alphaMode: 'mask' });
       expect(read().model?.nodeOverrides?.Door?.position).toEqual([3, 0, 0]);
+      materialResource.value = {
+        resolved: { parameters: {} },
+        derivedInterface: {
+          uniforms: { u_amount: { type: 'float', default: 0.5, binding: null } },
+          samplers: { s_noise: { type: 'texture2d', stage: 6, binding: null } },
+        },
+      };
+      await waitFor(() => expect(screen.getByLabelText('Material')).toBeEnabled());
+      fireEvent.change(screen.getByLabelText('Material'), { target: { value: 'wood' } });
+      await waitFor(() =>
+        expect(read().model?.materialOverrides?.Wood?.material?.$ref.id).toBe('wood'),
+      );
+      const parameter = screen
+        .getByText('u_amount', { exact: true })
+        .closest<HTMLElement>('.grid')!;
+      await waitFor(() =>
+        expect(within(parameter).getByRole('button', { name: 'Override' })).toBeEnabled(),
+      );
+      fireEvent.click(within(parameter).getByRole('button', { name: 'Override' }));
+      await waitFor(() =>
+        expect(read().model?.materialOverrides?.Wood?.parameters?.u_amount).toEqual({
+          type: 'float',
+          source: { kind: 'literal', value: 0.5 },
+        }),
+      );
+      const sampler = screen.getByText('s_noise', { exact: true }).closest<HTMLElement>('.grid')!;
+      await waitFor(() =>
+        expect(within(sampler).getByRole('button', { name: 'Override' })).toBeEnabled(),
+      );
+      fireEvent.click(within(sampler).getByRole('button', { name: 'Override' }));
+      await waitFor(() =>
+        expect(read().model?.materialOverrides?.Wood?.textures?.s_noise).toEqual({
+          source: { $ref: { collection: 'assets', id: 'paint' } },
+        }),
+      );
+      await waitFor(() => expect(screen.getByLabelText('Material')).toBeEnabled());
+      fireEvent.change(screen.getByLabelText('Material'), { target: { value: '' } });
+      await waitFor(() =>
+        expect(read().model?.materialOverrides?.Wood).toEqual({ alphaMode: 'mask' }),
+      );
+      await act(async () => expect((await useCommandStore.getState().undoAsync()).ok).toBe(true));
+      expect(read().model?.materialOverrides?.Wood?.textures?.s_noise?.source.$ref.id).toBe(
+        'paint',
+      );
     } finally {
       Reflect.deleteProperty(window.noveltea, 'nativeProjectInspectModelAsset');
     }
@@ -888,6 +994,37 @@ describe('Stage editor viewport command boundary', () => {
       expect((await useCommandStore.getState().undoAsync()).ok).toBe(true);
     });
     expect(tracks()?.[0]?.root).toMatchObject({ frames: [{ timeMs: 0 }] });
+  });
+
+  it('authors Light Motion Track color and numeric channels through Stage history', async () => {
+    const project = createAuthoringProject();
+    project.stages.hall = {
+      id: 'hall',
+      label: 'Hall',
+      data: {
+        kind: 'stage',
+        space: 'world-3d',
+        nodes: [{ id: 'sprite', light: { kind: 'spot' } }],
+      },
+    };
+    admitNativeRendererCommandFixture(project);
+    render(<StageEditor tab={tab} />);
+    fireEvent.click(screen.getByRole('button', { name: 'sprite' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Add track' }));
+    const root = () =>
+      useProjectStore.getState().admittedProject!.stages.hall!.data.motionTracks?.[0]?.root;
+    await waitFor(() => expect(screen.getByLabelText('Property')).toBeEnabled());
+    fireEvent.change(screen.getByLabelText('Property'), { target: { value: 'lightColor' } });
+    await waitFor(() =>
+      expect(root()).toMatchObject({ property: 'lightColor', frames: [{ value: '#ffffff' }] }),
+    );
+    await waitFor(() => expect(screen.getByLabelText('Property')).toBeEnabled());
+    fireEvent.change(screen.getByLabelText('Property'), { target: { value: 'lightIntensity' } });
+    await waitFor(() =>
+      expect(root()).toMatchObject({ property: 'lightIntensity', frames: [{ value: 1 }] }),
+    );
+    await act(async () => expect((await useCommandStore.getState().undoAsync()).ok).toBe(true));
+    expect(root()).toMatchObject({ property: 'lightColor' });
   });
 
   it('commits a pointer retime once, cancels Escape and superseded drafts, and supports redo', async () => {

@@ -7,6 +7,7 @@ import type { AuthoringProject } from '../../../shared/project-schema/authoring-
 import type { StageNodeData } from '../../../shared/project-schema/authoring-spatial';
 import { modelTextureChannelValues } from '../../../shared/project-schema/authoring-assets';
 import { resolveMaterialData } from '../../../shared/project-schema/authoring-materials';
+import { MaterialApplicationEditor } from '@/components/materials/MaterialApplicationEditor';
 import {
   modelDrawableConflict,
   modelSceneIndex,
@@ -459,9 +460,40 @@ export function StageModelInspector({
                           onChange={(id) =>
                             setMaterialOverride(key, {
                               material: id ? { $ref: { collection: 'materials', id } } : undefined,
+                              // Returning to a raw glTF slot removes only the fields that
+                              // require a NovelTea Material, not its channel/pipeline overrides.
+                              ...(!id && !inheritedMaterial
+                                ? { parameters: undefined, textures: undefined }
+                                : {}),
                             })
                           }
                         />
+                        {materialId && (
+                          <fieldset disabled={!writable} className="min-w-0">
+                            <MaterialApplicationEditor
+                              project={project}
+                              value={{
+                                material: { $ref: { collection: 'materials', id: materialId } },
+                                parameters: override?.parameters ?? {},
+                                textures: override?.textures ?? {},
+                              }}
+                              expectedRole="engine-3d"
+                              hideMaterialSelector
+                              overrideLabel="Model slot override"
+                              onChange={(application) => {
+                                if (!writable || !application) return;
+                                setMaterialOverride(key, {
+                                  parameters: Object.keys(application.parameters).length
+                                    ? application.parameters
+                                    : undefined,
+                                  textures: Object.keys(application.textures).length
+                                    ? application.textures
+                                    : undefined,
+                                });
+                              }}
+                            />
+                          </fieldset>
+                        )}
                         <label className="block">
                           {t('lighting.alphaMode')}
                           <select

@@ -5,6 +5,7 @@ import { uniqueSpatialId } from './spatial-record-editing';
 import { spatialLightSchema } from '../../../shared/project-schema/authoring-spatial';
 import { resolveMaterialData } from '../../../shared/project-schema/authoring-materials';
 import { emptyMaterialApplication } from '../../../shared/project-schema/authoring-material-applications';
+import { MaterialApplicationEditor } from '@/components/materials/MaterialApplicationEditor';
 
 type Region = NonNullable<StageNodeData['inputRegions']>[number];
 type Drop = NonNullable<StageNodeData['dropSurface']>;
@@ -628,6 +629,19 @@ function WorldLightingFields({
               kind,
               ...(light?.enabled !== undefined ? { enabled: light.enabled } : {}),
               ...(light?.intensity !== undefined ? { intensity: light.intensity } : {}),
+              ...(light && light.kind === 'hemisphere' && kind !== 'hemisphere' && light.skyColor
+                ? { color: light.skyColor }
+                : light && light.kind !== 'hemisphere' && light.color
+                  ? kind === 'hemisphere'
+                    ? { skyColor: light.color }
+                    : { color: light.color }
+                  : {}),
+              ...(light &&
+              (light.kind === 'point' || light.kind === 'spot') &&
+              (kind === 'point' || kind === 'spot') &&
+              light.range !== undefined
+                ? { range: light.range }
+                : {}),
             });
             onChange('light', next);
           }}
@@ -705,7 +719,15 @@ function WorldLightingFields({
                 const { materialApplication: _, ...mesh } = node.mesh!;
                 if (id) {
                   const { transparent: _transparent, ...rest } = mesh;
-                  onChange('mesh', { ...rest, materialApplication: emptyMaterialApplication(id) });
+                  onChange('mesh', {
+                    ...rest,
+                    materialApplication: node.mesh!.materialApplication
+                      ? {
+                          ...node.mesh!.materialApplication,
+                          material: { $ref: { collection: 'materials', id } },
+                        }
+                      : emptyMaterialApplication(id),
+                  });
                 } else onChange('mesh', mesh);
               }}
             >
@@ -721,6 +743,21 @@ function WorldLightingFields({
                 ))}
             </select>
           </label>
+          {node.mesh.materialApplication && (
+            <fieldset disabled={disabled} className="min-w-0">
+              <MaterialApplicationEditor
+                project={project}
+                value={node.mesh.materialApplication}
+                expectedRole="engine-3d"
+                hideMaterialSelector
+                overrideLabel="Mesh override"
+                onChange={(application) => {
+                  if (!disabled && application)
+                    onChange('mesh', { ...node.mesh!, materialApplication: application });
+                }}
+              />
+            </fieldset>
+          )}
           {toggle('castShadows', node.mesh.castShadows ?? true, (castShadows) =>
             onChange('mesh', { ...node.mesh!, castShadows }),
           )}
