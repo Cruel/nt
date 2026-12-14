@@ -6,6 +6,7 @@
 #include <noveltea/core/compiled_project_codec.hpp>
 #include <noveltea/core/json_access.hpp>
 #include <noveltea/core/player_bootstrap.hpp>
+#include <noveltea/render/material_contract.hpp>
 
 #include "../support/json_test_utils.hpp"
 
@@ -271,6 +272,47 @@ TEST_CASE("strict package and shader manifests decode separately")
     const auto rejected_reference = decode_shader_material_manifest(missing_shader);
     REQUIRE_FALSE(rejected_reference.has_value());
     CHECK(has_code(rejected_reference.error(), "shader_material.unknown_shader_ref"));
+}
+
+TEST_CASE("strict package shader manifest admits only valid Engine3D pipeline fields")
+{
+    auto document = shader_manifest();
+    const auto* preset = material_preset_contract("engine-3d-unlit");
+    REQUIRE(preset);
+    document["shaders"]["world"] = {{"interface_contract", preset->contract_identity},
+                                    {"interface_fingerprint", preset->contract_fingerprint},
+                                    {"stages", nlohmann::json::object()},
+                                    {"uniforms", nlohmann::json::object()},
+                                    {"samplers", nlohmann::json::object()},
+                                    {"roles", {"engine-3d"}},
+                                    {"role_bindings", nlohmann::json::object()}};
+    document["materials"]["world"] = {{"role", "engine-3d"},
+                                      {"shader", "world"},
+                                      {"alphaMode", "mask"},
+                                      {"alphaCutoff", 0.25},
+                                      {"doubleSided", true}};
+    auto decoded = decode_shader_material_manifest(document);
+    REQUIRE(decoded.has_value());
+    const auto& materials = decoded.value().materials;
+    REQUIRE(materials.size() == 4);
+    const auto& world = materials.back();
+    REQUIRE(world.id.string() == "world");
+    CHECK(world.alpha_mode == MaterialAlphaMode::Mask);
+    CHECK(world.alpha_cutoff == 0.25f);
+    CHECK(world.double_sided);
+
+    SECTION("invalid alpha mode") { document["materials"]["world"]["alphaMode"] = "unknown"; }
+    SECTION("out of range cutoff") { document["materials"]["world"]["alphaCutoff"] = 1.1; }
+    SECTION("invalid sidedness") { document["materials"]["world"]["doubleSided"] = "true"; }
+    SECTION("2D role cannot set 3D pipeline fields")
+    {
+        document["materials"]["sprite-material"]["alphaMode"] = "mask";
+    }
+    SECTION("unrecognized fields remain rejected")
+    {
+        document["materials"]["world"]["future"] = true;
+    }
+    CHECK_FALSE(decode_shader_material_manifest(document).has_value());
 }
 
 TEST_CASE("private prepared media decodes strictly and assembles only for matching video motions")

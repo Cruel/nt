@@ -365,7 +365,8 @@ void validate_shader_manifest_shape(Decoder& decoder, const nlohmann::json& root
         for (auto material = materials->begin(); material != materials->end(); ++material) {
             const auto base = Decoder::child("/materials", material.key());
             if (!decoder.object(*material, base,
-                                {"display_name", "role", "shader", "uniforms", "textures"}))
+                                {"display_name", "role", "shader", "uniforms", "textures",
+                                 "alphaMode", "alphaCutoff", "doubleSided"}))
                 continue;
             if (const auto* textures = json_access::member(*material, "textures");
                 textures && textures->is_object()) {
