@@ -1,6 +1,6 @@
 # World3D Lighting, Engine3D Material Contract, and Per-Stage Shadow Passes
 
-Status: proposed (2026-12-12; specification: `Cruel/nt#795`; follows ADRs `0003`, `0004`, and `0013`).
+Status: accepted (2026-12-14; specification: `Cruel/nt#795`; integration: #805; follows ADRs `0003`, `0004`, and `0013`). See the [certification ledger](../architecture/certifications/lighting-materials-certification.md) for passed gates, maintainer dispositions, CI qualification and the native compiler cutover follow-up #817.
 
 ## Decision
 

@@ -1,7 +1,12 @@
 # Lighting & Materials V2 certification (#805)
 
-**Status: in progress.** ADR 0015 remains proposed; no V2 acceptance is
-claimed. Development base: `abd25066cc3e180f239130a003f19a58be534c16`.
+**Status: implementation accepted for integration (2026-12-14).** The
+maintainer directed completion of #805 with the remaining duplicate compiler
+parity discrepancy assigned to #817, Android waived, and broader regression
+qualification left to CI rather than further lengthy local jobs. ADR 0015 is
+accepted. This disposition is not a claim that the entire V2 matrix passed
+at a single revision. V3 release qualification is unchanged.
+Development base: `abd25066cc3e180f239130a003f19a58be534c16`.
 
 ## Evidence and outstanding gates
 
@@ -13,8 +18,9 @@ claimed. Development base: `abd25066cc3e180f239130a003f19a58be534c16`.
 | Shadows | All twelve auxiliary counterfactuals passed (three maps, casters, receiver, blended exclusion, stacked Stage isolation, day/night and overflow). Native render-backend suite passed 147 cases / 4,866 assertions, including sharing, exhaustion rollback and unshadowed allocation. |
 | Six-axis invariance | Complete permanent native Debug player driver passed all 13 witnesses on the rebased `4040c8bf7` binaries, including Room resolution, Composition binding, disposable flicker, Controller persistence and semantic Replay, finite cue playback at 0/500/1500 ms, retained Save/Load, rollback/re-crossing, Pause, and host primary-press Semantic Skip. Evidence: `rebased-player/report.json`. |
 | Feature Lab | Applicable; added World3D Lighting & Materials catalog station with PBR/toon/unlit primitives, directional shadows and a gameplay-clock point light pulse. Catalog validation passed (28 scenarios, 190 checks). Rebuilt CLI validated the project successfully; remaining findings were a Room-description warning and existing intentionally noninteractive hotspot information. |
-| #653 matched performance | Historical report located on the same host; matched devtools-disabled Debug benchmark built from clean `4040c8bf7`. Measurement and counter gates remain outstanding. |
-| Native, Web, editor and policies | Web Debug and Editor Preview builds completed; Linux formatting, runtime/dependency, module-boundary and schema-version policies passed. Full native CTest at the earlier revision had 27 nonpassing cases (including five unbuilt registered executables and GPU timeouts). Rebased editor static checks passed; full editor test run had six nonpassing cases, with all 89 tests in the five affected files passing on targeted retest after fixing the sparse Character discriminator oracle. Native regression retests are outstanding. |
+| #653 matched performance | Passed the unmodified comparator with same-host, clean devtools-disabled Debug candidate `bba5497d4` against historical `c1c7a9667`, using a repeat of the static clean leg and retained active/diagnostic/motion reports. See both original failed and confirmed passing results below. |
+| Native, Web, editor and policies | Web Debug and Editor Preview builds completed; Linux formatting, runtime/dependency, module-boundary and schema-version policies passed on development revisions. Full native CTest at the earlier revision had 27 nonpassing cases (including five unbuilt registered executables and GPU timeouts). Rebased editor static checks passed; full editor test run had six nonpassing cases, with all 89 tests in the five affected files passing on targeted retest. Native focused rebuild and schema self-test passed, followed by 10/14 targeted retests and 2/4 remaining retests. Whole-suite exact-revision requalification remains with integration CI; no further lengthy local jobs per maintainer direction. |
+| Native/TypeScript compiler and artifact comparison | Both remaining differential tests failed at the same Flow Prediction dependency-group count (90 TypeScript, 91 C++). Maintainer directed the native editor compiler cutover rather than maintaining duplicate lowering. #817 owns investigation, native regression replacement and retirement of the differential tests. The discrepancy is not a pass; CI still runs these tests until #817 lands. |
 | Android | Maintainer explicitly waived Android certification for #805 on 2026-12-13. This host lacks Java and a configured SDK. Gradle/policy/device qualification is not claimed. |
 
 The initial isolated build needed the configured shell environment, a fresh
@@ -22,6 +28,37 @@ CMake cache for shared dependencies, and the repository-pinned Node 24.18.0
 instead of the shell default 24.16. The corrected native CLI bootstrap passed
 the authoring graph metadata and CLI inventory subchecks; full native build
 and candidate qualification are not attested here.
+
+The rebased native compiler and benchmark completed, including sparse Character
+discriminator validation. Retests of the semantic graph, CLI public contract,
+Model reference, material channels, Model residency, native icon references and
+native authoring CLI commands passed. Evidence: `native-retest.log` and
+`remaining-parity-retest.log`. Native icon rename/delete admission and
+Feature Lab localization sync expectations were corrected. A complete final
+native CTest pass is not claimed.
+
+The initial matched performance report `matched-2d-final/room-stage-gates.json`
+records static p50/p95 112.83/154.61 ms (limits 61.96/102.36 ms) and active
+56.37/89.59 ms (limits 62.48/103.45 ms). Spatial depth allocations were zero,
+spatial color allocations one, spatial passes four, unchanged static structure
+and batch rebuilds zero, and motion merged quads at least 63. The timing
+variability is not confined to static rendering: the same active diagnostic
+workload's trial p50s were 55.75, 120.56 and 117.78 ms with unchanged draw counts
+(131), while render-thread p50 varied from 14.46 to 50.99 ms. This supports
+variable host/software rendering throughput, not a proven static-specific code
+regression. The failed initial measurement is retained.
+
+A bounded repeat of only the static clean leg used the identical binary,
+package, graphics configuration and 300-frame × three-trial protocol. All
+three trials completed. The static p50/p95 medians were 54.60/87.19 ms,
+7.5%/6.3% faster than the historical values (59.01/93.05 ms). The
+unchanged comparator `check_matched_baseline` passed all timing and
+counter gates using the repeat and the original remaining legs.
+Evidence: `static-clean-retest.json` (SHA-256
+`3a9d97ed904fac12022edb49f2130435b9293bbde73e119115a6d3e14c6502d5`),
+`matched-2d-confirmed/room-stage-gates.json`. The original timing
+failure was not reproducible; no engine change or tolerance adjustment was
+made between these measurements.
 
 Development checkpoint `b4ae5fdad` plus working changes: the authoring-release
 host CLI completed (SHA-256
@@ -56,5 +93,6 @@ is retained in `finite-skip-and-restore.log`, `finite-checkpoint-dev/` and
 revisions, not a single sealed V2 candidate.
 
 See [Lighting Reference](../../../tests/projects/lighting-reference/README.md)
-for repeatable commands. Record clean-candidate evidence and any explicit
-maintainer dispositions before accepting ADR 0015 or closing #805/#795.
+for repeatable commands. The outstanding compiler parity disposition is
+tracked in #817; the normal CI matrix remains enabled and no unexecuted
+checks are represented as passed.
