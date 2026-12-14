@@ -47,9 +47,10 @@ Options parse_options(const std::vector<std::string>& args, const std::string& p
     Options result;
     if (args.size() < 2 || (args[1] != "status" && args[1] != "stage" && args[1] != "animation" &&
                             args[1] != "composition" && args[1] != "layout" && args[1] != "room" &&
-                            args[1] != "model" && args[1] != "text-style" && args[1] != "material"))
+                            args[1] != "model" && args[1] != "character" &&
+                            args[1] != "text-style" && args[1] != "material"))
         usage("Expected render status or render "
-              "stage|model|composition|animation|layout|room|text-style|material "
+              "stage|model|character|composition|animation|layout|room|text-style|material "
               "<id> "
               "--output "
               "<path>.");
@@ -89,14 +90,23 @@ Options parse_options(const std::vector<std::string>& args, const std::string& p
             usage("render status does not accept " + flag);
         else if (flag == "--output")
             result.output = native_path_from_utf8(value);
-        else if (flag == "--time-ms")
+        else if (flag == "--time-ms") {
             result.stage.time_ms = number(value, 0, 86400000);
-        else if (flag == "--width")
+            result.stage.explicit_time_ms = true;
+        } else if (flag == "--width")
             result.stage.width = static_cast<std::uint32_t>(number(value, 1, 8192));
         else if (flag == "--height")
             result.stage.height = static_cast<std::uint32_t>(number(value, 1, 8192));
         else if (flag == "--locale")
             result.stage.locale = value;
+        else if (flag == "--profile" && result.stage.subject == "character")
+            result.stage.character_profile = value;
+        else if (flag == "--pose" && result.stage.subject == "character")
+            result.stage.character_pose = value;
+        else if (flag == "--expression" && result.stage.subject == "character")
+            result.stage.character_expression = value;
+        else if (flag == "--appearance" && result.stage.subject == "character")
+            result.stage.character_appearance = value;
         else if (flag == "--sample" && result.stage.subject == "text-style")
             result.stage.sample_text = value;
         else if (flag == "--shape" && result.stage.subject == "material") {
@@ -379,23 +389,18 @@ ProcessResult run_preparation(const Options& options, const fs::path& root, cons
                               const Deadline& deadline, const Json& proof = nullptr)
 {
     PrivateRoot control;
-    std::vector<std::string> args{"render",
-                                  options.stage.subject,
-                                  options.stage.id,
-                                  "--output",
-                                  "unused.png",
-                                  "--backend",
-                                  options.backend,
-                                  "--timeout-ms",
-                                  std::to_string(options.timeout_ms),
-                                  "--time-ms",
-                                  std::to_string(options.stage.time_ms)};
+    std::vector<std::string> args{
+        "render",        options.stage.subject, options.stage.id,
+        "--output",      "unused.png",          "--backend",
+        options.backend, "--timeout-ms",        std::to_string(options.timeout_ms)};
     const auto add = [&](const char* flag, const std::string& value) {
         args.emplace_back(flag);
         args.push_back(value);
     };
     if (!options.stage.locale.empty())
         add("--locale", options.stage.locale);
+    if (options.stage.explicit_time_ms || options.stage.time_ms)
+        add("--time-ms", std::to_string(options.stage.time_ms));
     if (options.stage.width)
         add("--width", std::to_string(*options.stage.width));
     if (options.stage.height)
@@ -404,6 +409,14 @@ ProcessResult run_preparation(const Options& options, const fs::path& root, cons
         add("--camera", *options.stage.camera);
     if (options.stage.motion)
         add("--motion", *options.stage.motion);
+    if (options.stage.character_profile)
+        add("--profile", *options.stage.character_profile);
+    if (options.stage.character_pose)
+        add("--pose", *options.stage.character_pose);
+    if (options.stage.character_expression)
+        add("--expression", *options.stage.character_expression);
+    if (options.stage.character_appearance)
+        add("--appearance", *options.stage.character_appearance);
     if (options.stage.sample_text)
         add("--sample", *options.stage.sample_text);
     if (options.stage.subject == "material")

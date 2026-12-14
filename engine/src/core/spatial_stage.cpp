@@ -2980,6 +2980,10 @@ apply_model_playback_command(const Model& model, const ModelPlayback* previous,
                              const compiled::ModelPlaybackCommand& command, bool skipping,
                              const ModelPoseInputs* source)
 {
+    if (model.character)
+        return fail<ModelPlayback>(
+            "model.character_semantic_target",
+            "Character Model playback is controlled by semantic Character operations.");
     if (!model.playback_catalog)
         return fail<ModelPlayback>("model.invalid_target", "Target has no Model playback catalog.");
     const auto catalog = model.effective_playback_catalog();
@@ -3145,6 +3149,9 @@ StageOccurrences::bind_model_playback(const ModelPlaybackState& model_playback)
                                       "Model playback target is ambiguous.");
                 model = candidate;
             }
+        if (model && model->character)
+            return fail<void>("model.character_semantic_target",
+                              "Saved Model playback cannot target a Character occurrence.");
         if (!model || !model->playback_catalog)
             return fail<void>("model.invalid_target", "Model playback target has no catalog.");
         const auto valid = playback.validate(model->effective_playback_catalog());
@@ -3600,7 +3607,7 @@ evaluate_world_output(const MountedStage& stage, const StageOutputSnapshot& outp
         for (std::size_t i = 0; i < node.attachments.size(); ++i) {
             const auto& attachment = node.attachments[i];
             if (const auto* visual = std::get_if<Visual>(&attachment)) {
-                if (visual->base_visible) {
+                if (visual->base_visible || !visual->tracks.empty()) {
                     const auto& b = visual->bounds;
                     append_draw(i, *visual, b, visual->transparent,
                                 {b.x + b.width / 2, b.y + b.height / 2, 0});
@@ -3707,7 +3714,8 @@ evaluate_world_output(const MountedStage& stage, const StageOutputSnapshot& outp
                         }
                     }
                     if (!disposable.empty() || source.visual_clips || source.visual_clip_morphs ||
-                        disposable_morphs) {
+                        disposable_morphs || !source.automatic_nodes.empty() ||
+                        !source.blink_morphs.empty() || !source.automatic_morphs.empty()) {
                         auto evaluated = evaluate_sampled_model_pose(
                             *model, node.occurrence, samples, identity_matrix, disposable, true);
                         if (!evaluated)
@@ -3934,10 +3942,21 @@ DiagnosticResult<PreparedModelStaticPose> evaluate_sampled_model_pose(
     const auto morphs = evaluate_sampled_model_morphs(model, occurrence, samples, visual);
     if (!morphs)
         return DiagnosticResult<PreparedModelStaticPose>::failure(morphs.error());
+    auto final = disposable;
+    if (visual)
+        for (const auto& [index, channels] : source.automatic_nodes) {
+            auto& value = final[index];
+            if (channels.position)
+                value.position = channels.position;
+            if (channels.rotation)
+                value.rotation = channels.rotation;
+            if (channels.scale)
+                value.scale = channels.scale;
+        }
     return evaluate_model_pose(*source.model, *source.mesh_bounds, model.occurrence, world,
                                visual && source.visual_clips ? *source.visual_clips : source.clips,
-                               source.desired, replace, layer(samples.model_motion_additive),
-                               disposable, morphs.value());
+                               source.desired, replace, layer(samples.model_motion_additive), final,
+                               morphs.value());
 }
 
 bool sample_model_playback_inputs(ModelPoseInputs& inputs, const ModelPlayback& playback,
@@ -3970,6 +3989,52 @@ bool sample_model_playback_inputs(ModelPoseInputs& inputs, const ModelPlayback& 
     return true;
 }
 
+DiagnosticResult<ModelPlayback> initial_character_model_playback(const Model& model)
+{
+    using R = DiagnosticResult<ModelPlayback>;
+    if (!model.character || !model.playback_catalog)
+        return R::failure({"model.character_pose_invalid", "Missing Character Model semantics."});
+    ModelPlayback playback;
+    const auto catalog = model.effective_playback_catalog();
+    for (const auto& request : model.character->clips) {
+        auto started = playback.play(catalog, request);
+        if (!started)
+            return R::failure(started.error());
+    }
+    return R::success(std::move(playback));
+}
+
+bool sample_character_model_playback_inputs(ModelPoseInputs& inputs,
+                                            const CharacterModelPresentation& character,
+                                            const ModelPlayback& playback, bool visual)
+{
+    if (!inputs.model)
+        return false;
+    const auto tracks = inputs.morph_tracks
+                            ? std::span<const std::vector<ModelMorphTrack>>(*inputs.morph_tracks)
+                            : std::span<const std::vector<ModelMorphTrack>>{};
+    const ModelPlaybackSampleSource source{*inputs.model, inputs.evaluator, tracks,
+                                           inputs.morph_defaults};
+    const std::array<ModelPoseCompositionStep, 7> steps{
+        ModelPoseLayerStep{1}, character.pose,       ModelPoseLayerStep{2}, character.expression,
+        ModelPoseLayerStep{3}, character.appearance, ModelPoseLayerStep{4}};
+    auto settled = playback.compose_steps(source, steps);
+    if (!settled)
+        return false;
+    std::optional<ModelComposedChannels> displayed;
+    if (visual && !playback.crossfades().empty()) {
+        displayed = playback.compose_steps(source, steps, true);
+        if (!displayed)
+            return false;
+    }
+    inputs.clips = std::move(settled->trs);
+    inputs.clip_morphs = std::move(settled->morphs);
+    inputs.visual_clips = displayed ? std::optional{std::move(displayed->trs)} : std::nullopt;
+    inputs.visual_clip_morphs =
+        displayed ? std::optional{std::move(displayed->morphs)} : std::nullopt;
+    return true;
+}
+
 DiagnosticResult<std::shared_ptr<const ModelPoseInputs>> sample_model_pose_inputs(
     const StageSnapshot& snapshot, const MountedStageNode& node,
     std::shared_ptr<const PreparedModel> model,
@@ -3984,8 +4049,19 @@ DiagnosticResult<std::shared_ptr<const ModelPoseInputs>> sample_model_pose_input
     ModelPoseInputs inputs{std::move(model), std::move(bounds), {}, {}, evaluator};
     inputs.morph_tracks = std::move(morph_tracks);
     inputs.morph_defaults = std::move(morph_defaults);
-    if (const auto playback = snapshot.model_playback.find(node.key);
-        playback != snapshot.model_playback.end()) {
+    const auto attachment = std::ranges::find_if(node.attachments, [](const auto& value) {
+        const auto* model = std::get_if<Model>(&value);
+        return model && model->character.has_value();
+    });
+    if (attachment != node.attachments.end()) {
+        const auto& character = std::get<Model>(*attachment);
+        auto playback = initial_character_model_playback(character);
+        if (!playback || !sample_character_model_playback_inputs(inputs, *character.character,
+                                                                 playback.value(), false))
+            return R::failure(
+                {"model.character_pose_invalid", "Character Model pose is unavailable."});
+    } else if (const auto playback = snapshot.model_playback.find(node.key);
+               playback != snapshot.model_playback.end()) {
         if (!sample_model_playback_inputs(inputs, playback->second))
             return R::failure({"model.pose_invalid", "Model playback sample is unavailable."});
     }
@@ -4066,6 +4142,16 @@ evaluate_sampled_model_morphs(const Model& model, StageOccurrenceId occurrence,
             if (!apply_channels(controller->second.model_clip_morphs) ||
                 !apply_keys(controller->second.model_morph_weights))
                 return R::failure({"model.pose_invalid", "Invalid disposable Model morph pose."});
+    if (visual) {
+        for (const auto& [channel, weight] : input.blink_morphs) {
+            const auto current = pose.find(channel);
+            if (current == pose.end() || !std::isfinite(weight))
+                return R::failure({"model.pose_invalid", "Invalid automatic blink morph."});
+            current->second = std::clamp(std::max(current->second, weight), 0.f, 1.f);
+        }
+        if (!apply_channels(input.automatic_morphs))
+            return R::failure({"model.pose_invalid", "Invalid automatic Model morph pose."});
+    }
     return R::success(std::move(pose));
 }
 

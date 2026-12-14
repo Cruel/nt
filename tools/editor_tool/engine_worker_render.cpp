@@ -333,7 +333,7 @@ int run_engine_worker_render(const Json& request, const fs::path& request_path,
         if (!source_revision || !valid_digest(*source_revision) ||
             (subject != "stage" && subject != "animation" && subject != "composition" &&
              subject != "text-style" && subject != "layout" && subject != "room" &&
-             subject != "material") ||
+             subject != "material" && subject != "character") ||
             !record || !locale || !root || native_path_from_utf8(*root) != project_root ||
             !safe_directory(project_root) || !w || !h || *w > kScreenshotCaptureMaxDimension ||
             *h > kScreenshotCaptureMaxDimension ||
@@ -353,7 +353,8 @@ int run_engine_worker_render(const Json& request, const fs::path& request_path,
             document->kind != (subject == "layout"
                                    ? core::editor::FocusedEditorDocumentKind::Layout
                                    : core::editor::FocusedEditorDocumentKind::Stage) ||
-            (subject != "layout" && document->room_adapter != (subject == "room")) ||
+            (subject != "layout" &&
+             document->room_adapter != (subject == "room" || subject == "character")) ||
             document->composition_adapter != (subject == "composition") ||
             document->text_style_adapter != (subject == "text-style") ||
             document->material_adapter != (subject == "material") ||
@@ -383,7 +384,7 @@ int run_engine_worker_render(const Json& request, const fs::path& request_path,
             localized_stage.emplace();
             localized_stage->localization = layout.localization;
             localized_stage->typography = layout.typography;
-        } else if (subject == "room") {
+        } else if (subject == "room" || subject == "character") {
             auto room = core::editor::decode_editor_room_preview_document_text(document->data_json);
             if (!room)
                 return finish(4, room.error());

@@ -3079,6 +3079,7 @@ ProjectSession::prepare_focused_working(std::uint64_t expected_revision, std::st
         const std::string collection = text_style                 ? "typography"
                                        : inline_stage             ? "rooms"
                                        : subject == "model"       ? "assets"
+                                       : subject == "character"   ? "characters"
                                        : subject == "material"    ? "materials"
                                        : subject == "stage"       ? "stages"
                                        : subject == "animation"   ? "animations"

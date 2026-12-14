@@ -74,6 +74,7 @@ struct SpriteTrack {
 struct SpriteAutomaticTrack {
     std::string track;
     std::uint64_t lead_in_ms;
+    std::optional<CharacterBlinkTiming> blink_timing = std::nullopt;
     bool operator==(const SpriteAutomaticTrack&) const = default;
 };
 struct SpriteSpeakingTrack {
@@ -139,6 +140,27 @@ struct ModelMaterialOverride {
     bool operator==(const ModelMaterialOverride&) const = default;
 };
 
+// Resolved semantic Character inputs, carried only by projected occurrences.
+// Their playback is reconstructed from the semantic actor, not SavedModelPlayback.
+struct CharacterModelPresentation {
+    CharacterId character;
+    CharacterPresentationProfileId profile;
+    std::vector<ModelClipRequest> clips = {};
+    ModelPoseOverrideStep pose = {};
+    ModelPoseOverrideStep expression = {};
+    ModelPoseOverrideStep appearance = {};
+    std::map<std::string, std::set<std::uint32_t>> masks = {};
+    std::uint64_t pose_fade_ms = 0;
+    std::uint64_t expression_fade_ms = 0;
+    std::optional<compiled::CharacterModelBlink> blink = std::nullopt;
+    std::optional<compiled::CharacterModelSpeaking> speaking = std::nullopt;
+    bool actor_speaking = false;
+    std::optional<CharacterPoseId> pose_id = std::nullopt;
+    std::optional<CharacterExpressionId> expression_id = std::nullopt;
+    std::optional<CharacterIdleId> idle_id = std::nullopt;
+    bool operator==(const CharacterModelPresentation&) const = default;
+};
+
 struct Model {
     AssetId asset;
     PreparedModelStaticOccurrence occurrence;
@@ -161,6 +183,7 @@ struct Model {
     std::map<std::uint32_t, bool> node_visibility = {};
     std::map<std::string, double> morph_weights = {};
     std::map<std::uint32_t, ModelMaterialOverride> material_overrides = {};
+    std::optional<CharacterModelPresentation> character = std::nullopt;
 
     [[nodiscard]] ModelPlaybackCatalog effective_playback_catalog() const
     {
@@ -1017,6 +1040,10 @@ struct ModelPoseInputs {
     ModelMorphPose morph_defaults = {};
     ModelMorphPose clip_morphs = {};
     std::optional<ModelMorphPose> visual_clip_morphs = std::nullopt;
+    // Stage 5: sparse, visual-only channels evaluated after Motion Tracks.
+    std::map<std::uint32_t, TransformOverride> automatic_nodes = {};
+    ModelMorphPose blink_morphs = {};
+    ModelMorphPose automatic_morphs = {};
 };
 using ModelPoseInputMap = std::map<StageOccurrenceId, std::shared_ptr<const ModelPoseInputs>>;
 
@@ -1024,6 +1051,12 @@ using ModelPoseInputMap = std::map<StageOccurrenceId, std::shared_ptr<const Mode
 // disposable visual transition phase. Replaces the previous sample atomically.
 [[nodiscard]] bool sample_model_playback_inputs(ModelPoseInputs& inputs,
                                                 const ModelPlayback& playback, bool visual = true);
+
+[[nodiscard]] DiagnosticResult<ModelPlayback> initial_character_model_playback(const Model& model);
+[[nodiscard]] bool
+sample_character_model_playback_inputs(ModelPoseInputs& inputs,
+                                       const CharacterModelPresentation& character,
+                                       const ModelPlayback& playback, bool visual = true);
 
 // Sample durable state from the exact logical snapshot, never from a
 // disposable renderer or controller clock.

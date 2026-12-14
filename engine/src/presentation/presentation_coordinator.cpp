@@ -275,6 +275,12 @@ normalize(const CharacterGestureOperation& operation)
                                         operation.common.clock, operation.common.revisions);
     if (!valid)
         return Result<PresentationOperationMetadata, Diagnostics>::failure(valid.error());
+    if (operation.clip.has_value() == operation.model.has_value() ||
+        (operation.model &&
+         (operation.model->fade_in_ms > 10000 || operation.model->fade_out_ms > 10000 ||
+          operation.model->mask.size() > 512)))
+        return Result<PresentationOperationMetadata, Diagnostics>::failure({diagnostic(
+            "presentation.invalid_character_gesture", "Invalid Character Gesture clip policy")});
     for (const auto& cue : operation.cues) {
         const auto at_ms = std::visit([](const auto& value) { return value.at_ms; }, cue);
         if (std::chrono::milliseconds{at_ms} > operation.common.duration) {

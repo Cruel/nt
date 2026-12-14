@@ -2,7 +2,193 @@
 #include "noveltea/render/material.hpp"
 #include "noveltea/render/material_parameter_value.hpp"
 
+#include <algorithm>
+#include <array>
+#include <cmath>
+
 namespace noveltea::stage_detail {
+
+bool sample_realized_character_model_pose(core::ModelPoseInputs& inputs,
+                                          const RealizedStageFrame::CharacterModelPlayback& state,
+                                          const core::ModelPlayback& playback, bool visual)
+{
+    if (!core::sample_character_model_playback_inputs(inputs, state.semantic, playback, visual))
+        return false;
+    if (!visual || !state.expression_from || !state.semantic.expression_fade_ms)
+        return true;
+    const auto progress = std::clamp(state.expression_fade_elapsed * 1000 /
+                                         static_cast<double>(state.semantic.expression_fade_ms),
+                                     0.0, 1.0);
+    if (progress >= 1)
+        return true;
+    const auto tracks =
+        inputs.morph_tracks
+            ? std::span<const std::vector<core::ModelMorphTrack>>(*inputs.morph_tracks)
+            : std::span<const std::vector<core::ModelMorphTrack>>{};
+    const core::ModelPlaybackSampleSource source{*inputs.model, inputs.evaluator, tracks,
+                                                 inputs.morph_defaults};
+    const std::array<core::ModelPoseCompositionStep, 3> lower_steps{
+        core::ModelPoseLayerStep{1}, state.semantic.pose, core::ModelPoseLayerStep{2}};
+    const auto lower = playback.compose_steps(source, lower_steps, true);
+    if (!lower)
+        return false;
+    auto semantic = state.semantic;
+    auto& weights = semantic.expression.morphs;
+    std::set<core::ModelMorphChannel> targets;
+    for (const auto& [channel, weight] : weights)
+        targets.insert(channel);
+    for (const auto& [channel, weight] : *state.expression_from)
+        targets.insert(channel);
+    for (const auto channel : targets) {
+        const auto rest = inputs.morph_defaults.find(channel);
+        if (rest == inputs.morph_defaults.end())
+            return false;
+        const auto beneath = lower->morphs.find(channel);
+        const auto base = beneath == lower->morphs.end() ? rest->second : beneath->second;
+        const auto from = state.expression_from->find(channel);
+        const auto to = weights.find(channel);
+        const auto weight =
+            std::lerp(from == state.expression_from->end() ? base : from->second,
+                      to == weights.end() ? base : to->second, static_cast<float>(progress));
+        weights.insert_or_assign(channel, weight);
+    }
+    auto displayed = inputs;
+    if (!core::sample_character_model_playback_inputs(displayed, semantic, playback, true))
+        return false;
+    inputs.visual_clips =
+        displayed.visual_clips ? std::move(*displayed.visual_clips) : std::move(displayed.clips);
+    inputs.visual_clip_morphs = displayed.visual_clip_morphs
+                                    ? std::move(*displayed.visual_clip_morphs)
+                                    : std::move(displayed.clip_morphs);
+    return true;
+}
+
+core::DiagnosticResult<bool> sample_character_model_automatic(
+    RealizedStageFrame::CharacterModelPlayback& state, const core::Model& model,
+    const core::StageNodeKey& key, core::ModelPoseInputs& inputs,
+    const core::RuntimeClockUpdate& clock, const core::SpeechSignalFrame& speech, bool reset)
+{
+    using R = core::DiagnosticResult<bool>;
+    const auto fail = [] {
+        return R::failure(
+            {"model.character_automatic_invalid", "Invalid automatic Character Model channels."});
+    };
+    if (!model.playback_catalog || !inputs.model)
+        return fail();
+    reset |= state.reset ||
+             (state.automatic_sampled_at && clock.gameplay_time < *state.automatic_sampled_at);
+    const double dt = std::chrono::duration<double>(
+                          elapsed_since(clock.gameplay_time, state.automatic_sampled_at))
+                          .count();
+    state.automatic_sampled_at = reset ? std::nullopt : std::optional{clock.gameplay_time};
+    const auto& catalog = *model.playback_catalog;
+    const auto tracks =
+        inputs.morph_tracks
+            ? std::span<const std::vector<core::ModelMorphTrack>>(*inputs.morph_tracks)
+            : std::span<const std::vector<core::ModelMorphTrack>>{};
+    std::map<std::uint32_t, core::TransformOverride> nodes;
+    core::ModelMorphPose blink_morphs, morphs;
+    const auto clip = [&](const std::string& name, const std::optional<std::string>& mask,
+                          double time, core::MotionTrackLoop loop) {
+        const auto index = model.resolve_clip(name);
+        if (!index || *index >= catalog.clips.size())
+            return false;
+        core::ModelLayerSettings policy;
+        if (mask) {
+            const auto found = state.semantic.masks.find(*mask);
+            if (found == state.semantic.masks.end())
+                return false;
+            policy.mask = found->second;
+        }
+        core::ModelPlayback playback;
+        const auto entry =
+            playback.play(model.effective_playback_catalog(),
+                          {.clip = *index, .loop = loop, .layer_settings = std::move(policy)});
+        if (!entry || !playback.seek(entry.value(), time))
+            return false;
+        const auto trs = playback.sample_clips(*inputs.model, inputs.evaluator);
+        const auto weights = playback.sample_morphs(*inputs.model, tracks, inputs.morph_defaults);
+        if (!trs || !weights)
+            return false;
+        for (std::uint32_t i = 0; i < trs->size(); ++i) {
+            const auto& channels = (*trs)[i];
+            if (channels == core::TransformOverride{})
+                continue;
+            auto& target = nodes[i];
+            if (channels.position)
+                target.position = channels.position;
+            if (channels.rotation)
+                target.rotation = channels.rotation;
+            if (channels.scale)
+                target.scale = channels.scale;
+        }
+        for (const auto& [channel, weight] : *weights)
+            morphs.insert_or_assign(channel, weight);
+        return true;
+    };
+    const auto write_weights = [&](const core::compiled::CharacterModelMorphWeights& weights,
+                                   double factor, core::ModelMorphPose& output) {
+        for (const auto& [name, amplitude] : weights) {
+            const auto found = catalog.morph_keys.find(name);
+            if (found == catalog.morph_keys.end())
+                return false;
+            for (const auto channel : found->second)
+                output.insert_or_assign(
+                    channel, static_cast<float>(std::clamp(amplitude * factor, 0.0, 1.0)));
+        }
+        return true;
+    };
+    if (const auto& blink = state.semantic.blink) {
+        const auto* name = std::get_if<std::string>(&blink->target);
+        double duration = static_cast<double>(blink->close_ms + blink->hold_ms + blink->open_ms);
+        if (name) {
+            const auto index = model.resolve_clip(*name);
+            if (!index || *index >= catalog.clips.size())
+                return fail();
+            duration = catalog.clips[*index].duration * 1000;
+        }
+        const auto sample = core::step_character_blink(state.blink, blink->timing, duration, key,
+                                                       clock.gameplay_paused ? 0.0 : dt, reset);
+        if (sample.active) {
+            if (name) {
+                if (!clip(*name, std::nullopt, sample.elapsed_ms / 1000.0,
+                          core::MotionTrackLoop::Once))
+                    return fail();
+            } else if (!write_weights(
+                           std::get<core::compiled::CharacterModelMorphWeights>(blink->target),
+                           core::character_blink_weight(sample, blink->close_ms, blink->hold_ms,
+                                                        blink->open_ms),
+                           blink_morphs))
+                return fail();
+        }
+    }
+    if (const auto& speaking = state.semantic.speaking) {
+        const auto signal = speech.sample(state.semantic.character);
+        if (const auto* weights =
+                std::get_if<core::compiled::CharacterModelSpeechMorphs>(&speaking->target)) {
+            const double envelope = core::step_character_speech_morph(
+                state.speech_morph,
+                {speaking->sync_mode, weights->attack_ms, weights->release_ms, weights->gain},
+                signal, state.semantic.actor_speaking, dt, clock.gameplay_paused, reset);
+            if (!reset && !write_weights(weights->weights, envelope, morphs))
+                return fail();
+        } else {
+            const auto& mouth = std::get<core::compiled::CharacterModelClip>(speaking->target);
+            if (core::step_character_speech_clip(
+                    state.speech_clip, speaking->sync_mode, speaking->voice_threshold, signal,
+                    state.semantic.actor_speaking, dt, clock.gameplay_paused, reset) &&
+                !clip(mouth.clip, mouth.layer_mask, state.speech_clip.elapsed_seconds,
+                      core::MotionTrackLoop::Loop))
+                return fail();
+        }
+    }
+    const bool changed = inputs.automatic_nodes != nodes || inputs.blink_morphs != blink_morphs ||
+                         inputs.automatic_morphs != morphs;
+    inputs.automatic_nodes = std::move(nodes);
+    inputs.blink_morphs = std::move(blink_morphs);
+    inputs.automatic_morphs = std::move(morphs);
+    return R::success(changed);
+}
 
 core::Result<void, core::Diagnostics>
 collect_world_sprites(const core::WorldStageOutputFrame& world,
@@ -78,7 +264,8 @@ core::Result<void, core::Diagnostics> prepare_world(RealizedStageOutput& realize
 void rebuild_world(RealizedStageOutput& output, const Sprites& sprites, const StageTexts& texts,
                    const decltype(RealizedStageFrame::models)& models, const SurfacePasses& panels,
                    SurfacePasses& materials, const Clock& clock,
-                   const StageMotionNodeSamples* motion, core::StageMaterialReadback* readback)
+                   const StageMotionNodeSamples* motion, core::StageMaterialReadback* readback,
+                   core::Diagnostics* diagnostics, bool sample_media)
 {
     auto& world = *output.world;
     auto& batch = std::get<WorldMeshBatch>(world.pass.content);
@@ -243,6 +430,41 @@ void rebuild_world(RealizedStageOutput& output, const Sprites& sprites, const St
             continue;
         const auto& sprite = found->second;
         Color color = multiply_color(sprite.visual.color.value_or(Color{}), sprite.resource.tint);
+        auto shape = draw.shape;
+        QuadCommand sampled_sprite;
+        if (const auto* texture = displayed_texture(sprite)) {
+            sampled_sprite.texture = Texture{texture->handle};
+            sampled_sprite.texture_sampler = texture->sampler;
+        }
+        if (const auto* visual = std::get_if<core::Visual>(&draw.attachment)) {
+            const auto& bounds = visual->bounds;
+            sampled_sprite.rect = bounds;
+            sampled_sprite.color = color;
+            sampled_sprite.uv = visual->source_uv;
+            if (!visual->base_visible)
+                sampled_sprite.color.a = 0;
+            if (sprite.resource.material)
+                sampled_sprite.material = *sprite.resource.material;
+            sampled_sprite.material_texture_overrides = sprite.texture_bindings;
+            bind_sprite_material(sampled_sprite, *visual, sprite, world.geometry.viewport, 1.0f,
+                                 clock, false);
+            const core::CanvasSpriteDraw local{
+                draw.node,
+                draw.attachment_index,
+                *visual,
+                {Vec2{bounds.x, bounds.y}, Vec2{bounds.x + bounds.width, bounds.y},
+                 Vec2{bounds.x + bounds.width, bounds.y + bounds.height},
+                 Vec2{bounds.x, bounds.y + bounds.height}},
+                {}};
+            auto sampled =
+                sample_automatic_sprite_track(sprite, local, sampled_sprite, clock, sample_media);
+            if (!sampled && diagnostics)
+                core::append_diagnostics(*diagnostics, std::move(sampled).error());
+            if (!sampled)
+                continue;
+            shape = sampled_sprite.rect;
+            color = sampled_sprite.color;
+        }
         if (motion) {
             if (const auto op = motion->opacity.find(draw.node); op != motion->opacity.end()) {
                 auto blended = core::blend_motion_value(
@@ -255,7 +477,7 @@ void rebuild_world(RealizedStageOutput& output, const Sprites& sprites, const St
                 controller != motion->eval.controllers.end() && controller->second.opacity)
                 color.a = static_cast<float>(*controller->second.opacity);
         }
-        WorldMeshCommand command{.shape = draw.shape,
+        WorldMeshCommand command{.shape = shape,
                                  .world = draw.world,
                                  .uv = sprite.visual.source_uv,
                                  .color = color,
@@ -264,9 +486,12 @@ void rebuild_world(RealizedStageOutput& output, const Sprites& sprites, const St
 #if NOVELTEA_ENABLE_EDITOR_VIEWPORT
         command.editor_occurrence = draw.node;
 #endif
-        if (const auto* texture = displayed_texture(sprite)) {
-            command.texture = Texture{texture->handle};
-            command.texture_sampler = texture->sampler;
+        command.texture = sampled_sprite.texture;
+        command.texture_sampler = sampled_sprite.texture_sampler;
+        if (std::holds_alternative<core::Visual>(draw.attachment) &&
+            sampled_sprite.material.valid()) {
+            command.material_binding = std::move(sampled_sprite);
+            record_material_readback(readback, draw.node, *command.material_binding);
         }
         bind_layout_surface(command, draw, sprite, panels, materials, clock, motion, readback);
         if (const auto* mesh = std::get_if<core::Mesh>(&draw.attachment)) {

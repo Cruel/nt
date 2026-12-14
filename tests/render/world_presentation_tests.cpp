@@ -16,8 +16,10 @@
 #include "noveltea/stage_input.hpp"
 #include "noveltea/stage_presentation.hpp"
 #include "noveltea/presentation/room_stage_projection.hpp"
+#include "noveltea/presentation/presentation_operation_requests.hpp"
 #include "noveltea/stage_transition.hpp"
 #include "noveltea/script/stage_controller_context.hpp"
+#include "stage_realizers.hpp"
 
 #include <algorithm>
 #include <bit>
@@ -1257,6 +1259,228 @@ TEST_CASE("Committed Drop occurrences realize as independent Stage roots",
     }
 }
 
+TEST_CASE("Model Character Expression fade interpolates only its static morph channels",
+          "[character][stage-backend]")
+{
+    CharacterModelPresentation semantic{id<CharacterId>("hero"),
+                                        id<CharacterPresentationProfileId>("world")};
+    semantic.pose.morphs = {{{0, 0}, .2f}, {{0, 1}, .4f}, {{0, 2}, .3f}};
+    semantic.expression.morphs = {{{0, 0}, .8f}, {{0, 2}, .9f}};
+    semantic.expression_fade_ms = 200;
+    semantic.appearance.morphs = {{{0, 2}, .1f}};
+    RealizedStageFrame::CharacterModelPlayback state{semantic, {}, {}};
+    state.expression_from = ModelMorphPose{{{0, 0}, .4f}, {{0, 1}, .8f}};
+    state.expression_fade_elapsed = .1;
+    auto prepared = std::make_shared<PreparedModel>();
+    prepared->nodes.resize(1);
+    ModelPoseInputs inputs{prepared, {}, {}, {}, {}};
+    inputs.morph_defaults = {{{0, 0}, 0}, {{0, 1}, 0}, {{0, 2}, 0}};
+    REQUIRE(stage_detail::sample_realized_character_model_pose(inputs, state, state.playback));
+    CHECK(inputs.clip_morphs.at({0, 0}) == Catch::Approx(.8));
+    CHECK(inputs.clip_morphs.at({0, 1}) == Catch::Approx(.4));
+    REQUIRE(inputs.visual_clip_morphs);
+    CHECK(inputs.visual_clip_morphs->at({0, 0}) == Catch::Approx(.6));
+    CHECK(inputs.visual_clip_morphs->at({0, 1}) == Catch::Approx(.6));
+    CHECK(inputs.visual_clip_morphs->at({0, 2}) == Catch::Approx(.1));
+    REQUIRE(
+        stage_detail::sample_realized_character_model_pose(inputs, state, state.playback, false));
+    CHECK_FALSE(inputs.visual_clip_morphs);
+}
+
+TEST_CASE("Model Character automatic morphs and clips remain sparse and visual-only",
+          "[character][stage-backend]")
+{
+    using namespace std::chrono_literals;
+    const auto hero = id<CharacterId>("hero");
+    const auto profile = id<CharacterPresentationProfileId>("world");
+    Model model{id<AssetId>("hero"), {0, std::nullopt, false, {}}, {}, {}};
+    model.playback_catalog =
+        ModelPlaybackCatalog{{{1, {{0, ModelProperty::Translation}}, {{0, 0}}}}, {}, {true}};
+    model.playback_catalog->morph_channels = {{0, 0}, {0, 1}, {0, 2}};
+    model.playback_catalog->morph_keys = {{"eyes", {{0, 0}}}, {"mouth", {{0, 1}}}};
+    model.clip_keys.emplace("mouth-clip", 0);
+    auto& semantic = model.character.emplace(CharacterModelPresentation{hero, profile});
+    semantic.blink =
+        compiled::CharacterModelBlink{{.mode = CharacterBlinkMode::RandomRange,
+                                       .min_interval_ms = 100,
+                                       .max_interval_ms = 100,
+                                       .double_blink_chance = 1},
+                                      10,
+                                      20,
+                                      20,
+                                      compiled::CharacterModelMorphWeights{{"eyes", 1}}};
+    const bool use_clip = GENERATE(false, true);
+    semantic.speaking = compiled::CharacterModelSpeaking{
+        .sync_mode = SpeechSyncMode::Auto,
+        .target =
+            use_clip
+                ? decltype(compiled::CharacterModelSpeaking::target){compiled::CharacterModelClip{
+                      "mouth-clip", std::nullopt}}
+                : decltype(compiled::CharacterModelSpeaking::target){
+                      compiled::CharacterModelSpeechMorphs{{{"mouth", 1}}, 1, 1, 1}}};
+    auto prepared = std::make_shared<PreparedModel>();
+    prepared->nodes.resize(1);
+    prepared->nodes[0].rest_trs = Transform{};
+    prepared->clips = {{std::byte{0}}};
+    auto tracks = std::make_shared<std::vector<std::vector<ModelMorphTrack>>>(
+        std::vector<std::vector<ModelMorphTrack>>{
+            {{0, 0, ModelMorphInterpolation::Linear, {{0, .2f}, {1, .8f}}}}});
+    ModelPoseInputs inputs{prepared, {}, {}, {}, [](auto, auto count, float time) {
+                               ModelClipPose pose(count);
+                               pose[0].position = Vec3{time + 1, 0, 0};
+                               return pose;
+                           }};
+    inputs.morph_tracks = tracks;
+    inputs.morph_defaults = {{{0, 0}, 0}, {{0, 1}, 0}, {{0, 2}, 0}};
+    inputs.clip_morphs = {{{0, 0}, .6f}, {{0, 1}, .3f}, {{0, 2}, .9f}};
+    RealizedStageFrame::CharacterModelPlayback state{semantic, {}, {}};
+    const StageNodeKey key{{SessionPresentationOwner{PresentationSessionId::from_number(1)},
+                            id<StageMountSlotId>("main")},
+                           {{}, {id<StageNodeId>("hero")}}};
+    const auto occurrence = StageOccurrenceId::from_number(1);
+    const auto sample = [&](std::chrono::milliseconds time, double activity, bool paused = false,
+                            bool reset = false) {
+        RuntimeClockUpdate clock;
+        clock.gameplay_time = time;
+        clock.gameplay_paused = paused;
+        SpeechSignalFrame speech;
+        speech.include_text(hero, activity);
+        REQUIRE(stage_detail::sample_character_model_automatic(state, model, key, inputs, clock,
+                                                               speech, reset));
+    };
+    const auto morphs = [&](bool visual) {
+        StageEvaluationSamples samples;
+        samples.model_pose_inputs.emplace(occurrence,
+                                          std::make_shared<const ModelPoseInputs>(inputs));
+        auto result = evaluate_sampled_model_morphs(model, occurrence, samples, visual);
+        REQUIRE(result);
+        return std::move(result).value();
+    };
+    sample(0ms, 0);
+    sample(120ms, 1);
+    CHECK(morphs(false) == inputs.clip_morphs);
+    CHECK(morphs(true).at({0, 2}) == Catch::Approx(.9));
+    CHECK(morphs(true).at({0, 0}) == Catch::Approx(use_clip ? .2 : 1));
+    if (use_clip) {
+        REQUIRE(inputs.automatic_nodes.contains(0));
+        sample(130ms, 1);
+        CHECK(inputs.automatic_nodes.at(0).position->x == Catch::Approx(1.01));
+        sample(130ms, 1, true);
+        CHECK(inputs.automatic_nodes.at(0).position->x == Catch::Approx(1.01));
+        sample(140ms, 0);
+        CHECK(inputs.automatic_nodes.empty());
+        CHECK(morphs(true).at({0, 0}) == Catch::Approx(.6));
+    } else {
+        CHECK(morphs(true).at({0, 1}) == Catch::Approx(1));
+    }
+    sample(140ms, 0, false, true);
+    CHECK(inputs.automatic_nodes.empty());
+    CHECK(inputs.blink_morphs.empty());
+    CHECK(inputs.automatic_morphs.empty());
+    CHECK(morphs(true) == morphs(false));
+}
+
+TEST_CASE("Model Character Gesture is finite, faded, cue-crossed and never persisted",
+          "[character][stage-backend]")
+{
+    using namespace std::chrono_literals;
+    FakeWorldResources resources;
+    auto& asset = resources.model.emplace();
+    asset.path = "project:/assets/.prepared-models/hero/model.ntpm";
+    asset.model.scenes.push_back({"Scene", {0}});
+    asset.model.nodes.push_back({"Face", identity_matrix, 0, {}, Transform{}});
+    PreparedModelPrimitive primitive{.material = std::nullopt};
+    primitive.vertices = {{{-1, -1, 0}}, {{1, -1, 0}}, {{0, 1, 0}}};
+    primitive.indices = {0, 1, 2};
+    primitive.morph_deltas = {{{2, {0, .5f, 0}}}};
+    asset.model.meshes.push_back({{primitive}, {{"mouth", 0}}});
+    asset.model.clips = {{std::byte{0}}};
+    asset.morph_tracks = {{{0, 0, ModelMorphInterpolation::Linear, {{0, 1}, {1, 1}}}}};
+    asset.mesh_bounds = prepared_model_geometry_bounds(asset.model);
+    asset.buffers = {{{10, 12}}};
+    const auto hero = id<CharacterId>("hero");
+    const auto actor = ActorPresentationKey{CharacterActorKey{hero}};
+    const auto profile = id<CharacterPresentationProfileId>("world");
+    Model model{id<AssetId>("hero"), {0, std::nullopt, false, {}}, {}, {}};
+    model.active_node_count = 1;
+    model.ozz_clip_count = 1;
+    model.playback_catalog = ModelPlaybackCatalog{{{1, {}, {{0, 0}}}}, {}, {true}};
+    model.playback_catalog->morph_channels = {{0, 0}};
+    model.character = CharacterModelPresentation{hero, profile};
+    model.character->appearance.morphs = {{{0, 0}, .2f}};
+    StageNode camera{.id = id<StageNodeId>("camera")};
+    camera.attachments.emplace_back(Camera{Perspective3D{60, 1, 20}});
+    StageNode face{.id = stage_actor_address(actor).terminal.front()};
+    face.transform.position = {0, 0, -4};
+    face.attachments.emplace_back(model);
+    const auto stage = id<StageId>("world");
+    SpatialDefinitions definitions;
+    definitions.stages.emplace(
+        stage,
+        Stage{stage, StageSpace::World3D, {camera, face}, {{{{}, {camera.id}}, ViewportOutput{}}}});
+    StageOccurrences occurrences;
+    const PresentationOwner owner = SessionPresentationOwner{PresentationSessionId::from_number(1)};
+    REQUIRE(occurrences.recompose(definitions, {{{owner, id<StageMountSlotId>("world")}, stage}}));
+    StagePresentationBackend backend(resources, {}, [](Rect) {
+        return Result<RenderSurfaceLease, Diagnostics>::success(
+            std::make_shared<RetainedRenderSurface>(RetainedRenderSurface{{1, 1}, {100, 100}}));
+    });
+    const auto revision = PresentationSnapshotRevision::from_number(1);
+    REQUIRE(backend.reconcile(std::make_shared<const StageSnapshot>(occurrences.snapshot()),
+                              revision, {100, 100}));
+    StageTransitionBackend transitions(backend);
+    const auto operation_id = PresentationOperationId::from_number(1);
+    const CharacterGestureOperation operation{
+        {.id = operation_id,
+         .duration = 1000ms,
+         .skippable = true,
+         .clock = LayoutClockDomain::Gameplay,
+         .revisions = {revision, revision}},
+        {actor},
+        hero,
+        id<CharacterGestureId>("gesture"),
+        std::nullopt,
+        {compiled::CharacterPresentationGestureCue{id<CharacterGestureCueId>("event"), 100,
+                                                   id<CharacterGestureEventId>("event")}},
+        std::nullopt,
+        ModelGesturePlayback{0, {}, 200, 200}};
+    REQUIRE(transitions.realize({{operation_id, PresentationOperationSequence::from_number(1),
+                                  PresentationOperationOwner::GameplayRuntime,
+                                  CheckpointClass::Disposable, NoPresentationCompletion{}},
+                                 lower_finite_operation(operation)}));
+    const auto weight = [&]() {
+        auto result = transitions.compose(revision);
+        REQUIRE(result);
+        const auto& command =
+            std::get<WorldMeshBatch>(result.value().front().world->pass.content).commands.front();
+        REQUIRE(command.model);
+        REQUIRE(command.model->morph_weights.size() == 1);
+        return command.model->morph_weights.begin()->second;
+    };
+    RuntimeClockUpdate clock;
+    CHECK(weight() == Catch::Approx(.2));
+    clock.gameplay_delta = 100ms;
+    transitions.advance(clock);
+    CHECK(weight() == Catch::Approx(.6));
+    auto cues = transitions.take_gesture_cues();
+    REQUIRE(cues.size() == 1);
+    CHECK(cues.front().cue == id<CharacterGestureCueId>("event"));
+    CHECK(transitions.take_gesture_cues().empty());
+    clock.gameplay_delta = 400ms;
+    transitions.advance(clock);
+    CHECK(weight() == Catch::Approx(1));
+    transitions.advance(clock);
+    CHECK(weight() == Catch::Approx(.6));
+    clock.gameplay_delta = 100ms;
+    transitions.advance(clock);
+    CHECK(weight() == Catch::Approx(.2));
+    CHECK_FALSE(transitions.has_targeted_operations());
+    CHECK(backend.frame()->snapshot->model_playback.empty());
+    REQUIRE(backend.restore_revision(revision));
+    backend.realize(clock);
+    CHECK(weight() == Catch::Approx(.2));
+}
+
 TEST_CASE("Models share the World transparent order but never block gameplay hits",
           "[model][stage-backend]")
 {
@@ -2378,7 +2602,7 @@ TEST_CASE("Speech-reactive Stage output holds gameplay clock and never changes p
     auto fixed = backend.prepare_replacement(resources, *published, {100, 100}, {}, 125);
     REQUIRE(fixed);
     backend.adopt_replacement(*fixed.value());
-    for (const auto time : {125U, 0U, 125U}) {
+    for (const auto time : {1125U, 0U, 1125U}) {
         REQUIRE(backend.set_focused_preview_sample_time(time));
         RuntimeClockUpdate clock;
         clock.gameplay_time = clock.unscaled_presentation_time = 500ms;
@@ -3693,7 +3917,7 @@ TEST_CASE("Automatic Character speaking selects live speech tracks without remou
     value.automatic_animations.speaking =
         compiled::CharacterAutomaticSpeaking{id<CharacterAnimationClipId>("speaking"), "face"};
     value.automatic_animations.blink =
-        compiled::CharacterAutomaticBlink{id<CharacterAnimationClipId>("blink"), "face", 100};
+        compiled::CharacterAutomaticBlink{id<CharacterAnimationClipId>("blink"), "face", 1000};
     const auto mode = GENERATE(SpeechSyncMode::Auto, SpeechSyncMode::Voice, SpeechSyncMode::Text,
                                SpeechSyncMode::Always);
     value.automatic_animations.speaking->sync_mode = mode;
@@ -3790,7 +4014,9 @@ TEST_CASE("Automatic Character speaking selects live speech tracks without remou
     identity();
     tick(0ms, 0ms, reset);
     CHECK(material() == "expression-material");
-    tick(100ms, 100ms, {});
+    REQUIRE(backend.restore_revision(*backend.revision()));
+    tick(0ms, 0ms, {});
+    tick(1000ms, 1000ms, {});
     CHECK(material() == "eyes-closed");
     identity();
     tick(0ms, 0ms, voice);
@@ -3810,11 +4036,10 @@ TEST_CASE("Automatic Character speaking selects live speech tracks without remou
           "expression-material");
     for (const auto time : {125U, 0U, 125U}) {
         REQUIRE(fixed.value()->set_focused_preview_sample_time(time));
-        // Authored non-speech blinking still samples its own static clock.
+        // Automatic blink and speech are neutral in a fixed focused render.
         const auto neutral =
             fixed.value()->frame()->outputs.front().batch.commands()[1].material.value();
-        CHECK(neutral != "mouth-open");
-        CHECK(neutral != "mouth-closed");
+        CHECK(neutral == "expression-material");
         fixed.value()->sample_character_speech(clock, voice);
         CHECK(fixed.value()->frame()->outputs.front().batch.commands()[1].material.value() ==
               neutral);
@@ -3835,6 +4060,135 @@ TEST_CASE("Automatic Character speaking selects live speech tracks without remou
     CHECK(backend.frame(outgoing)->outputs.front().geometry.sprites[1].node == face);
     CHECK(backend.frame(outgoing)->outputs.front().batch.commands()[1].material.value() ==
           "expression-material");
+}
+
+TEST_CASE("Character blink schedules advance only after picking and reset on restore",
+          "[character][stage-backend]")
+{
+    FakeWorldResources resources;
+    resources.add_texture("pose", 1, 640, 960);
+    resources.add_texture("expression", 2, 640, 960);
+    StagePresentationBackend backend(resources);
+    StageOccurrences occurrences;
+    auto snapshot = room_draft(1);
+    auto value = actor(ActorPresentationKey{CharacterActorKey{id<CharacterId>("hero")}});
+    value.animation_clips = {{id<CharacterAnimationClipId>("blink"),
+                              LayoutClockDomain::Gameplay,
+                              {{50,
+                                {{id<CharacterPresentationLayerId>("face"),
+                                  {},
+                                  {true, id<core::MaterialId>("eyes-closed")},
+                                  {},
+                                  {},
+                                  std::nullopt,
+                                  std::nullopt,
+                                  std::nullopt,
+                                  std::nullopt}}}}}};
+    const bool random = GENERATE(false, true);
+    value.automatic_animations.blink = compiled::CharacterAutomaticBlink{
+        .clip_id = id<CharacterAnimationClipId>("blink"),
+        .role = "face",
+        .interval_ms = random ? 0U : 100U,
+        .mode = random ? CharacterBlinkMode::RandomRange : CharacterBlinkMode::Interval,
+        .min_interval_ms = random ? 100U : 0U,
+        .max_interval_ms = random ? 100U : 0U,
+        .double_blink_chance = random ? 1.0 : 0.0};
+    snapshot.actors.push_back(value);
+    const Size viewport{1000, 500};
+    REQUIRE(publish_room(backend, resources, occurrences, snapshot, viewport));
+    using namespace std::chrono_literals;
+    RuntimeClockUpdate clock;
+    const auto material = [&]() {
+        return backend.frame()->outputs.front().batch.commands()[1].material.value();
+    };
+    const auto tick = [&](std::chrono::milliseconds time) {
+        clock.gameplay_time = clock.unscaled_presentation_time = time;
+        backend.realize(clock);
+        backend.sample_character_speech(clock, {});
+    };
+    tick(0ms);
+    const auto face = backend.frame()->outputs.front().geometry.sprites[1].node;
+    CHECK(material() == "expression-material");
+    clock.gameplay_time = clock.unscaled_presentation_time = 100ms;
+    backend.realize(clock);
+    CHECK(material() == "expression-material");
+    backend.sample_character_speech(clock, {});
+    CHECK(material() == "eyes-closed");
+    tick(150ms);
+    CHECK(material() == "expression-material");
+    tick(250ms);
+    CHECK(material() == (random ? "expression-material" : "eyes-closed"));
+    tick(290ms);
+    CHECK(material() == "eyes-closed");
+    REQUIRE(backend.restore_revision(*backend.revision()));
+    tick(290ms);
+    CHECK(material() == "expression-material");
+    tick(390ms);
+    CHECK(material() == "eyes-closed");
+    CHECK(backend.frame()->outputs.front().geometry.sprites[1].node == face);
+}
+
+TEST_CASE("World layered Character blink samples use the same post-picking schedule",
+          "[character][stage-backend]")
+{
+    using namespace std::chrono_literals;
+    FakeWorldResources resources;
+    resources.add_texture("eyes-open", 21, 20, 20);
+    resources.add_texture("eyes-closed", 22, 20, 20);
+    StagePresentationBackend backend(resources, {}, [](Rect) {
+        return Result<RenderSurfaceLease, Diagnostics>::success(
+            std::make_shared<RetainedRenderSurface>(RetainedRenderSurface{{1, 1}, {100, 100}}));
+    });
+    StageNode camera{.id = id<StageNodeId>("camera")};
+    camera.attachments.emplace_back(Camera{Perspective3D{60, 1, 20}});
+    StageNode face{.id = id<StageNodeId>("face")};
+    face.transform.position = {0, 0, -4};
+    Visual visual{compiled::ImageVisual{id<AssetId>("eyes-open")},
+                  std::nullopt,
+                  true,
+                  std::nullopt,
+                  {-1, -1, 2, 2}};
+    visual.tracks.push_back({"blink",
+                             LayoutClockDomain::Gameplay,
+                             {{50,
+                               {-0.5f, -0.25f, 1, .5f},
+                               true,
+                               true,
+                               false,
+                               compiled::ImageVisual{id<AssetId>("eyes-closed")},
+                               std::nullopt}}});
+    visual.automatic_track = SpriteAutomaticTrack{
+        "blink", 0, CharacterBlinkTiming{.mode = CharacterBlinkMode::Interval, .interval_ms = 100}};
+    face.attachments.emplace_back(std::move(visual));
+    const auto stage = id<StageId>("world");
+    SpatialDefinitions definitions;
+    definitions.stages.emplace(
+        stage,
+        Stage{stage, StageSpace::World3D, {camera, face}, {{{{}, {camera.id}}, ViewportOutput{}}}});
+    StageOccurrences occurrences;
+    const PresentationOwner owner =
+        ShellPresentationOwner{ShellPresentationScopeId::from_number(1)};
+    REQUIRE(occurrences.recompose(definitions, {{{owner, id<StageMountSlotId>("world")}, stage}}));
+    REQUIRE(backend.reconcile(std::make_shared<const StageSnapshot>(occurrences.snapshot()),
+                              PresentationSnapshotRevision::from_number(1), {100, 100}));
+    const auto command = [&]() -> const WorldMeshCommand& {
+        return std::get<WorldMeshBatch>(backend.frame()->outputs.front().world->pass.content)
+            .commands.front();
+    };
+    RuntimeClockUpdate clock;
+    backend.realize(clock);
+    backend.sample_character_speech(clock, {});
+    CHECK(command().texture.handle == 21);
+    clock.gameplay_time = 100ms;
+    backend.realize(clock);
+    CHECK(command().texture.handle == 21);
+    backend.sample_character_speech(clock, {});
+    CHECK(command().texture.handle == 22);
+    CHECK(std::get<Rect>(command().shape) == Rect{-.5f, -.25f, 1, .5f});
+    REQUIRE(backend.restore_revision(*backend.revision()));
+    backend.realize(clock);
+    backend.sample_character_speech(clock, {});
+    CHECK(command().texture.handle == 21);
 }
 
 TEST_CASE("world transition composition contains only world presentation draws")

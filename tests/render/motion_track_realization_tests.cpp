@@ -1062,7 +1062,7 @@ TEST_CASE("Character idle bob, sway, and pulse lower onto analytic oscillate tra
                                                      .clip_id =
                                                          id<CharacterAnimationClipId>("blink"),
                                                      .role = "body",
-                                                     .interval_ms = 0,
+                                                     .interval_ms = 1,
                                                  }},
                     .layers = {PresentationActorLayer{
                         .id = id<CharacterPresentationLayerId>("body"),
@@ -1151,10 +1151,14 @@ TEST_CASE("Character idle bob, sway, and pulse lower onto analytic oscillate tra
 
     live_backend.realize(make_clock(0, 0));
     base_backend.realize(make_clock(0, 0));
+    live_backend.sample_character_speech(make_clock(0, 0), {});
+    base_backend.sample_character_speech(make_clock(0, 0), {});
 
     // Check at t = 250ms (includes automatic_track frame change -> 80x48 resized raster bounds!).
     live_backend.realize(make_clock(250, 250, 250, 250));
     base_backend.realize(make_clock(250, 250, 250, 250));
+    live_backend.sample_character_speech(make_clock(250, 250, 250, 250), {});
+    base_backend.sample_character_speech(make_clock(250, 250, 250, 250), {});
 
     int checked_layers = 0;
     for (const auto& node : snapshot.stages[0].nodes) {

@@ -30,6 +30,78 @@ TEST_CASE("Model scalar morph tracks sample glTF interpolation in random access"
     CHECK_FALSE(valid_model_morph_track(track));
 }
 
+TEST_CASE("Character Model semantics interleave static overrides with ordered clip layers",
+          "[character][model-ozz]")
+{
+    using namespace noveltea;
+    auto model = std::make_shared<PreparedModel>();
+    model->nodes.resize(1);
+    model->nodes[0].rest_trs = Transform{};
+    model->clips = {{std::byte{1}}, {std::byte{2}}, {std::byte{3}}, {std::byte{4}}};
+    ModelPlaybackCatalog catalog{{{1, {{0, ModelProperty::Translation}}, {{0, 0}}},
+                                  {1, {{0, ModelProperty::Translation}}, {{0, 0}}},
+                                  {1, {{0, ModelProperty::Scale}}, {{0, 0}, {0, 1}}},
+                                  {1, {{0, ModelProperty::Rotation}}, {{0, 0}}}},
+                                 {},
+                                 {true}};
+    catalog.morph_channels = {{0, 0}, {0, 1}, {0, 2}};
+    const auto turn = euler_yxz_degrees({0, 90, 0});
+    const ModelClipEvaluator evaluator = [&](auto bytes, auto count, float) {
+        ModelClipPose pose(count);
+        switch (std::to_integer<int>(bytes.front())) {
+        case 1:
+            pose[0].position = Vec3{10, 0, 0};
+            break;
+        case 2:
+            pose[0].position = Vec3{3, 0, 0};
+            break;
+        case 3:
+            pose[0].scale = Vec3{2, 2, 2};
+            break;
+        case 4:
+            pose[0].rotation = turn;
+            break;
+        }
+        return pose;
+    };
+    using Tracks = std::vector<std::vector<ModelMorphTrack>>;
+    auto tracks =
+        std::make_shared<Tracks>(Tracks{{{0, 0, ModelMorphInterpolation::Linear, {{0, .1f}}}},
+                                        {{0, 0, ModelMorphInterpolation::Linear, {{0, .2f}}}},
+                                        {{0, 0, ModelMorphInterpolation::Linear, {{0, .6f}}},
+                                         {0, 1, ModelMorphInterpolation::Linear, {{0, .8f}}}},
+                                        {{0, 0, ModelMorphInterpolation::Linear, {{0, .9f}}}}});
+    CharacterModelPresentation semantic{CharacterId::create("hero").value(),
+                                        CharacterPresentationProfileId::create("world").value()};
+    semantic.pose.nodes[0].transform.position = Vec3{2, 0, 0};
+    semantic.pose.morphs[{0, 0}] = .3f;
+    semantic.expression.morphs = {{{0, 0}, .4f}, {{0, 1}, .5f}};
+    semantic.appearance.morphs[{0, 0}] = .7f;
+    ModelPlayback playback;
+    REQUIRE(playback.play(catalog, {.clip = 0, .layer = 1}));
+    REQUIRE(playback.play(catalog,
+                          {.clip = 1,
+                           .layer = 2,
+                           .layer_settings = ModelLayerSettings{ModelLayerMode::Additive, 1}}));
+    REQUIRE(playback.play(catalog, {.clip = 2, .layer = 3}));
+    ModelPoseInputs inputs{model, {}, {}, {}, evaluator};
+    inputs.morph_tracks = tracks;
+    inputs.morph_defaults = {{{0, 0}, 0}, {{0, 1}, 0}, {{0, 2}, .25f}};
+    REQUIRE(sample_character_model_playback_inputs(inputs, semantic, playback));
+    REQUIRE(inputs.clips.size() == 1);
+    CHECK(inputs.clips[0].position == Vec3{5, 0, 0});
+    CHECK(inputs.clips[0].scale == Vec3{2, 2, 2});
+    CHECK(inputs.clip_morphs.at({0, 0}) == Catch::Approx(.7));
+    CHECK(inputs.clip_morphs.at({0, 1}) == Catch::Approx(.8));
+    CHECK_FALSE(inputs.clip_morphs.contains({0, 2}));
+    REQUIRE(playback.play(catalog, {.clip = 3, .layer = 4}));
+    REQUIRE(sample_character_model_playback_inputs(inputs, semantic, playback));
+    CHECK(inputs.clips[0].rotation == turn);
+    CHECK(inputs.clips[0].position == Vec3{5, 0, 0});
+    CHECK(inputs.clip_morphs.at({0, 0}) == Catch::Approx(.9));
+    CHECK(inputs.clip_morphs.at({0, 1}) == Catch::Approx(.8));
+}
+
 TEST_CASE("Model layers preserve sparse channels and blend in layer order", "[model-ozz]")
 {
     using namespace noveltea;

@@ -640,10 +640,14 @@ if(BUILD_TESTING)
         set_tests_properties(native_cli_model_staging PROPERTIES TIMEOUT 240)
         if(NOVELTEA_BUILD_PLAYER AND NOVELTEA_ENABLE_MODEL_3D AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
             add_dependencies(noveltea-focused-preparation-certify noveltea-stage-engine-worker)
+            set(_model_render_boot_options)
+            if(NOT NOVELTEA_ENABLE_OZZ_ANIMATION)
+                list(APPEND _model_render_boot_options --no-ozz)
+            endif()
             add_test(NAME native_cli_model_render_boot
                 COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tests/native_cli/model_staging.py"
                     "$<TARGET_FILE:noveltea-native-cli>" "$<TARGET_FILE:noveltea-focused-preparation-certify>"
-                    "${CMAKE_SOURCE_DIR}" "$<TARGET_FILE:noveltea-player>")
+                    "${CMAKE_SOURCE_DIR}" "$<TARGET_FILE:noveltea-player>" ${_model_render_boot_options})
             set_tests_properties(native_cli_model_render_boot PROPERTIES TIMEOUT 420)
         endif()
     endif()

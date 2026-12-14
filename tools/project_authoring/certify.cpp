@@ -73,6 +73,34 @@ int main(int argc, char** argv)
                 << noveltea::authoring::validation_result_json(explicit_dialogue) << '\n';
             return 1;
         }
+        auto character_source = jsoncons::json::parse(R"({
+            "id":"hero","label":"Hero","data":{
+              "profiles":[{"id":"stage","label":"Stage","defaultPoseId":"rest",
+                "layers":[{"id":"face","label":"Face","role":"face"}],
+                "poses":[{"id":"rest","label":"Rest","layers":[{"layerId":"face","visual":{"kind":"image","image":"sprite"}}]}],
+                "automaticAnimations":{"blink":{"clipId":"blink","role":"face","intervalMs":1000}},
+                "animationClips":[{"id":"blink","label":"Blink","clock":"gameplay","frames":[{"durationMs":100,"layers":[{"layerId":"face","visible":false}]}]}]}],
+              "defaults":{"profileId":"stage","expressionId":"neutral"},
+              "expressions":[{"id":"neutral","label":"Neutral"}]
+            }
+        })");
+        const auto implicit_character = noveltea::authoring::validate_yaml_source(
+            "CharactersRecord", character_source.to_string(), "characters");
+        auto& profile = character_source["data"]["profiles"][0];
+        profile["kind"] = "layered-2d";
+        profile["automaticAnimations"]["blink"]["mode"] = "interval";
+        const auto explicit_character = noveltea::authoring::validate_yaml_source(
+            "CharactersRecord", character_source.to_string(), "characters");
+        profile["kind"] = "unknown";
+        const auto invalid_character = noveltea::authoring::validate_yaml_source(
+            "CharactersRecord", character_source.to_string(), "characters");
+        if (!implicit_character.accepted || !explicit_character.accepted ||
+            invalid_character.accepted) {
+            std::cerr << noveltea::authoring::validation_result_json(implicit_character) << '\n'
+                      << noveltea::authoring::validation_result_json(explicit_character) << '\n'
+                      << noveltea::authoring::validation_result_json(invalid_character) << '\n';
+            return 1;
+        }
         const auto valid = noveltea::authoring::validate_record(
             "Condition",
             R"({"kind":"all","conditions":[{"kind":"lua-predicate","source":"return true"}]})");

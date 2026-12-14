@@ -6,6 +6,7 @@
 
 #include <chrono>
 #include <optional>
+#include <set>
 #include <variant>
 #include <vector>
 
@@ -205,14 +206,23 @@ struct ActorPresentationOperation {
     bool operator==(const ActorPresentationOperation&) const = default;
 };
 
+struct ModelGesturePlayback {
+    std::uint32_t clip;
+    std::set<std::uint32_t> mask;
+    std::uint64_t fade_in_ms = 0;
+    std::uint64_t fade_out_ms = 0;
+    bool operator==(const ModelGesturePlayback&) const = default;
+};
+
 struct CharacterGestureOperation {
     FinitePresentationOperationCommon common;
     ActorOperationTarget target;
     CharacterId character;
     CharacterGestureId gesture;
-    CharacterAnimationClipId clip;
+    std::optional<CharacterAnimationClipId> clip;
     std::vector<compiled::CharacterGestureCue> cues;
     std::optional<PresentationFlowCompletion> completion;
+    std::optional<ModelGesturePlayback> model = std::nullopt;
     bool operator==(const CharacterGestureOperation&) const = default;
 };
 
@@ -299,8 +309,9 @@ enum class StageNodeBlendKind : std::uint8_t {
     Slide
 };
 struct SpriteTrackPlayback {
-    CharacterAnimationClipId clip;
+    std::optional<CharacterAnimationClipId> clip;
     std::vector<compiled::CharacterGestureCue> cues;
+    std::optional<ModelGesturePlayback> model = std::nullopt;
     bool operator==(const SpriteTrackPlayback&) const = default;
 };
 struct RasterMotionPlayback {

@@ -2,6 +2,7 @@
 #include "noveltea/core/spatial_stage.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <limits>
 
 namespace noveltea::core {
@@ -21,6 +22,7 @@ Result<CharacterGestureOperation, Diagnostics> make_character_gesture_operation(
     bool skippable)
 {
     const StageCharacterBinding* actor_state = nullptr;
+    const Model* actor_model = nullptr;
     if (snapshot.stages) {
         for (const auto& stage : snapshot.stages->stages) {
             if (!stage_has_visible_viewport(stage))
@@ -37,6 +39,9 @@ Result<CharacterGestureOperation, Diagnostics> make_character_gesture_operation(
                         {diagnostic("presentation.character_gesture_actor_unavailable",
                                     "Character Gesture requires one visible Actor occurrence")});
                 actor_state = binding;
+                for (const auto& attachment : node.attachments)
+                    if (const auto* model = std::get_if<Model>(&attachment))
+                        actor_model = model;
             }
         }
     }
@@ -69,6 +74,54 @@ Result<CharacterGestureOperation, Diagnostics> make_character_gesture_operation(
         return Result<CharacterGestureOperation, Diagnostics>::failure(
             {diagnostic("presentation.character_gesture_profile_missing",
                         "Character Gesture Actor presentation Profile is missing")});
+    if (profile->model && gesture_profile->model_clip && actor_model && actor_model->character &&
+        actor_model->playback_catalog) {
+        const auto& mapping = *gesture_profile->model_clip;
+        const auto index = actor_model->resolve_clip(mapping.clip);
+        const auto& catalog = *actor_model->playback_catalog;
+        if (!index || *index >= catalog.clips.size())
+            return Result<CharacterGestureOperation, Diagnostics>::failure(
+                {diagnostic("presentation.character_gesture_clip_missing",
+                            "Model Gesture clip is unresolved")});
+        ModelGesturePlayback model{
+            *index, {}, gesture_profile->fade_in_ms, gesture_profile->fade_out_ms};
+        if (mapping.layer_mask) {
+            const auto mask = actor_model->character->masks.find(*mapping.layer_mask);
+            if (mask == actor_model->character->masks.end())
+                return Result<CharacterGestureOperation, Diagnostics>::failure(
+                    {diagnostic("presentation.character_gesture_clip_missing",
+                                "Model Gesture mask is unresolved")});
+            model.mask = mask->second;
+        }
+        ModelPlayback probe;
+        const auto admitted = probe.play(
+            actor_model->effective_playback_catalog(),
+            {.clip = *index,
+             .layer = 4,
+             .layer_settings = ModelLayerSettings{ModelLayerMode::Override, 1, model.mask}});
+        if (!admitted)
+            return Result<CharacterGestureOperation, Diagnostics>::failure({admitted.error()});
+        const auto duration = std::ceil(catalog.clips[*index].duration * 1000);
+        if (!std::isfinite(duration) || duration <= 0 ||
+            duration >= static_cast<double>(std::numeric_limits<std::int64_t>::max()))
+            return Result<CharacterGestureOperation, Diagnostics>::failure(
+                {diagnostic("presentation.character_gesture_duration_overflow",
+                            "Invalid Model Gesture duration")});
+        return Result<CharacterGestureOperation, Diagnostics>::success(CharacterGestureOperation{
+            {.id = operation,
+             .duration = std::chrono::milliseconds{static_cast<std::int64_t>(duration)},
+             .skippable = skippable,
+             .clock = LayoutClockDomain::Gameplay,
+             .revisions = {snapshot.revision, snapshot.revision},
+             .easing = PresentationEasing::Linear},
+            {actor},
+            actor_state->character,
+            gesture,
+            std::nullopt,
+            gesture_profile->cues,
+            std::move(completion),
+            std::move(model)});
+    }
     if (!gesture_profile->clip_id)
         return Result<CharacterGestureOperation, Diagnostics>::failure(
             {diagnostic("presentation.character_gesture_clip_missing",

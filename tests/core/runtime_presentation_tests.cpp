@@ -564,6 +564,76 @@ struct CountingRoomComposition final : RoomCompositionCallback {
 };
 } // namespace
 
+TEST_CASE("Model Character projection preserves upright alignment and semantic playback ownership",
+          "[character]")
+{
+    const auto hero = id<CharacterId>("hero");
+    const auto profile = id<CharacterPresentationProfileId>("model");
+    const ActorPresentationKey actor_key = CharacterActorKey{hero};
+    Model model{id<AssetId>("hero-model"), {0, std::nullopt, false, {}}, {}, {}};
+    model.ozz_clip_count = 1;
+    model.active_node_count = 1;
+    model.playback_catalog =
+        ModelPlaybackCatalog{{{1, {{0, ModelProperty::Translation}}}}, {}, {true}};
+    model.playback_catalog->blocked_tracking_nodes.insert(0);
+    model.character = CharacterModelPresentation{
+        hero, profile, {{0, MotionTrackLoop::Loop, ModelClock::Gameplay, 1, false, 1}}};
+    model.cast_shadows = false;
+    PresentationActor actor{.key = actor_key,
+                            .character = hero,
+                            .profile = profile,
+                            .pose = id<CharacterPoseId>("stand"),
+                            .expression = id<CharacterExpressionId>("neutral"),
+                            .visible = true,
+                            .model = PresentationActorModel{
+                                model, Transform{.position = {1, 2, 3}, .scale = {2, 2, 2}}}};
+    PresentationLoweringDraft draft;
+    const auto stage = id<StageId>("world");
+    const auto slot = id<StageMountSlotId>("main");
+    const auto anchor = id<StageNodeId>("anchor");
+    const PresentationOwner owner = SessionPresentationOwner{PresentationSessionId::from_number(1)};
+    SpatialDefinitions authored;
+    authored.stages.emplace(stage, Stage{stage, StageSpace::World3D, {{.id = anchor}}, {}});
+    RoomStageCatalog catalog{.reference_size = {800, 600}};
+    RoomStageSource source{.owner = owner,
+                           .room = std::nullopt,
+                           .definition = nullptr,
+                           .presentation = draft,
+                           .overlays = {},
+                           .mounts = {{slot, stage}}};
+    std::vector<StageCastVisual> cast;
+    SECTION("Stage cast attaches to the authored anchor")
+    {
+        cast.push_back({slot, {anchor}, actor});
+        source.stage_cast = cast;
+    }
+    SECTION("Direct desired actor mounts on the primary World Stage")
+    {
+        draft.actors.push_back(actor);
+    }
+    auto projected = RoomStageProjection::prepare({}, catalog, {source}, authored);
+    REQUIRE(projected);
+    const StageNodeKey key{{owner, slot}, stage_actor_address(actor_key)};
+    const auto alias = projected.value().snapshot().operation_aliases.find(key);
+    const auto* node = projected.value().resolve(
+        alias == projected.value().snapshot().operation_aliases.end() ? key : alias->second);
+    REQUIRE(node);
+    REQUIRE(node->attachments.size() == 1);
+    CHECK(std::get<Model>(node->attachments.front()) == model);
+    CHECK(node->authored_transform == actor.model->alignment);
+    const auto local = local_matrix(node->authored_transform);
+    REQUIRE(local);
+    CHECK_FALSE(model_transform_mirrored(*local));
+    REQUIRE(projected.value().bind_model_playback({}));
+    CHECK(projected.value().snapshot().model_playback.empty());
+    authored.stages.at(stage).space = StageSpace::Canvas2D;
+    const auto rejected = RoomStageProjection::prepare({}, catalog, {source}, authored);
+    REQUIRE_FALSE(rejected);
+    CHECK(std::ranges::any_of(rejected.error(), [](const auto& diagnostic) {
+        return diagnostic.code == "model.cross_space";
+    }));
+}
+
 TEST_CASE("conditional Room cast does not depend on tracked Character Location")
 {
     const auto project = fixture();

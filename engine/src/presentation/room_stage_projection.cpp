@@ -247,6 +247,43 @@ StageNode lower_actor(const RoomStageCatalog& catalog, const PresentationLowerin
             if (actor.room_placement)
                 node.room_authoring_placement = actor.room_placement->placement_id;
         }
+    if (actor.model) {
+        node.transform = actor.model->alignment;
+        const auto scale = static_cast<float>(actor.placement.scale);
+        node.transform.scale.x *= scale;
+        node.transform.scale.y *= scale;
+        node.transform.scale.z *= scale;
+        auto model = actor.model->attachment;
+        if (model.character)
+            model.character->actor_speaking = actor.speaking;
+        node.attachments.emplace_back(std::move(model));
+        if (actor.idle && actor.idle->period_ms > 0) {
+            const auto period = static_cast<std::int64_t>(std::clamp<std::uint64_t>(
+                actor.idle->period_ms, 1, static_cast<std::uint64_t>(max_motion_time_ms)));
+            const auto kind = actor.idle->kind == compiled::CharacterIdleKind::Bob
+                                  ? MotionOscillationKind::Vertical
+                              : actor.idle->kind == compiled::CharacterIdleKind::Sway
+                                  ? MotionOscillationKind::Horizontal
+                                  : MotionOscillationKind::Scale;
+            auto amplitude = actor.idle->amplitude;
+            if (kind == MotionOscillationKind::Scale && std::abs(amplitude) >= 1.0)
+                amplitude = std::copysign(0.999999, amplitude);
+            node.ambient_motion = MotionTrack{
+                .id = identifier<MotionTrackId>("idle-" + actor.idle->id.text()),
+                .duration_ms = period,
+                .root =
+                    MotionSegment{
+                        period,
+                        MotionOscillate{
+                            {}, kind, amplitude, period, 0, MotionSpace::Local, actor.idle->clock}},
+                .loop = MotionTrackLoop::Loop,
+                .blend = MotionBlend::Additive,
+                .playback_rate = 1,
+                .clock = actor.idle->clock,
+                .markers = {}};
+        }
+        return node;
+    }
     float x = size.width * 0.5f, y = size.height;
     if (actor.room_bounds) {
         const auto bounds = canvas_rect(*actor.room_bounds, size);
@@ -397,8 +434,8 @@ StageNode lower_actor(const RoomStageCatalog& catalog, const PresentationLowerin
                                                              actor.speaking};
             if (actor.automatic_animations.blink)
                 sprite->automatic_track =
-                    SpriteAutomaticTrack{actor.automatic_animations.blink->clip_id.text(),
-                                         actor.automatic_animations.blink->interval_ms};
+                    SpriteAutomaticTrack{actor.automatic_animations.blink->clip_id.text(), 0,
+                                         actor.automatic_animations.blink->timing()};
             if (!sprite->tracks.empty())
                 child.visible = true;
         }
@@ -976,6 +1013,27 @@ RoomStageProjection::prepare(const StageOccurrences& previous, const RoomStageCa
                                 {*overlay.background->material_owner, occurrence});
                         }
                     }
+                    if (primary_mount && stage.space == StageSpace::World3D) {
+                        for (const auto& actor : room.presentation.actors) {
+                            if (!actor.model || actor.room_placement)
+                                continue;
+                            const auto size = catalog.reference_size;
+                            auto node = lower_actor(catalog, room.presentation, actor, size, size,
+                                                    {1, 1}, room.origins, false);
+                            if (std::ranges::find(stage.nodes, node.id, &StageNode::id) !=
+                                stage.nodes.end())
+                                return Result<StageOccurrences, Diagnostics>::failure({Diagnostic{
+                                    .code = "spatial.overlay_node_collision",
+                                    .message = "Character conflicts with an authored Stage node"}});
+                            const StageNodeKey actual{key, {{}, {node.id}}};
+                            aliases.emplace(StageNodeKey{key, stage_actor_address(actor.key)},
+                                            actual);
+                            bindings.emplace(actual,
+                                             StageCharacterBinding{actor.key, actor.character,
+                                                                   actor.profile, std::nullopt});
+                            stage.nodes.push_back(std::move(node));
+                        }
+                    }
                     std::vector<const ResolvedRoomInteractable*> drops;
                     for (const auto& state : room.presentation.stage_drops)
                         drops.push_back(&state);
@@ -1222,9 +1280,11 @@ RoomStageProjection::prepare(const StageOccurrences& previous, const RoomStageCa
                                     continue;
                                 auto node = lower_actor(catalog, source, actor, size, size,
                                                         {factor, factor}, nullptr, false);
-                                node.transform.position = {};
-                                if (world)
-                                    node.transform.scale.y *= -1;
+                                if (!actor.model) {
+                                    node.transform.position = {};
+                                    if (world)
+                                        node.transform.scale.y *= -1;
+                                }
                                 node.canvas = anchor->canvas;
                                 const auto actual = address(node.id);
                                 bindings.emplace(actual, StageCharacterBinding{
@@ -1282,9 +1342,11 @@ RoomStageProjection::prepare(const StageOccurrences& previous, const RoomStageCa
                         const auto factor = world ? 1.0f / size.height : 1.0f;
                         auto node = lower_actor(catalog, room.presentation, cast.actor, size, size,
                                                 {factor, factor}, nullptr, false);
-                        node.transform.position = {};
-                        if (world)
-                            node.transform.scale.y *= -1;
+                        if (!cast.actor.model) {
+                            node.transform.position = {};
+                            if (world)
+                                node.transform.scale.y *= -1;
+                        }
                         node.canvas = anchor->canvas;
                         for (auto& child : node.children)
                             child.canvas = anchor->canvas;

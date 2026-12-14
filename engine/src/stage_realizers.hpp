@@ -56,6 +56,13 @@ bool advance_character_speech(Sprites& sprites, const core::RuntimeClockUpdate& 
                               const core::SpeechSignalFrame* speech, bool static_scrub,
                               const Sprites* live_sprites = nullptr);
 void reset_character_speech(Sprites& sprites) noexcept;
+core::DiagnosticResult<bool> sample_character_model_automatic(
+    RealizedStageFrame::CharacterModelPlayback& state, const core::Model& model,
+    const core::StageNodeKey& key, core::ModelPoseInputs& inputs,
+    const core::RuntimeClockUpdate& clock, const core::SpeechSignalFrame& speech, bool reset);
+bool sample_realized_character_model_pose(core::ModelPoseInputs& inputs,
+                                          const RealizedStageFrame::CharacterModelPlayback& state,
+                                          const core::ModelPlayback& playback, bool visual = true);
 bool fixed_sprite_sample_ready(const Sprites& sprites, std::uint64_t time_ms);
 core::Result<StageMotionPosition, StageMotionControlError>
 sprite_motion_position(const StageSpriteResource& sprite, const core::RuntimeClockUpdate& clock);
@@ -93,6 +100,9 @@ QuadCommand canvas_sprite(const core::CanvasSpriteDraw& draw, StageSpriteResourc
 void bind_sprite_material(QuadCommand& command, const core::Visual& visual,
                           const StageSpriteResource& sprite, Rect viewport, float zoom,
                           const Clock& clock, bool canvas_clocks);
+core::Result<void, core::Diagnostics>
+sample_automatic_sprite_track(const StageSpriteResource& sprite, const core::CanvasSpriteDraw& draw,
+                              QuadCommand& command, const Clock& clock, bool sample_media);
 void apply_motion_node_visual_samples(QuadCommand& command, core::StageOccurrenceId node,
                                       const core::Visual& visual, const std::array<Vec2, 4>& base,
                                       Size viewport, const StageMotionNodeSamples* motion,
@@ -132,7 +142,8 @@ void rebuild_world(RealizedStageOutput& output, const Sprites& sprites, const St
                    const decltype(RealizedStageFrame::models)& models, const SurfacePasses& panels,
                    SurfacePasses& materials, const Clock& clock,
                    const StageMotionNodeSamples* motion = nullptr,
-                   core::StageMaterialReadback* readback = nullptr);
+                   core::StageMaterialReadback* readback = nullptr,
+                   core::Diagnostics* diagnostics = nullptr, bool sample_media = false);
 core::Result<void, core::Diagnostics>
 prepare_layout_surface(SurfacePasses& panels, SurfacePasses& materials, const core::WorldDraw& draw,
                        Rect viewport, core::PresentationSnapshotRevision revision,

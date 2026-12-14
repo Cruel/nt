@@ -102,9 +102,15 @@ static bool same_speaking_track(const std::optional<core::SpriteSpeakingTrack>& 
            a->voice_threshold == b->voice_threshold;
 }
 
+std::uint64_t track_duration(const PreparedSpriteTrack& track);
+
 void reset_character_speech(Sprites& sprites) noexcept
 {
     for (auto& [_, sprite] : sprites) {
+        sprite.speech_needs_rebuild |= sprite.blink_sample.active;
+        sprite.blink_schedule = {};
+        sprite.blink_sample = {};
+        sprite.blink_sample_time.reset();
         if (!sprite.visual.speaking_track)
             continue;
         sprite.speech_needs_rebuild |= sprite.speaking_state.speaking;
@@ -120,6 +126,26 @@ bool advance_character_speech(Sprites& sprites, const core::RuntimeClockUpdate& 
 {
     bool changed = false;
     for (auto& [key, sprite] : sprites) {
+        if (const auto& blink = sprite.visual.automatic_track;
+            blink && blink->blink_timing && (speech || static_scrub)) {
+            const auto track =
+                std::ranges::find(sprite.tracks, blink->track, &PreparedSpriteTrack::id);
+            if (track != sprite.tracks.end()) {
+                const auto now = clock_time(clock, track->clock);
+                const bool retired = live_sprites && !live_sprites->contains(key);
+                const bool reset = static_scrub || retired ||
+                                   (sprite.blink_sample_time && now < *sprite.blink_sample_time);
+                const auto dt =
+                    std::chrono::duration<double>(elapsed_since(now, sprite.blink_sample_time))
+                        .count();
+                const auto sample = core::step_character_blink(
+                    sprite.blink_schedule, *blink->blink_timing,
+                    static_cast<double>(track_duration(*track)), sprite.blink_seed, dt, reset);
+                changed |= sprite.blink_sample != sample;
+                sprite.blink_sample = sample;
+                sprite.blink_sample_time = reset ? std::nullopt : std::optional{now};
+            }
+        }
         const auto& config = sprite.visual.speaking_track;
         if (!config || (!speech && !static_scrub && config->mode != core::SpeechSyncMode::Always))
             continue;
@@ -169,7 +195,8 @@ static bool sample_material_clock(StageSpriteResource& sprite,
             sprite.scroll_started_at = clock_time(clock, sprite.visual.clock);
         animated = true;
     }
-    if (const auto* automatic = selected_automatic_track(sprite)) {
+    if (const auto* automatic = selected_automatic_track(sprite);
+        automatic && !automatic->blink_timing) {
         const auto track = std::ranges::find_if(
             sprite.tracks, [&](const auto& value) { return value.id == automatic->track; });
         if (track != sprite.tracks.end()) {
@@ -252,9 +279,11 @@ std::uint64_t track_duration(const PreparedSpriteTrack& track)
     return duration;
 }
 
-core::Result<void, core::Diagnostics>
-sample_track_pose(StageSpriteResource& sprite, PreparedSpriteTrack& track, std::uint64_t elapsed,
-                  const core::CanvasSpriteDraw& draw, QuadCommand& command, bool sample_media)
+core::Result<void, core::Diagnostics> sample_track_pose(const StageSpriteResource& sprite,
+                                                        const PreparedSpriteTrack& track,
+                                                        std::uint64_t elapsed,
+                                                        const core::CanvasSpriteDraw& draw,
+                                                        QuadCommand& command, bool sample_media)
 {
     using Result = core::Result<void, core::Diagnostics>;
     const auto duration = track_duration(track);
@@ -360,6 +389,11 @@ prepare_sprite(Sprites& sprites, const Sprites* previous, const DormantMotions* 
             reused.automatic_started_at.reset();
             reused.speaking_state = {};
             reused.speech_sample_time.reset();
+        }
+        if (reused.visual.automatic_track != visual.automatic_track) {
+            reused.blink_schedule = {};
+            reused.blink_sample = {};
+            reused.blink_sample_time.reset();
         }
         reused.visual = visual;
         sprites.emplace(key, std::move(reused));
@@ -501,6 +535,20 @@ prepare_sprite(Sprites& sprites, const Sprites* previous, const DormantMotions* 
                                                            context + "/track/" + track.id);
                 if (!replacement)
                     return Result::failure(std::move(replacement).error());
+                if (world && replacement.value().video_stream &&
+                    replacement.value().video_stream->has_alpha_mask())
+                    return failure<void>(
+                        "stage.world_video_mask_unavailable",
+                        "World Sprite tracks cannot sample a separate video alpha mask");
+                if (world && pose.material) {
+                    const auto* definition =
+                        replacement.value().material_lease
+                            ? replacement.value().material_lease->asset().definition
+                            : nullptr;
+                    if (!definition || definition->role != ShaderRole::Engine3D)
+                        return failure<void>("stage.world_material_role_mismatch",
+                                             "World Sprite track requires an Engine3D Material");
+                }
                 prepared_pose.replacement = std::move(replacement).value();
                 if (pose.material)
                     for (const auto& texture : pose.material->textures) {
@@ -521,6 +569,12 @@ prepare_sprite(Sprites& sprites, const Sprites* previous, const DormantMotions* 
             return failure<void>("stage.track_invalid",
                                  "Sprite track requires nonempty, positive-duration samples");
         sprite.tracks.push_back(std::move(prepared_track));
+    }
+    if (old && old->visual.automatic_track == sprite.visual.automatic_track &&
+        old->visual.tracks == sprite.visual.tracks) {
+        sprite.blink_schedule = old->blink_schedule;
+        sprite.blink_sample = old->blink_sample;
+        sprite.blink_sample_time = old->blink_sample_time;
     }
     if (old && old->visual.automatic_track == sprite.visual.automatic_track &&
         old->visual.tracks == sprite.visual.tracks &&
@@ -866,31 +920,45 @@ QuadCommand canvas_sprite(const core::CanvasSpriteDraw& draw, StageSpriteResourc
     command.material_texture_overrides = sprite.texture_bindings;
     bind_sprite_material(command, draw.visual, sprite, geometry.viewport, geometry.camera_zoom,
                          clock, true);
+    auto sampled = sample_automatic_sprite_track(sprite, draw, command, clock, sample_media);
+    if (!sampled)
+        core::append_diagnostics(diagnostics, std::move(sampled).error());
+    apply_motion_node_visual_samples(command, draw.node, draw.visual, draw.corners, viewport,
+                                     motion, readback);
+    return command;
+}
+
+core::Result<void, core::Diagnostics>
+sample_automatic_sprite_track(const StageSpriteResource& sprite, const core::CanvasSpriteDraw& draw,
+                              QuadCommand& command, const Clock& clock, bool sample_media)
+{
     if (const auto* selected = clock ? selected_automatic_track(sprite) : nullptr) {
         const auto& automatic = *selected;
         const auto track = std::ranges::find_if(
             sprite.tracks, [&](const auto& value) { return value.id == automatic.track; });
         if (track != sprite.tracks.end()) {
             const auto duration = track_duration(*track);
-            if (duration &&
-                automatic.lead_in_ms <= std::numeric_limits<std::uint64_t>::max() - duration) {
+            if (automatic.blink_timing) {
+                if (sprite.blink_sample.active) {
+                    return sample_track_pose(
+                        sprite, *track, static_cast<std::uint64_t>(sprite.blink_sample.elapsed_ms),
+                        draw, command, sample_media);
+                }
+            } else if (duration && automatic.lead_in_ms <=
+                                       std::numeric_limits<std::uint64_t>::max() - duration) {
                 const auto elapsed =
                     std::chrono::duration_cast<std::chrono::milliseconds>(elapsed_since(
                         automatic_time(sprite, *clock, track->clock), sprite.automatic_started_at));
                 const auto phase =
                     static_cast<std::uint64_t>(elapsed.count()) % (duration + automatic.lead_in_ms);
                 if (phase >= automatic.lead_in_ms) {
-                    auto sampled = sample_track_pose(sprite, *track, phase - automatic.lead_in_ms,
-                                                     draw, command, sample_media);
-                    if (!sampled)
-                        core::append_diagnostics(diagnostics, std::move(sampled).error());
+                    return sample_track_pose(sprite, *track, phase - automatic.lead_in_ms, draw,
+                                             command, sample_media);
                 }
             }
         }
     }
-    apply_motion_node_visual_samples(command, draw.node, draw.visual, draw.corners, viewport,
-                                     motion, readback);
-    return command;
+    return core::Result<void, core::Diagnostics>::success();
 }
 
 bool SpriteClockSample::advance(Sprites& sprites, const core::RuntimeClockUpdate& clock,

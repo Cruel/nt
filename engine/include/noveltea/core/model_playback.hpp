@@ -94,6 +94,7 @@ struct ModelPoseLayerStep {
 struct ModelPoseOverrideStep {
     std::map<std::uint32_t, ModelNodeOverride> nodes;
     ModelMorphPose morphs;
+    bool operator==(const ModelPoseOverrideStep&) const = default;
 };
 using ModelPoseCompositionStep = std::variant<ModelPoseLayerStep, ModelPoseOverrideStep>;
 

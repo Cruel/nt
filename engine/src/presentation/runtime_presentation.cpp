@@ -492,6 +492,187 @@ resolve_actor_layers(const CompiledProject* project, const compiled::CharacterDe
     return layers;
 }
 
+std::optional<PresentationActorModel>
+resolve_actor_model(const CompiledProject& project, const compiled::CharacterDefinition& character,
+                    const compiled::CharacterPresentationProfile& profile,
+                    const CharacterPoseId& pose_id, const CharacterExpressionId& expression_id,
+                    const std::optional<CharacterAppearanceId>& appearance_id,
+                    const std::optional<compiled::CharacterIdle>& idle, bool speaking,
+                    Diagnostics& diagnostics)
+{
+    if (!profile.model)
+        return std::nullopt;
+    const auto& header = *profile.model;
+    const auto fail = [&](std::string message) -> std::optional<PresentationActorModel> {
+        diagnostics.push_back(invalid("presentation.character_model", std::move(message)));
+        return std::nullopt;
+    };
+    const auto* asset = project.find_asset(header.asset);
+    const auto pose = std::ranges::find(profile.poses, pose_id, &compiled::CharacterPose::id);
+    if (!asset || !asset->model_spawn || pose == profile.poses.end() || !pose->model)
+        return fail("Model Character requires a prepared Model and resolved Pose.");
+    const auto expression =
+        std::ranges::find(character.expressions, expression_id, &compiled::CharacterExpression::id);
+    if (expression == character.expressions.end())
+        return fail("Model Character Expression is unresolved.");
+    const auto* expr = profile_overrides(&*expression, profile.id);
+    if (!expr) {
+        const auto fallback =
+            std::ranges::find(character.expressions, character.defaults.expression_id,
+                              &compiled::CharacterExpression::id);
+        if (fallback != character.expressions.end())
+            expr = profile_overrides(&*fallback, profile.id);
+    }
+    const compiled::CharacterProfileLayerOverrides* appearance = nullptr;
+    if (appearance_id) {
+        const auto found = std::ranges::find(character.appearances, *appearance_id,
+                                             &compiled::CharacterAppearance::id);
+        if (found == character.appearances.end())
+            return fail("Model Character Appearance is unresolved.");
+        appearance = profile_overrides(&*found, profile.id);
+    }
+    auto materials = header.material_overrides;
+    for (const auto* axis : {expr, appearance})
+        if (axis && axis->model)
+            for (const auto& [slot, application] : axis->model->material_overrides)
+                materials.insert_or_assign(slot, application);
+    NamedModelMaterials named;
+    for (const auto& [slot, app] : materials)
+        named.emplace(slot, ModelSpawnMaterialOverride{app.material, app.parameters, app.textures,
+                                                       std::nullopt, std::nullopt, std::nullopt});
+    auto selected = select_spawn_model(*asset->model_spawn,
+                                       header.scene ? std::optional<std::string_view>{*header.scene}
+                                                    : std::nullopt,
+                                       header.roots, {}, {}, named);
+    if (!selected) {
+        append_diagnostics(diagnostics, std::move(selected).error());
+        return std::nullopt;
+    }
+    auto model = std::move(selected).value();
+    if (!model.playback_catalog)
+        return fail("Model Character playback catalog is missing.");
+    model.cast_shadows = header.cast_shadows;
+    model.receive_shadows = header.receive_shadows;
+    model.initial_clips.clear();
+    auto& semantic = model.character.emplace(
+        CharacterModelPresentation{.character = character.identity.id,
+                                   .profile = profile.id,
+                                   .pose_fade_ms = pose->model->fade_ms,
+                                   .blink = header.blink,
+                                   .speaking = header.speaking,
+                                   .actor_speaking = speaking,
+                                   .pose_id = pose_id,
+                                   .expression_id = expression_id,
+                                   .idle_id = idle ? std::optional{idle->id} : std::nullopt});
+    for (const auto& [mask, nodes] : header.layer_masks) {
+        auto& indices = semantic.masks[mask];
+        for (const auto& node : nodes) {
+            const auto index = model.resolve_node(node);
+            if (!index)
+                return fail("Model Character layer mask contains an unknown node.");
+            indices.insert(*index);
+        }
+    }
+    const auto clip = [&](const std::string& key, std::uint8_t layer, MotionTrackLoop loop,
+                          double rate, const std::optional<std::string>& mask = std::nullopt,
+                          bool additive = false, double weight = 1.0) {
+        const auto index = model.resolve_clip(key);
+        if (!index)
+            return false;
+        ModelLayerSettings settings{
+            additive ? ModelLayerMode::Additive : ModelLayerMode::Override, weight, {}};
+        if (mask) {
+            const auto found = semantic.masks.find(*mask);
+            if (found == semantic.masks.end())
+                return false;
+            settings.mask = found->second;
+        }
+        semantic.clips.push_back(
+            {*index, loop, ModelClock::Gameplay, rate, false, layer, settings});
+        return true;
+    };
+    const auto morphs = [&](const compiled::CharacterModelMorphWeights& weights,
+                            ModelPoseOverrideStep& step) {
+        for (const auto& [key, weight] : weights) {
+            const auto found = model.playback_catalog->morph_keys.find(key);
+            if (found == model.playback_catalog->morph_keys.end())
+                return false;
+            for (const auto channel : found->second)
+                step.morphs.insert_or_assign(channel, static_cast<float>(weight));
+        }
+        return true;
+    };
+    if (pose->model->clip &&
+        !clip(*pose->model->clip, 1, pose->model->loop_mode, pose->model->rate))
+        return fail("Model Character Pose clip is unresolved.");
+    for (const auto& [key, patch] : pose->model->node_overrides) {
+        const auto node = model.resolve_writable_node(key);
+        if (!node)
+            return fail("Model Character Pose node is unresolved or locked.");
+        semantic.pose.nodes.insert_or_assign(*node,
+                                             ModelNodeOverride{patch.transform, patch.additive});
+    }
+    if (!morphs(pose->model->morph_weights, semantic.pose))
+        return fail("Model Character Pose morph is unresolved.");
+    if (idle) {
+        const auto mapping = std::ranges::find(idle->profiles, profile.id,
+                                               &compiled::CharacterIdleProfile::profile_id);
+        if (mapping != idle->profiles.end() &&
+            !clip(mapping->clip.clip, 2, MotionTrackLoop::Loop, 1, mapping->clip.layer_mask,
+                  mapping->additive, mapping->weight))
+            return fail("Model Character Idle clip is unresolved.");
+    }
+    if (expr && expr->model) {
+        const auto& patch = *expr->model;
+        semantic.expression_fade_ms = patch.fade_ms;
+        if (!morphs(patch.morph_weights, semantic.expression) ||
+            (patch.clip && !clip(*patch.clip, 3, MotionTrackLoop::Loop, 1, patch.layer_mask)))
+            return fail("Model Character Expression clip or morph is unresolved.");
+    }
+    if (appearance && appearance->model) {
+        if (!morphs(appearance->model->morph_weights, semantic.appearance))
+            return fail("Model Character Appearance morph is unresolved.");
+        for (const auto& [key, visible] : appearance->model->node_visibility) {
+            const auto node = model.resolve_node(key);
+            if (!node)
+                return fail("Model Character Appearance node is unresolved.");
+            model.node_visibility.insert_or_assign(*node, visible);
+        }
+    }
+    // A tracked region cannot depend on a Character clip whose phase is not saved.
+    // Include alternate semantic selections so changing a Pose/Idle cannot change admission.
+    const auto block_clip = [&](const std::string& key) {
+        const auto index = model.resolve_clip(key);
+        if (index && *index < model.playback_catalog->clips.size())
+            for (const auto channel : model.playback_catalog->clips[*index].channels)
+                model.playback_catalog->blocked_tracking_nodes.insert(channel.node);
+    };
+    for (const auto& candidate : profile.poses)
+        if (candidate.model && candidate.model->clip)
+            block_clip(*candidate.model->clip);
+    for (const auto& candidate : character.idles)
+        for (const auto& mapping : candidate.profiles)
+            if (mapping.profile_id == profile.id)
+                block_clip(mapping.clip.clip);
+    for (const auto& candidate : character.expressions)
+        if (const auto* axis = profile_overrides(&candidate, profile.id);
+            axis && axis->model && axis->model->clip)
+            block_clip(*axis->model->clip);
+    for (const auto& gesture : character.gestures)
+        for (const auto& mapping : gesture.profiles)
+            if (mapping.profile_id == profile.id && mapping.model_clip)
+                block_clip(mapping.model_clip->clip);
+    ModelPlayback probe;
+    for (const auto& request : semantic.clips) {
+        const auto admitted = probe.play(model.effective_playback_catalog(), request);
+        if (!admitted) {
+            diagnostics.push_back(admitted.error());
+            return std::nullopt;
+        }
+    }
+    return PresentationActorModel{std::move(model), header.transform};
+}
+
 void append_actor(const CompiledProject& project, const runtime::RuntimeWorld& world,
                   const ActorSource& actor, PresentationLoweringDraft& result,
                   Diagnostics& diagnostics)
@@ -522,6 +703,10 @@ void append_actor(const CompiledProject& project, const runtime::RuntimeWorld& w
         }
         idle = *found;
     }
+    auto model = resolve_actor_model(project, *character, *profile, actor.pose, actor.expression,
+                                     actor.appearance, idle, actor.speaking, diagnostics);
+    if (profile->model && !model)
+        return;
     result.actors.push_back(PresentationActor{actor.key,
                                               actor.desired_owner,
                                               actor.character,
@@ -541,7 +726,8 @@ void append_actor(const CompiledProject& project, const runtime::RuntimeWorld& w
                                               actor.enabled,
                                               actor.visible,
                                               actor.presentation_complete,
-                                              actor.speaking});
+                                              actor.speaking,
+                                              std::move(model)});
 }
 
 Result<PresentationEnvironmentInstanceId, Diagnostics>
@@ -640,9 +826,20 @@ build_room_visual_catalog_impl(const CompiledProject* project, const runtime::Ru
             if (found != character->idles.end())
                 idle = *found;
         }
+        const auto profile = std::ranges::find(character->profiles, actor.profile,
+                                               &compiled::CharacterPresentationProfile::id);
+        std::optional<PresentationActorModel> model;
+        if (profile != character->profiles.end() && profile->model) {
+            if (!project)
+                continue;
+            model = resolve_actor_model(*project, *character, *profile, actor.pose,
+                                        actor.expression, actor.appearance, idle, false, ignored);
+            if (!model)
+                continue;
+        }
         catalog.characters.push_back({actor.character, actor.profile, actor.pose, actor.expression,
                                       actor.appearance, actor.idle, std::move(*layers),
-                                      std::move(idle)});
+                                      std::move(idle), std::move(model)});
     }
     for (const auto& interactable : resolution.presentation.interactables) {
         const auto* definition = world.resolved_configuration(interactable.interactable);
@@ -847,7 +1044,9 @@ RoomLoweringDraftBuilder::prepare(const RoomPresentationResolution& resolution,
              actor.order,
              actor.enabled,
              actor.visible,
-             true});
+             true,
+             false,
+             visual->model});
     }
     for (const auto& prop : passive.presentation.props) {
         const auto* bounds = placement(prop.placement);
@@ -1027,7 +1226,9 @@ RoomLoweringDraftBuilder::prepare(const CompiledProject& project,
             actor.order,
             actor.enabled,
             actor.visible,
-            true});
+            true,
+            false,
+            visual->model});
     }
     for (const auto& interactable : resolution.presentation.interactables) {
         if (interactable.stage_drop) {

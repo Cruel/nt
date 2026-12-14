@@ -39,6 +39,12 @@ struct PresentationActorLayer {
     bool operator==(const PresentationActorLayer&) const = default;
 };
 
+struct PresentationActorModel {
+    Model attachment;
+    Transform alignment;
+    bool operator==(const PresentationActorModel&) const = default;
+};
+
 struct PresentationActor {
     ActorPresentationKey key;
     std::optional<PresentationOwner> material_owner;
@@ -60,6 +66,7 @@ struct PresentationActor {
     bool visible = false;
     bool presentation_complete = true;
     bool speaking = false;
+    std::optional<PresentationActorModel> model = std::nullopt;
     bool operator==(const PresentationActor&) const = default;
 };
 
@@ -195,6 +202,7 @@ struct RoomPresentationVisualCatalog {
         std::optional<CharacterIdleId> idle_id;
         std::vector<PresentationActorLayer> layers;
         std::optional<compiled::CharacterIdle> idle;
+        std::optional<PresentationActorModel> model = std::nullopt;
     };
     struct InteractableVisual {
         InteractableInstanceId interactable;

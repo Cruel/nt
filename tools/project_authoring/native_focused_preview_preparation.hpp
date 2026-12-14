@@ -46,6 +46,11 @@ struct FocusedStageOptions {
     std::optional<std::string> model_source_revision;
     std::optional<std::uint32_t> model_clip;
     nlohmann::json model_audition = nullptr;
+    std::optional<std::string> character_profile;
+    std::optional<std::string> character_pose;
+    std::optional<std::string> character_expression;
+    std::optional<std::string> character_appearance;
+    bool explicit_time_ms = false;
 };
 
 struct PreparedFocusedStage {

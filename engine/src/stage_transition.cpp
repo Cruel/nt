@@ -1016,7 +1016,7 @@ core::Result<void, core::Diagnostics> StageTransitionBackend::realize_with_admis
             return value.target;
         } else if constexpr (std::is_same_v<T, core::SpriteTrackPlayback>) {
             const auto* selected = std::get_if<core::StageNodeOperationTarget>(&domain);
-            if (!selected)
+            if (!selected || value.clip.has_value() == value.model.has_value())
                 return std::nullopt;
             bool found = false;
             for (const auto& output : target->outputs) {
@@ -1024,6 +1024,32 @@ core::Result<void, core::Diagnostics> StageTransitionBackend::realize_with_admis
                 const auto* root = stage ? operation_node(*target, *stage, *selected) : nullptr;
                 if (!root)
                     continue;
+                if (value.model) {
+                    if (!output.world)
+                        continue;
+                    const auto state = target->character_model_playbacks.find(root->occurrence);
+                    if (state == target->character_model_playbacks.end())
+                        continue;
+                    const auto attachment =
+                        std::ranges::find_if(root->attachments, [](const auto& item) {
+                            const auto* model = std::get_if<core::Model>(&item);
+                            return model && model->character && model->playback_catalog;
+                        });
+                    if (attachment == root->attachments.end())
+                        return std::nullopt;
+                    const auto& model = std::get<core::Model>(*attachment);
+                    auto playback = state->second.playback;
+                    if (!playback.play(model.effective_playback_catalog(),
+                                       {.clip = value.model->clip,
+                                        .layer = 4,
+                                        .layer_settings =
+                                            core::ModelLayerSettings{core::ModelLayerMode::Override,
+                                                                     1, value.model->mask}},
+                                       true))
+                        return std::nullopt;
+                    found = true;
+                    continue;
+                }
                 for (const auto& sprite : output.geometry.sprites) {
                     if (!descendant(*stage, sprite.node, root))
                         continue;
@@ -1032,13 +1058,17 @@ core::Result<void, core::Diagnostics> StageTransitionBackend::realize_with_admis
                         target->sprites.find({sprite.node, sprite.attachment_index});
                     if (resource == target->sprites.end() ||
                         std::ranges::none_of(resource->second.tracks, [&](const auto& track) {
-                            return track.id == value.clip.text();
+                            return track.id == value.clip->text();
                         }))
                         return std::nullopt;
                 }
             }
             if (found)
-                return SpriteTrackEffect{*selected, value.clip.text(), value.cues, {}};
+                return SpriteTrackEffect{*selected,
+                                         value.clip ? value.clip->text() : std::string{},
+                                         value.cues,
+                                         {},
+                                         value.model};
             return std::nullopt;
         } else if constexpr (std::is_same_v<T, core::RasterMotionPlayback>) {
             const auto* selected = std::get_if<core::StageNodeOperationTarget>(&domain);
@@ -1808,6 +1838,60 @@ StageTransitionBackend::compose(core::PresentationSnapshotRevision revision) con
             -> core::Result<bool, core::Diagnostics> {
             bool matched = false;
             for (const auto& active : m_active) {
+                if (const auto* gesture = std::get_if<SpriteTrackEffect>(&active.effect);
+                    gesture && gesture->model) {
+                    const auto* root = operation_node(*current, *current_stage, gesture->target);
+                    if (!root)
+                        continue;
+                    const auto state = current->character_model_playbacks.find(root->occurrence);
+                    const auto input = merged_samples.eval.model_pose_inputs.find(root->occurrence);
+                    const auto attachment =
+                        std::ranges::find_if(root->attachments, [](const auto& item) {
+                            const auto* model = std::get_if<core::Model>(&item);
+                            return model && model->character && model->playback_catalog;
+                        });
+                    if (state == current->character_model_playbacks.end() ||
+                        input == merged_samples.eval.model_pose_inputs.end() || !input->second ||
+                        attachment == root->attachments.end())
+                        return core::Result<bool, core::Diagnostics>::failure(
+                            {diagnostic("model.character_gesture_unavailable",
+                                        "Model Gesture lost its Character occurrence")});
+                    const auto& model = std::get<core::Model>(*attachment);
+                    const auto elapsed =
+                        static_cast<double>(active.common.duration.count()) * progress(active);
+                    const auto remaining =
+                        static_cast<double>(active.common.duration.count()) - elapsed;
+                    const auto& mapping = *gesture->model;
+                    const double weight = std::clamp(
+                        std::min(mapping.fade_in_ms
+                                     ? elapsed / static_cast<double>(mapping.fade_in_ms)
+                                     : 1.0,
+                                 mapping.fade_out_ms
+                                     ? remaining / static_cast<double>(mapping.fade_out_ms)
+                                     : 1.0),
+                        0.0, 1.0);
+                    auto playback = state->second.playback;
+                    const auto entry = playback.play(
+                        model.effective_playback_catalog(),
+                        {.clip = mapping.clip,
+                         .layer = 4,
+                         .layer_settings = core::ModelLayerSettings{core::ModelLayerMode::Override,
+                                                                    weight, mapping.mask}},
+                        true);
+                    if (!entry || !playback.seek(entry.value(), elapsed / 1000.0))
+                        return core::Result<bool, core::Diagnostics>::failure(
+                            {diagnostic("model.character_gesture_invalid",
+                                        "Model Gesture could not be sampled")});
+                    auto sampled = std::make_shared<core::ModelPoseInputs>(*input->second);
+                    if (!stage_detail::sample_realized_character_model_pose(*sampled, state->second,
+                                                                            playback))
+                        return core::Result<bool, core::Diagnostics>::failure(
+                            {diagnostic("model.character_gesture_invalid",
+                                        "Model Gesture pose could not be evaluated")});
+                    input->second = std::move(sampled);
+                    matched = true;
+                    continue;
+                }
                 const auto* stage_motion = std::get_if<StageMotionEffect>(&active.effect);
                 if (!stage_motion)
                     continue;
@@ -2111,6 +2195,8 @@ StageTransitionBackend::compose(core::PresentationSnapshotRevision revision) con
                 continue;
             }
             if (const auto* gesture = std::get_if<SpriteTrackEffect>(&active.effect)) {
+                if (gesture->model)
+                    continue;
                 const auto* root = operation_node(*current, *current_stage, gesture->target);
                 const auto elapsed = static_cast<std::uint64_t>(
                     static_cast<double>(active.common.duration.count()) * progress(active));

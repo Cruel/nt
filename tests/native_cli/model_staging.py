@@ -319,6 +319,139 @@ data:
                 "--width", "320", "--backend", "software"])
         verify_triangle(asset_output)
 
+        # A Character uses the same prepared Model and native Stage realizer,
+        # including profile-local Pose and Appearance selection. Add an
+        # independent animated source so the preceding static package witness
+        # remains unchanged.
+        animated = json.loads(json.dumps(single))
+        payload = positions + struct.pack("<2f", 0, 1) + struct.pack("<6f", 0, 0, 0, .5, 0, 0)
+        animated["bufferViews"] = list(single["bufferViews"]) + [
+            {"buffer": 0, "byteOffset": 36, "byteLength": 8},
+            {"buffer": 0, "byteOffset": 44, "byteLength": 24}]
+        animated["accessors"] = list(single["accessors"]) + [
+            {"bufferView": 1, "componentType": 5126, "count": 2, "type": "SCALAR",
+             "min": [0], "max": [1]},
+            {"bufferView": 2, "componentType": 5126, "count": 2, "type": "VEC3"}]
+        animated_enabled = "--no-ozz" not in sys.argv
+        if animated_enabled:
+            # Animate a joint, not the mesh node, so PNG comparisons exercise
+            # skin palettes. A named morph independently changes the silhouette.
+            animated["nodes"].append({"name": "Joint"})
+            animated["nodes"][0]["skin"] = 0
+            animated["scenes"][0]["nodes"].append(2)
+            animated["skins"] = [{"name": "Rig", "joints": [2]}]
+            for data, component, count, kind in (
+                (bytes(12), 5121, 3, "VEC4"),
+                (struct.pack("<12f", *([1, 0, 0, 0] * 3)), 5126, 3, "VEC4"),
+                (struct.pack("<9f", 0, 0, 0, .5, 0, 0, 0, .25, 0), 5126, 3, "VEC3"),
+            ):
+                view = len(animated["bufferViews"])
+                animated["bufferViews"].append({"buffer": 0, "byteOffset": len(payload), "byteLength": len(data)})
+                animated["accessors"].append({"bufferView": view, "componentType": component,
+                                              "count": count, "type": kind})
+                payload += data
+            mesh = animated["meshes"][0]
+            mesh["extras"] = {"targetNames": ["stretch"]}
+            mesh["weights"] = [0]
+            mesh["primitives"][0]["attributes"].update({"JOINTS_0": 3, "WEIGHTS_0": 4})
+            mesh["primitives"][0]["targets"] = [{"POSITION": 5}]
+            animated["animations"] = [{"name": "Slide", "samplers": [{"input": 1, "output": 2}],
+                                       "channels": [{"sampler": 0, "target": {"node": 2, "path": "translation"}}]}]
+        animated["buffers"] = [{"byteLength": len(payload), "uri": "character.bin"}]
+        (root / "character.bin").write_bytes(payload)
+        character_source = root / "character.gltf"
+        character_source.write_text(json.dumps(animated))
+        animated_asset = next(item["assetId"] for item in
+                              invoke([*base, "asset", "import", character_source])["assets"]
+                              if item["kind"] == "model")
+        character_dir = project / "records/characters"
+        character_dir.mkdir(exist_ok=True)
+        character_record = character_dir / "preview-hero.yaml"
+        slide_pose = "        - {id: slide, label: Slide, clip: Slide, loopMode: once}\n" if animated_enabled else ""
+        stretch_expression = ("    - id: stretch\n      label: Stretch\n      profiles:\n"
+                              "        - {profileId: world, morphWeights: {stretch: 1}}\n"
+                              if animated_enabled else "")
+        character_record.write_text(f"""id: preview-hero
+label: Preview Hero
+data:
+  displayName: Preview Hero
+  defaults: {{profileId: world, expressionId: neutral}}
+  profiles:
+    - id: world
+      label: World
+      kind: model-3d
+      asset: {animated_asset}
+      scene: First
+      defaultPoseId: rest
+      poses:
+        - {{id: rest, label: Rest}}
+{slide_pose}  expressions:
+    - {{id: neutral, label: Neutral, profiles: []}}
+{stretch_expression}  appearances:
+    - id: hidden
+      label: Hidden
+      profiles:
+        - profileId: world
+          nodeVisibility: {{Triangle: false}}
+  inventories: []
+""", encoding="utf-8")
+        original_character = character_record.read_bytes()
+        def render_character(name, *args):
+            output = root / (name + ".png")
+            response = invoke([*base, "render", "character", "preview-hero", "--output", output,
+                               "--width", "320", "--backend", "software", *args])
+            assert response["render"]["subject"] == "character", response
+            return output
+        rest = render_character("character-rest")
+        verify_triangle(rest)
+        if animated_enabled:
+            at_zero = render_character("character-zero", "--profile", "world", "--pose", "slide",
+                                       "--expression", "neutral", "--time-ms", "0")
+            halfway = render_character("character-halfway", "--pose", "slide", "--time-ms", "500")
+            repeat = render_character("character-repeat", "--pose", "slide", "--time-ms", "500")
+            verify_triangle(halfway)
+            assert decode_png(at_zero) != decode_png(halfway), "Character pose did not scrub"
+            assert decode_png(halfway) == decode_png(repeat), "Character scrub is nondeterministic"
+            model_samples = []
+            for index, time_ms in enumerate((0, 500, 500)):
+                output = root / f"animated-model-{index}.png"
+                invoke([*base, "render", "model", animated_asset, "--output", output,
+                        "--width", "320", "--backend", "software", "--time-ms", str(time_ms)])
+                model_samples.append(decode_png(output))
+            assert model_samples[0] != model_samples[1], "Standalone Model clip did not scrub"
+            assert model_samples[1] == model_samples[2], "Standalone Model scrub is nondeterministic"
+            stretched = render_character("character-stretched", "--expression", "stretch")
+            verify_triangle(stretched)
+            assert decode_png(rest) != decode_png(stretched), "Expression morph did not change the silhouette"
+        hidden = render_character("character-hidden", "--appearance", "hidden")
+        _, _, pixels = decode_png(hidden)
+        assert all(pixels[i:i+4] == pixels[:4] for i in range(0, len(pixels), 4)), "Appearance visibility not applied"
+        assert character_record.read_bytes() == original_character, "Character render changed source"
+        print("Character profile, Appearance and source isolation passed.")
+        if animated_enabled:
+            print("Character Pose scrub and deterministic replay passed.")
+
+        # Preserve compatibility with sparse layered-2D Profile records whose
+        # optional kind discriminator is omitted. Voice-driven animation must
+        # be inactive in a static Character render, even at a later time.
+        layered_project = root / "layered-project"
+        shutil.copytree(repo / "tests/projects/spatial-reference-g", layered_project,
+                        ignore=shutil.ignore_patterns(".noveltea"))
+        layered_record = layered_project / "records/characters/speaker.yaml"
+        layered_original = layered_record.read_bytes()
+        layered_samples = []
+        for time in (0, 500):
+            output = root / f"layered-character-{time}.png"
+            invoke([cli, "--json", "--project", layered_project, "render", "character", "speaker",
+                    "--profile", "stage", "--pose", "standing", "--expression", "neutral",
+                    "--time-ms", str(time), "--width", "320", "--backend", "software", "--output", output])
+            layered_samples.append(decode_png(output))
+        width, height, pixels = layered_samples[0]
+        assert width == 320 and height > 0
+        assert sum(pixels[i:i+4] != pixels[:4] for i in range(0, len(pixels), 4)) > 100
+        assert layered_samples[0] == layered_samples[1], "Static layered Character speech is not neutral"
+        assert layered_record.read_bytes() == layered_original
+
         # Both slots override their imported binding with the same logical Image.
         # Locale resolution must precede GPU cache-key construction, without
         # collapsing the repeat and clamp samplers into one texture lease.

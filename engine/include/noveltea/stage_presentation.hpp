@@ -1,6 +1,7 @@
 #pragma once
 
 #include "noveltea/core/spatial_stage.hpp"
+#include "noveltea/core/character_automatic_motion.hpp"
 #include "noveltea/core/stage_motion.hpp"
 #include "noveltea/core/runtime_clock.hpp"
 #include "noveltea/core/runtime_presentation_contracts.hpp"
@@ -49,7 +50,8 @@ struct PreparedSpriteTrackFrame {
     std::optional<PreparedSpriteVisual> replacement;
     std::vector<assets::AssetLease<assets::TextureAsset>> texture_overrides;
     std::vector<MaterialTextureOverride> texture_bindings;
-    std::optional<assets::AssetLease<assets::TextureAsset>> sampled_lease = std::nullopt;
+    // Disposable media cache, shared by all views of this track sample.
+    mutable std::optional<assets::AssetLease<assets::TextureAsset>> sampled_lease = std::nullopt;
 };
 struct PreparedSpriteTrack {
     std::string id;
@@ -72,6 +74,10 @@ struct StageSpriteResource {
     std::optional<std::chrono::microseconds> scroll_started_at = std::nullopt;
     std::vector<PreparedSpriteTrack> tracks = {};
     std::optional<std::chrono::microseconds> automatic_started_at = std::nullopt;
+    core::CharacterBlinkSchedule blink_schedule = {};
+    core::CharacterBlinkSample blink_sample = {};
+    std::optional<std::chrono::microseconds> blink_sample_time = std::nullopt;
+    std::uint64_t blink_seed = 0;
     core::SpeechSpeakingState speaking_state = {};
     std::optional<std::chrono::microseconds> speech_sample_time = std::nullopt;
     bool speech_needs_rebuild = false;
@@ -177,6 +183,20 @@ struct RealizedStageFrame {
         std::optional<std::chrono::microseconds> ambient_start;
     };
     std::map<core::StageOccurrenceId, FocusedModelPlayback> focused_model_playbacks = {};
+    struct CharacterModelPlayback {
+        core::CharacterModelPresentation semantic;
+        core::ModelPlayback initial;
+        core::ModelPlayback playback;
+        std::optional<std::chrono::microseconds> sampled_at = std::nullopt;
+        bool reset = false;
+        core::CharacterBlinkSchedule blink = {};
+        core::CharacterSpeechMorphState speech_morph = {};
+        core::CharacterSpeechClipState speech_clip = {};
+        std::optional<std::chrono::microseconds> automatic_sampled_at = std::nullopt;
+        std::optional<core::ModelMorphPose> expression_from = std::nullopt;
+        double expression_fade_elapsed = 0;
+    };
+    std::map<core::StageOccurrenceId, CharacterModelPlayback> character_model_playbacks = {};
     bool focused_model_sample_clips = false;
     StageMotionNodeSamples ambient_samples = {};
     // Hidden mounted Animation occurrences retain clock anchors, not media

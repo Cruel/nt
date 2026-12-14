@@ -351,10 +351,11 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
             throw Failure(6, "Cannot establish private focused resource directories.");
         auto project = Json::parse(snapshot.project_json);
         const bool standalone_model = options.subject == "model";
+        const bool character = options.subject == "character";
         const bool animation = options.subject == "animation";
         const bool composition = options.subject == "composition";
         const bool standalone_layout = options.subject == "layout";
-        const bool room = options.subject == "room";
+        const bool room = options.subject == "room" || character;
         const bool text_style = options.subject == "text-style";
         const bool material_preview = options.subject == "material";
         if ((options.material_shape != "cube" && options.material_shape != "plane") ||
@@ -372,10 +373,11 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
                 throw Failure(4, "Invalid focused inline Stage source origin.");
             local_id = origin->local;
         }
-        if (interactive &&
-            (animation || options.camera || options.motion || options.width || options.height))
+        if (interactive && (character || animation || options.camera || options.motion ||
+                            options.width || options.height))
             throw Failure(4, "Unsupported interactive focused preparation options.");
-        const auto* collection = standalone_model    ? "assets"
+        const auto* collection = character           ? "characters"
+                                 : standalone_model  ? "assets"
                                  : material_preview  ? "materials"
                                  : animation         ? "animations"
                                  : composition       ? "compositions"
@@ -533,6 +535,149 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
                                (preference->portrait ? "-portrait" : "-landscape");
             }
         }
+        // Static Character previews deliberately reuse the isolated Room
+        // realization route. The synthetic cast is private to this prepared
+        // document; neither the source records nor their proof are changed.
+        if (character) {
+            // The Character graph admits presentation resources, not the
+            // application's bootstrap script or its gameplay side effects.
+            // A compiled Room still requires a bootstrap identity; supply a
+            // private, inert inline module instead of executing authored Lua.
+            std::string bootstrap = "character-preview-bootstrap";
+            while (project["scripts"].contains(bootstrap))
+                bootstrap += "-preview";
+            project["scripts"][bootstrap] = {
+                {"id", bootstrap},
+                {"label", "Character preview bootstrap"},
+                {"data", {{"source", {{"kind", "inline-lua"}, {"source", "return {}"}}}}}};
+            project["bootstrapModule"] = {{"$ref", {{"collection", "scripts"}, {"id", bootstrap}}}};
+            const auto effective =
+                effective_focused_authoring_record(project, "characters", options.id);
+            const auto& data = effective.at("data");
+            const auto& defaults = data.at("defaults");
+            const auto profile_id =
+                options.character_profile.value_or(defaults.at("profileId").get<std::string>());
+            const auto& profiles = data.at("profiles");
+            const auto profile = std::ranges::find_if(
+                profiles, [&](const auto& item) { return item.at("id") == profile_id; });
+            if (profile == profiles.end())
+                throw Failure(4, "Unknown Character Profile: " + profile_id);
+            const auto pose_id =
+                options.character_pose.value_or(profile->at("defaultPoseId").get<std::string>());
+            const auto expression_id = options.character_expression.value_or(
+                defaults.at("expressionId").get<std::string>());
+            const auto contains_id = [](const Json& values, const std::string& id) {
+                return std::ranges::any_of(values,
+                                           [&](const auto& item) { return item.at("id") == id; });
+            };
+            if (!contains_id(profile->at("poses"), pose_id))
+                throw Failure(4, "Unknown Character Pose: " + pose_id);
+            if (!contains_id(data.at("expressions"), expression_id))
+                throw Failure(4, "Unknown Character Expression: " + expression_id);
+            if (options.character_appearance &&
+                !contains_id(data.at("appearances"), *options.character_appearance))
+                throw Failure(4, "Unknown Character Appearance: " + *options.character_appearance);
+            const bool world = profile->value("kind", "layered-2d") == "model-3d";
+            Json camera, anchor{{"id", "actor-anchor"}};
+            if (world) {
+                const auto asset_id = profile->at("asset").at("$ref").at("id").get<std::string>();
+                const auto prepared = prepare_pinned_model_asset(
+                    project.at("assets").at(asset_id).at("data"), staging.sources,
+                    staging.revisions, "/assets/" + asset_id + "/data");
+                const auto& model = prepared.model;
+                std::optional<std::string> scene_name;
+                if (profile->contains("scene"))
+                    scene_name = profile->at("scene").get<std::string>();
+                const auto scene = core::resolve_model_scene(
+                    prepared.binding_source, model.default_scene,
+                    scene_name ? std::optional<std::string_view>{*scene_name} : std::nullopt);
+                if (!scene)
+                    throw Failure(4, "Character Model scene is unresolved.",
+                                  "model.scene_selection");
+                const auto pose = core::evaluate_static_model_pose(
+                    model, core::prepared_model_geometry_bounds(model),
+                    {scene.value(), std::nullopt, false, {}}, core::identity_matrix);
+                if (!pose || !pose.value().world_bounds)
+                    throw Failure(4, "Character Model has no visible geometry.");
+                const auto& bounds = *pose.value().world_bounds;
+                const auto transform = profile->value("transform", Json::object());
+                const auto scale = transform.value("scale", std::array<double, 3>{1, 1, 1});
+                const auto position = transform.value("position", std::array<double, 3>{0, 0, 0});
+                // Fit a conservative sphere around the aligned Model origin,
+                // including rotation and nonuniform scale. Pose/Idle animation
+                // remains evaluated by the realizer, never baked into this fit.
+                double radius_squared = 0;
+                for (std::size_t i = 0; i < 3; ++i) {
+                    const auto extent = std::max(std::abs(bounds.min[i]), std::abs(bounds.max[i])) *
+                                        std::abs(scale[i]);
+                    radius_squared += extent * extent;
+                }
+                const auto distance = 3 * std::max(.001, std::sqrt(radius_squared)) *
+                                      std::max(1.0, double(height) / width);
+                camera = {{"id", "camera"},
+                          {"transform",
+                           {{"position", {position[0], position[1], position[2] + distance}}}},
+                          {"camera",
+                           {{"projection", "perspective-3d"},
+                            {"fovDeg", 50},
+                            {"near", distance / 100},
+                            {"far", distance * 4}}}};
+            } else {
+                camera = {{"id", "camera"},
+                          {"camera",
+                           {{"projection", "canvas-2d"},
+                            {"referenceSize", {reference.at("width"), reference.at("height")}}}}};
+                anchor["transform"] = {
+                    {"position",
+                     {reference.at("width").get<double>() / 2, reference.at("height"), 0}}};
+            }
+            Json cast{{"id", "preview-actor"},
+                      {"node", {"actor-anchor"}},
+                      {"character", {{"$ref", {{"collection", "characters"}, {"id", options.id}}}}},
+                      {"condition", {{"kind", "always"}}},
+                      {"profileId", profile_id},
+                      {"poseId", pose_id},
+                      {"expressionId", expression_id},
+                      {"visible", true}};
+            if (options.character_appearance)
+                cast["appearanceId"] = *options.character_appearance;
+            const auto stage_id = options.id;
+            project["stages"][stage_id] = {{"id", stage_id},
+                                           {"label", "Character preview"},
+                                           {"data",
+                                            {{"kind", "stage"},
+                                             {"space", world ? "world-3d" : "canvas-2d"},
+                                             {"nodes", Json::array({camera, anchor})},
+                                             {"cast", Json::array({cast})}}}};
+            Json lifecycle{{"canEnter", {{"kind", "always"}}}, {"canLeave", {{"kind", "always"}}}};
+            for (const auto* field : {"beforeEnter", "afterEnter", "beforeLeave", "afterLeave",
+                                      "onEnterRejected", "onLeaveRejected"})
+                lifecycle[field] = Json::array();
+            project["rooms"][options.id] = {
+                {"id", options.id},
+                {"label", "Character preview"},
+                {"traits", Json::array()},
+                {"localProperties", Json::array()},
+                {"data",
+                 {{"kind", "room"},
+                  {"displayName", "Character preview"},
+                  {"description",
+                   {{"markup", "plain"}, {"source", {{"kind", "inline"}, {"text", ""}}}}},
+                  {"scriptHooks", Json::array()},
+                  {"exits", Json::array()},
+                  {"features", Json::array()},
+                  {"lifecycle", lifecycle},
+                  {"stages",
+                   Json::array(
+                       {{{"slotId", "preview"},
+                         {"stage", {{"$ref", {{"collection", "stages"}, {"id", stage_id}}}}}}})}}}};
+            // Character audition is independent of saved/initial world Location
+            // or visibility. These values are private runtime initial state.
+            for (auto& [_, record] : project["characters"].items())
+                record["data"]["initialWorldState"] = {
+                    {"location", {{"kind", "unplaced"}}}, {"enabled", true}, {"visible", true}};
+        }
+        std::optional<std::uint32_t> model_clip = options.model_clip;
         if (standalone_model) {
             const auto& data = project.at("assets").at(options.id).at("data");
             if (data.at("kind") != "model")
@@ -556,10 +701,15 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
                                   "model.scene_selection");
                 scene_index = scene.value();
             }
-            if (options.model_clip) {
+            if (!interactive && (options.explicit_time_ms || options.time_ms > 0) && !model_clip) {
                 const auto& clips = prepared.binding_source.scenes[scene_index].clips;
-                if (*options.model_clip >= prepared.clips.size() ||
-                    std::ranges::find(clips, *options.model_clip) == clips.end())
+                if (!clips.empty())
+                    model_clip = clips.front();
+            }
+            if (model_clip) {
+                const auto& clips = prepared.binding_source.scenes[scene_index].clips;
+                if (*model_clip >= prepared.clips.size() ||
+                    std::ranges::find(clips, *model_clip) == clips.end())
                     throw Failure(4, "Model Clip is outside the selected glTF scene.",
                                   "model.clip_unavailable");
             }
@@ -677,10 +827,9 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
             auto lowered = pinned_model_lowerer(authored, path);
             // A source-revision-pinned ordinal is private to the synthetic
             // asset preview. It never enters an authored record or binding.
-            if (standalone_model && options.model_clip &&
+            if (standalone_model && model_clip &&
                 path == "/stages/" + local_id + "/data/nodes/@object/model")
-                lowered["clips"] =
-                    Json::array({{{"clip", *options.model_clip}, {"loopMode", "once"}}});
+                lowered["clips"] = Json::array({{{"clip", *model_clip}, {"loopMode", "once"}}});
             return lowered;
         };
         auto spatial = lower_spatial_authoring_project(project, messages, false, model_lowerer);

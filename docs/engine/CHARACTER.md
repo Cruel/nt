@@ -56,9 +56,11 @@ The backend-neutral automatic-motion foundation in `character_automatic_motion.h
 occurrence-local fixed-interval and random-range blink schedules, deterministic double blinks,
 blink morph composition, and speech-driven morph envelopes and clip gating. The evaluator owns
 only disposable state and shares the speech envelope implementation with reactive drivers. The
-caller supplies the occurrence seed, gameplay time delta, and reset signal; no gameplay RNG or
-saved state is consumed. Live Stage wiring is separate implementation work (#812); these
-evaluators do not by themselves change live Profile behavior.
+caller supplies the occurrence seed, clock delta, and reset signal; no gameplay RNG or
+saved state is consumed. Layered 2D Canvas Character sprites sample this schedule after picking,
+with a shared deterministic seed for the layers of each actor occurrence. The schedule continues
+under the higher-priority speaking clip; restore and static focused rendering clear the blink
+sample without remounting the occurrence. Model Characters use the same schedule after picking.
 
 The layered Profile's sparse `kind` defaults to `layered-2d`. Its blink contract defaults to
 `mode: interval` (a positive `intervalMs`); `random-range` instead requires `minIntervalMs` and
@@ -79,8 +81,27 @@ Model automatic blink and speaking each select either morph weights or a Model c
 
 The compiled validator checks selectors against the prepared Model catalog, and Model Profiles
 require a World3D Stage. The feature graph includes their Model and Material dependencies.
-This contract does not implement live Model Character realization (#812) or the Model
-Character editor workbench (#814).
+Room and Stage cast and direct desired actor lowering resolve the selected Model Profile into a
+single Model-bearing occurrence with the Profile's local alignment, shadow flags and composed
+slot applications. The semantic compositor reserves clip layers 1–4 for Pose, Idle, Expression
+and Gesture, interleaving the sparse static Pose, Expression and Appearance overrides before
+Motion Tracks. Pose, Idle and Expression playback uses occurrence-local clocks reconstructed from
+semantic selections rather than saved Model clip phases. Non-persisted clip ancestry cannot
+drive joint-tracked gameplay regions. Model Gestures use a finite layer 4 sample and share the
+layered Character cue-crossing path. Static Expression morphs fade against the prior settled
+Expression or the underlying Pose/Idle channels; procedural World idle motion uses local space.
+Model blink and speech use the shared occurrence-local
+evaluators after picking; their sparse TRS and morph writes are visual-only, after Motion Tracks,
+with speech taking precedence over blink. The Model Character editor workbench is #814.
+
+For isolated static rendering, `noveltea render character <id> --output character.png`
+accepts `--profile`, `--pose`, `--expression`, `--appearance`, and `--time-ms`.
+Omitted selections use the Character/Profile defaults; the command projects a private
+single-actor cast and frames its prepared Model without changing any authored records.
+Speech and blink are neutral during static sampling. Standalone `render model` with an
+explicit `--time-ms` samples the first admitted clip in the selected scene (or rest if
+there are no clips); without that flag it renders rest. `render stage` samples its
+authored playback choices.
 
 ### Gestures and synchronized cues
 
