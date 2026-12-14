@@ -24,6 +24,7 @@ const stageTextParity = process.argv.includes('--stage-text-parity');
 const fixtureDParity = process.argv.includes('--fixture-d-parity');
 const fixtureGParity = process.argv.includes('--fixture-g-parity');
 const modelReferenceParity = process.argv.includes('--model-reference-parity');
+const animatedModelReferenceParity = process.argv.includes('--animated-model-reference-parity');
 const lightingReferenceParity = process.argv.includes('--lighting-reference-parity');
 if (fixtureRoot || outlineMode)
   protocol.registerSchemesAsPrivileged([
@@ -465,6 +466,7 @@ async function main() {
     fixtureDParity ||
     fixtureGParity ||
     modelReferenceParity ||
+    animatedModelReferenceParity ||
     lightingReferenceParity;
   const win = new BrowserWindow({
     width: parityResolution ? 1280 : 960,
@@ -1330,26 +1332,36 @@ async function main() {
       win.destroy();
       return;
     }
-    if (fixtureDParity || fixtureGParity || modelReferenceParity || lightingReferenceParity) {
+    if (
+      fixtureDParity ||
+      fixtureGParity ||
+      modelReferenceParity ||
+      animatedModelReferenceParity ||
+      lightingReferenceParity
+    ) {
       const gallery = document.recordId === 'gallery';
       const times = lightingReferenceParity
         ? ['toon', 'six-axis'].includes(document.recordId)
           ? [0, 500, 1500, 500, 0]
           : [0, 0]
-        : modelReferenceParity
-          ? document.recordId === 'static-multimaterial'
-            ? [0, 0]
-            : [500, 1200, 500]
-          : gallery || fixtureGParity
-            ? [0, 1000, 500, 1000, 500]
-            : [1000, 0, 1000];
+        : animatedModelReferenceParity
+          ? [500, 1200, 500]
+          : modelReferenceParity
+            ? document.recordId === 'static-multimaterial'
+              ? [0, 0]
+              : [500, 1200, 500]
+            : gallery || fixtureGParity
+              ? [0, 1000, 500, 1000, 500]
+              : [1000, 0, 1000];
       const fixtureName = lightingReferenceParity
         ? 'Lighting Reference'
-        : modelReferenceParity
-          ? 'Model Reference'
-          : fixtureGParity
-            ? 'G'
-            : 'D';
+        : animatedModelReferenceParity
+          ? 'Animated Model Reference'
+          : modelReferenceParity
+            ? 'Model Reference'
+            : fixtureGParity
+              ? 'G'
+              : 'D';
       const samples = new Map();
       const generation = sequence;
       const foreground = (bitmap, full = false) => {
@@ -1366,7 +1378,8 @@ async function main() {
             } else if (
               gallery
                 ? Math.min(r, g, b) > 180
-                : Math.max(r, g, b) > (lightingReferenceParity ? 40 : 180)
+                : Math.max(r, g, b) >
+                  (lightingReferenceParity ? 40 : animatedModelReferenceParity ? 80 : 180)
             )
               ++count;
           }

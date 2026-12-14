@@ -341,6 +341,12 @@ Json character_visual(const Json& data, const Json& cast, std::set<std::string>&
         first_or(data.at("profiles"),
                  find_by(data.at("profiles"), "id",
                          selected(nullable(cast, "profileId"), defaults.at("profileId"))));
+    // The interactive Room wire still describes layered 2D visuals only.
+    // Reject a 3D cast explicitly rather than indexing nonexistent layers or
+    // silently projecting an empty Character. Native runtime lowering is separate.
+    if (profile.value("kind", "layered-2d") == "model-3d")
+        throw std::runtime_error("Interactive focused Room preview does not yet support model-3d "
+                                 "Character Profiles.");
     const auto requested_pose = selected(nullable(cast, "poseId"), profile.at("defaultPoseId"));
     const auto pose =
         first_or(profile.at("poses"), find_by(profile.at("poses"), "id", requested_pose));

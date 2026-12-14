@@ -10,10 +10,11 @@ helpers = runpy.run_path(str(ROOT.parent / "model-reference/generate-assets.py")
 Model = helpers["Model"]
 
 
-def animated_model(masked=False):
+def animated_model(masked=False, zero_guard=False):
     m = Model()
     m.document["asset"]["generator"] = "NovelTea Animated Model Reference"
-    m.document["extensionsUsed"] = ["KHR_materials_unlit"]
+    if not masked:
+        m.document["extensionsUsed"] = ["KHR_materials_unlit"]
     root = m.node("Rig")
     joints = [m.node(f"Joint{i:03}") for i in range(256)]
     m.document["nodes"][root]["children"] = joints
@@ -24,20 +25,20 @@ def animated_model(masked=False):
             texture = m.texture(helpers["stripes"]((255, 255, 255, 0),
                                                     (255, 255, 255, 255), True), 33071)
             material = m.material(name, color, alpha="MASK", cutoff=.5,
-                                  texture=texture, double_sided=True)
+                                  texture=texture, double_sided=True, unlit=False)
         else:
-            material = m.material(name, color, double_sided=True)
+            material = m.material(name, color, double_sided=True, unlit=not masked)
         positions = [x - .5, -.5, 0, x + .5, -.5, 0, x + .5, .5, 0,
                      x - .5, -.5, 0, x + .5, .5, 0, x - .5, .5, 0]
         attrs = {
             "POSITION": m.floats(positions, "VEC3", [x - .5, -.5, 0], [x + .5, .5, 0]),
-            "NORMAL": m.floats([0, 0, 1] * 6, "VEC3"),
-            "TANGENT": m.floats([1, 0, 0, 1] * 6, "VEC4"),
+            "NORMAL": m.floats(([0, 1, 0] if zero_guard else [0, 0, 1]) * 6, "VEC3"),
+            "TANGENT": m.floats(([0, 0, 1, 1] if zero_guard else [1, 0, 0, 1]) * 6, "VEC4"),
             "TEXCOORD_0": m.floats([0, 1, 1, 1, 1, 0, 0, 1, 1, 0, 0, 0], "VEC2"),
             "JOINTS_0": m.add("accessors", {
-                "bufferView": m.view(bytes([255, 0, 0, 0] * 6)),
+                "bufferView": m.view(bytes(([254, 255, 0, 0] if zero_guard else [255, 0, 0, 0]) * 6)),
                 "componentType": 5121, "count": 6, "type": "VEC4"}),
-            "WEIGHTS_0": m.floats([1, 0, 0, 0] * 6, "VEC4"),
+            "WEIGHTS_0": m.floats(([.5, .5, 0, 0] if zero_guard else [1, 0, 0, 0]) * 6, "VEC4"),
         }
         # Only the upper edge is displaced; the lower edge must stay fixed.
         # Use genuinely sparse glTF accessors without a dense base buffer.
@@ -61,6 +62,11 @@ def animated_model(masked=False):
     m.document["scene"] = 0
     m.clip("Slide", [joints[-1]], "translation", [0, 0, 0, 2, 0, 0])
     m.clip("MirrorScale", [joints[-1]], "scale", [-1, .5, 1, -1, .5, 1])
+    if zero_guard:
+        # Both individual bone transforms are nonsingular. The equal-weight
+        # blend has a zero Z column, so the normal cofactor and transformed
+        # tangent are zero for the authored +Y/+Z basis, respectively.
+        m.clip("CancelZ", [joints[-1]], "scale", [1, 1, -1, 1, 1, -1])
     time = m.floats([0, 1, 2], "SCALAR", [0], [2])
     for name, interpolation, values in (
         ("Step", "STEP", [0, 1, 0]),
@@ -82,9 +88,12 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--check", action="store_true")
     args = parser.parse_args()
-    for name, masked in (("animated", False), ("shadow-casters", True)):
+    for name, masked, zero_guard in (
+        ("animated", False, False), ("shadow-casters", True, False),
+        ("zero-guard", False, True),
+    ):
         destination = ROOT / f"assets/models/{name}.glb"
-        expected = animated_model(masked)
+        expected = animated_model(masked, zero_guard)
         if args.check:
             if not destination.is_file() or destination.read_bytes() != expected:
                 raise SystemExit(f"Generated asset differs: {destination}")

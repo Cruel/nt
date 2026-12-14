@@ -376,10 +376,12 @@ qualification is not claimed.
 
 #### Spec 3DC — Animated Models (`Cruel/nt#806`, `#807`–`#815`)
 
-**V2 certification progress:** The permanent animated Model reference and
-initial native deformation, blending and focused-render witness are in
-place. Cross-target and live semantic certification, regression gates and
-ADR acceptance remain open. See the
+**V2 certification progress:** The permanent animated Model reference has
+native deformation, blending, lit/shadow and focused Character evidence, and
+pixel-identical native/WebGL2 comparisons for four Stages. Native semantic Room
+cast renders passed; interactive model-3d Room preparation is blocked by the
+layered-2d visual contract. Full parity, live six-axis/semantic certification,
+regression gates and ADR acceptance remain open. See the
 [animated Models certification ledger](../../architecture/certifications/animated-models-certification.md).
 
 **Status:** Specified, EGM-reviewed & ticketed (`Cruel/nt#806`, `#807`–`#815`, `ready-for-agent`; Wave 1 `#807` ready now; `#808`/`#809` gated on `#800`; `#811` gated on `#801`; `#813` gated on `#785`/`#812`; `#814` gated on `#804`; V2 certification owner `#815`; proposed ADR [`0016-skinned-morphed-models-and-3d-characters.md`](../../adr/0016-skinned-morphed-models-and-3d-characters.md) and `CONTEXT.md` `Character Presentation Profile` / `Model Binding` updates recorded).

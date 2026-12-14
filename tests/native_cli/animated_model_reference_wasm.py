@@ -12,31 +12,41 @@ import sys
 import tempfile
 
 from animated_model_reference import (
-    ROOT, SOURCE, WIDTH, HEIGHT, call, expected_bounds, render, verify_pixels,
+    ROOT, SOURCE, WIDTH, HEIGHT, call, character_bounds, expected_bounds, lit_regions, render,
+    shadow_regions, verify_character_room, verify_lit, verify_pixels, verify_shadows,
 )
-from model_reference_wasm import compare, digest, TOLERANCE, MATCH_FRACTION
+from model_reference_wasm import digest, TOLERANCE, MATCH_FRACTION
+from spatial_lighting_reference import Capture, bgra_capture, compare
 from spatial_lighting_reference_wasm import file_inventory
 
 # The existing Electron driver scrubs 500, 1200 and repeats 500 ms.
 SAMPLES = (500, 1200)
-STAGES = {"deformation": 1, "layered-blend": 7}
+STAGES = ("deformation", "layered-blend", "skinning-lit", "morph-shadows", "character-3d")
 
 
-def regions(time, layers):
+def regions(stage, time):
     """Use authored geometry, not the observed pixels, to select solid interiors."""
-    result = []
-    for name, (x, y, width, height) in expected_bounds(time, layers=layers).items():
-        result.append(((math.ceil(x - width / 2 + 4), math.ceil(y - height / 2 + 4),
-                        math.floor(x + width / 2 - 4), math.floor(y + height / 2 - 4)),
-                       {"left": "red", "right": "green"}[name]))
+    if stage == "skinning-lit":
+        return lit_regions(time)
+    if stage == "morph-shadows":
+        return shadow_regions(time)
+    layers = 7 if stage == "layered-blend" else 1
+    result = {}
+    bounds = character_bounds(time) if stage == "character-3d" else expected_bounds(time, layers=layers)
+    for name, (x, y, width, height) in bounds.items():
+        result[name] = (math.ceil(x - width / 2 + 4), math.ceil(y - height / 2 + 4),
+                        math.floor(x + width / 2 - 4), math.floor(y + height / 2 - 4))
     return result
 
 
-def to_rgba(raw):
-    assert len(raw) == WIDTH * HEIGHT * 4, len(raw)
-    result = bytearray(raw)
-    result[0::4], result[2::4] = raw[2::4], raw[0::4]
-    return bytes(result)
+def semantics(stage, time, pixels):
+    if stage == "skinning-lit":
+        return verify_lit(pixels, time)
+    if stage == "morph-shadows":
+        return verify_shadows(pixels, time)
+    if stage == "character-3d":
+        return verify_character_room(pixels, time)
+    return verify_pixels(pixels, time, layers=7 if stage == "layered-blend" else 1)
 
 
 def main():
@@ -44,6 +54,8 @@ def main():
     for name in ("cli", "preparation", "web", "output-root"):
         parser.add_argument("--" + name, type=Path, required=True)
     parser.add_argument("--skip-unbuilt-web", action="store_true")
+    parser.add_argument("--stage", choices=STAGES, action="append",
+                        help="Limit to selected stages for development; not a full witness")
     args = parser.parse_args()
     if args.skip_unbuilt_web and not (args.web / "index.wasm").is_file():
         print("Editor WebGL2 artifact not built; parity was not verified.")
@@ -61,7 +73,8 @@ def main():
         "checkoutRevision": subprocess.check_output(
             ["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip(),
         "dirty": bool(subprocess.check_output(["git", "status", "--porcelain"], cwd=ROOT)),
-        "scope": "unlit-deformation-and-layered-blend",
+        "scope": "animated-model-stage-readbacks",
+        "selectedStages": args.stage or list(STAGES),
         "resolution": [WIDTH, HEIGHT], "locale": "en",
         "cliSha256": digest(cli), "preparationSha256": digest(preparation),
         "webFiles": file_inventory(web, lambda p: p.suffix in (".wasm", ".js", ".html", ".data")),
@@ -79,27 +92,29 @@ def main():
     call(cli, project, "validate")
     electron = ROOT / "editor/node_modules/.bin/electron"
     harness = ROOT / "editor/scripts/certify-stage-transform-delta.cjs"
-    for stage, layers in STAGES.items():
+    for stage in report["selectedStages"]:
+        subject = "room" if stage == "character-3d" else "stage"
         directory = output / stage
         directory.mkdir()
         entry = report["regions"][stage] = {"samples": {}, "passed": False}
         native = {}
         for time in SAMPLES:
-            metadata, pixels = render(cli, project, stage, time, directory / f"native-{time}.png")
+            metadata, pixels = render(cli, project, stage, time, directory / f"native-{time}.png",
+                                      subject=subject)
             native[time] = pixels
             entry["samples"][time] = {
                 "nativeRenderer": metadata, "nativePixelsSha256": hashlib.sha256(pixels).hexdigest(),
-                "nativeBounds": verify_pixels(pixels, time, layers=layers),
+                "nativeSemantics": semantics(stage, time, pixels),
             }
         save()
         transport = directory / "transport"
         transport.mkdir()
         subprocess.run([str(preparation), "--emit-interactive-witness", str(project),
-                        "stage", stage, "en", str(transport), "essl-300"],
+                        subject, stage, "en", str(transport), "essl-300"],
                        check=True, timeout=180)
         with (directory / "electron.log").open("w") as log:
             subprocess.run([str(electron), "--no-sandbox", str(harness), str(web),
-                            str(transport), "--native-prepared-only", "--model-reference-parity"],
+                            str(transport), "--native-prepared-only", "--animated-model-reference-parity"],
                            check=True, timeout=240, stdout=log, stderr=subprocess.STDOUT,
                            env={**os.environ, "ELECTRON_DISABLE_SECURITY_WARNINGS": "true"})
         entry["webRenderer"] = json.loads((transport / "wasm-renderer.json").read_text())
@@ -107,18 +122,22 @@ def main():
             raw = (transport / f"wasm-{time}.bgra").read_bytes()
             sample = entry["samples"][time]
             sample["webPixelsSha256"] = hashlib.sha256(raw).hexdigest()
-            sample["comparison"] = compare(native[time], raw, regions(time, layers))
+            web_capture = bgra_capture(raw)
+            sample["comparison"] = {
+                name: compare(Capture(native[time]), web_capture, bounds)
+                for name, bounds in regions(stage, time).items()
+            }
             save()
-            sample["webBounds"] = verify_pixels(to_rgba(raw), time, layers=layers)
+            sample["webSemantics"] = semantics(stage, time, web_capture.pixels)
             save()
-        entry["passed"] = all(sample["comparison"]["passed"]
-                              for sample in entry["samples"].values())
+        entry["passed"] = all(region["passed"] for sample in entry["samples"].values()
+                              for region in sample["comparison"].values())
         save()
     report["passed"] = all(entry["passed"] for entry in report["regions"].values())
     save()
     if not report["passed"]:
         raise SystemExit("Animated Model readback parity failed")
-    print("Animated Model unlit deformation and eight-layer native/Web parity passed.")
+    print("Selected Animated Model Stage native/Web parity passed.")
     return 0
 
 

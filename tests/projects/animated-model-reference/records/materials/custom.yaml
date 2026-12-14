@@ -5,5 +5,3 @@ data:
   shader:
     vertex: {kind: project, path: shaders/skinned.vs.sc}
     fragment: {kind: project, path: shaders/custom.fs.sc}
-  parameters:
-    u_strength: {type: float, value: 0.25}

@@ -2,6 +2,7 @@
 """Native admission and independent geometric readbacks of the animated Model fixture."""
 import argparse
 import json
+import math
 import os
 from pathlib import Path
 import shutil
@@ -11,6 +12,7 @@ import tempfile
 
 from focused_render import decode_png
 from model_reference import color_bounds
+from spatial_lighting_reference import Capture
 
 ROOT = Path(__file__).resolve().parents[2]
 SOURCE = ROOT / "tests/projects/animated-model-reference"
@@ -48,8 +50,8 @@ def inspect(cli, project):
     return model
 
 
-def render(cli, project, stage, time, output):
-    metadata = call(cli, project, "render", "stage", stage, "--backend", "software",
+def render(cli, project, stage, time, output, subject="stage"):
+    metadata = call(cli, project, "render", subject, stage, "--backend", "software",
                     "--locale", "en", "--width", WIDTH, "--height", HEIGHT,
                     "--time-ms", time, "--output", output)["render"]
     width, height, pixels = decode_png(output)
@@ -101,6 +103,163 @@ def assert_hidden(pixels, color):
         offset = pixels.find(needle, offset + 1)
 
 
+def box(x, y, half_width=8, half_height=5):
+    x, y = round(x), round(y)
+    return x - half_width, y - half_height, x + half_width, y + half_height
+
+
+def lit_regions(time):
+    """Camera-projected interior probes for each Material and the debug basis."""
+    travel = time / 1000
+    weight = weight_at(time, "Linear")
+    regions = {}
+    for name, y in (("unlit", 3), ("pbr", 1), ("toon", -1), ("custom", -3), ("zero-guard", -3)):
+        mirrored = name in ("toon", "custom")
+        scale = .45 if name == "zero-guard" else .7
+        scale_y = .5 * scale if mirrored else scale
+        offset = -4.5 if name == "zero-guard" else 0
+        for side, x in (("left", -2), ("right", 2)):
+            world_x = -x if mirrored else x + (0 if name == "zero-guard" else travel)
+            cx = 640 + 80 * (offset + scale * world_x)
+            bottom = 360 - 80 * (y - .5 * scale_y)
+            height = 80 * scale_y * (1 + weight)
+            for label, f in (("low", .25), ("high", .75)):
+                regions[f"{name}-{side}-{label}"] = box(cx, bottom - f * height, 9, 3)
+    return regions
+
+
+def normalized(vector):
+    length = math.sqrt(sum(x * x for x in vector))
+    return tuple(x / length for x in vector)
+
+
+def srgb(value):
+    value = min(1, max(0, value))
+    return 255 * (12.92 * value if value <= .0031308 else
+                  1.055 * value ** (1 / 2.4) - .055)
+
+
+def custom_basis_color(weight, fraction, zero_z=False):
+    # At the lower edge the authored basis is (N=+Z, T=+X). At the
+    # upper edge sparse NORMAL/TANGENT deltas are added before skinning.
+    # The mirrored joint scales (-1,.5,1); inverse-transpose normals
+    # therefore retain +Z and double the Y component. Tangents are
+    # transformed directly and projected off that normal.
+    if zero_z:
+        # The two weighted transforms cancel Z. Both the normal cofactor
+        # (+Y) and transformed tangent (+Z) are zero, so the fallback
+        # preserves +Y and constructs a perpendicular +X tangent.
+        return (255, 255, srgb(.5), 255)
+    n0 = (0, 0, 1)
+    n1 = normalized((0, .5 * weight, 1))
+    t0 = (-1, 0, 0)
+    raw = (-1, .0625 * weight, 0)
+    dot = sum(a * b for a, b in zip(raw, n1))
+    t1 = normalized(tuple(a - dot * b for a, b in zip(raw, n1)))
+    n = normalized(tuple(a * (1 - fraction) + b * fraction for a, b in zip(n0, n1)))
+    t = normalized(tuple(a * (1 - fraction) + b * fraction for a, b in zip(t0, t1)))
+    return (srgb(.5 + .5 * n[1]), srgb(.5 + .5 * t[0]),
+            srgb(.5 + 8 * sum(a * b for a, b in zip(n, t))), 255)
+
+
+def verify_lit(pixels, time):
+    capture = Capture(pixels)
+    means = {name: capture.mean(bounds) for name, bounds in lit_regions(time).items()}
+    for name, value in means.items():
+        r, g, b, a = value
+        assert a > 250, (name, value)
+        if name.startswith("unlit"):
+            color = COLORS["left" if "-left-" in name else "right"]
+            assert max(abs(x - y) for x, y in zip(value, (*color, 255))) <= 3, (name, value)
+        elif name.startswith("pbr"):
+            assert min(r, g, b) > 100 and max(r, g, b) - min(r, g, b) < 5, (name, value)
+        elif name.startswith("toon"):
+            assert b > g > r + 20 and r > 50, (name, value)
+        else:
+            expected = custom_basis_color(weight_at(time, "Linear"),
+                                          .25 if name.endswith("low") else .75,
+                                          name.startswith("zero-guard"))
+            assert max(abs(x - y) for x, y in zip(value, expected)) <= 5, (
+                time, name, value, expected)
+    return means
+
+
+def shadow_regions(time):
+    # Receiver is z=0; caster is z=2. The directional light travels
+    # toward -X at 35 degrees from -Z, shifting the shadow left.
+    travel = time / 1000
+    shift = 80 * 2 * math.tan(math.radians(35))
+    opaque = 640 + 80 * (-2 + travel) - shift
+    mask = 640 + 80 * (2 + travel) - shift
+    # y=310 is above the undeformed top edge (320), within the morphed
+    # silhouette at both certification samples. Probe mask halves separately.
+    return {"opaque": box(opaque, 310), "masked-out": box(mask - 20, 310),
+            "masked-in": box(mask + 20, 310), "unoccluded": box(150, 310)}
+
+
+def verify_shadows(pixels, time, enabled=True):
+    means = {name: Capture(pixels).mean(bounds) for name, bounds in shadow_regions(time).items()}
+    clear = means["unoccluded"]
+    assert min(clear[:3]) > 110 and clear[3] > 250, clear
+    for name, value in means.items():
+        assert value[3] > 250, (name, value)
+        if enabled and name in ("opaque", "masked-in"):
+            assert all(a - b > 40 for a, b in zip(clear[:3], value[:3])), (name, value, clear)
+        else:
+            assert max(abs(a - b) for a, b in zip(clear, value)) <= 3, (name, value, clear)
+    return means
+
+
+def verify_lit_and_shadow_stages(cli, project, root):
+    for time in (500, 1200):
+        _, pixels = render(cli, project, "skinning-lit", time, root / f"lit-{time}.png")
+        verify_lit(pixels, time)
+        _, pixels = render(cli, project, "morph-shadows", time, root / f"shadow-{time}.png")
+        verify_shadows(pixels, time)
+    shadow = project / "records/stages/morph-shadows.yaml"
+    original = shadow.read_text()
+    try:
+        # A real receiver contrast must disappear both without casting
+        # and without the morph that extends the silhouette above y=320.
+        for name, changed in (
+            ("no-cast", original.replace("        castShadows: true", "        castShadows: false")),
+            ("no-morph", original.replace("          - {clip: Linear, layer: 1, clock: gameplay, loopMode: once}\n", "")),
+        ):
+            assert changed != original
+            shadow.write_text(changed)
+            _, pixels = render(cli, project, "morph-shadows", 500, root / f"{name}.png")
+            verify_shadows(pixels, 500, enabled=False)
+    finally:
+        shadow.write_text(original)
+
+
+def character_bounds(time):
+    t = time / 1000
+    w = weight_at(time, "Linear")
+    return {
+        "upper-left": (480 + 80 * t, 200, 80, 80),
+        "upper-right": (800 + 80 * t, 200, 80, 80),
+        # Layer 1 Pose translation + layer 2 additive Idle translation
+        # at weight .25. Layer 3 Expression writes only the morph.
+        "lower-left": (480 + 100 * t, 520 - 40 * w, 80, 80 * (1 + w)),
+    }
+
+
+def verify_character_room(pixels, time):
+    observed = {}
+    for name, expected in character_bounds(time).items():
+        band = (0, 360) if name.startswith("upper") else (360, HEIGHT)
+        color = COLORS["left" if name.endswith("left") else "right"]
+        actual = color_bounds(pixels, WIDTH, HEIGHT, color, *band)
+        assert all(abs(a - b) <= 3 for a, b in zip(actual, expected)), (
+            name, time, actual, expected)
+        assert .92 * expected[2] * expected[3] <= actual[4] <= 1.03 * expected[2] * expected[3], (
+            name, actual, expected)
+        observed[name] = actual
+    assert_hidden(pixels[4 * WIDTH * 360:], COLORS["right"])
+    return observed
+
+
 def verify_character_and_model(cli, project, root):
     def capture(subject, identifier, name, *args):
         output = root / f"{name}.png"
@@ -125,6 +284,15 @@ def verify_character_and_model(cli, project, root):
     hidden = capture("character", "animated-hero", "hero-hidden", "--appearance", "hide-right")
     color_bounds(hidden, WIDTH, HEIGHT, COLORS["left"], 0, HEIGHT)
     assert_hidden(hidden, COLORS["right"])
+    previous = None
+    for time in (500, 1200, 500):
+        _, pixels = render(cli, project, "character-3d", time,
+                           root / f"character-room-{time}.png", subject="room")
+        verify_character_room(pixels, time)
+        if time == 500:
+            if previous is not None:
+                assert pixels == previous, "Character Room scrub changed"
+            previous = pixels
 
 
 def main():
@@ -188,6 +356,7 @@ def main():
             assert_hidden(pixels, COLORS["right"])
             stage.write_text(original)
             verify_character_and_model(cli, project, root)
+            verify_lit_and_shadow_stages(cli, project, root)
     print("Animated Model Reference admission and requested native readbacks passed.")
 
 

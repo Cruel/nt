@@ -1,0 +1,8 @@
+id: character-3d
+label: Semantic Character witness
+data:
+  displayName: Semantic Character witness
+  stages:
+    - {slotId: actors, stage: character-3d}
+  exits:
+    - {id: deformation, label: Deformation, direction: west, target: deformation}

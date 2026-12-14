@@ -16,23 +16,38 @@ These are development results, not a complete clean-revision V2 matrix.
 
 | Gate | Disposition |
 | --- | --- |
-| Procedural fixture | Generated GLB byte check passed. Two meshes, joint 255 of a 256-joint skin, sparse position/normal/tangent deltas, all three scalar interpolation types, lit and shadow Stage records, and a 3D Character profile. |
+| Procedural fixture | Generated GLB byte check passed. Two meshes, joint 255 of a 256-joint skin, sparse position/normal/tangent deltas, all three scalar interpolation types, lit and shadow Stage records, a singular weighted-skin-basis asset, and a semantic 3D Character Room. |
 | Native admission and deformation | `animated_model_reference_native` passed (90.04 s): asset inspection, multi-mesh morph binding, pinned binding rejection, analytical position and silhouette checks, eight layers with masked additive contributions, STEP/LINEAR/CUBICSPLINE, mirrored and non-uniform skin transforms, mesh visibility, repeated scrub, focused Model and Character pose/appearance renders. |
-| Lit and shadow Stages | Native 1280×720 software OpenGL/llvmpipe smoke renders at 500 ms succeeded for both records. The custom vertex material emitted the expected cannot-cast-shadows warning. Independent lit normal/tangent, shadow counterfactual and zero-scale checks are still required. |
-| Editor WebGL2 | Comparator registered for deformation and layered-blend at 500 and 1200 ms with 3/255 channel and 99.5% matching thresholds, plus independent native/Web geometry expectations. CTest skipped because the isolated checkout has no built Web artifact. The full five named regions are not yet covered. |
+| Lit and shadow Stages | Expanded native CTest passed (309.10 s). Independent normal/tangent encoding, mirrored/nonuniform skinning and singular weighted-basis fallback passed. Lit opaque and masked shadows passed; disabling casting or removing the silhouette morph removed the corresponding shadow. |
+| Editor WebGL2 | Fresh `web-editor-preview` build and `cxx-policy` passed. Deformation, layered-blend, skinning-lit and morph-shadows passed at 500 and 1200 ms, with repeat scrubs: all 56 compared subregions had 100% matching pixels and zero maximum channel error (thresholds: 99.5%, 3/255). Full CTest remains failing because interactive Character Room preparation cannot lower a model-3d cast; six-axis parity is not yet implemented. |
 | Renderer lifetime/counters | Rest morph allocation and Transition Material dual-revision buffer isolation not yet certified. |
 | Runtime Model semantics | Crossfade interruption, Composition morph bindings, dynamic bounds and authoritative joint-tracked input interaction remain to be certified. |
-| Character semantics | Focused CLI pose/appearance verified; Room cast, Scene/Dialogue cues, semantic layer ordering, Gesture/SFX, shared blink PRNG, Voice and ActiveText speech require the integrated live witness. |
+| Character semantics | Focused CLI pose/appearance and native Room cast readbacks at 500 and 1200 ms passed independent position, Idle additive translation, Expression morph and Appearance visibility expectations. Interactive Room preview is blocked by the layered-2d-only visual projection described below. Scene/Dialogue cues, Gesture/SFX, shared blink PRNG, Voice and ActiveText speech require the integrated live witness. |
 | Six-axis and tooling | Static scrub tested; Save/Load, Rollback, Semantic Skip, Replay, Pause, feature gating, graphics-free link closure, release symbol exclusion and editor viewport raycasting remain to be certified. |
 | Feature Lab applicability | Dedicated animated Model certification belongs here. Feature Lab must pass all authored 2D regression tests with unchanged `sc2:` Save Contract hashes; not yet run. |
 | Matched #653 baseline | Two-leg matched `--check-phase4-gates` report not yet produced. |
-| Remaining build and policy matrix | Full native CTest, Web Debug and Editor Preview builds, release-player build, editor checks/tests, formatting and repository policies remain open. Android debug build/policy is also open: no Java executable or configured ANDROID_HOME was found on this host. No waiver is assumed. |
+| Remaining build and policy matrix | Editor Preview build and Web C++ policy passed; full native CTest, Web Debug, release-player build, editor checks/tests and remaining repository policies remain open. Android debug build/policy is also open: no Java executable or configured ANDROID_HOME was found on this host. No waiver is assumed. |
 
 An initial probe against the older CLI showed correct morph stretching but
 no joint-255 translation. That binary predated the normalized joint attribute
 correction in #813. The fresh native build passed the independent geometric
 oracle without weakening its expected positions. The old-binary result is
 not a failure of the development revision above.
+
+Expanded readback evidence is retained in
+`build/linux-debug/reports/animated-model-reference/run-zfn3mn7p/report.json`
+(development checkout `e4c811107`, dirty; includes the CLI, preparation and Web
+artifact hashes and independent semantic measurements). The report is overall
+failed, not a full parity pass. The Character Room's two native samples passed,
+but the interactive preparation helper aborted before a Web document was emitted.
+The debugger located the abort in `character_visual` in
+`native_focused_room_projection.cpp`, indexing absent layered-2D `layers` on a
+`model-3d` profile. The interactive Room visual contract and focused presenter
+still need the typed Model branch. An explicit rejection prevents the abort
+without pretending an empty Character is a valid preview. The rebuilt helper
+was exercised against the same Room and returned exit 1 with the explicit
+unsupported-profile diagnostic instead of SIGABRT. Full support remains a
+certification blocker.
 
 ## Acceptance
 
