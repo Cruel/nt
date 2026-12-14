@@ -78,6 +78,10 @@ public:
             const std::set<FeatureResource>& model_ozz_resources = {});
 
     [[nodiscard]] const FeatureClosure& validation() const { return m_declared; }
+    // Physical shader metadata is supplied by the authoring/preview adapter.
+    // The graph owns the attachment dependency and deduplicates the warning.
+    [[nodiscard]] Diagnostics
+    shadow_caster_diagnostics(const std::set<MaterialId>& custom_vertex_materials) const;
     [[nodiscard]] const FeatureClosure& package_inclusion() const { return m_declared; }
     // The exporter adds message icon roots from its flattened selected catalogs,
     // rather than the complete authored localization catalog.
@@ -123,9 +127,11 @@ private:
         std::map<CompositionId, std::size_t> composition_counts;
         std::set<AssetId> explicit_region_masks;
         std::set<InputRegionMaskDependency> region_highlight_masks;
+        std::set<MaterialId> shadow_caster_materials;
     };
     std::map<FeatureDependency, Node> m_nodes;
     FeatureClosure m_declared;
+    std::set<MaterialId> m_shadow_caster_materials;
     std::vector<FeatureDependency> m_package_roots;
     std::vector<FeatureDependency> m_declared_roots;
     std::map<StageId, FeatureClosure> m_effective_stages;

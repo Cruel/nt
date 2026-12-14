@@ -640,7 +640,12 @@ hemisphere and direct lights, tone mapping and camera position. Shadow-enabled d
 and spot lights use readable depth-only surfaces, produced before all camera consumers
 and shared by cameras of the same mounted Stage sample. ReactiveDriver poses are evaluated
 before light-space matrices and caster commands are constructed. Unused shadow sampler
-slots bind a neutral white texture. Visual Material
+slots bind a neutral white texture. Shadow targets referenced by queued camera draws stay
+leased through frame submission; compatible idle depth targets can be reused in the next
+frame, or evicted under surface-pool pressure. CPU admission failures retain the previous
+camera image without promoting partially rendered candidates. Custom vertex-stage Engine3D
+Materials on shadow-casting attachments are diagnosed by native validation and focused
+preview preparation and excluded from the built-in depth pass. Visual Material
 applications are still rejected in effective World3D space (including nested Compositions).
 Space-independent Visual Material applications remain valid in Compositions used by Canvas
 Stages. LayoutSurface Materials on World planes remain supported, independently of Engine3D

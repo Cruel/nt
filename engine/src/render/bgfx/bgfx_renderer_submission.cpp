@@ -298,6 +298,11 @@ bool Renderer::retained_stage_sample() const noexcept
     return m_stage_surfaces->retained_stage_sample();
 }
 
+core::Diagnostics Renderer::take_stage_diagnostics()
+{
+    return m_stage_surfaces->take_diagnostics();
+}
+
 #if NOVELTEA_ENABLE_EDITOR_VIEWPORT
 void Renderer::set_editor_world_overlays(std::vector<EditorWorldOverlayOutput> outputs,
                                          std::vector<EditorGizmoDraw> overlapped_gizmos)

@@ -564,7 +564,7 @@ bool GeometrySubmission::submit_shadow_caster(std::uint16_t view, const WorldMes
             return false;
         const auto* vertex = find_shader(*m_shader_materials, resolved.program->key.vertex_shader);
         if (vertex && std::ranges::any_of(vertex->stages, [](const auto& stage) {
-                return stage.stage == noveltea::ShaderStage::Vertex &&
+                return stage.stage == noveltea::ShaderStage::Vertex && !stage.source.empty() &&
                        stage.source.path != "engine:/world/vs_engine_3d.sc";
             })) {
             if (m_warned_shadow_vertices.insert(binding.material.string()).second)
@@ -603,13 +603,29 @@ bool GeometrySubmission::submit_shadow_caster(std::uint16_t view, const WorldMes
         return false;
     const auto program = mask ? m_shadow_mask_program : m_shadow_opaque_program;
     if (mask) {
+        // The Material binder resolved the same alpha inputs used by the
+        // color pass. Transfer only those inputs: binding its entire packet
+        // would overwrite uniforms already set for the depth program and
+        // bind unrelated receiver samplers.
+        auto sampler_flags = UINT32_MAX;
+        const auto factor = std::ranges::find_if(prepared.uniforms, [&](const auto& item) {
+            return item.handle.idx == m_shadow_uniforms[2];
+        });
+        if (factor != prepared.uniforms.end())
+            base = factor->value;
+        const auto sampler = std::ranges::find_if(prepared.samplers, [&](const auto& item) {
+            return item.handle.idx == m_shadow_uniforms[4];
+        });
+        if (sampler != prepared.samplers.end()) {
+            texture = sampler->texture;
+            sampler_flags = sampler->flags;
+        }
         const std::array<float, 4> alpha{1, cutoff, 0, 0};
         bgfx::setUniform(bgfx::UniformHandle{m_shadow_uniforms[0]}, uv.data());
         bgfx::setUniform(bgfx::UniformHandle{m_shadow_uniforms[1]}, rotation.data());
         bgfx::setUniform(bgfx::UniformHandle{m_shadow_uniforms[2]}, base.data());
         bgfx::setUniform(bgfx::UniformHandle{m_shadow_uniforms[3]}, alpha.data());
-        bgfx::setTexture(0, bgfx::UniformHandle{m_shadow_uniforms[4]}, texture);
-        prepared.bind();
+        bgfx::setTexture(0, bgfx::UniformHandle{m_shadow_uniforms[4]}, texture, sampler_flags);
     }
     auto state = BGFX_STATE_WRITE_Z | BGFX_STATE_DEPTH_TEST_LEQUAL;
     if (!double_sided)

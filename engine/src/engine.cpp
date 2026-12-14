@@ -4135,6 +4135,7 @@ void Engine::Impl::realize_layouts_and_bind_ui()
     m_stage_presentation.set_controller_samples(m_game_host.stage_controller_samples());
     m_stage_presentation.realize(clocks);
     append_runtime_diagnostics(m_stage_presentation.take_diagnostics());
+    append_runtime_diagnostics(m_renderer.take_stage_diagnostics());
     m_stage_hotspots.realization_changed();
     if (m_focused_stage.frame()) {
         if (!m_preview_host.realize_focused_controller_preview(clocks))

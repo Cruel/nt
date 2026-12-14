@@ -2,12 +2,16 @@
 #include "native_authoring_shared.hpp"
 
 #include <nlohmann/json.hpp>
+#include <noveltea/core/feature_contract_graph.hpp>
 #include <filesystem>
 #include <functional>
 #include <stdexcept>
 #include <string>
 
 namespace noveltea::cli {
+
+[[nodiscard]] std::set<core::MaterialId>
+custom_shadow_vertex_materials(const nlohmann::json& effective_materials);
 
 struct NativeMessageProjection;
 [[nodiscard]] nlohmann::json lower_compiled_localization(const nlohmann::json& project,
@@ -44,6 +48,7 @@ void lower_controller_model_catalogs(nlohmann::json& assets, const nlohmann::jso
 // Callers must pin and recheck source authority around the compilation.
 [[nodiscard]] nlohmann::json compile_native_compiled_project(
     const nlohmann::json& project, const nlohmann::json* source_revisions = nullptr,
-    const ControllerSourceReader& read_source = {}, const ModelAttachmentLowerer& lower_model = {});
+    const ControllerSourceReader& read_source = {}, const ModelAttachmentLowerer& lower_model = {},
+    const nlohmann::json* effective_materials = nullptr, core::Diagnostics* warnings = nullptr);
 
 } // namespace noveltea::cli

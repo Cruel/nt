@@ -18,6 +18,7 @@
 #include "platform/sdl/sdl_platform.hpp"
 #include "render/bgfx/bgfx_renderer_internal.hpp"
 #include "render/bgfx/bgfx_shader_loader.hpp"
+#include "render/bgfx/render_surface_pool.hpp"
 
 #include <bgfx/bgfx.h>
 #include <catch2/catch_test_macros.hpp>
@@ -1738,7 +1739,9 @@ TEST_CASE("World Stage surfaces depth test indexed primitives and composite with
     CameraProjection projection = Orthographic3D{4, 0.1f, 100};
     bool model = false, mirrored = false, double_sided = false, mask = false, blend = false;
     bool authored_material = false, dark = false, directional = false, model_pbr = false;
-    bool shadow = false;
+    bool shadow = false, shadow_spot = false, shadow_model = false, shadow_masked_out = false;
+    bool shadow_blend = false, shadow_no_receive = false;
+    bool shadow_rollback = false;
     SECTION("orthographic") {}
     SECTION("perspective") { projection = Perspective3D{60, 0.1f, 100}; }
     SECTION("opaque Model honors vertex color, factor, transformed UV and ignores alpha")
@@ -1765,6 +1768,30 @@ TEST_CASE("World Stage surfaces depth test indexed primitives and composite with
     SECTION("Directional depth map darkens an otherwise lit receiver")
     {
         authored_material = directional = shadow = true;
+    }
+    SECTION("Spot depth map darkens an otherwise lit receiver")
+    {
+        authored_material = directional = shadow = shadow_spot = true;
+    }
+    SECTION("Masked Model casts with surviving alpha coverage")
+    {
+        authored_material = directional = shadow = shadow_model = true;
+    }
+    SECTION("Masked Model does not cast below alpha cutoff")
+    {
+        authored_material = directional = shadow = shadow_model = shadow_masked_out = true;
+    }
+    SECTION("Blend Model cannot cast even with explicit participation")
+    {
+        authored_material = directional = shadow = shadow_model = shadow_blend = true;
+    }
+    SECTION("Receiver opt-out ignores a live map")
+    {
+        authored_material = directional = shadow = shadow_no_receive = true;
+    }
+    SECTION("Shadow pool exhaustion preserves the previous camera sample")
+    {
+        authored_material = directional = shadow = shadow_rollback = true;
     }
     SECTION("Engine3D mirrored primitive preserves outward lighting")
     {
@@ -1862,7 +1889,7 @@ TEST_CASE("World Stage surfaces depth test indexed primitives and composite with
         if (shadow) {
             command.shape = Rect{-2, -2, 4, 4};
             command.world = at(-5);
-            command.shadows.receive = true;
+            command.shadows.receive = !shadow_no_receive;
             mesh.shadow_stage =
                 StageMountKey{SessionPresentationOwner{PresentationSessionId::from_number(1)},
                               StageMountSlotId::create("shadow-stage").value()};
@@ -1871,8 +1898,15 @@ TEST_CASE("World Stage surfaces depth test indexed primitives and composite with
             light.direction = {.6f, 0, -.8f};
             light.position = {-3.75f, 0, 0};
             light.light.cast_shadows = true;
-            light.light.shadow_resolution = 256;
+            light.light.shadow_resolution = 512;
             light.light.shadow_extent = 8;
+            if (shadow_spot) {
+                light.light.kind = LightKind::Spot;
+                light.light.range = 20;
+                light.light.inner_cone_angle_deg = 35;
+                light.light.outer_cone_angle_deg = 45;
+                light.linear_rgb = {60, 60, 60};
+            }
             auto caster_world = at(-3);
             caster_world[12] = -1.5f;
             mesh.commands.push_back({.shape = Rect{-.4f, -.4f, .8f, .8f},
@@ -1892,7 +1926,7 @@ TEST_CASE("World Stage surfaces depth test indexed primitives and composite with
                 bgfx::destroy(indices);
         }
     } geometry;
-    if (model) {
+    if (model || shadow_model) {
         bgfx::VertexLayout layout;
         layout.begin()
             .add(bgfx::Attrib::Position, 3, bgfx::AttribType::Float)
@@ -1905,6 +1939,10 @@ TEST_CASE("World Stage surfaces depth test indexed primitives and composite with
         for (auto& vertex : vertices) {
             vertex.normal = {0, 0, 1};
             vertex.color = {0, 1, 1, 0.5f};
+            if (shadow_model) {
+                vertex.position[0] *= .4f;
+                vertex.position[1] *= .4f;
+            }
         }
         std::uint16_t indices[]{0, 1, 2};
         if (double_sided)
@@ -1916,7 +1954,7 @@ TEST_CASE("World Stage surfaces depth test indexed primitives and composite with
         fixture.sprite_texture =
             bgfx::createTexture2D(2, 1, false, 1, bgfx::TextureFormat::RGBA8, BGFX_SAMPLER_POINT,
                                   bgfx::copy(pixels, sizeof(pixels)));
-        auto& command = mesh.commands.front();
+        auto& command = shadow_model ? mesh.commands.back() : mesh.commands.front();
         command.color = {1, 1, 0, 1};
         command.texture = Texture{fixture.sprite_texture.idx};
         command.model = ModelDrawBuffers{geometry.vertices.idx,
@@ -1928,6 +1966,14 @@ TEST_CASE("World Stage surfaces depth test indexed primitives and composite with
                                          double_sided,
                                          {0.75f, 0.5f, 1, 1},
                                          0};
+        if (shadow_model) {
+            command.model->alpha_mode = shadow_blend ? ModelAlphaMode::Blend : ModelAlphaMode::Mask;
+            command.model->alpha_cutoff = shadow_masked_out ? .6f : .3f;
+            command.model->double_sided = true;
+            command.model->pbr = ModelPbrDraw{};
+            command.model->pbr->textures[0] = command.texture;
+            command.transparent = shadow_blend;
+        }
         if (model_pbr) {
             command.model->pbr = ModelPbrDraw{.emissive = {0.25f, 0.0f, 0.0f}};
             mesh.commands.resize(1);
@@ -1957,16 +2003,58 @@ TEST_CASE("World Stage surfaces depth test indexed primitives and composite with
     fixture.renderer.begin_frame();
     bgfx::setViewFrameBuffer(ViewWorldTargetContent, fixture.framebuffer);
     bgfx::setViewClear(ViewWorldTargetContent, BGFX_CLEAR_COLOR, 0x000000ff);
+    const auto depth_before = fixture.renderer.spatial_render_counters().depth_target_allocations;
     REQUIRE(fixture.renderer.draw_stage_surface_passes(passes));
     if (shadow) {
         // Two camera scratch targets plus one shared directional depth map.
-        CHECK(fixture.renderer.spatial_render_counters().depth_target_allocations == 3);
+        CHECK(fixture.renderer.spatial_render_counters().depth_target_allocations - depth_before ==
+              3);
     }
     QuadBatch composite;
     composite.draw({.rect = viewport, .surface_source = pass.target->surface});
     composite.draw_colored_quad({0, 0, 8, size}, {1, 1, 1, 1});
     fixture.renderer.draw_stage_canvas(composite, viewport, WorldCompositionPass::Ordinary);
     fixture.renderer.end_frame();
+    if (shadow) {
+        fixture.renderer.begin_frame();
+        bgfx::setViewFrameBuffer(ViewWorldTargetContent, fixture.framebuffer);
+        bgfx::setViewClear(ViewWorldTargetContent, BGFX_CLEAR_COLOR, 0x000000ff);
+        const auto before = fixture.renderer.spatial_render_counters().depth_target_allocations;
+        REQUIRE(fixture.renderer.draw_stage_surface_passes(passes));
+        // Scratch camera targets and the depth map are reused after the previous
+        // GPU frame has completed submission, with no new pool allocations.
+        CHECK(fixture.renderer.spatial_render_counters().depth_target_allocations == before);
+        fixture.renderer.draw_stage_canvas(composite, viewport, WorldCompositionPass::Ordinary);
+        fixture.renderer.end_frame();
+    }
+    if (shadow_rollback) {
+        auto replacement = fixture.renderer.allocate_stage_surface(viewport, true);
+        REQUIRE(replacement);
+        auto candidate = pass;
+        candidate.target = replacement.value();
+        // Completely occupy the pool with public leases. Idle depth maps
+        // must yield to admitted targets, not mask actual pool exhaustion.
+        std::vector<RenderSurfaceLease> occupied;
+        for (std::size_t i = 0; i < RenderSurfacePool::capacity; ++i) {
+            auto target = fixture.renderer.allocate_stage_surface(viewport);
+            if (!target) {
+                REQUIRE(target.error().front().code == "render_surface.pool_exhausted");
+                break;
+            }
+            occupied.push_back(std::move(target).value());
+        }
+        fixture.renderer.begin_frame();
+        bgfx::setViewFrameBuffer(ViewWorldTargetContent, fixture.framebuffer);
+        bgfx::setViewClear(ViewWorldTargetContent, BGFX_CLEAR_COLOR, 0x000000ff);
+        const auto refused =
+            fixture.renderer.draw_stage_surface_passes(std::span(&candidate, 1), {}, true);
+        REQUIRE_FALSE(refused);
+        CHECK(refused.error().front().code == "render_surface.pool_exhausted");
+        REQUIRE(fixture.renderer.draw_stage_surface_passes(passes));
+        CHECK(fixture.renderer.retained_stage_sample());
+        fixture.renderer.draw_stage_canvas(composite, viewport, WorldCompositionPass::Ordinary);
+        fixture.renderer.end_frame();
+    }
 
     bgfx::TextureRegion readback_region;
     readback_region.init(fixture.readback, 0, 0, size, size);
@@ -1995,9 +2083,12 @@ TEST_CASE("World Stage surfaces depth test indexed primitives and composite with
     if (authored_material) {
         // A quarter linear irradiance encodes to approximately 137/255.
         if (shadow) {
-            CHECK(center[0] < 20);
-            CHECK(center[1] < 20);
-            CHECK(center[2] < 20);
+            for (std::size_t channel = 0; channel < 3; ++channel) {
+                if (shadow_masked_out || shadow_blend || shadow_no_receive)
+                    CHECK(center[channel] > 100);
+                else
+                    CHECK(center[channel] < 20);
+            }
             const auto lit = pixel(96, size / 2);
             CHECK(lit[0] > 100);
             CHECK(lit[1] > 100);

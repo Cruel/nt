@@ -34,6 +34,12 @@ StageSurfaceExecutor::allocate_stage_surface(Rect viewport, bool with_depth)
                                      static_cast<std::uint16_t>(height)};
     auto allocated = with_depth ? m_render_host->create_color_depth_surface(extent)
                                 : m_render_host->create_color_surface(extent);
+    if (!allocated && allocated.error().code == "render_surface.pool_exhausted" &&
+        !m_idle_shadow_targets.empty()) {
+        m_idle_shadow_targets.clear();
+        allocated = with_depth ? m_render_host->create_color_depth_surface(extent)
+                               : m_render_host->create_color_surface(extent);
+    }
     if (!allocated)
         return Result::failure({allocated.error()});
     if (!m_surface_lifetime)
@@ -193,8 +199,12 @@ StageSurfaceExecutor::append_shadow_passes(std::vector<StageSurfacePass>& passes
     using Result = core::Result<void, core::Diagnostics>;
     const auto* caps = bgfx::getCaps();
     const auto warn = [&](std::string code, const char* message) {
-        if (m_shadow_warnings.insert(code).second)
+        if (m_shadow_warnings.insert(code).second) {
             SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION, "[%s] %s", code.c_str(), message);
+            m_shadow_diagnostics.push_back({.code = std::move(code),
+                                            .message = message,
+                                            .severity = core::ErrorSeverity::Warning});
+        }
     };
     std::vector<StageSurfacePass> producers;
     const auto count = passes.size();
@@ -248,23 +258,39 @@ StageSurfaceExecutor::append_shadow_passes(std::vector<StageSurfacePass>& passes
             }
             const auto resolution = static_cast<std::uint16_t>(light.shadow_resolution);
             const RenderSurfaceExtent extent{resolution, resolution};
-            auto allocated = m_render_host->create_shadow_surface(extent);
-            if (!allocated) {
-                if (allocated.error().code == "render_surface.pool_exhausted")
-                    return Result::failure({allocated.error()});
-                warn("stage.shadow_unavailable", "Readable depth-only shadow target unavailable");
-                continue;
+            RenderSurfaceLease lease;
+            const auto idle = std::ranges::find_if(m_idle_shadow_targets, [&](const auto& target) {
+                return target->extent.width == extent.width &&
+                       target->extent.height == extent.height;
+            });
+            if (idle != m_idle_shadow_targets.end()) {
+                lease = std::move(*idle);
+                m_idle_shadow_targets.erase(idle);
+            } else {
+                auto allocated = m_render_host->create_shadow_surface(extent);
+                if (!allocated && allocated.error().code == "render_surface.pool_exhausted" &&
+                    !m_idle_shadow_targets.empty()) {
+                    m_idle_shadow_targets.clear();
+                    allocated = m_render_host->create_shadow_surface(extent);
+                }
+                if (!allocated) {
+                    if (allocated.error().code == "render_surface.pool_exhausted")
+                        return Result::failure({allocated.error()});
+                    warn("stage.shadow_unavailable",
+                         "Readable depth-only shadow target unavailable");
+                    continue;
+                }
+                if (!m_surface_lifetime)
+                    m_surface_lifetime = std::make_shared<int>(0);
+                const std::weak_ptr<int> lifetime = m_surface_lifetime;
+                lease = RenderSurfaceLease(
+                    new RetainedRenderSurface{allocated.value(), extent},
+                    [host = m_render_host, lifetime](const RetainedRenderSurface* resource) {
+                        if (!lifetime.expired())
+                            (void)host->release_surface(resource->surface);
+                        delete resource;
+                    });
             }
-            if (!m_surface_lifetime)
-                m_surface_lifetime = std::make_shared<int>(0);
-            const std::weak_ptr<int> lifetime = m_surface_lifetime;
-            RenderSurfaceLease lease(
-                new RetainedRenderSurface{allocated.value(), extent},
-                [host = m_render_host, lifetime](const RetainedRenderSurface* resource) {
-                    if (!lifetime.expired())
-                        (void)host->release_surface(resource->surface);
-                    delete resource;
-                });
             auto near_clip = light.shadow_near;
             if (light.kind == core::LightKind::Spot && near_clip < .5f &&
                 m_render_host->shadow_depth16(lease->surface)) {
@@ -1172,6 +1198,7 @@ void StageSurfaceExecutor::end_frame()
 #endif
     m_stage_producer_count = 0;
     m_shadow_producer_count = 0;
+    m_idle_shadow_targets = std::move(m_shadow_submissions);
     m_shadow_submissions.clear();
     m_stage_surface_submissions.clear();
     std::erase_if(m_initialized_stage_surfaces,
@@ -1182,6 +1209,11 @@ void StageSurfaceExecutor::end_frame()
                   [this](RenderSurface surface) { return !m_render_host->live(surface); });
 }
 
+core::Diagnostics StageSurfaceExecutor::take_diagnostics()
+{
+    return std::exchange(m_shadow_diagnostics, {});
+}
+
 void StageSurfaceExecutor::shutdown()
 {
 #if NOVELTEA_ENABLE_EDITOR_VIEWPORT
@@ -1190,7 +1222,9 @@ void StageSurfaceExecutor::shutdown()
     m_stage_producer_count = 0;
     m_shadow_producer_count = 0;
     m_shadow_submissions.clear();
+    m_idle_shadow_targets.clear();
     m_shadow_warnings.clear();
+    m_shadow_diagnostics.clear();
     m_stage_surface_submissions.clear();
     m_initialized_stage_surfaces.clear();
     m_layout_surface_submissions.clear();

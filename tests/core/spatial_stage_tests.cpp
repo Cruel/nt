@@ -2867,6 +2867,24 @@ TEST_CASE("Material applications respect effective Stage space", "[spatial]")
             .transparent = true;
         CHECK_FALSE(FeatureContractGraph::compile(source, resources));
     }
+    SECTION("Custom vertex casters warn once across stages and repeated attachments")
+    {
+        auto copy = mesh;
+        copy.id = id<StageNodeId>("mesh-two");
+        source.stages.emplace(world, Stage{world, StageSpace::World3D, {mesh, copy}, {}});
+        const auto graph = FeatureContractGraph::compile(source, resources);
+        REQUIRE(graph);
+        CHECK(graph.value().shadow_caster_diagnostics({}).empty());
+        const auto warnings = graph.value().shadow_caster_diagnostics({material});
+        REQUIRE(warnings.size() == 1);
+        CHECK(warnings.front().severity == ErrorSeverity::Warning);
+        CHECK(warnings.front().code == "stage.shadow_custom_vertex");
+        for (auto& caster : source.stages.at(world).nodes)
+            std::get<Mesh>(caster.attachments.front()).cast_shadows = false;
+        const auto no_cast = FeatureContractGraph::compile(source, resources);
+        REQUIRE(no_cast);
+        CHECK(no_cast.value().shadow_caster_diagnostics({material}).empty());
+    }
     SECTION("LayoutSurface Material remains valid on a primitive plane")
     {
         std::get<Mesh>(mesh.attachments.front()).material.reset();
