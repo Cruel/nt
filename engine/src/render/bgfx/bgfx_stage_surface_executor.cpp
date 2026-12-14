@@ -93,7 +93,7 @@ std::optional<core::CameraMatrices> shadow_camera(const core::EvaluatedDirectLig
     }
     const core::CameraProjection projection =
         light.kind == core::LightKind::Directional
-            ? core::CameraProjection{core::Orthographic3D{light.shadow_extent, near_clip,
+            ? core::CameraProjection{core::Orthographic3D{2 * light.shadow_extent, near_clip,
                                                           light.shadow_far}}
             : core::CameraProjection{
                   core::Perspective3D{2 * light.outer_cone_angle_deg, near_clip, light.range}};

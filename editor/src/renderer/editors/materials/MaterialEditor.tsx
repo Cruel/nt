@@ -291,7 +291,8 @@ export function MaterialEditor({ tab }: WorkbenchEditorProps) {
     [project, materialId],
   );
   const effective = resolved.data;
-  const [previewShape, setPreviewShape] = useState<'cube' | 'plane'>('cube');
+  const previewShape =
+    (data.preview?.geometry ?? effective?.preview.geometry) === 'plane' ? 'plane' : 'cube';
   const imageAssets = project
     ? Object.entries(project.assets)
         .filter(([, asset]) => parseAssetData(asset.data)?.kind === 'image')
@@ -304,6 +305,10 @@ export function MaterialEditor({ tab }: WorkbenchEditorProps) {
 
   function commit(next: MaterialData, label = t('materialEditor.commands.update')) {
     bufferCommit(next, label);
+  }
+
+  function setPreviewShape(geometry: 'cube' | 'plane') {
+    commit({ ...data, preview: { ...data.preview, geometry } });
   }
 
   function setParameter(name: string, patch: MaterialParameterOverride) {

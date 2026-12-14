@@ -297,6 +297,15 @@ describe('canonical Material shader lowering', () => {
       alphaCutoff: 0.3,
       doubleSided: true,
     });
+    project.materials.sparse = {
+      id: 'sparse',
+      label: 'Sparse',
+      data: defaultMaterialData('Sparse', 'engine-3d-pbr'),
+    };
+    const sparse = (await buildShaderMaterialProject(project)).project.materials.sparse!;
+    expect(sparse.alphaMode).toBeUndefined();
+    expect(sparse.alphaCutoff).toBeUndefined();
+    expect(sparse.doubleSided).toBeUndefined();
     project.materials.panel = {
       id: 'panel',
       label: 'Panel',

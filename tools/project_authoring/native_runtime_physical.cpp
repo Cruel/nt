@@ -745,6 +745,14 @@ void prepare_shaders(Json& artifact, const Json& admitted, const fs::path& root,
                                   {"rendererBinding", uniform.value("binding", Json(nullptr))}});
         Json interface{
             {"id", id}, {"role", material.at("role")}, {"parameters", std::move(parameters)}};
+        if (material.at("role") == "engine-3d") {
+            interface["modelTextureChannels"] = Json::array();
+            for (const auto channel : core::model_texture_channels) {
+                const std::string name(core::model_texture_channel_name(channel));
+                if (shader.at("samplers").contains("s_" + name))
+                    interface["modelTextureChannels"].push_back(name);
+            }
+        }
         const auto& admitted_interfaces =
             artifact.at("compiledProject").at("resources").at("materialInterfaces");
         const auto admitted =

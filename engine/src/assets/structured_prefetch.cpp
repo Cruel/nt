@@ -201,14 +201,6 @@ hotspot_mask_descriptor(HotspotMaskAssetRequest request, AssetSourceGeneration g
     return {.request = std::move(request), .cache_key = key};
 }
 
-[[nodiscard]] StructuredAssetRequestDescriptor texture_descriptor(std::string_view path,
-                                                                  MaterialTextureSampler sampler,
-                                                                  AssetSourceGeneration generation)
-{
-    TextureAssetRequest request{.path = std::string(path), .sampler = sampler};
-    return {.request = request, .cache_key = make_texture_cache_key(request, generation)};
-}
-
 [[nodiscard]] StructuredAssetRequestDescriptor
 audio_descriptor(const core::compiled::AssetResource& asset, core::compiled::AudioPurpose channel,
                  AssetSourceGeneration generation)
@@ -1123,8 +1115,10 @@ StructuredAssetDependencyIndex StructuredAssetDependencyIndex::build(
             for (const auto& assignment : registered->textures) {
                 if (!static_package_texture(assignment.source))
                     continue;
-                dependencies.add(
-                    texture_descriptor(assignment.source, assignment.filtering, source_generation));
+                const auto texture = material_texture_request(
+                    material.role, assignment.sampler, assignment.source, assignment.filtering);
+                dependencies.add({.request = texture,
+                                  .cache_key = make_texture_cache_key(texture, source_generation)});
             }
             impl->material_dependencies.emplace(
                 registered->id.string(),
@@ -1562,6 +1556,19 @@ MandatoryAssetDependencyCollector::collect(const MandatoryAssetDependencyContext
             // realization details such as alpha coverage and owner visibility.
             const auto append_application = [&](const core::compiled::MaterialApplication& material,
                                                 bool authored) {
+                const auto* definition =
+                    m_index.m_impl->package->resources().find_material(material.material);
+                if (definition && definition->role == ShaderRole::Engine3D)
+                    for (const auto& override : material.textures) {
+                        const auto* image = m_index.m_impl->find_asset(override.source);
+                        if (!image || !image->sampling)
+                            continue;
+                        const auto typed = material_texture_override_request(
+                            *definition, override.name, logical_project_path(image->path));
+                        current.add({.request = typed,
+                                     .cache_key = make_texture_cache_key(
+                                         typed, m_index.m_impl->source_generation)});
+                    }
                 if (graph && authored) {
                     demand.insert(material.material);
                     for (const auto& texture : material.textures)
@@ -1647,6 +1654,12 @@ MandatoryAssetDependencyCollector::collect(const MandatoryAssetDependencyContext
                                     sample_alpha);
                             if (mesh->material)
                                 append_application(*mesh->material, authored);
+                        } else if (const auto* model = std::get_if<core::Model>(&attachment)) {
+                            for (const auto& [slot, override] : model->material_overrides) {
+                                (void)slot;
+                                if (override.application)
+                                    append_application(*override.application, authored);
+                            }
                         }
                     }
                 }

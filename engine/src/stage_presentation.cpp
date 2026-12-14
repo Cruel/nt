@@ -738,11 +738,11 @@ StagePresentationBackend::prepare(std::shared_ptr<const core::StageSnapshot> sna
                         for (std::size_t j = 0; j < primitives.size(); ++j) {
                             const auto material = primitives[j].material;
                             const auto override = material
-                                                      ? model->material_overrides.find(*material)
-                                                      : model->material_overrides.end();
+                                                      ? resource.value().overrides.find(*material)
+                                                      : resource.value().overrides.end();
                             const auto mode = material ? asset.model.materials[*material].alpha_mode
                                                        : core::ModelAlphaMode::Opaque;
-                            const bool blend = (override == model->material_overrides.end()
+                            const bool blend = (override == resource.value().overrides.end()
                                                     ? mode
                                                     : override->second.alpha_mode.value_or(mode)) ==
                                                core::ModelAlphaMode::Blend;

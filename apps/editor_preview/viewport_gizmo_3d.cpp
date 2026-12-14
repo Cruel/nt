@@ -294,7 +294,7 @@ std::vector<WorldLightWireEdge> world_light_wireframe(const core::Mat4& world,
     const auto anchor = core::transform_point(world, {});
     // Match lighting's normalized transformed -Z; node scale does not change range.
     const auto z = unit(core::transform_vector(world, {0, 0, -1})).value_or(Vec3{0, 0, -1});
-    const Vec3 up = std::abs(z.y) > .99f ? Vec3{1, 0, 0} : Vec3{0, 1, 0};
+    const auto up = core::transform_vector(world, {0, 1, 0});
     const auto x = unit(cross(z, up)).value_or(Vec3{1, 0, 0});
     const auto y = cross(x, z);
     const auto point = [&](Vec3 p) {

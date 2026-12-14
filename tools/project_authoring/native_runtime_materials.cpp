@@ -206,6 +206,28 @@ Json native_runtime_material_metadata(const Json& project, const Json& effective
             shaders[shader_id] = runtime_shader(effective, preset, role, shader_id);
         auto material =
             runtime_material(project, effective, shaders.at(shader_id), shader_id, role);
+        // Absence is significant for a Model slot: only authored pipeline
+        // fields replace its imported glTF values. Meshes still receive the
+        // standalone defaults in the runtime Material decoder.
+        if (effective.at("role") == "engine-3d") {
+            const auto authored = [&](const char* field) {
+                const Json* data = &record.at("data");
+                for (std::size_t depth = 0; depth < project_materials.size(); ++depth) {
+                    if (data->contains(field))
+                        return true;
+                    const auto& base = data->at("base");
+                    if (base.at("kind") != "material")
+                        break;
+                    data = &project_materials
+                                .at(base.at("material").at("$ref").at("id").get<std::string>())
+                                .at("data");
+                }
+                return false;
+            };
+            for (const auto* field : {"alphaMode", "alphaCutoff", "doubleSided"})
+                if (!authored(field))
+                    material.erase(field);
+        }
         material["display_name"] = record.at("label");
         materials[id] = std::move(material);
     }

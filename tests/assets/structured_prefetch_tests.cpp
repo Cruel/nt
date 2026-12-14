@@ -2097,6 +2097,34 @@ TEST_CASE("Model textures resolve occurrence and asset bindings before slot samp
           assets::make_texture_cache_key(wrapped.value(), {42}));
 }
 
+TEST_CASE("Authored Engine3D texture requests preserve filtering and color space", "[model]")
+{
+    using namespace noveltea;
+    const auto nearest =
+        assets::material_texture_request(ShaderRole::Engine3D, "s_baseColor", "project:/gray.png",
+                                         MaterialTextureSampler::ClampNearest);
+    const auto linear =
+        assets::material_texture_request(ShaderRole::Engine3D, "s_baseColor", "project:/gray.png",
+                                         MaterialTextureSampler::ClampLinear);
+    const auto data =
+        assets::material_texture_request(ShaderRole::Engine3D, "s_normal", "project:/gray.png",
+                                         MaterialTextureSampler::ClampNearest);
+    const auto emissive =
+        assets::material_texture_request(ShaderRole::Engine3D, "s_emissive", "project:/gray.png",
+                                         MaterialTextureSampler::ClampNearest);
+    REQUIRE(nearest.model_sampling);
+    CHECK(nearest.model_sampling->color_space == assets::TextureColorSpace::Srgb);
+    CHECK(nearest.model_sampling->min_filter == core::ModelFilter::Nearest);
+    CHECK(nearest.model_sampling->wrap_u == core::ModelWrap::ClampToEdge);
+    CHECK_FALSE(data.model_sampling);
+    CHECK(assets::make_texture_cache_key(nearest, {42}) !=
+          assets::make_texture_cache_key(linear, {42}));
+    CHECK(assets::make_texture_cache_key(nearest, {42}) !=
+          assets::make_texture_cache_key(data, {42}));
+    CHECK(assets::make_texture_cache_key(nearest, {42}) ==
+          assets::make_texture_cache_key(emissive, {42}));
+}
+
 TEST_CASE("Model material channels select independent color spaces and overrides", "[model]")
 {
     assets::ModelAsset asset;

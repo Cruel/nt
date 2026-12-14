@@ -29,10 +29,13 @@ interface MaterialData {
     varying?: MaterialShaderSource;
   };
   blend?: 'premultiplied-alpha';
+  alphaMode?: 'opaque' | 'mask' | 'blend'; // Engine3D only
+  alphaCutoff?: number; // Engine3D only, [0, 1]
+  doubleSided?: boolean; // Engine3D only
   parameters: Record<string, MaterialParameterOverride>;
   textures: Record<string, MaterialTextureOverride>;
   preview?: {
-    geometry?: 'quad' | 'rounded-rect' | 'sprite' | 'glyphs';
+    geometry?: 'quad' | 'rounded-rect' | 'sprite' | 'glyphs' | 'cube' | 'plane';
     background?: 'transparent' | 'checker' | 'dark' | 'light';
   };
 }

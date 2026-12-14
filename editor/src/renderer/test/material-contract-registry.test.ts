@@ -102,6 +102,7 @@ describe('Material contract registry projection', () => {
       ['s_shadowMap0', 12],
       ['s_shadowMap1', 13],
       ['s_shadowMap2', 14],
+      ['s_skinMatrices', 15],
     ]);
     expect(role?.reservedInterface.rendererUniforms).toContainEqual(
       expect.objectContaining({ name: 'u_lightPosType', arraySize: 8, stage: 'fragment' }),

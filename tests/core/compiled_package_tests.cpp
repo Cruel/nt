@@ -303,6 +303,23 @@ TEST_CASE("strict package shader manifest admits only valid Engine3D pipeline fi
     CHECK(world.alpha_mode == MaterialAlphaMode::Mask);
     CHECK(world.alpha_cutoff == 0.25f);
     CHECK(world.double_sided);
+    CHECK(world.alpha_mode_authored);
+    CHECK(world.alpha_cutoff_authored);
+    CHECK(world.double_sided_authored);
+
+    auto sparse = document;
+    sparse["materials"]["world"].erase("alphaMode");
+    sparse["materials"]["world"].erase("alphaCutoff");
+    sparse["materials"]["world"].erase("doubleSided");
+    auto sparse_decoded = decode_shader_material_manifest(sparse);
+    REQUIRE(sparse_decoded);
+    const auto sparse_world =
+        std::ranges::find_if(sparse_decoded.value().materials,
+                             [](const auto& material) { return material.id.string() == "world"; });
+    REQUIRE(sparse_world != sparse_decoded.value().materials.end());
+    CHECK_FALSE(sparse_world->alpha_mode_authored);
+    CHECK_FALSE(sparse_world->alpha_cutoff_authored);
+    CHECK_FALSE(sparse_world->double_sided_authored);
 
     SECTION("invalid alpha mode") { document["materials"]["world"]["alphaMode"] = "unknown"; }
     SECTION("out of range cutoff") { document["materials"]["world"]["alphaCutoff"] = 1.1; }

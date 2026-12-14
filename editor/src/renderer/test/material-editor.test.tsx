@@ -92,12 +92,12 @@ describe('focused Material editor', () => {
     await act(async () => expect((await useCommandStore.getState().redoAsync()).ok).toBe(true));
     expect(read().alphaMode).toBeUndefined();
   });
-  it('routes inherited Engine3D Materials to native cube and plane swatches, retaining 2D previews', () => {
+  it('persists inherited Engine3D preview shape through native undo and redo, retaining 2D previews', async () => {
     const project = createAuthoringProject();
     project.materials.base = {
       id: 'base',
       label: 'Base',
-      data: defaultMaterialData('Base', 'engine-3d-pbr'),
+      data: { ...defaultMaterialData('Base', 'engine-3d-pbr'), preview: { geometry: 'plane' } },
     };
     project.materials.child = {
       id: 'child',
@@ -112,12 +112,19 @@ describe('focused Material editor', () => {
       label: 'Flat',
       data: defaultMaterialData('Flat', 'engine-2d'),
     };
-    useProjectStore.getState().loadUnsavedProjectDocument(project);
+    admitNativeRendererCommandFixture(project);
     const view = render(<MaterialEditor key="child" tab={materialTab('child')} />);
-    expect(screen.getByText('native:material-preview:child:cube')).toBeInTheDocument();
-    expect(screen.queryByText('preview:child')).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Plane' }));
     expect(screen.getByText('native:material-preview:child:plane')).toBeInTheDocument();
+    expect(screen.queryByText('preview:child')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Cube' }));
+    const read = () => useProjectStore.getState().admittedProject!.materials.child!.data;
+    await waitFor(() => expect(read().preview?.geometry).toBe('cube'));
+    expect(screen.getByText('native:material-preview:child:cube')).toBeInTheDocument();
+    await act(async () => expect((await useCommandStore.getState().undoAsync()).ok).toBe(true));
+    expect(read().preview?.geometry).toBeUndefined();
+    expect(screen.getByText('native:material-preview:child:plane')).toBeInTheDocument();
+    await act(async () => expect((await useCommandStore.getState().redoAsync()).ok).toBe(true));
+    expect(read().preview?.geometry).toBe('cube');
     view.rerender(<MaterialEditor key="flat" tab={materialTab('flat')} />);
     expect(screen.getByText('preview:flat')).toBeInTheDocument();
     expect(screen.queryByText(/native:material-preview/)).not.toBeInTheDocument();

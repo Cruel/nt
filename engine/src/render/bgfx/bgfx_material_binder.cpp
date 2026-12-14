@@ -397,12 +397,11 @@ bgfx::UniformHandle BgfxMaterialBinder::sampler_handle(std::string_view name)
     return handle;
 }
 
-bgfx::TextureHandle
-BgfxMaterialBinder::texture_for_source(std::string_view source, MaterialTextureSampler sampler,
-                                       std::vector<ShaderProgramDiagnostic>* diagnostics,
-                                       PreparedMaterialBindings* prepared,
-                                       const StageTextMaterialResources::Binding* retained)
+bgfx::TextureHandle BgfxMaterialBinder::texture_for_source(
+    const assets::TextureAssetRequest& request, std::vector<ShaderProgramDiagnostic>* diagnostics,
+    PreparedMaterialBindings* prepared, const StageTextMaterialResources::Binding* retained)
 {
+    const std::string_view source = request.path;
     const bgfx::TextureHandle fallback =
         prepared ? bgfx::TextureHandle{UINT16_MAX} : m_fallback_texture;
     if (!starts_with(source, "project:/") && !starts_with(source, "system:/")) {
@@ -411,7 +410,6 @@ BgfxMaterialBinder::texture_for_source(std::string_view source, MaterialTextureS
         return fallback;
     }
 
-    const assets::TextureAssetRequest request{.path = std::string(source), .sampler = sampler};
     const assets::AssetLease<assets::TextureAsset>* lease = nullptr;
     if (retained) {
         const auto identity = assets::make_texture_cache_key(request, {}).stable_identity;
@@ -1015,8 +1013,10 @@ BgfxMaterialBindResult BgfxMaterialBinder::bind_resolved_material(
                 : declared_sampler;
         const auto filtering = resolve_draw_texture_sampler(
             declared_sampler, assignment && assignment->inherit_filter, resident_sampler);
-        const auto texture = texture_for_source(source, resident_sampler, diagnostics, prepared,
-                                                inputs.retained_text_binding);
+        const auto request = assets::material_texture_request(
+            inputs.role, sampler.name, source, engine_3d ? filtering : resident_sampler);
+        const auto texture =
+            texture_for_source(request, diagnostics, prepared, inputs.retained_text_binding);
         if (!bgfx::isValid(texture)) {
             if (prepared)
                 return {};

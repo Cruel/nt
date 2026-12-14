@@ -637,7 +637,8 @@ std::set<core::MaterialId> custom_shadow_vertex_materials(const Json& effective_
 Json compile_native_compiled_project(const Json& project, const Json* source_revisions,
                                      const ControllerSourceReader& read_source,
                                      const ModelAttachmentLowerer& lower_model,
-                                     const Json* effective_materials, core::Diagnostics* warnings)
+                                     const Json* effective_materials, core::Diagnostics* warnings,
+                                     const Json* shader_compiler_result)
 {
     if (!project.contains("entrypoint") || project.at("entrypoint").is_null())
         throw std::runtime_error("at /entrypoint: A Room, Scene, or Dialogue entrypoint is "
@@ -659,6 +660,32 @@ Json compile_native_compiled_project(const Json& project, const Json* source_rev
     wire["schema"] = "noveltea.compiled.project";
     wire["schemaVersion"] = 1;
     wire.update(lower_spatial_authoring_project(project, messages, true, lower_model));
+    if (shader_compiler_result && shader_compiler_result->value("ok", false) &&
+        shader_compiler_result->value("success", false)) {
+        for (auto& interface : wire["resources"]["materialInterfaces"]) {
+            if (interface.at("role") != "engine-3d")
+                continue;
+            std::set<std::string> reflected;
+            bool observed = false;
+            for (const auto& output : shader_compiler_result->at("outputs")) {
+                if (output.at("program") != interface.at("id"))
+                    continue;
+                observed = true;
+                for (const auto& input : output.at("reflectedInputs"))
+                    if (input.at("kind") == "sampled-image")
+                        reflected.insert(input.at("name").get<std::string>());
+            }
+            if (!observed)
+                continue;
+            auto channels = Json::array();
+            for (const auto channel : core::model_texture_channels) {
+                const std::string name(core::model_texture_channel_name(channel));
+                if (reflected.contains("s_" + name))
+                    channels.push_back(name);
+            }
+            interface["modelTextureChannels"] = std::move(channels);
+        }
+    }
     infer_stage_controller_resources(wire, wire["resources"]["scripts"], read_source,
                                      object(project, "inputActions"));
     lower_controller_model_catalogs(wire["resources"]["assets"], wire, lower_model);

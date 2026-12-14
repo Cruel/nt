@@ -84,7 +84,7 @@ compiled_semantic_source_revisions(const std::map<std::string, std::string>* rev
         for (const auto& [path, revision] : *revisions)
             if (revision != "absent" &&
                 (path.ends_with(".lua") || path.ends_with(".rml") || path.ends_with(".rcss") ||
-                 path.starts_with("assets/models/")))
+                 path.starts_with("assets/models/") || path.starts_with("shaders/")))
                 inputs.emplace(path, revision);
     return inputs;
 }
@@ -1616,6 +1616,14 @@ bool validate_native_downstream(NativeDownstreamValidationCache& state,
                 }
             }
         }
+        // A new shader certification may change a custom Material's model
+        // channel compatibility even when its authored record is unchanged.
+        if (result.contains("materialCompilerResult") &&
+            result.at("work").value("shaderStageReuses", 0) == 0 &&
+            std::ranges::any_of(state.material_effective, [](const auto& material) {
+                return material.value("role", "") == "engine-3d" && material.value("custom", false);
+            }))
+            reuse = false;
         if (!reuse) {
             if (!state.complete_project || state.complete_project_compiler_sources != sources) {
                 state.complete_project = source.prepare_complete_project(result);
@@ -1653,7 +1661,9 @@ bool validate_native_downstream(NativeDownstreamValidationCache& state,
                     },
                     noveltea::cli::pinned_model_attachment_lowerer(*state.complete_project, root,
                                                                    pinned_revisions),
-                    &state.material_effective, &warnings);
+                    &state.material_effective, &warnings,
+                    result.contains("materialCompilerResult") ? &result.at("materialCompilerResult")
+                                                              : nullptr);
                 for (const auto& warning : warnings)
                     diagnostics.push_back({{"code", warning.code},
                                            {"severity", "warning"},

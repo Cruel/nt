@@ -1276,11 +1276,25 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
             Json cursor_names = Json::array();
             for (const auto& cursor : settings.at("cursors").at("named"))
                 cursor_names.push_back(cursor.at("id"));
+            auto material_interfaces = lower_focused_material_interfaces(presentation_project);
+            for (auto& interface : material_interfaces) {
+                const auto id = interface.at("id").get<std::string>();
+                if (interface.at("role") != "engine-3d" || !materials.at("materials").contains(id))
+                    continue;
+                const auto& shader = materials.at("shaders").at(
+                    materials.at("materials").at(id).at("shader").get<std::string>());
+                interface["modelTextureChannels"] = Json::array();
+                for (const auto channel : core::model_texture_channels) {
+                    const std::string name(core::model_texture_channel_name(channel));
+                    if (shader.at("samplers").contains("s_" + name))
+                        interface["modelTextureChannels"].push_back(name);
+                }
+            }
             data["controllerResources"] = {
                 {"assets", resources.at("assets")},
                 {"scripts", resources.at("scripts")},
                 {"layouts", layouts},
-                {"materialInterfaces", lower_focused_material_interfaces(presentation_project)},
+                {"materialInterfaces", std::move(material_interfaces)},
                 {"variables", queries.at("variables")},
                 {"definitions", queries.at("definitions")},
                 {"properties", queries.at("properties")},

@@ -848,6 +848,26 @@ TEST_CASE("World light guides use authored light dimensions rather than node sca
                 CHECK(std::abs(p.y) == Approx(2));
                 CHECK((p.z == -1 || p.z == -6));
             }
+    // A 45-degree roll rotates the square's corners onto the world axes.
+    const float c = std::sqrt(.5f);
+    matrix[0] = 2 * c;
+    matrix[1] = 2 * c;
+    matrix[4] = -3 * c;
+    matrix[5] = 3 * c;
+    const auto rolled = world_light_wireframe(matrix,
+                                              Light{.kind = LightKind::Directional,
+                                                    .cast_shadows = true,
+                                                    .shadow_extent = 2,
+                                                    .shadow_near = 1,
+                                                    .shadow_far = 6},
+                                              .2f);
+    REQUIRE(rolled.size() == directional.size());
+    for (const auto& edge : rolled)
+        if (edge.dashed)
+            for (const auto p : {edge.a, edge.b}) {
+                CHECK(std::min(std::abs(p.x - anchor.x), std::abs(p.y)) == Approx(0).margin(1e-5));
+                CHECK(std::max(std::abs(p.x - anchor.x), std::abs(p.y)) == Approx(2 / c));
+            }
 }
 
 TEST_CASE("Native viewport World selection favors the later exact depth tie", "[viewport-edit]")

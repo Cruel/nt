@@ -12,6 +12,7 @@
 #include "noveltea/text/font.hpp"
 
 #include <cstdint>
+#include <algorithm>
 #include <cmath>
 #include <limits>
 #include <map>
@@ -148,6 +149,43 @@ struct TextureAssetRequest {
     std::optional<core::InputRegionMaskSelection> region_highlight = std::nullopt;
     std::optional<ModelTextureSampling> model_sampling = std::nullopt;
 };
+
+// Engine3D color channels require the same sRGB decoding and linear-light
+// mip generation as imported Model textures. Keep data channels and all
+// legacy 2D roles in their existing linear texture realization.
+[[nodiscard]] inline TextureAssetRequest material_texture_request(ShaderRole role,
+                                                                  std::string_view name,
+                                                                  std::string_view source,
+                                                                  MaterialTextureSampler sampler)
+{
+    TextureAssetRequest request{.path = std::string(source), .sampler = sampler};
+    if (role == ShaderRole::Engine3D && (name == "s_baseColor" || name == "s_emissive")) {
+        const bool repeat = sampler == MaterialTextureSampler::RepeatLinear ||
+                            sampler == MaterialTextureSampler::RepeatNearest;
+        const bool nearest = sampler == MaterialTextureSampler::ClampNearest ||
+                             sampler == MaterialTextureSampler::RepeatNearest;
+        core::PreparedModelTextureSlot slot{};
+        slot.wrap_u = slot.wrap_v = repeat ? core::ModelWrap::Repeat : core::ModelWrap::ClampToEdge;
+        request.model_sampling =
+            model_texture_sampling(slot,
+                                   nearest ? core::compiled::ImageSampling::Nearest
+                                           : core::compiled::ImageSampling::Linear,
+                                   TextureColorSpace::Srgb);
+    }
+    return request;
+}
+
+[[nodiscard]] inline TextureAssetRequest
+material_texture_override_request(const MaterialDefinition& material, std::string_view name,
+                                  std::string_view source)
+{
+    const auto assignment =
+        std::ranges::find(material.textures, name, &MaterialTextureAssignment::sampler);
+    return material_texture_request(material.role, name, source,
+                                    assignment == material.textures.end()
+                                        ? MaterialTextureSampler::ClampLinear
+                                        : assignment->filtering);
+}
 
 // Resolve the winning Image Asset first, then combine its physical sampling
 // with the slot's address mode and semantic color space.

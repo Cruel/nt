@@ -132,6 +132,11 @@ struct MaterialDefinition {
     MaterialAlphaMode alpha_mode = MaterialAlphaMode::Opaque;
     float alpha_cutoff = 0.5f;
     bool double_sided = false;
+    // The standalone Mesh defaults above do not override a glTF slot unless
+    // the Material (or an ancestor Material) explicitly authored the field.
+    bool alpha_mode_authored = false;
+    bool alpha_cutoff_authored = false;
+    bool double_sided_authored = false;
 };
 
 struct ShaderMaterialProject {

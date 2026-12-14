@@ -1713,6 +1713,35 @@ FocusedPreviewPresenter::build_asset_requests(
     }
     if (room && room->snapshot && room->snapshot->stages) {
         core::Diagnostics errors;
+        const auto append_material_textures = [&](const core::compiled::MaterialApplication& app) {
+            const auto* material = find_material(materials, MaterialId(app.material.text()));
+            if (!material || material->role != ShaderRole::Engine3D)
+                return;
+            for (const auto& override : app.textures) {
+                const auto image = std::ranges::find_if(request.resources, [&](const auto& entry) {
+                    return entry.kind == "image" && entry.asset_id == override.source.text();
+                });
+                if (image == request.resources.end())
+                    continue;
+                const auto typed = assets::material_texture_override_request(
+                    *material, override.name, image->logical_path);
+                result.push_back({.request = typed,
+                                  .cache_key = assets::make_texture_cache_key(typed, generation)});
+            }
+        };
+        for (const auto& stage : room->snapshot->stages->stages)
+            for (const auto& node : stage.nodes)
+                for (const auto& attachment : node.attachments) {
+                    if (const auto* mesh = std::get_if<core::Mesh>(&attachment);
+                        mesh && mesh->material)
+                        append_material_textures(*mesh->material);
+                    if (const auto* model = std::get_if<core::Model>(&attachment))
+                        for (const auto& [slot, override] : model->material_overrides) {
+                            (void)slot;
+                            if (override.application)
+                                append_material_textures(*override.application);
+                        }
+                }
         const auto images =
             [&](const core::AssetId& id) -> std::optional<assets::TextureAssetRequest> {
             for (const auto& entry : request.resources)
@@ -1879,6 +1908,14 @@ FocusedPreviewPresenter::build_asset_requests(
         const assets::MaterialAssetRequest typed{.id = material.id.string()};
         result.push_back(
             {.request = typed, .cache_key = assets::make_material_cache_key(typed, generation)});
+        for (const auto& assignment : material.textures) {
+            if (assignment.source.empty())
+                continue;
+            const auto texture = assets::material_texture_request(
+                material.role, assignment.sampler, assignment.source, assignment.filtering);
+            result.push_back({.request = texture,
+                              .cache_key = assets::make_texture_cache_key(texture, generation)});
+        }
         if (!active_shader_variant) {
             return core::Result<std::vector<assets::StructuredAssetRequestDescriptor>,
                                 core::Diagnostics>::
@@ -2920,6 +2957,33 @@ FocusedPreviewPresenter::prepare_stage_state(
                     if (mesh->texture)
                         require_image(*mesh->texture, visual_alpha);
                     require_material(mesh->material);
+                } else if (const auto* model = std::get_if<core::Model>(&attachment)) {
+                    for (const auto& [slot, override] : model->material_overrides) {
+                        if (!override.application)
+                            continue;
+                        require_material(override.application);
+                        const auto* material =
+                            find_material(document.shader_materials,
+                                          MaterialId(override.application->material.text()));
+                        const auto* shader =
+                            material ? find_shader(document.shader_materials, material->shader)
+                                     : nullptr;
+                        if (!shader)
+                            continue;
+                        for (const auto& [key, image] : model->textures) {
+                            if (key.material != slot)
+                                continue;
+                            const auto name =
+                                "s_" + std::string(core::model_texture_channel_name(key.channel));
+                            if (std::ranges::none_of(shader->samplers, [&](const auto& sampler) {
+                                    return sampler.name == name;
+                                }))
+                                diagnostics.push_back(error("model.texture_channel_invalid",
+                                                            "Model texture override targets an "
+                                                            "undeclared shader sampler: " +
+                                                                name));
+                        }
+                    }
                 } else if (const auto* region = std::get_if<core::InputRegion>(&attachment)) {
                     if (const auto* highlight =
                             std::get_if<core::compiled::MaterialHotspotHighlight>(

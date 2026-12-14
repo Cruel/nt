@@ -332,6 +332,8 @@ void rebuild_world(RealizedStageOutput& output, const Sprites& sprites, const St
                 command.model->double_sided =
                     override->second.double_sided.value_or(material.double_sided);
             }
+            command.transparent = command.model->alpha_mode == core::ModelAlphaMode::Blend;
+            command.shadows.cast &= !command.transparent;
             if (!material.unlit || custom != resource.materials.end()) {
                 ModelPbrDraw pbr;
                 pbr.factors = {material.metallic_factor, material.roughness_factor,

@@ -1046,7 +1046,18 @@ Json material_interfaces(const Json& project, Json* reactive_defaults = nullptr)
                                                                                  : Json(0.0);
             }
         Json interface{{"id", id}, {"role", preset->at("role")}, {"parameters", parameters}};
-        if (preset->at("role") == "engine-3d") {
+        auto shader_sources = preset->at("shader");
+        for (auto it = chain.rbegin(); it != chain.rend(); ++it)
+            for (const auto& [name, source] : object(**it, "shader").items()) {
+                const char* field = name == "vertex"     ? "vertexSource"
+                                    : name == "fragment" ? "fragmentSource"
+                                                         : "varyingDefinition";
+                const auto path = source.at("path").get<std::string>();
+                shader_sources[field] = source.at("kind") == "project" ? "project:/" + path : path;
+            }
+        // A custom program's channel list is supplied by compiler reflection;
+        // preset capabilities cannot prove which optional samplers it declares.
+        if (preset->at("role") == "engine-3d" && shader_sources == preset->at("shader")) {
             interface["modelTextureChannels"] = Json::array();
             const auto& samplers = preset->at("capabilities").at("samplers");
             for (const auto channel : core::model_texture_channels) {
@@ -2261,12 +2272,31 @@ pinned_model_attachment_lowerer(const Json& project, const std::filesystem::path
             // Check the effective pipeline after sparse alpha overrides, not the original glTF
             // modes.
             if (authored.value("castShadows", false) && !selected_materials.empty() &&
-                std::ranges::all_of(selected_materials, [&](const auto slot) {
+                std::ranges::all_of(selected_materials, [&](const std::uint32_t slot) {
                     const auto entry = slots.find(slot);
-                    return entry != slots.end() && entry->second.contains("alphaMode")
-                               ? entry->second.at("alphaMode") == "blend"
-                               : record.prepared.model.materials[slot].alpha_mode ==
-                                     ModelAlphaMode::Blend;
+                    if (entry != slots.end()) {
+                        if (entry->second.contains("alphaMode"))
+                            return entry->second.at("alphaMode") == "blend";
+                        if (entry->second.contains("materialApplication")) {
+                            const auto& materials = object(project, "materials");
+                            auto id = entry->second.at("materialApplication")
+                                          .at("material")
+                                          .at("id")
+                                          .get<std::string>();
+                            for (std::size_t depth = 0;
+                                 depth < materials.size() && materials.contains(id); ++depth) {
+                                const auto& data = materials.at(id).at("data");
+                                if (data.contains("alphaMode"))
+                                    return data.at("alphaMode") == "blend";
+                                const auto& base = data.at("base");
+                                if (base.at("kind") != "material")
+                                    break;
+                                id = base.at("material").at("$ref").at("id").get<std::string>();
+                            }
+                        }
+                    }
+                    return record.prepared.model.materials[slot].alpha_mode ==
+                           ModelAlphaMode::Blend;
                 }))
                 fail("spatial.blend_model_shadow_ignored",
                      "Explicit castShadows requires at least one non-blend Model surface.");

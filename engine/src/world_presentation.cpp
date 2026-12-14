@@ -677,6 +677,16 @@ AssetWorldPresentationResourceResolver::resolve_model(const core::Model& model)
             return Result::failure(
                 {{"model.material_missing", "Model slot Material lease missing."}});
         PreparedModelSlotMaterial prepared{app, *resolved.value().material_lease, {}, {}};
+        auto& pipeline = resource.overrides.at(slot);
+        const auto* definition = prepared.material.asset().definition;
+        if (definition) {
+            if (!pipeline.alpha_mode && definition->alpha_mode_authored)
+                pipeline.alpha_mode = static_cast<core::ModelAlphaMode>(definition->alpha_mode);
+            if (!pipeline.alpha_cutoff && definition->alpha_cutoff_authored)
+                pipeline.alpha_cutoff = definition->alpha_cutoff;
+            if (!pipeline.double_sided && definition->double_sided_authored)
+                pipeline.double_sided = definition->double_sided;
+        }
         for (const auto& texture : app.textures) {
             auto image = resolve(texture.source, std::nullopt, "Model material texture");
             if (!image)

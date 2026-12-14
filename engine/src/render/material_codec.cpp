@@ -1368,6 +1368,7 @@ void parse_material_definition(std::string_view id, const nlohmann::json& materi
             continue;
         }
         if (std::string_view(field) == "alphaMode") {
+            material.alpha_mode_authored = true;
             if (*it == "opaque")
                 material.alpha_mode = MaterialAlphaMode::Opaque;
             else if (*it == "mask")
@@ -1378,12 +1379,14 @@ void parse_material_definition(std::string_view id, const nlohmann::json& materi
                 add_diagnostic(diagnostics, MaterialDiagnosticCode::InvalidFieldType, path,
                                "alphaMode must be opaque, mask, or blend");
         } else if (std::string_view(field) == "alphaCutoff") {
+            material.alpha_cutoff_authored = true;
             if (it->is_number() && it->get<double>() >= 0.0 && it->get<double>() <= 1.0)
                 material.alpha_cutoff = it->get<float>();
             else
                 add_diagnostic(diagnostics, MaterialDiagnosticCode::InvalidFieldType, path,
                                "alphaCutoff must be a number in [0, 1]");
         } else if (it->is_boolean()) {
+            material.double_sided_authored = true;
             material.double_sided = it->get<bool>();
         } else {
             add_diagnostic(diagnostics, MaterialDiagnosticCode::InvalidFieldType, path,

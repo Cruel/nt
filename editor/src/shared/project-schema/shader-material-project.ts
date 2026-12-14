@@ -403,9 +403,15 @@ export async function buildShaderMaterialProject(
       shader: shaderId,
       ...(resolved.role === 'engine-3d'
         ? {
-            alphaMode: resolved.alphaMode,
-            alphaCutoff: resolved.alphaCutoff,
-            doubleSided: resolved.doubleSided,
+            ...(resolved.provenance.alphaMode?.kind === 'material'
+              ? { alphaMode: resolved.alphaMode }
+              : {}),
+            ...(resolved.provenance.alphaCutoff?.kind === 'material'
+              ? { alphaCutoff: resolved.alphaCutoff }
+              : {}),
+            ...(resolved.provenance.doubleSided?.kind === 'material'
+              ? { doubleSided: resolved.doubleSided }
+              : {}),
           }
         : {}),
       uniforms,

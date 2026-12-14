@@ -22,7 +22,9 @@ invariance:
      - `directional`: `color`, `intensity` (`>= 0`), optional `castShadows` (default `false`), plus
        explicit orthographic shadow frustum parameters (`shadowExtent`, `shadowNear`, `shadowFar`,
        `shadowResolution`, `shadowBias`, `shadowNormalBias`) spanning `[shadowNear, shadowFar]`
-       forward from the light node along `-Z`.
+       forward from the light node along `-Z`. `shadowExtent` is the half-width and half-height
+       of the node-oriented box (total width and height `2 * shadowExtent`). Node roll rotates
+       the box; node scale does not resize it.
      - `point`: `color`, `intensity` (`>= 0`), positive finite `range` in meters using the glTF
        `KHR_lights_punctual` windowed inverse-square attenuation
        `max(min(1 - (d / range)^4, 1), 0)^2 / max(d^2, 1e-4)`, reaching exact zero at `range`.

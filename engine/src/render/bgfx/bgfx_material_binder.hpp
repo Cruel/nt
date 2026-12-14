@@ -199,7 +199,7 @@ private:
                    std::uint16_t count = 1);
     [[nodiscard]] bgfx::UniformHandle sampler_handle(std::string_view name);
     [[nodiscard]] bgfx::TextureHandle
-    texture_for_source(std::string_view source, MaterialTextureSampler sampler,
+    texture_for_source(const assets::TextureAssetRequest& request,
                        std::vector<ShaderProgramDiagnostic>* diagnostics,
                        PreparedMaterialBindings* prepared,
                        const StageTextMaterialResources::Binding* retained = nullptr);
