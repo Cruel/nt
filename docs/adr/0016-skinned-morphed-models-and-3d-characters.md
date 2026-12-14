@@ -16,7 +16,7 @@ regressing 2D/unlit performance or unchanged `sc2:` Save Contract hashes:
 1. **Cross-Platform GPU Skinning (`RGBA32F` Vertex Texture) + Pooled Dirty-Checked Sparse CPU Morphing:**
    - Expand `Engine3D`'s unified vertex layout atomically (sequenced after `#800`/`#801`) to 7
      attributes: `{ a_position(f3), a_normal(f3), a_tangent(f4), a_texcoord0(f2), a_color0(f4),
-     a_indices(u8x4, normalized = false), a_weight(f4) }`. Total attribute count is 7 (within
+     a_indices(u8x4, normalized = true), a_weight(f4) }`. The shared skin helper decodes indices by multiplying by 255 and rounding, preserving floating-point shader inputs on WebGL2. Total attribute count is 7 (within
      WebGL 2 / GLES 3.0's 16-attribute guarantee). Unskinned `Model`s and primitive `Mesh`es supply
      default indices `{0, 0, 0, 0}` and weights `{1, 0, 0, 0}` targeting identity joint slot `0`, so
      built-in and custom `Engine3D` Materials require zero additional skinned shader variants.

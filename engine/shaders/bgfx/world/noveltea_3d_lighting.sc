@@ -40,7 +40,8 @@ NtSkinRows noveltea_skin_rows(highp vec4 indices, highp vec4 weights)
     rows.z = vec4_splat(0.0);
     for (int i = 0; i < 4; ++i)
     {
-        highp float u = (indices[i] * 3.0 + 0.5) * u_skinParams.y;
+        highp float joint = floor(indices[i] * 255.0 + 0.5);
+        highp float u = (joint * 3.0 + 0.5) * u_skinParams.y;
         highp vec2 uv = vec2(u, u_skinParams.x);
         rows.x += weights[i] * texture2DLod(s_skinMatrices, uv, 0.0);
         rows.y += weights[i] * texture2DLod(s_skinMatrices, uv + vec2(u_skinParams.y, 0.0), 0.0);

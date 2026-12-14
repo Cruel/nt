@@ -135,7 +135,8 @@ and `doubleSided` (default false). Opaque and mask write depth and force alpha t
 blend uses premultiplied blending without depth writes. Mirrored world transforms reverse culling.
 
 The seven vertex attributes are position, normal, tangent with handedness, UV, color,
-`a_indices` (four unnormalized unsigned-byte joint indices), and `a_weight` (four float weights).
+`a_indices` (four normalized unsigned-byte joint indices, decoded with `floor(a_indices * 255.0 + 0.5)`), and `a_weight` (four float weights).
+The normalized vertex binding preserves the `vec4` input contract on WebGL2; the shared skin helper decodes the bytes before atlas lookup.
 Rigid geometry supplies indices zero and weights (1, 0, 0, 0).
 Custom vertex sources can include `world/noveltea_3d_lighting.sc` and call
 `noveltea_3d_world_vertex(a_position, a_normal, a_tangent, a_indices, a_weight)` to obtain

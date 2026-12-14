@@ -157,8 +157,10 @@ TEST_CASE("Editor selection outline replays the same morphed and skinned Model t
     const auto selected = StageOccurrenceId::from_number(1);
     auto primitive = std::make_shared<PreparedModelPrimitive>();
     primitive->vertices = {{{-1.4f, -.4f, 0}}, {{-.6f, -.4f, 0}}, {{-1, .4f, 0}}};
-    for (auto& vertex : primitive->vertices)
+    for (auto& vertex : primitive->vertices) {
         vertex.normal = {0, 0, 1};
+        vertex.joints[0] = 1;
+    }
     primitive->indices = {0, 1, 2};
     primitive->morph_deltas = {{{0, {.75f, 0, 0}}, {1, {.75f, 0, 0}}, {2, {.75f, 0, 0}}}};
     struct Buffers {
@@ -206,7 +208,8 @@ TEST_CASE("Editor selection outline replays the same morphed and skinned Model t
     auto joint = identity_matrix;
     joint[12] = 1.25f;
     model.skin = 0;
-    model.skin_matrices = std::make_shared<const std::vector<Mat4>>(std::vector<Mat4>{joint});
+    model.skin_matrices =
+        std::make_shared<const std::vector<Mat4>>(std::vector<Mat4>{identity_matrix, joint});
     model.morph_weights = {{0, 1}};
     const auto deformed = fixture.draw(pass, {}, false);
     const auto deformed_outline = fixture.draw(pass, {{selected, true, false, false}}, true);

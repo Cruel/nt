@@ -25,7 +25,11 @@ bgfx::VertexLayout engine_3d_vertex_layout()
         .add(bgfx::Attrib::Tangent, 4, bgfx::AttribType::Float)
         .add(bgfx::Attrib::TexCoord0, 2, bgfx::AttribType::Float)
         .add(bgfx::Attrib::Color0, 4, bgfx::AttribType::Float)
-        .add(bgfx::Attrib::Indices, 4, bgfx::AttribType::Uint8, false)
+        // WebGL2 binds unnormalized integral attributes with
+        // glVertexAttribIPointer, which cannot feed a vec4 shader input.
+        // Keep the compact byte stream; decode the normalized value in the
+        // shared skin helper on every backend.
+        .add(bgfx::Attrib::Indices, 4, bgfx::AttribType::Uint8, true)
         .add(bgfx::Attrib::Weight, 4, bgfx::AttribType::Float)
         .end();
     return layout;
