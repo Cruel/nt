@@ -94,15 +94,16 @@ std::optional<std::vector<SmokeRuntimeAction>> read_smoke_runtime_actions(const 
             action.action != "load-autosave" && action.action != "continue" &&
             action.action != "rollback" && action.action != "rollforward" &&
             action.action != "skip" && action.action != "skip-blocked" &&
-            action.action != "observe" && action.action != "observe-stages" &&
-            action.action != "observe-resources" && action.action != "observe-models" &&
-            action.action != "observe-lights" && action.action != "capture-signal" &&
-            action.action != "replay-signal" && action.action != "capture-dialogue-advance" &&
-            action.action != "record-begin" && action.action != "record-capture" &&
-            action.action != "replay-begin" && action.action != "replay-batches" &&
-            action.action != "replay-activity" && action.action != "rate-30" &&
-            action.action != "rate-60" && action.action != "rate-120" &&
-            action.action != "replay-dialogue-advance" && !action.action.starts_with("navigate:") &&
+            action.action != "press-world" && action.action != "observe" &&
+            action.action != "observe-stages" && action.action != "observe-resources" &&
+            action.action != "observe-models" && action.action != "observe-lights" &&
+            action.action != "capture-signal" && action.action != "replay-signal" &&
+            action.action != "capture-dialogue-advance" && action.action != "record-begin" &&
+            action.action != "record-capture" && action.action != "replay-begin" &&
+            action.action != "replay-batches" && action.action != "replay-activity" &&
+            action.action != "rate-30" && action.action != "rate-60" &&
+            action.action != "rate-120" && action.action != "replay-dialogue-advance" &&
+            !action.action.starts_with("navigate:") &&
             !action.action.starts_with("inspect-feature:") &&
             !action.action.starts_with("save-slot:") && !action.action.starts_with("load-slot:") &&
             !action.action.starts_with("key:") && !action.action.starts_with("key-down:") &&
@@ -192,6 +193,19 @@ bool run_smoke_runtime_action(noveltea::Engine& engine, const SmokeRuntimeAction
         event.key.down = false;
         if (release)
             ok = SDL_PushEvent(&event) && ok;
+    } else if (action.action == "press-world") {
+        // Exercise the ordinary host primary-press path. Unlike a raw
+        // FastForwardInput, this can settle an already-running presentation.
+        SDL_Event event{};
+        event.type = SDL_EVENT_MOUSE_BUTTON_DOWN;
+        event.button.button = SDL_BUTTON_LEFT;
+        event.button.down = true;
+        event.button.x = 640;
+        event.button.y = 100;
+        ok = SDL_PushEvent(&event);
+        event.type = SDL_EVENT_MOUSE_BUTTON_UP;
+        event.button.down = false;
+        ok = SDL_PushEvent(&event) && ok;
     } else if (action.action == "pause" || action.action == "resume")
         ok = EngineTooling::set_smoke_gameplay_paused(engine, action.action == "pause");
     else if (action.action == "save" || action.action == "autosave" ||

@@ -198,9 +198,12 @@ def run(cli, player, output):
         if not time:
             frame = samples[0]["frame"] + 1
         skipped = capture(scene_config, f"finite-skip-{time}", prefix +
-                          observe([frame]) + [(frame, "skip")] +
+                          observe([frame]) + [(frame, "press-world")] +
                           observe([frame + 2, frame + 5]), frame + 6)
+        equal(direct_intensity(stage(skipped[frame]), "finite"),
+              0 if time == 0 else .3, .0007)
         equal(stage(skipped[frame + 5])["desired"]["finite"]["intensity"], 1)
+        equal(direct_intensity(stage(skipped[frame + 5]), "finite"), 1)
         mark(f"finite-semantic-skip-{time}", log=f"scene-player/finite-skip-{time}.log")
 
     report["passed"] = True
