@@ -90,6 +90,7 @@ export function ModelPlaybackFields({
   nodes,
   disabled,
   audition = false,
+  auditionClock = false,
   onChange,
   onRemove,
 }: {
@@ -98,6 +99,7 @@ export function ModelPlaybackFields({
   nodes: readonly ModelSelector[];
   disabled: boolean;
   audition?: boolean;
+  auditionClock?: boolean;
   onChange: (patch: Partial<ModelPlaybackFieldsValue>) => void;
   onRemove: () => void;
 }) {
@@ -177,7 +179,8 @@ export function ModelPlaybackFields({
       />
       {audition && number('fadeMs', t('stageModel.fadeMs'), 0, 0, 10000, 1)}
       {choice('loopMode', t('stageModel.loop'), 'once', ['once', 'loop', 'ping-pong'])}
-      {!audition && choice('clock', t('stageModel.clock'), 'gameplay', ['gameplay', 'ambient'])}
+      {(!audition || auditionClock) &&
+        choice('clock', t('stageModel.clock'), 'gameplay', ['gameplay', 'ambient'])}
       {number('rate', t('stageModel.rate'), 1, 0.0001, 64)}
       <label className="flex items-center gap-2">
         <input

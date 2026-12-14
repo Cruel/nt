@@ -167,7 +167,7 @@ private:
         std::optional<core::RuntimePresentationSnapshot> snapshot;
         core::StageOccurrences occurrences;
         std::optional<std::uint64_t> sample_time_ms;
-        std::optional<core::ModelPreviewFadePolicy> model_preview_fades;
+        std::optional<core::FocusedModelPreviewFadePolicy> model_preview_fades;
         std::optional<FocusedCharacterAudition> character_audition;
         std::optional<core::editor::TypedEditorStagePreviewDocument::HotspotFocus> hotspot_focus;
         bool static_only = false;

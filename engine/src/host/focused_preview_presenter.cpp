@@ -2771,6 +2771,8 @@ FocusedPreviewPresenter::prepare_stage_state(
         wrapped.definitions = std::move(definitions);
         wrapped.mounts = {{decoded_id<core::StageMountSlotId>(stage_id.text()), stage_id}};
         wrapped.composition_context.reset();
+        if (wrapped.model_preview_fades && wrapped.model_preview_fades->target)
+            wrapped.model_preview_fades->target->composition_instances.push_back({instance.id});
         return prepare_stage_state(request, wrapped, mounted_layouts);
     }
     FocusedState state;
@@ -3768,27 +3770,70 @@ bool FocusedPreviewPresenter::apply(core::editor::FocusedEditorDocumentRequest r
             }
             if (const auto& fades = decoded.value().model_preview_fades) {
                 const auto& data = decoded.value();
-                const auto stage_id = core::StageId::create(request.record_id);
-                const auto asset_id = core::AssetId::create(request.record_id);
-                if (!request.model_adapter || request.static_only || !stage_id || !asset_id ||
-                    data.definitions->stages.size() != 1 ||
-                    !data.definitions->stages.contains(stage_id.value()) ||
-                    data.mounts.size() != 1 || data.mounts.front().stage != stage_id.value())
+                const core::Model* model = nullptr;
+                const auto invalid = [] {
                     return core::Result<FocusedState, core::Diagnostics>::failure(
                         {error("editor_preview.invalid_model_audition",
-                               "Model audition requires its standalone Asset preview.")});
-                const auto& stage = data.definitions->stages.begin()->second;
-                const core::Model* model = nullptr;
-                for (const auto& node : stage.nodes)
-                    for (const auto& attachment : node.attachments)
+                               "Unexpected Model audition target.")});
+                };
+                if (request.static_only || request.character_adapter ||
+                    request.text_style_adapter || request.material_adapter)
+                    return invalid();
+                if (fades->target) {
+                    if (request.model_adapter)
+                        return invalid();
+                    const std::vector<core::StageNode>* nodes = nullptr;
+                    if (request.composition_adapter) {
+                        if (!data.composition_context ||
+                            data.composition_context->composition.text() != request.record_id)
+                            return invalid();
+                        const auto composition = data.definitions->compositions.find(
+                            data.composition_context->composition);
+                        if (composition == data.definitions->compositions.end())
+                            return invalid();
+                        nodes = &composition->second.nodes;
+                    } else {
+                        const auto* stage = core::resolve_focused_stage_identity(*data.definitions,
+                                                                                 request.record_id);
+                        if (!stage || data.mounts.size() != 1 ||
+                            data.mounts.front().stage != stage->id)
+                            return invalid();
+                        nodes = &stage->nodes;
+                    }
+                    const core::StageNode* target = nullptr;
+                    for (const auto& id : fades->target->terminal) {
+                        const auto found = std::ranges::find(*nodes, id, &core::StageNode::id);
+                        if (found == nodes->end() || found->composition)
+                            return invalid();
+                        target = &*found;
+                        nodes = &target->children;
+                    }
+                    if (!target)
+                        return invalid();
+                    for (const auto& attachment : target->attachments)
                         if (const auto* candidate = std::get_if<core::Model>(&attachment)) {
-                            if (model || candidate->asset != asset_id.value())
-                                return core::Result<FocusedState, core::Diagnostics>::failure(
-                                    {error("editor_preview.invalid_model_audition",
-                                           "Unexpected Model audition target.")});
+                            if (model || candidate->character)
+                                return invalid();
                             model = candidate;
                         }
-                if (!model || std::ranges::any_of(*fades, [&](const auto& fade) {
+                } else {
+                    const auto stage_id = core::StageId::create(request.record_id);
+                    const auto asset_id = core::AssetId::create(request.record_id);
+                    if (!request.model_adapter || !stage_id || !asset_id ||
+                        data.definitions->stages.size() != 1 ||
+                        !data.definitions->stages.contains(stage_id.value()) ||
+                        data.mounts.size() != 1 || data.mounts.front().stage != stage_id.value())
+                        return invalid();
+                    const auto& stage = data.definitions->stages.begin()->second;
+                    for (const auto& node : stage.nodes)
+                        for (const auto& attachment : node.attachments)
+                            if (const auto* candidate = std::get_if<core::Model>(&attachment)) {
+                                if (model || candidate->asset != asset_id.value())
+                                    return invalid();
+                                model = candidate;
+                            }
+                }
+                if (!model || std::ranges::any_of(fades->layers, [&](const auto& fade) {
                         return std::ranges::none_of(model->initial_clips, [&](const auto& clip) {
                             return fade.first == std::pair{clip.layer, clip.clip};
                         });

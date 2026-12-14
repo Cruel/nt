@@ -112,6 +112,7 @@ export function StageEditor({
     null,
   );
   const modelAudition = edit ? undefined : audition?.request;
+  const layeredAudition = modelAudition && 'layers' in modelAudition ? modelAudition : undefined;
   const inputs = useMemo(
     () =>
       compositionSpace
@@ -1001,7 +1002,10 @@ export function StageEditor({
         <main className="flex min-h-0 min-w-0 flex-1 flex-col">
           {modelAudition && (
             <div className="flex items-center justify-between border-b px-3 py-1 text-xs">
-              <span>Audition: {modelAudition.clip}</span>
+              <span>
+                Audition:{' '}
+                {'clip' in modelAudition ? modelAudition.clip : t('stageModel.auditionLayers')}
+              </span>
               <button
                 type="button"
                 className="rounded px-2 py-1 hover:bg-accent"
@@ -1012,6 +1016,7 @@ export function StageEditor({
             </div>
           )}
           {!edit &&
+            !layeredAudition &&
             lease &&
             generation &&
             project &&
@@ -1039,7 +1044,19 @@ export function StageEditor({
             onFocusedDocumentFailure={handlePreviewFailure}
           />
           <MotionTrackTimeline
-            key={stageId + ':' + (modelAudition ? JSON.stringify(modelAudition) : '')}
+            key={
+              stageId +
+              ':' +
+              (layeredAudition
+                ? JSON.stringify([
+                    layeredAudition.nodePath,
+                    layeredAudition.assetId,
+                    layeredAudition.sourceRevision,
+                  ])
+                : modelAudition
+                  ? JSON.stringify(modelAudition)
+                  : '')
+            }
             owner={{ collection, id: stageId }}
             tracks={stage.data.motionTracks ?? []}
             nodes={stage.data.nodes}
@@ -1048,7 +1065,8 @@ export function StageEditor({
             lease={lease}
             generation={generation}
             previewDurationMs={modelAudition ? audition?.durationMs : undefined}
-            autoPlay={!!modelAudition}
+            autoPlay={!!modelAudition && !layeredAudition}
+            liveModelAudition={!!layeredAudition}
             onPlayingChange={setTimelinePlaying}
             onError={setError}
           />
@@ -1179,6 +1197,29 @@ export function StageEditor({
                         : undefined
                     }
                     project={project}
+                    auditionLayers={
+                      layeredAudition &&
+                      JSON.stringify(layeredAudition.nodePath) === selection.key &&
+                      layeredAudition.assetId === selection.node.model?.asset.$ref.id
+                        ? layeredAudition.layers
+                        : undefined
+                    }
+                    onAuditionLayers={
+                      selection.compositionId || selectedKeys.length !== 1
+                        ? undefined
+                        : (layers, assetId, sourceRevision, durationMs) => {
+                            setAudition({
+                              request: {
+                                nodePath: JSON.parse(selection.key) as string[],
+                                assetId,
+                                sourceRevision,
+                                layers,
+                              },
+                              durationMs,
+                            });
+                            setEdit(false);
+                          }
+                    }
                     onAudition={
                       selection.compositionId
                         ? undefined

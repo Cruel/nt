@@ -1413,6 +1413,8 @@ TEST_CASE("Focused Model auditions crossfade across publications and scrub witho
     camera.attachments.emplace_back(Camera{Perspective3D{60, 1, 20}});
     StageNode face{.id = id<StageNodeId>("face")};
     face.transform.position = {0, 0, -4};
+    StageNode other{.id = id<StageNodeId>("other")};
+    other.transform.position = {2, 0, -4};
     const auto stage = id<StageId>("world");
     const PresentationOwner owner =
         ShellPresentationOwner{ShellPresentationScopeId::from_number(1)};
@@ -1424,26 +1426,31 @@ TEST_CASE("Focused Model auditions crossfade across publications and scrub witho
     const auto publish = [&](std::uint32_t clip, std::uint32_t fade, std::uint64_t revision) {
         model.initial_clips = {{.clip = clip, .loop = MotionTrackLoop::Loop, .layer = 1}};
         face.attachments = {model};
+        other.attachments = {model};
         SpatialDefinitions definitions;
         definitions.stages.emplace(stage, Stage{stage,
                                                 StageSpace::World3D,
-                                                {camera, face},
+                                                {camera, face, other},
                                                 {{{{}, {camera.id}}, ViewportOutput{}}}});
         REQUIRE(
             occurrences.recompose(definitions, {{{owner, id<StageMountSlotId>("world")}, stage}}));
         RuntimePresentationSnapshot snapshot;
         snapshot.revision = PresentationSnapshotRevision::from_number(revision);
         snapshot.stages = std::make_shared<const StageSnapshot>(occurrences.snapshot());
-        auto prepared =
-            backend.prepare_replacement(resources, snapshot, {100, 100}, {}, std::nullopt,
-                                        ModelPreviewFadePolicy{{{1, clip}, fade}});
+        auto prepared = backend.prepare_replacement(
+            resources, snapshot, {100, 100}, {}, std::nullopt,
+            FocusedModelPreviewFadePolicy{{{{1, clip}, fade}}, StageNodeAddress{{}, {face.id}}});
         REQUIRE(prepared);
         backend.adopt_replacement(*prepared.value());
+        REQUIRE(backend.frame()->focused_model_playbacks.size() == 2);
+        for (const auto& [_, playback] : backend.frame()->focused_model_playbacks)
+            CHECK(playback.audition_initial.has_value() ==
+                  (playback.owner.address.terminal == StageNodePath{face.id}));
     };
     const auto weight = [&]() {
-        const auto& command =
-            std::get<WorldMeshBatch>(backend.frame()->outputs.front().world->pass.content)
-                .commands.front();
+        const auto& commands =
+            std::get<WorldMeshBatch>(backend.frame()->outputs.front().world->pass.content).commands;
+        const auto& command = commands.front();
         REQUIRE(command.model);
         const auto found = command.model->morph_weights.find(0);
         return found == command.model->morph_weights.end() ? 0.0f : found->second;

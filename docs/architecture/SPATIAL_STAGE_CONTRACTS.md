@@ -584,7 +584,12 @@ writing an override. Neutral previews leave Model clips and Model Motion Track
 lanes unsampled; explicit scrub and Live modes evaluate the detached clocks.
 Stage/Composition audition replaces initial clips only in the focused projection
 of the selected occurrence and uses the same pinned selector/exclusion validation
-as authored playback. A Model Node gizmo uses a final disposable TRS layer for
+as authored playback. The layered audition publishes a source-pinned replacement
+clip list and an occurrence-scoped fade policy; the native presenter retains
+previous live clip phases for that occurrence only. Initial authored clip lists
+remain simultaneous, conflict-checked writers and have no fade duration.
+Changing a layer's audition clip can apply a disposable fade; fixed timeline
+samples settle directly to the replacement. A Model Node gizmo uses a final disposable TRS layer for
 rendering and emits a sparse authored override through the CommandBus; additive
 overrides stay in their additive basis. Explicit gameplay Input Regions never
 consume that editor-only layer.

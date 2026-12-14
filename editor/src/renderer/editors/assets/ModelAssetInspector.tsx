@@ -79,6 +79,7 @@ function ModelClipPreview({
   const project = useProjectStore((state) => state.admittedProject);
   const generation =
     lease?.committedFocusedResult()?.sampleGeneration === applied ? applied : undefined;
+  const layered = !!overrides.layers?.length;
   return (
     <>
       <DerivedPreviewPane
@@ -94,9 +95,9 @@ function ModelClipPreview({
         }}
         onFocusedDocumentFailure={onError}
       />
-      {clipIndex !== null && (
+      {(clipIndex !== null || layered) && (
         <>
-          {lease && generation && project && (
+          {!layered && lease && generation && project && (
             <FocusedControllerControls
               lease={lease}
               generation={generation}
@@ -109,12 +110,12 @@ function ModelClipPreview({
             />
           )}
           <FocusedPreviewPlayhead
-            key={clipIndex}
+            key={layered ? 'layers' : clipIndex}
             lease={lease}
             generation={generation}
             durationMs={Math.min(86_400_000, durationMs)}
-            autoPlay
-            neutralLabel
+            autoPlay={!layered}
+            neutralLabel={!layered}
             onPlayingChange={setTimelinePlaying}
             onError={onError}
           />
@@ -385,7 +386,19 @@ export function ModelAssetInspector({ assetId, data, ownerTabId, graphRevision }
               clipIndex={clipIndex}
               overrides={overrides}
               durationMs={
-                clipIndex === null ? 0 : Math.round(model.clips[clipIndex]!.durationSeconds * 1000)
+                clipIndex === null
+                  ? Math.max(
+                      1,
+                      ...(overrides.layers ?? []).map((layer) => {
+                        const clip = previewOptions?.clips.find((item) => item.key === layer.clip);
+                        return Math.round(
+                          ((model.clips[clip?.index ?? -1]?.durationSeconds ?? 0) *
+                            (layer.loopMode === 'ping-pong' ? 2000 : 1000)) /
+                            (layer.rate ?? 1),
+                        );
+                      }),
+                    )
+                  : Math.round(model.clips[clipIndex]!.durationSeconds * 1000)
               }
               onError={setError}
             />
@@ -393,6 +406,9 @@ export function ModelAssetInspector({ assetId, data, ownerTabId, graphRevision }
           {previewOptions && result.ok && (
             <details>
               <summary>{t('stageModel.auditionControls')}</summary>
+              {!!overrides.layers?.length && (
+                <p className="text-xs text-muted-foreground">{t('stageModel.layerAuditionHelp')}</p>
+              )}
               <ModelMorphWeightsFields
                 options={previewOptions.morphs}
                 value={overrides.morphWeights ?? {}}

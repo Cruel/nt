@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { useCommandStore } from '@/commands/command-store';
 import { useProjectStore } from '@/project/project-store';
 import type { ModelAssetInspection } from '../../../shared/model-asset-inspection';
+import type { ModelOccurrenceAuditionLayers } from '../../../shared/focused-preview-contracts';
 import type { AuthoringProject } from '../../../shared/project-schema/authoring-project';
 import type { StageNodeData } from '../../../shared/project-schema/authoring-spatial';
 import { modelTextureChannelValues } from '../../../shared/project-schema/authoring-assets';
@@ -124,6 +125,8 @@ export function StageModelInspector({
   onRegion,
   onError,
   onAudition,
+  auditionLayers,
+  onAuditionLayers,
 }: {
   node: StageNodeData;
   pickedNode?: number;
@@ -139,6 +142,13 @@ export function StageModelInspector({
   ) => Promise<boolean>;
   onError: (error: string | null) => void;
   onAudition?: (clip: string, assetId: string, sourceRevision: string, durationMs: number) => void;
+  auditionLayers?: ModelOccurrenceAuditionLayers;
+  onAuditionLayers?: (
+    layers: ModelOccurrenceAuditionLayers,
+    assetId: string,
+    sourceRevision: string,
+    durationMs: number,
+  ) => void;
 }) {
   const { t } = useTranslation('workspace');
   const session = useProjectStore((state) => state.projectSessionId);
@@ -199,6 +209,34 @@ export function StageModelInspector({
     }
   }
   const writable = !disabled && !busy && !!result?.ok;
+  const auditionDuration = (layers: ModelOccurrenceAuditionLayers) =>
+    Math.min(
+      86_400_000,
+      Math.max(
+        1,
+        ...layers.map((layer) => {
+          const clip = resolved?.clips.find((item) => item.key === layer.clip);
+          return Math.round(
+            ((metadata?.clips[clip?.index ?? -1]?.durationSeconds ?? 0) *
+              (layer.loopMode === 'ping-pong' ? 2000 : 1000)) /
+              (layer.rate ?? 1),
+          );
+        }),
+      ),
+    );
+  const submitAuditionLayers = (layers: ModelOccurrenceAuditionLayers) => {
+    if (!metadata || !model || !onAuditionLayers) return;
+    try {
+      resolveModelOccurrenceEditor(metadata, bindings, {
+        ...model,
+        clips: layers.map(({ fadeMs: _fade, ...clip }) => clip),
+      });
+      onError(null);
+      onAuditionLayers(layers, asset, metadata.sourceRevision, auditionDuration(layers));
+    } catch (error) {
+      onError(String(error));
+    }
+  };
   const conflict = modelDrawableConflict(node);
   const commit = async (next: StageNodeData['model']) => {
     if (disabled || busy) return;
@@ -763,6 +801,77 @@ export function StageModelInspector({
               </details>
               <details>
                 <summary>{t('stageModel.initialClips')}</summary>
+                {onAuditionLayers && metadata && resolved && (
+                  <div className="space-y-2">
+                    {auditionLayers === undefined ? (
+                      <button
+                        type="button"
+                        className={button}
+                        disabled={busy || !result?.ok}
+                        onClick={() => {
+                          const layers = (model.clips ?? []).map((clip) => ({
+                            ...clip,
+                            layer: clip.layer ?? 0,
+                          }));
+                          onAuditionLayers(
+                            layers,
+                            asset,
+                            metadata.sourceRevision,
+                            auditionDuration(layers),
+                          );
+                        }}
+                      >
+                        {t('stageModel.auditionLayers')}
+                      </button>
+                    ) : (
+                      <fieldset className="space-y-2 rounded border p-2">
+                        <legend>{t('stageModel.auditionControls')}</legend>
+                        <p className="text-xs text-muted-foreground">
+                          {t('stageModel.layerAuditionHelp')}
+                        </p>
+                        {auditionLayers.map((clip, index) => (
+                          <ModelPlaybackFields
+                            key={index}
+                            value={clip}
+                            clips={resolved.clips}
+                            nodes={resolved.writable}
+                            disabled={busy || !result?.ok}
+                            audition
+                            auditionClock
+                            onChange={(patch) =>
+                              submitAuditionLayers(
+                                auditionLayers.map((item, i) =>
+                                  i === index
+                                    ? { ...item, ...patch, layer: patch.layer ?? item.layer }
+                                    : item,
+                                ),
+                              )
+                            }
+                            onRemove={() =>
+                              submitAuditionLayers(auditionLayers.filter((_, i) => i !== index))
+                            }
+                          />
+                        ))}
+                        <Selector
+                          label={t('stageModel.addAuditionClip')}
+                          value=""
+                          options={resolved.clips}
+                          disabled={busy || !result?.ok}
+                          onChange={(key) => {
+                            const layer = Array.from({ length: 8 }, (_, i) => i).find(
+                              (i) => !auditionLayers.some((item) => item.layer === i),
+                            );
+                            if (key && layer !== undefined)
+                              submitAuditionLayers([
+                                ...auditionLayers,
+                                { clip: key, layer, loopMode: 'loop' },
+                              ]);
+                          }}
+                        />
+                      </fieldset>
+                    )}
+                  </div>
+                )}
                 {onAudition && metadata && (
                   <Selector
                     label={t('stageModel.audition')}

@@ -33,6 +33,7 @@ const host = vi.hoisted(() => ({
   finish: vi.fn().mockResolvedValue(undefined),
   clear: vi.fn().mockResolvedValue(undefined),
   sample: vi.fn().mockResolvedValue(undefined),
+  inputs: null as unknown,
   deferApply: false,
   publish: null as (() => void) | null,
   fail: null as ((message: string) => void) | null,
@@ -61,17 +62,20 @@ vi.mock('@/preview/DerivedPreviewPane', () => {
   return {
     DerivedPreviewPane: ({
       root,
+      inputs,
       onLease,
       onFocusedDocumentApplied,
       onFocusedDocumentFailure,
       prepareOverlayRetirement,
     }: {
       root?: { recordId: string };
+      inputs?: unknown;
       onLease?: (lease: PreviewHostLease) => void;
       onFocusedDocumentApplied?: (result: AppliedPreviewDocumentResult) => void;
       onFocusedDocumentFailure?: (message: string) => void;
       prepareOverlayRetirement?: (revision: number) => StageOverlayRetirement | undefined;
     }) => {
+      host.inputs = inputs;
       const project = useProjectStore((state) => state.projectInstanceId);
       const revision = useProjectStore((state) => state.projectRevision);
       useEffect(() => {
@@ -917,6 +921,41 @@ describe('Stage editor viewport command boundary', () => {
       expect(read()).toEqual(initial);
       for (let i = 0; i < 6; i++)
         await act(async () => expect((await useCommandStore.getState().redoAsync()).ok).toBe(true));
+      expect(read()).toEqual(final);
+      const historyBeforeAudition = useCommandStore.getState().history.entries.length;
+      fireEvent.click(screen.getByRole('button', { name: 'Audition layers' }));
+      await waitFor(() =>
+        expect(host.inputs).toMatchObject({
+          modelAudition: {
+            nodePath: ['sprite'],
+            assetId: 'hero',
+            layers: [
+              { clip: 'Idle', layer: 0 },
+              { clip: 'Face', layer: 1, mode: 'additive' },
+            ],
+          },
+        }),
+      );
+      const audition = within(screen.getByRole('group', { name: 'Audition controls' }));
+      const auditionFace = within(audition.getByRole('group', { name: 'Face' }));
+      const fade = auditionFace.getByLabelText('Fade (ms)');
+      fireEvent.change(fade, { target: { value: '250' } });
+      fireEvent.blur(fade);
+      await waitFor(() =>
+        expect(host.inputs).toMatchObject({
+          modelAudition: { layers: [{ clip: 'Idle' }, { clip: 'Face', fadeMs: 250 }] },
+        }),
+      );
+      fireEvent.change(auditionFace.getByLabelText('Clips'), { target: { value: 'Idle' } });
+      await waitFor(() =>
+        expect(host.inputs).toMatchObject({
+          modelAudition: { layers: [{ clip: 'Idle' }, { clip: 'Idle', fadeMs: 250, layer: 1 }] },
+        }),
+      );
+      expect(read()).toEqual(final);
+      expect(useCommandStore.getState().history.entries).toHaveLength(historyBeforeAudition);
+      fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
+      expect(host.inputs).not.toHaveProperty('modelAudition');
       expect(read()).toEqual(final);
     } finally {
       Reflect.deleteProperty(window.noveltea, 'nativeProjectInspectModelAsset');
