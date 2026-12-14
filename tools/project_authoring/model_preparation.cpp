@@ -9,6 +9,7 @@
 #include <bimg/decode.h>
 #include <bx/allocator.h>
 #include <png.h>
+#include <nlohmann/json.hpp>
 
 #include <algorithm>
 #include <cctype>
@@ -953,6 +954,232 @@ void prepare_images(const cgltf_data& data, SourceReader& reader, ModelPreparati
     }
 }
 
+using Json = nlohmann::json;
+
+const Json empty_object = Json::object();
+const Json empty_array = Json::array();
+
+const Json& object(const Json& value)
+{
+    require(value.is_object(), "VRM extension expected an object.");
+    return value;
+}
+
+const Json& member(const Json& value, const char* key)
+{
+    const auto& obj = object(value);
+    const auto found = obj.find(key);
+    require(found != obj.end(), std::string("Missing VRM field: ") + key);
+    return *found;
+}
+
+const Json& optional_object(const Json& value, const char* key)
+{
+    const auto& obj = object(value);
+    const auto found = obj.find(key);
+    return found == obj.end() ? empty_object : object(*found);
+}
+
+const Json& optional_array(const Json& value, const char* key)
+{
+    const auto& obj = object(value);
+    const auto found = obj.find(key);
+    if (found == obj.end())
+        return empty_array;
+    require(found->is_array(), std::string("Expected VRM array: ") + key);
+    return *found;
+}
+
+std::uint32_t json_index(const Json& value, std::size_t count)
+{
+    require(value.is_number_integer() && value >= 0 && value < count,
+            "VRM index is outside the source catalogue.");
+    return value.get<std::uint32_t>();
+}
+
+std::uint32_t json_index(const Json& value, const char* key, std::size_t count)
+{
+    return json_index(member(value, key), count);
+}
+
+std::string json_string(const Json& value, const char* key, std::string fallback = {})
+{
+    const auto& obj = object(value);
+    const auto found = obj.find(key);
+    if (found == obj.end())
+        return fallback;
+    require(found->is_string(), std::string("Expected VRM string: ") + key);
+    return found->get<std::string>();
+}
+
+bool json_bool(const Json& value, const char* key, bool fallback = false)
+{
+    const auto& obj = object(value);
+    const auto found = obj.find(key);
+    if (found == obj.end())
+        return fallback;
+    require(found->is_boolean(), std::string("Expected VRM boolean: ") + key);
+    return found->get<bool>();
+}
+
+float json_number(const Json& value)
+{
+    require(value.is_number(), "Expected a VRM number.");
+    const auto result = value.get<float>();
+    require(std::isfinite(result), "Non-finite VRM number.");
+    return result;
+}
+
+float json_number(const Json& value, const char* key, float fallback)
+{
+    const auto& obj = object(value);
+    const auto found = obj.find(key);
+    return found == obj.end() ? fallback : json_number(*found);
+}
+
+template<std::size_t N> std::array<float, N> json_vector(const Json& value)
+{
+    require(value.is_array() && value.size() == N, "Invalid VRM vector width.");
+    std::array<float, N> result{};
+    for (std::size_t i = 0; i < N; ++i)
+        result[i] = json_number(value[i]);
+    return result;
+}
+
+Vec3 json_vec3(const Json& value, const char* key, Vec3 fallback = {})
+{
+    const auto& obj = object(value);
+    const auto found = obj.find(key);
+    if (found == obj.end())
+        return fallback;
+    const auto v = json_vector<3>(*found);
+    return {v[0], v[1], v[2]};
+}
+
+Vec2 json_vec2(const Json& value, const char* key, Vec2 fallback = {})
+{
+    const auto& obj = object(value);
+    const auto found = obj.find(key);
+    if (found == obj.end())
+        return fallback;
+    const auto v = json_vector<2>(*found);
+    return {v[0], v[1]};
+}
+
+template<class Enum, std::size_t N>
+Enum json_enum(const Json& value, const char* key, const std::array<std::string_view, N>& names,
+               Enum fallback)
+{
+    const auto& obj = object(value);
+    const auto found = obj.find(key);
+    if (found == obj.end())
+        return fallback;
+    require(found->is_string(), std::string("Expected VRM enum: ") + key);
+    const auto entry = std::ranges::find(names, found->get<std::string>());
+    require(entry != names.end(), std::string("Invalid VRM enum: ") + key);
+    return static_cast<Enum>(entry - names.begin());
+}
+
+const cgltf_extension* find_extension(const cgltf_extension* extensions, std::size_t count,
+                                      std::string_view key)
+{
+    for (std::size_t i = 0; i < count; ++i)
+        if (extensions[i].name && key == extensions[i].name)
+            return &extensions[i];
+    return nullptr;
+}
+
+void require_version(const Json& value)
+{
+    if (json_string(value, "specVersion") != "1.0")
+        reject("model.unsupported_vrm_version", "Only VRM extension specVersion 1.0 is supported.");
+}
+
+Json extension_json(const cgltf_extension& extension)
+{
+    require(extension.data != nullptr, "Missing VRM extension payload.");
+    auto result = Json::parse(extension.data, nullptr, false);
+    object(result);
+    require_version(result);
+    return result;
+}
+
+const cgltf_extension* root_extension(const cgltf_data& data, std::string_view key)
+{
+    return find_extension(data.data_extensions, data.data_extensions_count, key);
+}
+
+PreparedModelTextureSlot mtoon_texture(const cgltf_data& data, const Json& value,
+                                       std::size_t& slots)
+{
+    budget(++slots <= model_limits::texture_slots, "Model texture slot budget exceeded.");
+    const auto& texture = data.textures[json_index(value, "index", data.textures_count)];
+    require(texture.image, "MToon texture has no supported source image.");
+    PreparedModelTextureSlot slot{};
+    slot.image = index_of(data.images, texture.image);
+    if (texture.sampler)
+        set_sampler(slot, *texture.sampler);
+    const Json* texcoord = value.contains("texCoord") ? &value.at("texCoord") : nullptr;
+    const auto& extensions = optional_object(value, "extensions");
+    if (extensions.contains("KHR_texture_transform")) {
+        const auto& transform = object(extensions.at("KHR_texture_transform"));
+        if (transform.contains("texCoord"))
+            texcoord = &transform.at("texCoord");
+        const auto offset = json_vec2(transform, "offset");
+        const auto scale = json_vec2(transform, "scale", {1, 1});
+        slot.offset = {offset.x, offset.y};
+        slot.scale = {scale.x, scale.y};
+        slot.rotation = json_number(transform, "rotation", 0);
+    }
+    require(!texcoord || (texcoord->is_number_integer() && *texcoord == 0),
+            "MToon textures require TEXCOORD_0.");
+    return slot;
+}
+
+PreparedModelMToon prepare_mtoon(const cgltf_data& data, const Json& source, std::size_t& slots)
+{
+    PreparedModelMToon result;
+    result.transparent_with_z_write = json_bool(source, "transparentWithZWrite");
+    if (source.contains("renderQueueOffsetNumber")) {
+        const auto& value = source.at("renderQueueOffsetNumber");
+        require(value.is_number_integer() && value >= (result.transparent_with_z_write ? 0 : -9) &&
+                    value <= (result.transparent_with_z_write ? 9 : 0),
+                "MToon renderQueueOffsetNumber is outside the ZWrite range.");
+        result.render_queue_offset = value.get<std::int32_t>();
+    }
+    result.shade_color = json_vec3(source, "shadeColorFactor", result.shade_color);
+    result.shading_shift = json_number(source, "shadingShiftFactor", result.shading_shift);
+    result.shading_toony = json_number(source, "shadingToonyFactor", result.shading_toony);
+    result.gi_equalization = json_number(source, "giEqualizationFactor", result.gi_equalization);
+    result.matcap_factor = json_vec3(source, "matcapFactor", result.matcap_factor);
+    result.parametric_rim_color = json_vec3(source, "parametricRimColorFactor");
+    result.rim_lighting_mix = json_number(source, "rimLightingMixFactor", result.rim_lighting_mix);
+    result.parametric_rim_fresnel_power =
+        json_number(source, "parametricRimFresnelPowerFactor", result.parametric_rim_fresnel_power);
+    result.parametric_rim_lift = json_number(source, "parametricRimLiftFactor", 0);
+    result.outline_mode =
+        json_enum(source, "outlineWidthMode",
+                  std::array<std::string_view, 3>{"none", "worldCoordinates", "screenCoordinates"},
+                  ModelMToonOutlineMode::None);
+    result.outline_width = json_number(source, "outlineWidthFactor", 0);
+    result.outline_color = json_vec3(source, "outlineColorFactor");
+    result.outline_lighting_mix = json_number(source, "outlineLightingMixFactor", 1);
+    result.uv_animation_scroll_x = json_number(source, "uvAnimationScrollXSpeedFactor", 0);
+    result.uv_animation_scroll_y = json_number(source, "uvAnimationScrollYSpeedFactor", 0);
+    result.uv_animation_rotation = json_number(source, "uvAnimationRotationSpeedFactor", 0);
+    constexpr std::array keys{
+        "shadeMultiplyTexture", "shadingShiftTexture",         "matcapTexture",
+        "rimMultiplyTexture",   "outlineWidthMultiplyTexture", "uvAnimationMaskTexture"};
+    for (std::size_t i = 0; i < keys.size(); ++i)
+        if (source.contains(keys[i]))
+            result.*PreparedModelMToon::texture_members[i] =
+                mtoon_texture(data, source.at(keys[i]), slots);
+    if (source.contains("shadingShiftTexture"))
+        result.shading_shift_texture_scale =
+            json_number(source.at("shadingShiftTexture"), "scale", 1);
+    return result;
+}
+
 void prepare_materials(const cgltf_data& data, ModelPreparation& output)
 {
     std::size_t slots = 0;
@@ -1014,6 +1241,11 @@ void prepare_materials(const cgltf_data& data, ModelPreparation& output)
                             " UV transform differs from baseColor; the primary transform is used.");
             }
             prepared.texture(channel) = slot;
+        }
+        if (const auto* mtoon = find_extension(material.extensions, material.extensions_count,
+                                               "VRMC_materials_mtoon")) {
+            prepared.mtoon = prepare_mtoon(data, extension_json(*mtoon), slots);
+            prepared.unlit = false;
         }
         output.binding_source.materials.push_back(prepared.name);
         output.model.materials.push_back(std::move(prepared));
@@ -1137,7 +1369,8 @@ std::vector<PreparedModelJointEnvelope> prepare_joint_envelopes(const PreparedMo
 
 void prepare_hierarchy(const cgltf_data& data, ModelPreparation& output)
 {
-    require(data.scenes_count, "Model must contain at least one glTF scene.");
+    require(data.scenes_count || output.model.animation_only,
+            "Model must contain at least one glTF scene.");
     budget(data.nodes_count <= model_limits::asset_nodes, "Model asset node budget exceeded.");
     budget(data.scenes_count <= model_limits::asset_scenes, "Model asset scene budget exceeded.");
     std::size_t remaining_memberships = max_scene_memberships;
@@ -1245,7 +1478,351 @@ void prepare_hierarchy(const cgltf_data& data, ModelPreparation& output)
     }
 }
 
-void prepare_clips(const cgltf_data& data, ModelPreparation& output)
+PreparedHumanoidRig prepare_humanoid(const cgltf_data& data, const ModelPreparation& output,
+                                     const Json& source)
+{
+    const auto& bones = object(member(member(source, "humanoid"), "humanBones"));
+    for (const auto& [key, value] : bones.items()) {
+        (void)value;
+        require(key == "extras" || key == "extensions" ||
+                    std::ranges::find(humanoid_bone_names, key) != humanoid_bone_names.end(),
+                "Unknown VRM humanoid bone.");
+    }
+    PreparedHumanoidRig rig;
+    std::set<std::uint32_t> mapped;
+    for (const auto bone_name : humanoid_bone_names) {
+        const auto entry = bones.find(std::string(bone_name));
+        if (entry == bones.end())
+            continue;
+        const auto node = json_index(*entry, "node", data.nodes_count);
+        require(mapped.insert(node).second, "VRM humanoid maps multiple bones to one node.");
+        const auto& rest = output.nodes[node].rest_transform;
+        require(rest && rest->scale.x > 0 && rest->scale.y > 0 && rest->scale.z > 0,
+                "VRM humanoid requires positive, decomposable rest scales.");
+        // Compose rest orientations without inheriting nonuniform scale/shear.
+        Mat4 orientation = identity_matrix;
+        Mat4 world = identity_matrix;
+        for (auto* ancestor = &data.nodes[node]; ancestor; ancestor = ancestor->parent) {
+            const auto index = index_of(data.nodes, ancestor);
+            const auto& local = output.nodes[index].rest_transform;
+            require(local && local->scale.x > 0 && local->scale.y > 0 && local->scale.z > 0,
+                    "VRM humanoid ancestors require positive, decomposable rest scales.");
+            const auto rotation = local_matrix(Transform{.rotation = local->rotation});
+            require(rotation.has_value(), "Invalid VRM humanoid rest orientation.");
+            orientation = multiply(*rotation, orientation);
+            world = multiply(output.model.nodes[index].local, world);
+        }
+        const auto world_rest = decompose_model_rest_matrix(orientation);
+        require(world_rest.has_value(), "Invalid VRM humanoid world orientation.");
+        rig.bones.emplace(bone_name,
+                          PreparedHumanoidBone{node, rest->rotation, world_rest->rotation});
+        if (bone_name == "hips")
+            rig.rest_hips_height = world[13];
+    }
+    for (const auto required : required_humanoid_bones)
+        require(rig.bones.contains(required), "VRM humanoid is missing a required core bone.");
+    return rig;
+}
+
+constexpr std::array<std::string_view, 18> expression_presets{
+    "happy",      "angry",  "sad",      "relaxed",  "surprised", "aa",
+    "ih",         "ou",     "ee",       "oh",       "blink",     "blinkLeft",
+    "blinkRight", "lookUp", "lookDown", "lookLeft", "lookRight", "neutral"};
+
+template<class Visitor> void visit_expressions(const Json& source, Visitor visit)
+{
+    const auto& expressions = optional_object(source, "expressions");
+    for (const auto* group : {"preset", "custom"}) {
+        const auto& entries = optional_object(expressions, group);
+        for (auto it = entries.begin(); it != entries.end(); ++it) {
+            const auto& key = it.key();
+            if (key == "extensions" || key == "extras")
+                continue;
+            const bool preset =
+                std::ranges::find(expression_presets, key) != expression_presets.end();
+            require(!key.empty() && preset == (std::string_view(group) == "preset"),
+                    "VRM expression name is not valid in its preset/custom group.");
+            visit(key, object(it.value()));
+        }
+    }
+}
+
+PreparedVrmMeta prepare_meta(const cgltf_data& data, const Json& source)
+{
+    PreparedVrmMeta result;
+    result.name = json_string(source, "name");
+    result.version = json_string(source, "version");
+    result.copyright_information = json_string(source, "copyrightInformation");
+    result.contact_information = json_string(source, "contactInformation");
+    result.third_party_licenses = json_string(source, "thirdPartyLicenses");
+    result.license_url = json_string(source, "licenseUrl");
+    result.avatar_permission = json_string(source, "avatarPermission", result.avatar_permission);
+    result.commercial_usage = json_string(source, "commercialUsage", result.commercial_usage);
+    result.credit_notation = json_string(source, "creditNotation", result.credit_notation);
+    result.modification = json_string(source, "modification", result.modification);
+    result.other_license_url = json_string(source, "otherLicenseUrl");
+    result.allow_excessively_violent_usage = json_bool(source, "allowExcessivelyViolentUsage");
+    result.allow_excessively_sexual_usage = json_bool(source, "allowExcessivelySexualUsage");
+    result.allow_political_or_religious_usage = json_bool(source, "allowPoliticalOrReligiousUsage");
+    result.allow_antisocial_or_hate_usage = json_bool(source, "allowAntisocialOrHateUsage");
+    result.allow_redistribution = json_bool(source, "allowRedistribution");
+    for (const auto& value : optional_array(source, "authors")) {
+        require(value.is_string(), "VRM meta author must be a string.");
+        result.authors.push_back(value.get<std::string>());
+    }
+    for (const auto& value : optional_array(source, "references")) {
+        require(value.is_string(), "VRM meta reference must be a string.");
+        result.references.push_back(value.get<std::string>());
+    }
+    if (source.contains("thumbnailImage"))
+        result.thumbnail_image = json_index(source, "thumbnailImage", data.images_count);
+    require(!result.name.empty() && !result.authors.empty() && !result.license_url.empty(),
+            "VRM meta requires name, authors and licenseUrl.");
+    return result;
+}
+
+PreparedVrmExpression prepare_expression(const cgltf_data& data, const Json& source)
+{
+    PreparedVrmExpression expression;
+    constexpr std::array<std::string_view, 3> overrides{"none", "block", "blend"};
+    expression.is_binary = json_bool(source, "isBinary");
+    expression.override_blink =
+        json_enum(source, "overrideBlink", overrides, ModelExpressionOverride::None);
+    expression.override_look_at =
+        json_enum(source, "overrideLookAt", overrides, ModelExpressionOverride::None);
+    expression.override_mouth =
+        json_enum(source, "overrideMouth", overrides, ModelExpressionOverride::None);
+    for (const auto& bind : optional_array(source, "morphTargetBinds")) {
+        const auto node = json_index(bind, "node", data.nodes_count);
+        const auto* mesh = data.nodes[node].mesh;
+        require(mesh && mesh->primitives_count,
+                "VRM morph expression targets a node without a mesh.");
+        expression.morph_binds.push_back(
+            {node, json_index(bind, "index", mesh->primitives[0].targets_count),
+             json_number(member(bind, "weight"))});
+    }
+    for (const auto& bind : optional_array(source, "materialColorBinds")) {
+        constexpr std::array<std::string_view, 6> types{
+            "color", "emissionColor", "shadeColor", "matcapColor", "rimColor", "outlineColor"};
+        member(bind, "type");
+        expression.color_binds.push_back(
+            {json_index(bind, "material", data.materials_count),
+             json_enum(bind, "type", types, ModelExpressionColor::Color),
+             json_vector<4>(member(bind, "targetValue"))});
+    }
+    for (const auto& bind : optional_array(source, "textureTransformBinds"))
+        expression.texture_binds.push_back({json_index(bind, "material", data.materials_count),
+                                            json_vec2(bind, "scale", {1, 1}),
+                                            json_vec2(bind, "offset")});
+    return expression;
+}
+
+void prepare_vrm(const cgltf_data& data, ModelPreparation& output, const Json& source)
+{
+    auto& vrm = output.model.vrm.emplace();
+    vrm.humanoid = prepare_humanoid(data, output, source);
+    vrm.meta = prepare_meta(data, member(source, "meta"));
+    visit_expressions(source, [&](const std::string& key, const Json& value) {
+        require(vrm.expressions.emplace(key, prepare_expression(data, value)).second,
+                "Duplicate VRM expression.");
+    });
+    if (source.contains("lookAt")) {
+        const auto& authored = object(source.at("lookAt"));
+        auto& look = vrm.look_at.emplace();
+        look.offset_from_head = json_vec3(authored, "offsetFromHeadBone");
+        look.type =
+            json_enum(authored, "type", std::array<std::string_view, 2>{"bone", "expression"},
+                      ModelLookAtType::Bone);
+        const auto range = [&](const char* key) {
+            const auto& value = optional_object(authored, key);
+            return PreparedLookAtRangeMap{
+                json_number(value, "inputMaxValue", 90),
+                json_number(value, "outputScale", look.type == ModelLookAtType::Bone ? 10 : 1)};
+        };
+        look.horizontal_inner = range("rangeMapHorizontalInner");
+        look.horizontal_outer = range("rangeMapHorizontalOuter");
+        look.vertical_down = range("rangeMapVerticalDown");
+        look.vertical_up = range("rangeMapVerticalUp");
+    }
+    if (source.contains("firstPerson"))
+        warn(output, "model.vrm_first_person_ignored", "VRM firstPerson metadata is ignored.");
+}
+
+void prepare_constraints(const cgltf_data& data, ModelPreparation& output)
+{
+    for (std::uint32_t node = 0; node < data.nodes_count; ++node) {
+        const auto& source = data.nodes[node];
+        const auto* extension =
+            find_extension(source.extensions, source.extensions_count, "VRMC_node_constraint");
+        if (!extension)
+            continue;
+        budget(output.model.constraints.size() < model_limits::constraints,
+               "VRM node constraint budget exceeded.");
+        const auto payload = extension_json(*extension);
+        const auto& constraints = object(member(payload, "constraint"));
+        require(unsigned(constraints.contains("roll")) + unsigned(constraints.contains("aim")) +
+                        unsigned(constraints.contains("rotation")) ==
+                    1,
+                "VRM node constraint must select exactly one type.");
+        PreparedModelConstraint constraint;
+        constraint.node = node;
+        const Json* value = nullptr;
+        if (constraints.contains("roll")) {
+            constraint.type = ModelConstraintType::Roll;
+            value = &constraints.at("roll");
+            member(*value, "rollAxis");
+            constraint.axis =
+                json_enum(*value, "rollAxis", std::array<std::string_view, 3>{"X", "Y", "Z"},
+                          ModelConstraintAxis::PositiveX);
+        } else if (constraints.contains("aim")) {
+            constraint.type = ModelConstraintType::Aim;
+            value = &constraints.at("aim");
+            member(*value, "aimAxis");
+            constraint.axis =
+                json_enum(*value, "aimAxis",
+                          std::array<std::string_view, 6>{"PositiveX", "PositiveY", "PositiveZ",
+                                                          "NegativeX", "NegativeY", "NegativeZ"},
+                          ModelConstraintAxis::PositiveX);
+        } else {
+            constraint.type = ModelConstraintType::Rotation;
+            value = &constraints.at("rotation");
+        }
+        constraint.source = json_index(*value, "source", data.nodes_count);
+        constraint.weight = json_number(*value, "weight", 1);
+        output.model.constraints.push_back(constraint);
+    }
+}
+
+std::vector<std::uint32_t> json_indices(const Json& source, const char* key, std::size_t count)
+{
+    std::vector<std::uint32_t> result;
+    const auto& values = optional_array(source, key);
+    require(values.size() <= count, "VRM index list exceeds its catalogue.");
+    std::set<std::uint32_t> unique;
+    for (const auto& value : values) {
+        const auto index = json_index(value, count);
+        require(unique.insert(index).second, "Duplicate VRM index.");
+        result.push_back(index);
+    }
+    return result;
+}
+
+PreparedSpringCollider prepare_collider(const cgltf_data& data, const Json& source)
+{
+    PreparedSpringCollider collider;
+    collider.node = json_index(source, "node", data.nodes_count);
+    const auto& extensions = optional_object(source, "extensions");
+    const bool extended = extensions.contains("VRMC_springBone_extended_collider");
+    const Json* shape = nullptr;
+    if (extended) {
+        const auto& extension = object(extensions.at("VRMC_springBone_extended_collider"));
+        require_version(extension);
+        shape = &object(member(extension, "shape"));
+    } else {
+        shape = &object(member(source, "shape"));
+    }
+    require(unsigned(shape->contains("sphere")) + unsigned(shape->contains("capsule")) +
+                    unsigned(shape->contains("plane")) ==
+                1,
+            "VRM collider must select exactly one shape.");
+    const Json* value = nullptr;
+    if (shape->contains("sphere")) {
+        value = &object(shape->at("sphere"));
+    } else if (shape->contains("capsule")) {
+        collider.type = ModelSpringColliderType::Capsule;
+        value = &object(shape->at("capsule"));
+        collider.tail = json_vec3(*value, "tail");
+    } else {
+        require(extended, "Plane collider requires VRMC_springBone_extended_collider.");
+        collider.type = ModelSpringColliderType::Plane;
+        value = &object(shape->at("plane"));
+        collider.normal = json_vec3(*value, "normal", {0, 0, 1});
+        const auto length = std::hypot(collider.normal.x, collider.normal.y, collider.normal.z);
+        require(std::abs(length - 1) <= 1e-3f, "VRM plane collider normal must be normalized.");
+    }
+    collider.offset = json_vec3(*value, "offset");
+    if (collider.type != ModelSpringColliderType::Plane) {
+        collider.radius = json_number(*value, "radius", 0);
+        collider.inside = json_bool(*value, "inside");
+        require(extended || !collider.inside,
+                "Inside collider requires the extended collider extension.");
+    }
+    return collider;
+}
+
+void prepare_springs(const cgltf_data& data, ModelPreparation& output, const Json& source)
+{
+    auto& bones = output.model.spring_bones.emplace();
+    const auto& colliders = optional_array(source, "colliders");
+    const auto& groups = optional_array(source, "colliderGroups");
+    const auto& springs = optional_array(source, "springs");
+    budget(colliders.size() <= model_limits::spring_colliders, "VRM collider budget exceeded.");
+    budget(groups.size() <= model_limits::spring_collider_groups,
+           "VRM collider group budget exceeded.");
+    budget(springs.size() <= model_limits::springs, "VRM spring budget exceeded.");
+    for (const auto& collider : colliders)
+        bones.colliders.push_back(prepare_collider(data, collider));
+    for (const auto& group : groups)
+        bones.collider_groups.push_back(
+            {json_string(group, "name"), json_indices(group, "colliders", bones.colliders.size())});
+    std::size_t joint_count = 0, pair_count = 0;
+    for (const auto& source_spring : springs) {
+        PreparedSpring spring;
+        spring.name = json_string(source_spring, "name");
+        if (source_spring.contains("center"))
+            spring.center = json_index(source_spring, "center", data.nodes_count);
+        spring.collider_groups = json_indices(source_spring, "colliderGroups", groups.size());
+        const auto& joints = optional_array(source_spring, "joints");
+        budget(joints.size() <= model_limits::spring_joints - joint_count,
+               "VRM spring joint budget exceeded.");
+        joint_count += joints.size();
+        for (const auto group : spring.collider_groups) {
+            pair_count += joints.size() * bones.collider_groups[group].colliders.size();
+            budget(pair_count <= model_limits::spring_interactions,
+                   "VRM expanded joint/collider pair budget exceeded.");
+        }
+        for (const auto& value : joints) {
+            spring.joints.push_back(
+                {json_index(value, "node", data.nodes_count), json_number(value, "hitRadius", 0),
+                 json_number(value, "stiffness", 1), json_number(value, "gravityPower", 0),
+                 json_vec3(value, "gravityDir", {0, -1, 0}),
+                 json_number(value, "dragForce", 0.5f)});
+        }
+        bones.springs.push_back(std::move(spring));
+    }
+}
+
+struct VrmaChannels {
+    std::map<std::uint32_t, std::string> expressions;
+    std::optional<std::uint32_t> look_at;
+    std::set<std::uint32_t> bones;
+};
+
+VrmaChannels prepare_vrma(const cgltf_data& data, ModelPreparation& output, const Json& source)
+{
+    auto& vrma = output.model.vrma.emplace();
+    vrma.humanoid = prepare_humanoid(data, output, source);
+    VrmaChannels channels;
+    for (const auto& [bone, entry] : vrma.humanoid.bones)
+        channels.bones.insert(entry.node);
+    visit_expressions(source, [&](const std::string& key, const Json& value) {
+        const auto node = json_index(value, "node", data.nodes_count);
+        require(!channels.bones.contains(node) && channels.expressions.emplace(node, key).second,
+                "VRMA expression nodes must be distinct from bone and other expression nodes.");
+    });
+    if (source.contains("lookAt")) {
+        channels.look_at = json_index(source.at("lookAt"), "node", data.nodes_count);
+        require(!channels.bones.contains(*channels.look_at) &&
+                    !channels.expressions.contains(*channels.look_at),
+                "VRMA look-at node must be distinct from bone and expression nodes.");
+    }
+    require(data.meshes_count == 0 && data.animations_count > 0,
+            "VRMA requires an animation-only source with animation tracks.");
+    return channels;
+}
+
+void prepare_clips(const cgltf_data& data, ModelPreparation& output,
+                   const std::optional<VrmaChannels>& vrma_channels)
 {
     budget(data.animations_count <= model_limits::clips, "Model clip budget exceeded.");
     if (!data.animations_count)
@@ -1273,6 +1850,8 @@ void prepare_clips(const cgltf_data& data, ModelPreparation& output)
         const auto& animation = data.animations[i];
         ModelClipMetadata clip;
         clip.name = name(animation.name);
+        PreparedVrmaClip vrma_clip;
+        vrma_clip.name = clip.name;
         clip.scene_roots.resize(data.scenes_count);
         std::set<std::pair<std::uint32_t, ModelChannelPath>> written;
         std::map<ModelMorphChannel, ModelMorphTrack> morph_tracks;
@@ -1297,7 +1876,25 @@ void prepare_clips(const cgltf_data& data, ModelPreparation& output)
             ModelClipChannel prepared{};
             prepared.node = index_of(data.nodes, channel.target_node);
             const bool morph = channel.target_path == cgltf_animation_path_type_weights;
-            require(morph || output.nodes[prepared.node].decomposable,
+            const std::string* vrma_expression = nullptr;
+            bool vrma_look_at = false;
+            if (vrma_channels) {
+                if (const auto found = vrma_channels->expressions.find(prepared.node);
+                    found != vrma_channels->expressions.end()) {
+                    vrma_expression = &found->second;
+                    require(channel.target_path == cgltf_animation_path_type_translation,
+                            "VRMA expression channels must animate translation.");
+                } else if (vrma_channels->look_at == prepared.node) {
+                    vrma_look_at = true;
+                    require(channel.target_path == cgltf_animation_path_type_rotation,
+                            "VRMA look-at channels must animate rotation.");
+                } else {
+                    require(vrma_channels->bones.contains(prepared.node) && !morph,
+                            "VRMA animation targets an unmapped node or invalid channel.");
+                }
+            }
+            require(morph || vrma_expression || vrma_look_at ||
+                        output.nodes[prepared.node].decomposable,
                     "TRS animation targets a sheared model node.");
             std::size_t components = 3;
             switch (channel.target_path) {
@@ -1370,7 +1967,41 @@ void prepare_clips(const cgltf_data& data, ModelPreparation& output)
                                            std::greater_equal<float>{}) == prepared.times.end(),
                     "Model clip keyframe times must be nonnegative and strictly increasing.");
             clip.duration = std::max(clip.duration, prepared.times.back());
-            if (morph) {
+            if (vrma_expression) {
+                PreparedVrmaExpressionTrack track;
+                track.expression = *vrma_expression;
+                track.interpolation = static_cast<ModelMorphInterpolation>(prepared.interpolation);
+                for (std::size_t k = 0; k < prepared.times.size(); ++k) {
+                    const auto offset = k * multiplier * 3;
+                    ModelMorphKeyframe key{prepared.times[k], prepared.values[offset]};
+                    if (multiplier == 3) {
+                        key.in_tangent = key.value;
+                        key.value = prepared.values[offset + 3];
+                        key.out_tangent = prepared.values[offset + 6];
+                    }
+                    require(key.value >= 0 && key.value <= 1,
+                            "VRMA expression X-translation must be in [0, 1].");
+                    track.keys.push_back(key);
+                }
+                vrma_clip.expressions.push_back(std::move(track));
+            } else if (vrma_look_at) {
+                auto& track = vrma_clip.look_at.emplace();
+                track.interpolation = static_cast<ModelMorphInterpolation>(prepared.interpolation);
+                for (std::size_t k = 0; k < prepared.times.size(); ++k) {
+                    const auto offset = k * multiplier * 4;
+                    const auto value = offset + (multiplier == 3 ? 4 : 0);
+                    PreparedVrmaRotationKey key{
+                        .time = prepared.times[k],
+                        .value = {prepared.values[value], prepared.values[value + 1],
+                                  prepared.values[value + 2], prepared.values[value + 3]}};
+                    if (multiplier == 3) {
+                        std::copy_n(prepared.values.begin() + offset, 4, key.in_tangent.begin());
+                        std::copy_n(prepared.values.begin() + offset + 8, 4,
+                                    key.out_tangent.begin());
+                    }
+                    track.keys.push_back(key);
+                }
+            } else if (morph) {
                 mark_root(node_roots[prepared.node]);
                 for (std::uint32_t target = 0; target < components; ++target) {
                     ModelMorphTrack track{
@@ -1398,6 +2029,17 @@ void prepare_clips(const cgltf_data& data, ModelPreparation& output)
         }
         for (auto& [channel, track] : morph_tracks)
             clip.morph_tracks.push_back(std::move(track));
+        if (vrma_channels) {
+            require(!clip.channels.empty() || !vrma_clip.expressions.empty() || vrma_clip.look_at,
+                    "VRMA clip has no channels.");
+            vrma_clip.duration = clip.duration;
+            if (!clip.channels.empty()) {
+                vrma_clip.model_clip = static_cast<std::uint32_t>(output.clips.size());
+                output.clips.push_back(std::move(clip));
+            }
+            output.model.vrma->clips.push_back(std::move(vrma_clip));
+            continue;
+        }
         require(!clip.channels.empty() || !clip.morph_tracks.empty(),
                 "Model clip has no channels.");
         for (std::size_t scene = 0; scene < clip.scene_roots.size(); ++scene)
@@ -1450,8 +2092,10 @@ ModelPreparation prepare(const fs::path& source, const fs::path& boundary)
     auto extension = source.extension().string();
     std::transform(extension.begin(), extension.end(), extension.begin(),
                    [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-    require(extension == ".gltf" || extension == ".glb", "Model source must be .gltf or .glb.");
-    const bool glb = extension == ".glb";
+    require(extension == ".gltf" || extension == ".glb" || extension == ".vrm" ||
+                extension == ".vrma",
+            "Model source must be .gltf, .glb, .vrm or .vrma.");
+    const bool glb = extension != ".gltf";
     const auto absolute = fs::absolute(source).lexically_normal();
     SourceReader reader{
         absolute.parent_path(), fs::canonical(boundary), glb, model_limits::source_bytes, {}};
@@ -1472,16 +2116,32 @@ ModelPreparation prepare(const fs::path& source, const fs::path& boundary)
     const auto supported = [](std::string_view extension_name) {
         return extension_name == "KHR_materials_unlit" ||
                extension_name == "KHR_texture_transform" ||
-               extension_name == "KHR_materials_emissive_strength";
+               extension_name == "KHR_materials_emissive_strength" ||
+               extension_name == "VRMC_vrm" || extension_name == "VRMC_vrm_animation" ||
+               extension_name == "VRMC_materials_mtoon" || extension_name == "VRMC_springBone" ||
+               extension_name == "VRMC_springBone_extended_collider" ||
+               extension_name == "VRMC_node_constraint";
     };
+    if (root_extension(*data, "VRM"))
+        reject("model.unsupported_vrm_version", "Legacy VRM 0.x is unsupported.");
+    const auto* vrm = root_extension(*data, "VRMC_vrm");
+    const auto* vrma = root_extension(*data, "VRMC_vrm_animation");
+    require(!(vrm && vrma), "Model cannot contain both VRM and VRMA root extensions.");
+    require(extension != ".vrm" || vrm, ".vrm requires VRMC_vrm 1.0.");
+    require(extension != ".vrma" || vrma, ".vrma requires VRMC_vrm_animation 1.0.");
+    output.model.animation_only = vrma != nullptr;
     for (std::size_t i = 0; i < data->extensions_required_count; ++i) {
         const std::string_view extension(data->extensions_required[i]);
+        if (extension == "VRM")
+            reject("model.unsupported_vrm_version", "Legacy VRM 0.x is unsupported.");
         if (!supported(extension))
             reject("model.unsupported_extension",
                    "Unsupported required glTF extension: " + std::string(extension));
     }
     for (std::size_t i = 0; i < data->extensions_used_count; ++i) {
         const std::string_view used(data->extensions_used[i]);
+        if (used == "VRM")
+            reject("model.unsupported_vrm_version", "Legacy VRM 0.x is unsupported.");
         require(used != "KHR_draco_mesh_compression" && used != "EXT_meshopt_compression",
                 "Compressed model geometry is unsupported.");
         if (!supported(used))
@@ -1517,10 +2177,18 @@ ModelPreparation prepare(const fs::path& source, const fs::path& boundary)
     prepare_geometry(*data, output);
     prepare_skins(*data, output);
     prepare_hierarchy(*data, output);
-    prepare_clips(*data, output);
     prepare_cameras(*data, output);
     prepare_images(*data, reader, output);
     prepare_materials(*data, output);
+    if (vrm)
+        prepare_vrm(*data, output, extension_json(*vrm));
+    std::optional<VrmaChannels> vrma_channels;
+    if (vrma)
+        vrma_channels = prepare_vrma(*data, output, extension_json(*vrma));
+    if (const auto* springs = root_extension(*data, "VRMC_springBone"))
+        prepare_springs(*data, output, extension_json(*springs));
+    prepare_constraints(*data, output);
+    prepare_clips(*data, output, vrma_channels);
     std::vector<std::vector<std::uint32_t>> mesh_slots;
     mesh_slots.reserve(output.model.meshes.size());
     for (const auto& mesh : output.model.meshes) {
@@ -1545,8 +2213,14 @@ ModelPreparation prepare(const fs::path& source, const fs::path& boundary)
     }
     require(cgltf_validate(data.get()) == cgltf_result_success, "Invalid glTF structure.");
     // The same structural contract is checked at preparation and at the eventual player boundary.
-    if (const auto checked = encode_prepared_model(output.model); !checked)
+    if (output.model.animation_only) {
+        require(validate_prepared_vrma_source(output.model, output.clips.size()),
+                "Invalid VRMA prepared data.");
+    } else if (const auto checked = encode_prepared_model(output.model); !checked) {
+        if (prepared_model_requires_vrm(output.model))
+            reject("model.invalid_source", checked.error().message);
         throw Failure{checked.error()};
+    }
     std::string fingerprint = output.source_hash;
     for (auto& [relative, dependency] : reader.dependencies) {
         fingerprint +=
@@ -1569,6 +2243,9 @@ resolve_model_occurrence(const ModelPreparation& model,
     const auto failure = [](std::string code, std::string message) {
         return Output::failure({std::move(code), std::move(message)});
     };
+    if (model.model.animation_only)
+        return failure("model.animation_only_asset",
+                       "Animation-only VRMA cannot be mounted as a Model.");
     const auto& source = model.binding_source;
     std::uint32_t scene_index;
     if (selectors.preview_scene) {
@@ -1740,6 +2417,9 @@ core::DiagnosticResult<ModelPreparation> prepare_model_source(const fs::path& so
         return Output::success(prepare(source, boundary));
     } catch (const Failure& failure) {
         return Output::failure(failure.diagnostic.with_context(path_text(source)));
+    } catch (const Json::exception& error) {
+        return Output::failure(
+            {"model.invalid_source", error.what(), core::ErrorSeverity::Error, path_text(source)});
     } catch (const std::exception& error) {
         return Output::failure({"model.source_read_failed", error.what(),
                                 core::ErrorSeverity::Error, path_text(source)});

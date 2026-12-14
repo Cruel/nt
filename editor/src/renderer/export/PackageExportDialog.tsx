@@ -602,10 +602,12 @@ export function PackageExportDialog({
           shaderVariants: platformRuntimeProfile?.shaderVariants ?? [],
           graphicsBackends: [],
           capabilities: derivedPlatformCapabilities(selectedPlatformProfile.target),
-          requiredFeatures: spatialRequiredFeatures(
-            Object.values(currentProject.stages ?? {}).map(({ data }) => data),
-            Object.values(currentProject.compositions ?? {}).map(({ data }) => data),
-          ),
+          requiredFeatures:
+            preview?.requiredFeatures ??
+            spatialRequiredFeatures(
+              Object.values(currentProject.stages ?? {}).map(({ data }) => data),
+              Object.values(currentProject.compositions ?? {}).map(({ data }) => data),
+            ),
         }),
       }))
     : [];

@@ -1274,7 +1274,8 @@ Result<CompiledProject, Diagnostics> CompiledProject::create(compiled::CompiledP
                                        input.material_interfaces, input.typography),
             motion_roots, composition_roots.value(), &asset_kinds, {}, global_resource_roots,
             input.interactables, input.archetypes, input.scenes, &input.localization,
-            compiled_model_ozz_resources(input.assets), input.characters);
+            compiled_model_ozz_resources(input.assets), input.characters,
+            compiled_model_vrm_resources(input.assets, input.material_interfaces));
         if (!graph)
             return Result<CompiledProject, Diagnostics>::failure(std::move(graph.error()));
         features = std::make_shared<const FeatureContractGraph>(std::move(graph.value()));

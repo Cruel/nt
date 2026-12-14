@@ -1050,6 +1050,8 @@ Json material_interfaces(const Json& project, Json* reactive_defaults = nullptr)
                                                                                  : Json(0.0);
             }
         Json interface{{"id", id}, {"role", preset->at("role")}, {"parameters", parameters}};
+        if (preset->at("id") == "engine-3d-mtoon")
+            interface["requiresModelVrm"] = true;
         auto shader_sources = preset->at("shader");
         for (auto it = chain.rbegin(); it != chain.rend(); ++it)
             for (const auto& [name, source] : object(**it, "shader").items()) {
@@ -2132,6 +2134,15 @@ pinned_model_attachment_lowerer(const Json& project, const std::filesystem::path
             found = cache.emplace(id, std::move(record)).first;
         }
         const auto& record = found->second;
+        if (authored.value("_modelCapabilities", false)) {
+            if (!prepared_model_requires_vrm(record.prepared.model))
+                return nullptr;
+            return Json{
+                {"animationOnly", record.prepared.model.animation_only},
+                {"hasBoneTracks", std::ranges::any_of(record.prepared.clips, [](const auto& clip) {
+                     return !clip.channels.empty();
+                 })}};
+        }
         const auto lower_occurrence = [&](const Json& authored,
                                           std::optional<std::uint32_t> forced_scene) -> Json {
             ModelOccurrenceSelectors selectors;

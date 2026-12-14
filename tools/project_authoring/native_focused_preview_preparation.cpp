@@ -1762,7 +1762,15 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
         const auto graph = core::FeatureContractGraph::compile(
             *typed.value().definitions, catalog, {}, override_roots, &kinds, {}, {}, {}, {}, {},
             typed.value().localization ? &*typed.value().localization : nullptr,
-            core::compiled_model_ozz_resources(typed_catalog.value().assets));
+            core::compiled_model_ozz_resources(typed_catalog.value().assets), {},
+            core::compiled_model_vrm_resources(
+                typed_catalog.value().assets,
+                typed.value().controllers
+                    ? std::span<const core::compiled::MaterialInterfaceResource>{typed.value()
+                                                                                     .controllers
+                                                                                     ->catalog
+                                                                                     .materials}
+                    : std::span<const core::compiled::MaterialInterfaceResource>{}));
         if (!graph)
             throw Failure(4, diagnostic_message(graph.error()));
         core::append_diagnostics(result.diagnostics,

@@ -494,6 +494,9 @@ set_property(SOURCE src/core/player_bootstrap.cpp src/stage_presentation.cpp
     src/render/bgfx/bgfx_typed_asset_loader.cpp src/core/model_ozz_evaluator.cpp src/core/model_ik_evaluator.cpp
     APPEND PROPERTY COMPILE_DEFINITIONS
     NOVELTEA_ENABLE_OZZ_ANIMATION=$<BOOL:${NOVELTEA_ENABLE_OZZ_ANIMATION}>)
+set_property(SOURCE src/core/player_bootstrap.cpp src/render/bgfx/bgfx_typed_asset_loader.cpp
+    APPEND PROPERTY COMPILE_DEFINITIONS
+    NOVELTEA_ENABLE_MODEL_VRM=$<BOOL:${NOVELTEA_ENABLE_MODEL_VRM}>)
 if(NOVELTEA_ENABLE_OZZ_ANIMATION)
     target_link_libraries(noveltea_engine PRIVATE noveltea_model_ozz)
 endif()

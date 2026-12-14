@@ -110,6 +110,11 @@ option(NOVELTEA_BUILD_SANDBOX "Build the sandbox application" ON)
 option(NOVELTEA_BUILD_EDITOR_PREVIEW "Build the Web-only editor preview application" OFF)
 option(NOVELTEA_BUILD_PLAYER "Build the release-facing player application" ON)
 option(NOVELTEA_ENABLE_MODEL_3D "Enable static 3D Model rendering" ON)
+option(NOVELTEA_ENABLE_MODEL_VRM "Enable VRM humanoid Model features"
+    ${NOVELTEA_ENABLE_MODEL_3D})
+if(NOVELTEA_ENABLE_MODEL_VRM AND NOT NOVELTEA_ENABLE_MODEL_3D)
+    message(FATAL_ERROR "VRM requires NOVELTEA_ENABLE_MODEL_3D")
+endif()
 option(NOVELTEA_ENABLE_OZZ_ANIMATION "Enable Ozz Model animation evaluator and offline converter"
     ${NOVELTEA_ENABLE_MODEL_3D})
 unset(NOVELTEA_OZZ_PRODUCTION_ENABLED CACHE)

@@ -3360,7 +3360,8 @@ std::optional<TypedFocusedControllerResources> decode_focused_controller_resourc
         compiled_feature_resources(catalog.assets, catalog.animations, catalog.layouts,
                                    catalog.materials, catalog.typography),
         {}, overrides, &asset_kinds, {}, {}, {}, {}, {}, &catalog.localization,
-        compiled_model_ozz_resources(catalog.assets));
+        compiled_model_ozz_resources(catalog.assets), {},
+        compiled_model_vrm_resources(catalog.assets, catalog.materials));
     if (!graph) {
         for (const auto& diagnostic : graph.error())
             decoder.error(diagnostic.code, diagnostic.message, path);

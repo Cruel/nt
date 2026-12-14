@@ -21,6 +21,62 @@ export const modelAssetInspectionSchema = z.object({
     .object({
       sourceRevision,
       defaultScene: index.nullable(),
+      animationOnly: z.boolean().optional(),
+      humanoid: z
+        .object({ bones: z.record(z.string(), index), restHipsHeight: z.number().finite() })
+        .optional(),
+      meta: z
+        .object({
+          name: z.string(),
+          version: z.string(),
+          authors: z.array(z.string()),
+          licenseUrl: z.string(),
+        })
+        .passthrough()
+        .optional(),
+      expressions: z
+        .array(
+          named.extend({
+            isBinary: z.boolean(),
+            morphBindCount: index,
+            colorBindCount: index,
+            textureBindCount: index,
+          }),
+        )
+        .optional(),
+      lookAt: z
+        .object({ type: z.enum(['bone', 'expression']) })
+        .passthrough()
+        .optional(),
+      springBones: z
+        .object({
+          springCount: index,
+          jointCount: index,
+          colliderCount: index,
+          colliderGroupCount: index,
+          interactionCount: index,
+        })
+        .optional(),
+      constraints: z
+        .array(
+          z.object({
+            node: index,
+            source: index,
+            weight: z.number(),
+            type: z.enum(['roll', 'aim', 'rotation']),
+          }),
+        )
+        .optional(),
+      vrmaClips: z
+        .array(
+          named.extend({
+            durationSeconds: z.number().nonnegative(),
+            hasBoneTracks: z.boolean(),
+            expressions: z.array(named.extend({ keyCount: index, interpolation: z.string() })),
+            lookAt: z.object({ keyCount: index, interpolation: z.string() }).optional(),
+          }),
+        )
+        .optional(),
       scenes: z.array(named.extend({ roots: z.array(index) })),
       nodes: z.array(
         named.extend({
@@ -82,6 +138,14 @@ export const modelAssetInspectionSchema = z.object({
           alphaMode: z.string(),
           doubleSided: z.boolean(),
           unlit: z.boolean().optional(),
+          mtoon: z
+            .object({
+              transparentWithZWrite: z.boolean(),
+              renderQueueOffsetNumber: z.number().int(),
+              textureSlots: z.record(z.string(), index),
+              outlineMode: z.enum(['none', 'worldCoordinates', 'screenCoordinates']),
+            })
+            .optional(),
           metallicFactor: z.number().finite().optional(),
           roughnessFactor: z.number().finite().optional(),
           normalScale: z.number().finite().optional(),

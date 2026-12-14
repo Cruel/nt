@@ -33,6 +33,13 @@ inline constexpr std::uint32_t skins = 64;
 inline constexpr std::uint32_t skin_joints = 256;
 inline constexpr std::uint32_t morph_targets = 64;
 inline constexpr std::uint32_t sparse_morph_deltas = 1048576;
+inline constexpr std::uint32_t humanoid_bones = 55;
+inline constexpr std::uint32_t springs = 64;
+inline constexpr std::uint32_t spring_joints = 256;
+inline constexpr std::uint32_t spring_colliders = 128;
+inline constexpr std::uint32_t spring_collider_groups = 64;
+inline constexpr std::uint32_t spring_interactions = 4096;
+inline constexpr std::uint32_t constraints = 256;
 inline constexpr float morph_delta_epsilon = 1e-6f;
 } // namespace model_limits
 
@@ -172,6 +179,45 @@ struct PreparedModelTextureSlot {
     bool operator==(const PreparedModelTextureSlot&) const = default;
 };
 
+enum class ModelMToonOutlineMode : std::uint8_t {
+    None,
+    WorldCoordinates,
+    ScreenCoordinates
+};
+
+struct PreparedModelMToon {
+    bool transparent_with_z_write = false;
+    std::int32_t render_queue_offset = 0;
+    Vec3 shade_color{1, 1, 1};
+    float shading_shift = 0;
+    float shading_shift_texture_scale = 1;
+    float shading_toony = 0.9f;
+    float gi_equalization = 0.9f;
+    Vec3 matcap_factor{1, 1, 1};
+    Vec3 parametric_rim_color{};
+    float rim_lighting_mix = 1;
+    float parametric_rim_fresnel_power = 5;
+    float parametric_rim_lift = 0;
+    ModelMToonOutlineMode outline_mode = ModelMToonOutlineMode::None;
+    float outline_width = 0;
+    Vec3 outline_color{};
+    float outline_lighting_mix = 1;
+    float uv_animation_scroll_x = 0;
+    float uv_animation_scroll_y = 0;
+    float uv_animation_rotation = 0;
+    std::optional<PreparedModelTextureSlot> shade_texture;
+    std::optional<PreparedModelTextureSlot> shading_shift_texture;
+    std::optional<PreparedModelTextureSlot> matcap_texture;
+    std::optional<PreparedModelTextureSlot> rim_texture;
+    std::optional<PreparedModelTextureSlot> outline_width_texture;
+    std::optional<PreparedModelTextureSlot> uv_animation_mask_texture;
+    static constexpr std::array texture_members{
+        &PreparedModelMToon::shade_texture,         &PreparedModelMToon::shading_shift_texture,
+        &PreparedModelMToon::matcap_texture,        &PreparedModelMToon::rim_texture,
+        &PreparedModelMToon::outline_width_texture, &PreparedModelMToon::uv_animation_mask_texture};
+    bool operator==(const PreparedModelMToon&) const = default;
+};
+
 enum class ModelTextureChannel : std::uint8_t {
     BaseColor,
     MetallicRoughness,
@@ -238,6 +284,7 @@ struct PreparedModelMaterial {
     std::optional<PreparedModelTextureSlot> normal_texture = std::nullopt;
     std::optional<PreparedModelTextureSlot> occlusion_texture = std::nullopt;
     std::optional<PreparedModelTextureSlot> emissive_texture = std::nullopt;
+    std::optional<PreparedModelMToon> mtoon = std::nullopt;
 
     static constexpr std::array texture_members{
         &PreparedModelMaterial::base_color_texture,
@@ -282,6 +329,324 @@ struct PreparedModelScene {
     bool operator==(const PreparedModelScene&) const = default;
 };
 
+// The VRM 1.0 bone vocabulary is shared by avatar and animation libraries.
+inline constexpr std::array<std::string_view, model_limits::humanoid_bones> humanoid_bone_names{
+    "hips",
+    "spine",
+    "chest",
+    "upperChest",
+    "neck",
+    "head",
+    "leftEye",
+    "rightEye",
+    "jaw",
+    "leftUpperLeg",
+    "leftLowerLeg",
+    "leftFoot",
+    "leftToes",
+    "rightUpperLeg",
+    "rightLowerLeg",
+    "rightFoot",
+    "rightToes",
+    "leftShoulder",
+    "leftUpperArm",
+    "leftLowerArm",
+    "leftHand",
+    "rightShoulder",
+    "rightUpperArm",
+    "rightLowerArm",
+    "rightHand",
+    "leftThumbMetacarpal",
+    "leftThumbProximal",
+    "leftThumbDistal",
+    "leftIndexProximal",
+    "leftIndexIntermediate",
+    "leftIndexDistal",
+    "leftMiddleProximal",
+    "leftMiddleIntermediate",
+    "leftMiddleDistal",
+    "leftRingProximal",
+    "leftRingIntermediate",
+    "leftRingDistal",
+    "leftLittleProximal",
+    "leftLittleIntermediate",
+    "leftLittleDistal",
+    "rightThumbMetacarpal",
+    "rightThumbProximal",
+    "rightThumbDistal",
+    "rightIndexProximal",
+    "rightIndexIntermediate",
+    "rightIndexDistal",
+    "rightMiddleProximal",
+    "rightMiddleIntermediate",
+    "rightMiddleDistal",
+    "rightRingProximal",
+    "rightRingIntermediate",
+    "rightRingDistal",
+    "rightLittleProximal",
+    "rightLittleIntermediate",
+    "rightLittleDistal"};
+
+inline constexpr std::array<std::string_view, 15> required_humanoid_bones{
+    "hips",         "spine",         "head",          "leftUpperLeg",  "leftLowerLeg",
+    "leftFoot",     "rightUpperLeg", "rightLowerLeg", "rightFoot",     "leftUpperArm",
+    "leftLowerArm", "leftHand",      "rightUpperArm", "rightLowerArm", "rightHand"};
+
+// Indexed by humanoid_bone_names. An omitted optional torso/shoulder/neck
+// bone resolves to the nearest mapped ancestor in this canonical hierarchy.
+inline constexpr std::array<std::string_view, model_limits::humanoid_bones> humanoid_bone_parents{
+    "",
+    "hips",
+    "spine",
+    "chest",
+    "upperChest",
+    "neck",
+    "head",
+    "head",
+    "head",
+    "hips",
+    "leftUpperLeg",
+    "leftLowerLeg",
+    "leftFoot",
+    "hips",
+    "rightUpperLeg",
+    "rightLowerLeg",
+    "rightFoot",
+    "upperChest",
+    "leftShoulder",
+    "leftUpperArm",
+    "leftLowerArm",
+    "upperChest",
+    "rightShoulder",
+    "rightUpperArm",
+    "rightLowerArm",
+    "leftHand",
+    "leftThumbMetacarpal",
+    "leftThumbProximal",
+    "leftHand",
+    "leftIndexProximal",
+    "leftIndexIntermediate",
+    "leftHand",
+    "leftMiddleProximal",
+    "leftMiddleIntermediate",
+    "leftHand",
+    "leftRingProximal",
+    "leftRingIntermediate",
+    "leftHand",
+    "leftLittleProximal",
+    "leftLittleIntermediate",
+    "rightHand",
+    "rightThumbMetacarpal",
+    "rightThumbProximal",
+    "rightHand",
+    "rightIndexProximal",
+    "rightIndexIntermediate",
+    "rightHand",
+    "rightMiddleProximal",
+    "rightMiddleIntermediate",
+    "rightHand",
+    "rightRingProximal",
+    "rightRingIntermediate",
+    "rightHand",
+    "rightLittleProximal",
+    "rightLittleIntermediate"};
+
+struct PreparedHumanoidBone {
+    std::uint32_t node = 0;
+    Quaternion rest_local_orientation;
+    Quaternion rest_world_orientation;
+    bool operator==(const PreparedHumanoidBone&) const = default;
+};
+
+struct PreparedHumanoidRig {
+    std::map<std::string, PreparedHumanoidBone, std::less<>> bones;
+    float rest_hips_height = 0;
+    bool operator==(const PreparedHumanoidRig&) const = default;
+};
+
+struct PreparedVrmMeta {
+    std::string name;
+    std::string version;
+    std::vector<std::string> authors;
+    std::string copyright_information;
+    std::string contact_information;
+    std::vector<std::string> references;
+    std::string third_party_licenses;
+    std::string license_url;
+    std::string avatar_permission = "onlyAuthor";
+    std::string commercial_usage = "personalNonProfit";
+    std::string credit_notation = "required";
+    std::string modification = "prohibited";
+    std::string other_license_url;
+    std::optional<std::uint32_t> thumbnail_image;
+    bool allow_excessively_violent_usage = false;
+    bool allow_excessively_sexual_usage = false;
+    bool allow_political_or_religious_usage = false;
+    bool allow_antisocial_or_hate_usage = false;
+    bool allow_redistribution = false;
+    bool operator==(const PreparedVrmMeta&) const = default;
+};
+
+enum class ModelExpressionOverride : std::uint8_t {
+    None,
+    Block,
+    Blend
+};
+enum class ModelExpressionColor : std::uint8_t {
+    Color,
+    EmissionColor,
+    ShadeColor,
+    MatcapColor,
+    RimColor,
+    OutlineColor
+};
+struct PreparedExpressionMorphBind {
+    std::uint32_t node = 0, target = 0;
+    float weight = 0;
+    bool operator==(const PreparedExpressionMorphBind&) const = default;
+};
+struct PreparedExpressionColorBind {
+    std::uint32_t material = 0;
+    ModelExpressionColor type = ModelExpressionColor::Color;
+    std::array<float, 4> target_value{};
+    bool operator==(const PreparedExpressionColorBind&) const = default;
+};
+struct PreparedExpressionTextureBind {
+    std::uint32_t material = 0;
+    Vec2 scale{1, 1};
+    Vec2 offset{};
+    bool operator==(const PreparedExpressionTextureBind&) const = default;
+};
+struct PreparedVrmExpression {
+    bool is_binary = false;
+    ModelExpressionOverride override_blink = ModelExpressionOverride::None;
+    ModelExpressionOverride override_look_at = ModelExpressionOverride::None;
+    ModelExpressionOverride override_mouth = ModelExpressionOverride::None;
+    std::vector<PreparedExpressionMorphBind> morph_binds;
+    std::vector<PreparedExpressionColorBind> color_binds;
+    std::vector<PreparedExpressionTextureBind> texture_binds;
+    bool operator==(const PreparedVrmExpression&) const = default;
+};
+enum class ModelLookAtType : std::uint8_t {
+    Bone,
+    Expression
+};
+struct PreparedLookAtRangeMap {
+    float input_max_degrees = 90;
+    float output_scale = 10;
+    bool operator==(const PreparedLookAtRangeMap&) const = default;
+};
+struct PreparedVrmLookAt {
+    Vec3 offset_from_head{};
+    ModelLookAtType type = ModelLookAtType::Bone;
+    PreparedLookAtRangeMap horizontal_inner, horizontal_outer, vertical_down, vertical_up;
+    bool operator==(const PreparedVrmLookAt&) const = default;
+};
+struct PreparedVrm {
+    PreparedHumanoidRig humanoid;
+    PreparedVrmMeta meta;
+    std::map<std::string, PreparedVrmExpression, std::less<>> expressions;
+    std::optional<PreparedVrmLookAt> look_at;
+    bool operator==(const PreparedVrm&) const = default;
+};
+
+struct PreparedVrmaExpressionTrack {
+    std::string expression;
+    ModelMorphInterpolation interpolation = ModelMorphInterpolation::Linear;
+    std::vector<ModelMorphKeyframe> keys;
+    bool operator==(const PreparedVrmaExpressionTrack&) const = default;
+};
+struct PreparedVrmaRotationKey {
+    float time = 0;
+    Quaternion value;
+    std::array<float, 4> in_tangent{};
+    std::array<float, 4> out_tangent{};
+    bool operator==(const PreparedVrmaRotationKey&) const = default;
+};
+struct PreparedVrmaLookAtTrack {
+    ModelMorphInterpolation interpolation = ModelMorphInterpolation::Linear;
+    std::vector<PreparedVrmaRotationKey> keys;
+    bool operator==(const PreparedVrmaLookAtTrack&) const = default;
+};
+struct PreparedVrmaClip {
+    std::string name;
+    float duration = 0;
+    // Only bone TRS channels require an Ozz archive.
+    std::optional<std::uint32_t> model_clip;
+    std::vector<PreparedVrmaExpressionTrack> expressions;
+    std::optional<PreparedVrmaLookAtTrack> look_at;
+    bool operator==(const PreparedVrmaClip&) const = default;
+};
+struct PreparedVrma {
+    PreparedHumanoidRig humanoid;
+    std::vector<PreparedVrmaClip> clips;
+    bool operator==(const PreparedVrma&) const = default;
+};
+
+enum class ModelConstraintType : std::uint8_t {
+    Roll,
+    Aim,
+    Rotation
+};
+enum class ModelConstraintAxis : std::uint8_t {
+    PositiveX,
+    PositiveY,
+    PositiveZ,
+    NegativeX,
+    NegativeY,
+    NegativeZ
+};
+struct PreparedModelConstraint {
+    std::uint32_t node = 0, source = 0;
+    ModelConstraintType type = ModelConstraintType::Rotation;
+    ModelConstraintAxis axis = ModelConstraintAxis::PositiveX;
+    float weight = 1;
+    bool operator==(const PreparedModelConstraint&) const = default;
+};
+
+enum class ModelSpringColliderType : std::uint8_t {
+    Sphere,
+    Capsule,
+    Plane
+};
+struct PreparedSpringCollider {
+    std::uint32_t node = 0;
+    ModelSpringColliderType type = ModelSpringColliderType::Sphere;
+    Vec3 offset{};
+    float radius = 0;
+    Vec3 tail{};
+    Vec3 normal{0, 1, 0};
+    bool inside = false;
+    bool operator==(const PreparedSpringCollider&) const = default;
+};
+struct PreparedSpringColliderGroup {
+    std::string name;
+    std::vector<std::uint32_t> colliders;
+    bool operator==(const PreparedSpringColliderGroup&) const = default;
+};
+struct PreparedSpringJoint {
+    std::uint32_t node = 0;
+    float hit_radius = 0;
+    float stiffness = 1;
+    float gravity_power = 0;
+    Vec3 gravity_direction{0, -1, 0};
+    float drag_force = 0.5f;
+    bool operator==(const PreparedSpringJoint&) const = default;
+};
+struct PreparedSpring {
+    std::string name;
+    std::optional<std::uint32_t> center;
+    std::vector<PreparedSpringJoint> joints;
+    std::vector<std::uint32_t> collider_groups;
+    bool operator==(const PreparedSpring&) const = default;
+};
+struct PreparedSpringBones {
+    std::vector<PreparedSpringCollider> colliders;
+    std::vector<PreparedSpringColliderGroup> collider_groups;
+    std::vector<PreparedSpring> springs;
+    bool operator==(const PreparedSpringBones&) const = default;
+};
+
 struct PreparedModel {
     std::optional<std::uint32_t> default_scene;
     std::vector<PreparedModelScene> scenes;
@@ -291,8 +656,15 @@ struct PreparedModel {
     std::vector<PreparedModelImage> images;
     std::vector<std::vector<std::byte>> clips;
     std::vector<PreparedModelSkin> skins = {};
+    std::optional<PreparedVrm> vrm = std::nullopt;
+    std::optional<PreparedVrma> vrma = std::nullopt;
+    std::optional<PreparedSpringBones> spring_bones = std::nullopt;
+    std::vector<PreparedModelConstraint> constraints = {};
+    bool animation_only = false;
     bool operator==(const PreparedModel&) const = default;
 };
+
+[[nodiscard]] bool prepared_model_requires_vrm(const PreparedModel& model);
 
 // Local bounds cover the geometry attached to the node, not its descendants.
 [[nodiscard]] std::optional<PreparedModelBounds>

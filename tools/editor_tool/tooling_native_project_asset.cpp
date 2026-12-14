@@ -104,7 +104,7 @@ std::string kind(const fs::path& path)
           {"font", {".ttf", ".otf", ".woff", ".woff2"}},
           {"audio", {".mp3", ".ogg", ".wav", ".flac", ".m4a"}},
           {"video", {".mp4", ".webm", ".mkv", ".mov", ".m4v"}},
-          {"model", {".glb", ".gltf"}},
+          {"model", {".glb", ".gltf", ".vrm", ".vrma"}},
           {"text", {".txt", ".md", ".rml", ".rcss", ".css"}},
           {"data", {".json", ".toml", ".yaml", ".yml", ".csv"}}})
         if (suffixes.contains(extension))
@@ -167,12 +167,13 @@ std::string mime(const fs::path& path)
     std::transform(ext.begin(), ext.end(), ext.begin(),
                    [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
     static const std::map<std::string, std::string> types{
-        {".png", "image/png"},    {".jpg", "image/jpeg"},        {".jpeg", "image/jpeg"},
-        {".webp", "image/webp"},  {".gif", "image/gif"},         {".svg", "image/svg+xml"},
-        {".ttf", "font/ttf"},     {".otf", "font/otf"},          {".woff", "font/woff"},
-        {".woff2", "font/woff2"}, {".mp3", "audio/mpeg"},        {".ogg", "audio/ogg"},
-        {".wav", "audio/wav"},    {".lua", "text/x-lua"},        {".json", "application/json"},
-        {".txt", "text/plain"},   {".glb", "model/gltf-binary"}, {".gltf", "model/gltf+json"}};
+        {".png", "image/png"},         {".jpg", "image/jpeg"},        {".jpeg", "image/jpeg"},
+        {".webp", "image/webp"},       {".gif", "image/gif"},         {".svg", "image/svg+xml"},
+        {".ttf", "font/ttf"},          {".otf", "font/otf"},          {".woff", "font/woff"},
+        {".woff2", "font/woff2"},      {".mp3", "audio/mpeg"},        {".ogg", "audio/ogg"},
+        {".wav", "audio/wav"},         {".lua", "text/x-lua"},        {".json", "application/json"},
+        {".txt", "text/plain"},        {".glb", "model/gltf-binary"}, {".gltf", "model/gltf+json"},
+        {".vrm", "model/gltf-binary"}, {".vrma", "model/gltf-binary"}};
     const auto it = types.find(ext);
     return it == types.end() ? "" : it->second;
 }
@@ -991,6 +992,7 @@ Json native_project_asset_import(const Json& request, ProjectSession& session, c
         }
         std::vector<PlannedImport> planned;
         Json outputs = Json::array();
+        Json import_diagnostics = Json::array();
         std::set<fs::path> seen_sources;
         std::set<std::string> planned_destinations;
         std::map<std::string, std::size_t> planned_records_by_path;
@@ -1197,13 +1199,15 @@ Json native_project_asset_import(const Json& request, ProjectSession& session, c
                     for (std::size_t index = 0; index < bindings.size(); ++index) {
                         binding_keys.insert(bindings[index].at("bindingKey").get<std::string>());
                         if (bindings[index].at("kind") == "material") {
-                            const auto material = resolved[index].at("resolvedIndex").get<std::uint32_t>();
-                            existing_material_bindings.emplace(
-                                material, index);
-                            const auto channels = bindings[index].value("textureOverrides", Json::object());
+                            const auto material =
+                                resolved[index].at("resolvedIndex").get<std::uint32_t>();
+                            existing_material_bindings.emplace(material, index);
+                            const auto channels =
+                                bindings[index].value("textureOverrides", Json::object());
                             for (const auto& [name, image] : channels.items()) {
                                 (void)image;
-                                if (const auto channel = noveltea::core::parse_model_texture_channel(name))
+                                if (const auto channel =
+                                        noveltea::core::parse_model_texture_channel(name))
                                     linked_channels.emplace(material, *channel);
                             }
                         }
@@ -1307,7 +1311,8 @@ Json native_project_asset_import(const Json& request, ProjectSession& session, c
                          ++material) {
                         const auto& source_material = model->model.materials[material];
                         for (const auto channel : noveltea::core::model_texture_channels) {
-                            if (source_material.unlit && channel != noveltea::core::ModelTextureChannel::BaseColor)
+                            if (source_material.unlit &&
+                                channel != noveltea::core::ModelTextureChannel::BaseColor)
                                 continue;
                             const auto& slot = source_material.texture(channel);
                             if (slot && !linked_channels.contains({material, channel}))
@@ -1336,19 +1341,22 @@ Json native_project_asset_import(const Json& request, ProjectSession& session, c
                     const auto& source_material = model->model.materials[index];
                     Json textures = Json::object();
                     for (const auto channel : noveltea::core::model_texture_channels) {
-                        if (source_material.unlit && channel != noveltea::core::ModelTextureChannel::BaseColor)
+                        if (source_material.unlit &&
+                            channel != noveltea::core::ModelTextureChannel::BaseColor)
                             continue;
                         const auto& slot = source_material.texture(channel);
                         if (slot && image_ids.contains(slot->image) &&
                             !linked_channels.contains({static_cast<std::uint32_t>(index), channel}))
-                            textures[std::string(noveltea::core::model_texture_channel_name(channel))] = image_ids.at(slot->image);
+                            textures[std::string(noveltea::core::model_texture_channel_name(
+                                channel))] = image_ids.at(slot->image);
                     }
                     if (textures.empty())
                         continue;
                     auto next = material_binding(*model, index, textures);
                     if (const auto existing = existing_material_bindings.find(index);
                         existing != existing_material_bindings.end()) {
-                        auto merged = bindings[existing->second].value("textureOverrides", Json::object());
+                        auto merged =
+                            bindings[existing->second].value("textureOverrides", Json::object());
                         const auto previous = merged;
                         for (const auto& [channel, image] : textures.items())
                             if (!merged.contains(channel))
@@ -1414,8 +1422,14 @@ Json native_project_asset_import(const Json& request, ProjectSession& session, c
                        {"kind", classification},
                        {"contentHash", revision},
                        {"alreadyImported", existing_model != nullptr}};
-            if (model)
+            if (model) {
                 entry["sourceRevision"] = model->binding_source.source_revision;
+                for (const auto& warning : model->diagnostics)
+                    import_diagnostics.push_back({{"code", warning.code},
+                                                  {"severity", "warning"},
+                                                  {"path", "/assets/" + id + "/data/source/path"},
+                                                  {"message", warning.message}});
+            }
             if (generated)
                 entry["outputId"] = item["outputId"];
             if (image) {
@@ -1434,7 +1448,7 @@ Json native_project_asset_import(const Json& request, ProjectSession& session, c
             }
         }
         Json success{{"ok", true},
-                     {"diagnostics", Json::array()},
+                     {"diagnostics", std::move(import_diagnostics)},
                      {"fields", {{"dryRun", dry_run}, {"assets", outputs}}}};
         if (dry_run || planned.empty())
             return success;

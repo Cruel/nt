@@ -4,6 +4,7 @@
 #include <noveltea/core/player_bootstrap.hpp>
 #include <noveltea/core/shader_binary_integrity.hpp>
 #include <noveltea/core/compiled_project_codec.hpp>
+#include <noveltea/core/prepared_model_codec.hpp>
 
 #include <nlohmann/json.hpp>
 
@@ -1041,6 +1042,16 @@ bool pinned_package_inputs_current(const std::filesystem::path& root, const Json
             const auto bytes = read_text(path);
             if (!bytes || sha256_prefixed(*bytes) != expected)
                 return false;
+            // A valid digest from the prior V1 layout is not current
+            // preparation evidence. Reject it at the cache owner, before export.
+            if (entry.contains("packagePath") && entry["packagePath"].is_string()) {
+                const auto& packaged = entry["packagePath"].get_ref<const std::string&>();
+                if (packaged.starts_with("assets/.prepared-models/") &&
+                    packaged.ends_with("/model.ntpm") &&
+                    !noveltea::core::prepared_model_has_current_layout(
+                        std::as_bytes(std::span(*bytes))))
+                    return false;
+            }
         }
         return true;
     };

@@ -536,9 +536,13 @@ void lower_controller_model_catalogs(Json& assets, const Json& spatial,
                                      const ModelAttachmentLowerer& lower_model)
 {
     std::set<std::string> models;
+    std::set<std::string> referenced_assets;
     std::set<std::string> compositions;
     const auto visit = [&](const auto& self, const Json& value) -> void {
         if (value.is_object()) {
+            if (value.contains("kind") && value.at("kind") == "asset" && value.contains("id") &&
+                value.at("id").is_string())
+                referenced_assets.insert(value.at("id").get<std::string>());
             if (const auto controller = value.find("controller"); controller != value.end())
                 for (const auto* family : {"dependencies", "inferredDependencies"})
                     if (const auto deps = controller->find(family); deps != controller->end()) {
@@ -558,7 +562,7 @@ void lower_controller_model_catalogs(Json& assets, const Json& spatial,
             for (const auto& child : value)
                 self(self, child);
     };
-    for (const auto* field : {"stages", "compositions"})
+    for (const auto* field : {"stages", "compositions", "definitions", "archetypes", "scenes"})
         if (spatial.contains(field))
             visit(visit, spatial.at(field));
     const auto collect_character = [&](const Json& character) {
@@ -607,7 +611,22 @@ void lower_controller_model_catalogs(Json& assets, const Json& spatial,
     }
     for (auto& asset : assets) {
         const auto id = asset.at("id").get<std::string>();
-        if (asset.at("kind") != "model" || !models.contains(id))
+        if (asset.at("kind") != "model" ||
+            (!models.contains(id) && !referenced_assets.contains(id)))
+            continue;
+        const auto reference = Json{{"asset", {{"$ref", {{"collection", "assets"}, {"id", id}}}}}};
+        const auto path = "/assets/" + id + "/data";
+        if (lower_model) {
+            auto request = reference;
+            request["_modelCapabilities"] = true;
+            auto capabilities = lower_model(request, path);
+            if (!capabilities.is_null()) {
+                asset["modelVrm"] = std::move(capabilities);
+                if (asset["modelVrm"].at("animationOnly") == true)
+                    continue;
+            }
+        }
+        if (!models.contains(id))
             continue;
         if (!lower_model)
             throw NativeCompileDiagnostic(

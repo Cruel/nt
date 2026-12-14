@@ -993,7 +993,8 @@ detail::decode_material_interface(Decoder& decoder, const nlohmann::json& item,
                                   const std::string& pointer)
 {
     if (!decoder.object(item, pointer,
-                        {"id", "parameters", "role", "textureAssets", "modelTextureChannels"}))
+                        {"id", "parameters", "role", "textureAssets", "modelTextureChannels",
+                         "requiresModelVrm"}))
         return std::nullopt;
     const auto* id_value = decoder.member(item, "id", pointer);
     const auto* role_value = decoder.member(item, "role", pointer);
@@ -1095,10 +1096,20 @@ detail::decode_material_interface(Decoder& decoder, const nlohmann::json& item,
             return std::nullopt;
         }
     }
+    bool requires_vrm = false;
+    if (const auto it = item.find("requiresModelVrm"); it != item.end()) {
+        const auto required = decoder.boolean(*it, pointer_child(pointer, "requiresModelVrm"));
+        if (!required || !*required || role != MaterialRole::Engine3D) {
+            decoder.error(k_code_type, "Invalid Engine3D VRM capability.",
+                          pointer_child(pointer, "requiresModelVrm"));
+            return std::nullopt;
+        }
+        requires_vrm = true;
+    }
     return id && role && parameters
-               ? std::optional<MaterialInterfaceResource>(
-                     MaterialInterfaceResource{std::move(*id), *role, std::move(*parameters),
-                                               std::move(textures), std::move(channels)})
+               ? std::optional<MaterialInterfaceResource>(MaterialInterfaceResource{
+                     std::move(*id), *role, std::move(*parameters), std::move(textures),
+                     std::move(channels), requires_vrm})
                : std::nullopt;
 }
 

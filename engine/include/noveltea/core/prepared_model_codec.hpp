@@ -29,6 +29,9 @@ encode_morph_only_model_clip(std::uint32_t nodes, std::span<const ModelMorphTrac
 inline constexpr std::uint32_t prepared_model_version = 1;
 inline constexpr std::size_t prepared_model_max_artifact_bytes = 256 * 1024 * 1024;
 
+// Cheap cache admission check; full decoding still validates the payload.
+[[nodiscard]] bool prepared_model_has_current_layout(std::span<const std::byte> bytes);
+
 // Encoded texture headers are validated before either host or player decodes
 // pixels. The independent raster budget also covers highly compressed images.
 inline constexpr std::size_t model_decoded_image_bytes = 256 * 1024 * 1024;
@@ -45,5 +48,9 @@ inspect_model_image_header(std::span<const std::byte> bytes, std::string_view mi
 encode_prepared_model(const PreparedModel& model);
 [[nodiscard]] DiagnosticResult<PreparedModel>
 decode_prepared_model(std::span<const std::byte> bytes);
+
+// Host source validation before the offline converter creates the bone TRS archives.
+[[nodiscard]] bool validate_prepared_vrma_source(const PreparedModel& model,
+                                                 std::size_t pending_trs_clips);
 
 } // namespace noveltea::core

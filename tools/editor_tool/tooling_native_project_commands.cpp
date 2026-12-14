@@ -530,8 +530,13 @@ Json operate(const Json& request)
         return with_diagnostics(std::move(result));
     }
 
-    if (action == "asset-import" || action == "comfyui-assets")
-        return with_diagnostics(native_project_asset_import(request, *session, root));
+    if (action == "asset-import" || action == "comfyui-assets") {
+        auto imported = native_project_asset_import(request, *session, root);
+        if (imported.value("ok", false))
+            for (const auto& finding : imported.value("diagnostics", Json::array()))
+                authoring_diagnostics.push_back(finding);
+        return with_diagnostics(std::move(imported));
+    }
 
     if (action == "entity-inspect") {
         if (!request.contains("collection") || !request.at("collection").is_string() ||

@@ -1308,6 +1308,10 @@ private:
                         if (!resource || resource->kind != AssetKind::Model)
                             error("model.asset_kind", "Model must reference a Model Asset.",
                                   location + "/model/asset");
+                        else if (resource->model_vrm && resource->model_vrm->animation_only)
+                            error("model.animation_only_asset",
+                                  "Animation-only VRMA cannot be mounted.",
+                                  location + "/model/asset");
                         for (const auto& clip : model->initial_clips)
                             if (clip.clip_asset) {
                                 const auto* external = asset(*clip.clip_asset);
@@ -3118,6 +3122,11 @@ private:
                                                 const std::string& path)
     {
         const auto* resource = asset(profile.asset);
+        if (resource && resource->model_vrm && resource->model_vrm->animation_only) {
+            error("model.animation_only_asset", "Animation-only VRMA cannot be mounted.",
+                  path + "/asset");
+            return std::nullopt;
+        }
         if (!resource || resource->kind != AssetKind::Model || !resource->model_spawn) {
             error("character.model.asset", "Model Character requires a prepared Model Asset.",
                   path + "/asset");

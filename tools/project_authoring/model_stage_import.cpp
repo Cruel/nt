@@ -70,6 +70,8 @@ Result fail(std::string code, std::string message)
 core::DiagnosticResult<ModelStageImportPlan>
 plan_model_stage_import(const ModelPreparation& model, const ModelStageImportRequest& request)
 {
+    if (model.model.animation_only)
+        return fail("model.animation_only_asset", "Animation-only VRMA cannot be mounted.");
     const auto scene = resolve_model_scene(model.binding_source, model.model.default_scene,
                                            request.scene, request.scene_ordinal);
     if (!scene)

@@ -231,6 +231,7 @@ void prepare_runtime_models(Json& artifact, const Json& project, const Json& rev
                                     : std::map<std::string, std::string>{};
         auto* cache = working ? working->models : nullptr;
         Json physical_files;
+        Json attribution;
         if (cache) {
             const auto found = cache->entries.find(id);
             if (found != cache->entries.end() && found->second.source_path == source_path &&
@@ -243,6 +244,7 @@ void prepare_runtime_models(Json& artifact, const Json& project, const Json& rev
                 // Final package proof below verifies the generated files'
                 // cryptographic hashes before any bytes can be leased.
                 physical_files = found->second.files;
+                attribution = found->second.attribution;
                 runtime_preparation_count(RuntimePreparationMetric::runtimeModelCacheHits);
             }
         }
@@ -266,6 +268,22 @@ void prepare_runtime_models(Json& artifact, const Json& project, const Json& rev
                 if (consumed != hashes)
                     throw PreparationError("model.source_revision", owner,
                                            "Model bytes changed during preparation.");
+            }
+            if (prepared.model.vrm) {
+                const auto& meta = prepared.model.vrm->meta;
+                std::string authors;
+                for (const auto& author : meta.authors) {
+                    if (!authors.empty())
+                        authors += ", ";
+                    authors += author;
+                }
+                attribution = {{"code", "model.vrm_attribution"},
+                               {"severity", "info"},
+                               {"category", "Assets"},
+                               {"path", owner},
+                               {"message", meta.name + " — " + authors + " (" + meta.license_url + ")"},
+                               {"boundaries", Json::array({"authoring", "runtime-package"})},
+                               {"ownerPaths", Json::array({owner})}};
             }
             auto files = authoring::prepare_model_files(id, prepared);
             if (!files)
@@ -292,9 +310,11 @@ void prepare_runtime_models(Json& artifact, const Json& project, const Json& rev
                 if (!cache->entries.contains(id) && cache->entries.size() >= max_model_entries)
                     cache->entries.erase(cache->entries.begin());
                 cache->entries.insert_or_assign(
-                    id, WorkingRuntimeModelCache::Entry{source_path, hashes, physical_files});
+                    id, WorkingRuntimeModelCache::Entry{source_path, hashes, physical_files, attribution});
             }
         }
+        if (!attribution.is_null())
+            artifact["diagnostics"].push_back(std::move(attribution));
         if (physical_files.empty() ||
             package_path != physical_files.front().at("packagePath").get<std::string>())
             throw PreparationError("model.staging_path", owner,

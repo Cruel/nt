@@ -159,6 +159,7 @@ const exportSummarySchema = z
       .object({ projectName: z.string(), projectVersion: z.string(), entryCount: revision })
       .strict(),
     fileCount: revision,
+    requiredFeatures: z.array(z.string()),
     excludedUnusedAssetCount: revision,
     localization: z
       .object({

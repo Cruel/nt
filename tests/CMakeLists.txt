@@ -193,7 +193,8 @@ target_compile_definitions(noveltea_content_tests PRIVATE
 )
 set_property(SOURCE core/player_bootstrap_tests.cpp APPEND PROPERTY COMPILE_DEFINITIONS
     NOVELTEA_ENABLE_MODEL_3D=$<BOOL:${NOVELTEA_ENABLE_MODEL_3D}>
-    NOVELTEA_ENABLE_OZZ_ANIMATION=$<BOOL:${NOVELTEA_ENABLE_OZZ_ANIMATION}>)
+    NOVELTEA_ENABLE_OZZ_ANIMATION=$<BOOL:${NOVELTEA_ENABLE_OZZ_ANIMATION}>
+    NOVELTEA_ENABLE_MODEL_VRM=$<BOOL:${NOVELTEA_ENABLE_MODEL_VRM}>)
 target_link_libraries(noveltea_content_tests PRIVATE
     noveltea_content
     noveltea_domain
@@ -208,6 +209,19 @@ if(TARGET noveltea_shader_tooling)
 endif()
 if(TARGET noveltea_model_preparation)
     target_link_libraries(noveltea_content_tests PRIVATE noveltea_model_preparation)
+    find_package(Python3 COMPONENTS Interpreter REQUIRED)
+    set(vrm_fixture_dir "${CMAKE_CURRENT_BINARY_DIR}/vrm-fixtures")
+    add_custom_command(
+        OUTPUT "${vrm_fixture_dir}/avatar.vrm" "${vrm_fixture_dir}/animation.vrma"
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/native_cli/procedural_vrm_fixtures.py"
+                "${vrm_fixture_dir}"
+        DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/native_cli/procedural_vrm_fixtures.py"
+        VERBATIM)
+    add_custom_target(noveltea_vrm_fixtures DEPENDS
+        "${vrm_fixture_dir}/avatar.vrm" "${vrm_fixture_dir}/animation.vrma")
+    add_dependencies(noveltea_content_tests noveltea_vrm_fixtures)
+    target_compile_definitions(noveltea_content_tests PRIVATE
+        NOVELTEA_VRM_FIXTURE_DIR="${vrm_fixture_dir}")
 endif()
 catch_discover_tests(noveltea_content_tests)
 

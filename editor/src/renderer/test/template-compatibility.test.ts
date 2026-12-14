@@ -51,6 +51,19 @@ const profile = parsePlatformExportProfile({
 });
 
 describe('template compatibility', () => {
+  it('requires VRM only for referenced humanoid model resources', () => {
+    const assets = {
+      avatar: { modelVrm: { hasBoneTracks: false } },
+      animated: { modelVrm: { hasBoneTracks: true } },
+    };
+    expect(spatialRequiredFeatures([], [], assets)).toEqual([]);
+    expect(
+      spatialRequiredFeatures([], [{ nodes: [{ model: { asset: { id: 'avatar' } } }] }], assets),
+    ).toEqual(['model-3d', 'model-3d-vrm', 'spatial-3d']);
+    expect(
+      spatialRequiredFeatures([], [{ nodes: [{ model: { asset: { id: 'animated' } } }] }], assets),
+    ).toEqual(['model-3d', 'model-3d-ozz', 'model-3d-vrm', 'spatial-3d']);
+  });
   it('accepts a complete match', () =>
     expect(
       evaluateTemplateCompatibility(descriptor, {

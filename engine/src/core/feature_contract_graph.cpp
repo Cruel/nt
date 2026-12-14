@@ -535,7 +535,9 @@ std::set<FeatureResource>
 compiled_model_ozz_resources(std::span<const compiled::AssetResource> assets)
 {
     std::set<FeatureResource> result;
-    for (const auto& asset : assets)
+    for (const auto& asset : assets) {
+        if (asset.model_vrm && asset.model_vrm->has_bone_tracks)
+            result.emplace(asset.id);
         if (asset.model_spawn && !asset.model_spawn->scenes.empty()) {
             const auto& model = asset.model_spawn->scenes.front().model;
             if (model.playback_catalog
@@ -544,6 +546,21 @@ compiled_model_ozz_resources(std::span<const compiled::AssetResource> assets)
                     : model.ozz_clip_count > 0)
                 result.emplace(asset.id);
         }
+    }
+    return result;
+}
+
+std::set<FeatureResource>
+compiled_model_vrm_resources(std::span<const compiled::AssetResource> assets,
+                             std::span<const compiled::MaterialInterfaceResource> materials)
+{
+    std::set<FeatureResource> result;
+    for (const auto& asset : assets)
+        if (asset.model_vrm)
+            result.emplace(asset.id);
+    for (const auto& material : materials)
+        if (material.requires_model_vrm)
+            result.emplace(material.id);
     return result;
 }
 
@@ -557,7 +574,8 @@ Result<FeatureContractGraph, Diagnostics> FeatureContractGraph::compile(
     std::span<const compiled::ArchetypeDefinition> archetypes,
     std::span<const compiled::SceneDefinition> scenes, const compiled::Localization* localization,
     const std::set<FeatureResource>& model_ozz_resources,
-    std::span<const compiled::CharacterDefinition> characters)
+    std::span<const compiled::CharacterDefinition> characters,
+    const std::set<FeatureResource>& model_vrm_resources)
 {
     FeatureContractGraph graph;
     if (localization)
@@ -579,7 +597,9 @@ Result<FeatureContractGraph, Diagnostics> FeatureContractGraph::compile(
     std::vector<FeatureDependency> declared;
     for (const auto& [key, edges] : resources) {
         auto& node = graph.m_nodes[dependency(key)];
-        node.requires_spatial_3d = spatial_3d_resources.contains(key);
+        node.requires_model_vrm = model_vrm_resources.contains(key);
+        node.requires_spatial_3d = spatial_3d_resources.contains(key) || node.requires_model_vrm;
+        node.requires_model_3d = node.requires_model_vrm;
         if (assets)
             if (const auto* asset = std::get_if<AssetId>(&key))
                 if (const auto found = assets->find(*asset);
@@ -1155,8 +1175,11 @@ Result<FeatureContractGraph, Diagnostics> FeatureContractGraph::compile(
             candidate.value().required_features.emplace(model_3d_feature);
         if (effective.requires_model_ozz)
             candidate.value().required_features.emplace(model_ozz_feature);
-        if (effective.requires_model_vrm)
+        if (effective.requires_model_vrm) {
             candidate.value().required_features.emplace(model_vrm_feature);
+            candidate.value().required_features.emplace(model_3d_feature);
+            candidate.value().required_features.emplace(spatial_3d_feature);
+        }
         graph.m_shadow_caster_materials.insert(effective.shadow_caster_materials.begin(),
                                                effective.shadow_caster_materials.end());
         graph.m_effective_stages.emplace(id, std::move(candidate.value()));
@@ -1208,8 +1231,11 @@ FeatureContractGraph::closure(std::span<const FeatureDependency> roots,
             result.required_features.emplace(model_3d_feature);
         if (found->second.requires_model_ozz)
             result.required_features.emplace(model_ozz_feature);
-        if (found->second.requires_model_vrm)
+        if (found->second.requires_model_vrm) {
             result.required_features.emplace(model_vrm_feature);
+            result.required_features.emplace(model_3d_feature);
+            result.required_features.emplace(spatial_3d_feature);
+        }
         result.explicit_region_masks.insert(found->second.explicit_region_masks.begin(),
                                             found->second.explicit_region_masks.end());
         result.region_highlight_masks.insert(found->second.region_highlight_masks.begin(),
@@ -1399,8 +1425,11 @@ FeatureContractGraph::mounted_readiness(const StageSnapshot& snapshot) const
         result.value().required_features.emplace(model_3d_feature);
     if (effective.requires_model_ozz)
         result.value().required_features.emplace(model_ozz_feature);
-    if (effective.requires_model_vrm)
+    if (effective.requires_model_vrm) {
         result.value().required_features.emplace(model_vrm_feature);
+        result.value().required_features.emplace(model_3d_feature);
+        result.value().required_features.emplace(spatial_3d_feature);
+    }
     if (!std::ranges::includes(m_declared.required_features, result.value().required_features))
         return graph_error<FeatureClosure>("spatial.unadmitted_feature",
                                            "Mounted candidate requires an undeclared feature");

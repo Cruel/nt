@@ -150,13 +150,18 @@ bool verify_manifest(std::span<const std::byte> bytes, PlayerBootstrapResult& re
 
 std::span<const std::string> player_compiled_features() noexcept
 {
-#if NOVELTEA_ENABLE_MODEL_3D && NOVELTEA_ENABLE_OZZ_ANIMATION
-    static const std::array<std::string, 3> features{"spatial-3d", "model-3d", "model-3d-ozz"};
-#elif NOVELTEA_ENABLE_MODEL_3D
-    static const std::array<std::string, 2> features{"spatial-3d", "model-3d"};
-#else
-    static const std::array<std::string, 1> features{"spatial-3d"};
+    static const std::string features[] = {
+        "spatial-3d",
+#if NOVELTEA_ENABLE_MODEL_3D
+        "model-3d",
 #endif
+#if NOVELTEA_ENABLE_OZZ_ANIMATION
+        "model-3d-ozz",
+#endif
+#if NOVELTEA_ENABLE_MODEL_VRM
+        "model-3d-vrm",
+#endif
+    };
     return features;
 }
 

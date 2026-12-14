@@ -293,6 +293,11 @@ struct LocalizedAssetRealization {
     std::optional<AssetId> asset;
     bool operator==(const LocalizedAssetRealization&) const = default;
 };
+struct ModelVrmCapabilities {
+    bool animation_only = false;
+    bool has_bone_tracks = false;
+    bool operator==(const ModelVrmCapabilities&) const = default;
+};
 struct AssetResource {
     AssetId id;
     AssetKind kind;
@@ -304,6 +309,7 @@ struct AssetResource {
     std::vector<LocalizedAssetRealization> localized;
     std::optional<AudioLoopRange> audio_loop = std::nullopt;
     std::shared_ptr<const ModelSpawnCatalog> model_spawn = {};
+    std::optional<ModelVrmCapabilities> model_vrm = std::nullopt;
 };
 [[nodiscard]] inline std::optional<AudioLoopRange>
 resolve_audio_loop_range(const AssetResource& physical_asset,
@@ -416,6 +422,7 @@ struct MaterialInterfaceResource {
     std::vector<MaterialParameterDeclaration> parameters;
     std::vector<AssetId> texture_assets{};
     std::optional<std::vector<ModelTextureChannel>> model_texture_channels = std::nullopt;
+    bool requires_model_vrm = false;
     bool operator==(const MaterialInterfaceResource&) const = default;
 };
 

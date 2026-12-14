@@ -290,11 +290,11 @@ export const assetDataSchema = withSchemaDocumentation(
               message: 'Audio loop end exceeds cached duration.',
             });
         }
-        if (asset.kind === 'model' && !/\.(glb|gltf)$/iu.test(asset.source.path))
+        if (asset.kind === 'model' && !/\.(glb|gltf|vrm|vrma)$/iu.test(asset.source.path))
           context.addIssue({
             code: 'custom',
             path: ['source', 'path'],
-            message: 'Model Assets require a .glb or .gltf source.',
+            message: 'Model Assets require a .glb, .gltf, .vrm or .vrma source.',
           });
         if (asset.modelBindings !== undefined && asset.kind !== 'model')
           context.addIssue({
@@ -352,7 +352,7 @@ export const assetDataSchema = withSchemaDocumentation(
     constraints: [
       'Image Assets require a non-null imageMetadata object.',
       'Every non-image Asset requires imageMetadata to be null.',
-      'Model Assets use .glb or .gltf sources; modelBindings are model-only and ordinal selectors require a pinned sourceRevision.',
+      'Model Assets use .glb, .gltf, .vrm or .vrma sources; modelBindings are model-only and ordinal selectors require a pinned sourceRevision.',
       'Optional audioLoop is audio-only: integer milliseconds, 0 <= startMs < endMs, within cached preview.durationSeconds when present.',
       'attachments is an optional collection of explicit Project-relative file relationships, not registered Assets.',
       'Each attachment has one purpose: distribution-notice, authoring-source, reference, or other; displayName is optional.',
@@ -394,7 +394,7 @@ const audioExt = new Set(['.mp3', '.ogg', '.wav', '.flac', '.m4a']);
 const videoExt = new Set(['.mp4', '.webm', '.mkv', '.mov', '.m4v']);
 const textExt = new Set(['.txt', '.md', '.rml', '.rcss', '.css']);
 const dataExt = new Set(['.json', '.toml', '.yaml', '.yml', '.csv']);
-const modelExt = new Set(['.glb', '.gltf']);
+const modelExt = new Set(['.glb', '.gltf', '.vrm', '.vrma']);
 
 export function parseAssetData(value: unknown): AssetData | null {
   const parsed = assetDataSchema.safeParse(value);

@@ -35,6 +35,13 @@ prepared_model_primitive_bounds(const PreparedModelPrimitive& primitive)
     return result;
 }
 
+bool prepared_model_requires_vrm(const PreparedModel& model)
+{
+    return model.vrm || model.vrma || model.spring_bones || !model.constraints.empty() ||
+           std::ranges::any_of(model.materials,
+                               [](const auto& material) { return material.mtoon.has_value(); });
+}
+
 std::optional<PreparedModelBounds> prepared_model_mesh_bounds(const PreparedModelMesh& mesh)
 {
     std::optional<PreparedModelBounds> result;
@@ -203,6 +210,8 @@ DiagnosticResult<PreparedModelStaticPose> evaluate_model_pose(
     const auto fail = [](std::string code, std::string message) {
         return Output::failure({std::move(code), std::move(message)});
     };
+    if (model.animation_only)
+        return fail("model.animation_only_asset", "Animation-only VRMA cannot be mounted.");
     if (occurrence.scene >= model.scenes.size() || mesh_bounds.size() != model.meshes.size() ||
         !inverse_affine(stage_world) ||
         (!clip_poses.empty() && clip_poses.size() != model.nodes.size()))

@@ -95,6 +95,17 @@ shared geometry request independently of occurrence transforms. Native package e
 focused preview stage the same revision-verified prepared geometry and encoded image files
 under `assets/.prepared-models/<asset-id>/`. Editor Play uses the same native preparation and logical paths.
 
+Model source admission also recognizes VRM 1.0 (`.vrm`) and VRM Animation 1.0
+(`.vrma`). Native host preparation extracts humanoid, expression, look-at,
+MToon, constraint and spring-bone metadata into the same Prepared Model V1
+contract. The humanoid layout discriminator replaces the prior V1 layout;
+runtime-cache admission rejects stale prepared bytes so they can be regenerated.
+Animation-only libraries may have no meshes or scenes and cannot be mounted
+as renderable Model attachments. Reachable VRM features require
+`model-3d-vrm`; only reachable bone TRS clips require the additional Ozz
+evaluator. Import inspection exposes the source attribution metadata without
+granting or enforcing a license.
+
 Model Node indices are asset-global, with 512 nodes admitted per glTF scene and 1,024 per
 Model Asset (the Ozz skeleton capacity). Scene-local budgets constrain counts, not the indices
 used in playback, compiled catalogs, or saved overrides. For a scene without a unique name,

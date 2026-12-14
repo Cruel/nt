@@ -136,6 +136,112 @@ Json native_project_model_inspection(const fs::path& root, const Json& record)
     const auto& model = prepared.value();
     Json metadata{{"sourceRevision", model.binding_source.source_revision},
                   {"defaultScene", nullable(model.model.default_scene)}};
+    const auto& canonical = model.model;
+    metadata["animationOnly"] = canonical.animation_only;
+    const auto rig_json = [](const PreparedHumanoidRig& rig) {
+        Json bones = Json::object();
+        for (const auto& [name, bone] : rig.bones)
+            bones[name] = bone.node;
+        return Json{{"bones", std::move(bones)}, {"restHipsHeight", rig.rest_hips_height}};
+    };
+    if (canonical.vrm) {
+        const auto& vrm = *canonical.vrm;
+        const auto& meta = vrm.meta;
+        metadata["humanoid"] = rig_json(vrm.humanoid);
+        metadata["meta"] = {
+            {"name", meta.name},
+            {"version", meta.version},
+            {"authors", meta.authors},
+            {"copyrightInformation", meta.copyright_information},
+            {"contactInformation", meta.contact_information},
+            {"references", meta.references},
+            {"thirdPartyLicenses", meta.third_party_licenses},
+            {"licenseUrl", meta.license_url},
+            {"avatarPermission", meta.avatar_permission},
+            {"commercialUsage", meta.commercial_usage},
+            {"creditNotation", meta.credit_notation},
+            {"modification", meta.modification},
+            {"otherLicenseUrl", meta.other_license_url},
+            {"thumbnailImage", nullable(meta.thumbnail_image)},
+            {"allowExcessivelyViolentUsage", meta.allow_excessively_violent_usage},
+            {"allowExcessivelySexualUsage", meta.allow_excessively_sexual_usage},
+            {"allowPoliticalOrReligiousUsage", meta.allow_political_or_religious_usage},
+            {"allowAntisocialOrHateUsage", meta.allow_antisocial_or_hate_usage},
+            {"allowRedistribution", meta.allow_redistribution}};
+        metadata["expressions"] = Json::array();
+        for (const auto& [name, expression] : vrm.expressions)
+            metadata["expressions"].push_back(
+                {{"name", name},
+                 {"isBinary", expression.is_binary},
+                 {"morphBindCount", expression.morph_binds.size()},
+                 {"colorBindCount", expression.color_binds.size()},
+                 {"textureBindCount", expression.texture_binds.size()}});
+        if (vrm.look_at) {
+            const auto& look = *vrm.look_at;
+            const auto range = [](const PreparedLookAtRangeMap& map) {
+                return Json{{"inputMaxDegrees", map.input_max_degrees},
+                            {"outputScale", map.output_scale}};
+            };
+            metadata["lookAt"] = {
+                {"type", look.type == ModelLookAtType::Bone ? "bone" : "expression"},
+                {"offsetFromHead",
+                 {look.offset_from_head.x, look.offset_from_head.y, look.offset_from_head.z}},
+                {"horizontalInner", range(look.horizontal_inner)},
+                {"horizontalOuter", range(look.horizontal_outer)},
+                {"verticalDown", range(look.vertical_down)},
+                {"verticalUp", range(look.vertical_up)}};
+        }
+    }
+    if (canonical.vrma) {
+        metadata["humanoid"] = rig_json(canonical.vrma->humanoid);
+        metadata["vrmaClips"] = Json::array();
+        const auto interpolation = [](ModelMorphInterpolation mode) {
+            return mode == ModelMorphInterpolation::Step     ? "step"
+                   : mode == ModelMorphInterpolation::Linear ? "linear"
+                                                             : "cubic-spline";
+        };
+        for (const auto& clip : canonical.vrma->clips) {
+            Json tracks = Json::array();
+            for (const auto& track : clip.expressions)
+                tracks.push_back({{"name", track.expression},
+                                  {"keyCount", track.keys.size()},
+                                  {"interpolation", interpolation(track.interpolation)}});
+            Json item{{"name", clip.name},
+                      {"durationSeconds", clip.duration},
+                      {"hasBoneTracks", clip.model_clip.has_value()},
+                      {"expressions", std::move(tracks)}};
+            if (clip.look_at)
+                item["lookAt"] = {{"keyCount", clip.look_at->keys.size()},
+                                  {"interpolation", interpolation(clip.look_at->interpolation)}};
+            metadata["vrmaClips"].push_back(std::move(item));
+        }
+    }
+    if (canonical.spring_bones) {
+        const auto& spring = *canonical.spring_bones;
+        std::size_t joints = 0, interactions = 0;
+        for (const auto& chain : spring.springs) {
+            joints += chain.joints.size();
+            for (const auto group : chain.collider_groups)
+                interactions +=
+                    chain.joints.size() * spring.collider_groups.at(group).colliders.size();
+        }
+        metadata["springBones"] = {{"springCount", spring.springs.size()},
+                                   {"jointCount", joints},
+                                   {"colliderCount", spring.colliders.size()},
+                                   {"colliderGroupCount", spring.collider_groups.size()},
+                                   {"interactionCount", interactions}};
+    }
+    if (!canonical.constraints.empty()) {
+        metadata["constraints"] = Json::array();
+        for (const auto& constraint : canonical.constraints)
+            metadata["constraints"].push_back(
+                {{"node", constraint.node},
+                 {"source", constraint.source},
+                 {"weight", constraint.weight},
+                 {"type", constraint.type == ModelConstraintType::Roll  ? "roll"
+                          : constraint.type == ModelConstraintType::Aim ? "aim"
+                                                                        : "rotation"}});
+    }
     for (const auto* field : {"scenes", "nodes", "clips", "cameras", "materials", "images",
                               "dependencies", "bindings", "skins", "meshes"})
         metadata[field] = Json::array();
@@ -268,6 +374,23 @@ Json native_project_model_inspection(const fs::path& root, const Json& record)
                 {"offset", slot->offset},
                 {"scale", slot->scale},
                 {"rotation", slot->rotation}};
+        }
+        if (material.mtoon) {
+            const auto& toon = *material.mtoon;
+            Json slots = Json::object();
+            constexpr std::array names{"shade", "shadingShift", "matcap",
+                                       "rim",   "outlineWidth", "uvAnimationMask"};
+            for (std::size_t i = 0; i < names.size(); ++i)
+                if (const auto& slot = toon.*PreparedModelMToon::texture_members[i])
+                    slots[names[i]] = slot->image;
+            item["mtoon"] = {
+                {"transparentWithZWrite", toon.transparent_with_z_write},
+                {"renderQueueOffsetNumber", toon.render_queue_offset},
+                {"textureSlots", std::move(slots)},
+                {"outlineMode", toon.outline_mode == ModelMToonOutlineMode::None ? "none"
+                                : toon.outline_mode == ModelMToonOutlineMode::WorldCoordinates
+                                    ? "worldCoordinates"
+                                    : "screenCoordinates"}};
         }
         metadata["materials"].push_back(std::move(item));
     }

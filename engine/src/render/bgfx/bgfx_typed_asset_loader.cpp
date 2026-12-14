@@ -1361,6 +1361,59 @@ std::uint64_t model_cpu_bytes(const assets::ModelAsset& asset)
         bytes += string_bytes(material.name);
     for (const auto& image : model.images)
         bytes += string_bytes(image.mime_type);
+    const auto map_bytes = [](const auto& map) {
+        return map.size() *
+               (sizeof(typename std::decay_t<decltype(map)>::value_type) + 4 * sizeof(void*));
+    };
+    const auto rig_bytes = [&](const auto& rig) {
+        auto cost = map_bytes(rig.bones);
+        for (const auto& [name, bone] : rig.bones)
+            cost += string_bytes(name);
+        return cost;
+    };
+    if (model.vrm) {
+        const auto& vrm = *model.vrm;
+        bytes += rig_bytes(vrm.humanoid) + map_bytes(vrm.expressions);
+        for (const auto& [name, expression] : vrm.expressions)
+            bytes += string_bytes(name) + allocated_vector_bytes(expression.morph_binds) +
+                     allocated_vector_bytes(expression.color_binds) +
+                     allocated_vector_bytes(expression.texture_binds);
+        const auto& meta = vrm.meta;
+        for (const auto* field :
+             {&meta.name, &meta.version, &meta.copyright_information, &meta.contact_information,
+              &meta.third_party_licenses, &meta.license_url, &meta.avatar_permission,
+              &meta.commercial_usage, &meta.credit_notation, &meta.modification,
+              &meta.other_license_url})
+            bytes += string_bytes(*field);
+        bytes += allocated_vector_bytes(meta.authors) + allocated_vector_bytes(meta.references);
+        for (const auto& author : meta.authors)
+            bytes += string_bytes(author);
+        for (const auto& reference : meta.references)
+            bytes += string_bytes(reference);
+    }
+    if (model.vrma) {
+        const auto& vrma = *model.vrma;
+        bytes += rig_bytes(vrma.humanoid) + allocated_vector_bytes(vrma.clips);
+        for (const auto& clip : vrma.clips) {
+            bytes += string_bytes(clip.name) + allocated_vector_bytes(clip.expressions);
+            for (const auto& track : clip.expressions)
+                bytes += string_bytes(track.expression) + allocated_vector_bytes(track.keys);
+            if (clip.look_at)
+                bytes += allocated_vector_bytes(clip.look_at->keys);
+        }
+    }
+    if (model.spring_bones) {
+        const auto& spring = *model.spring_bones;
+        bytes += allocated_vector_bytes(spring.colliders) +
+                 allocated_vector_bytes(spring.collider_groups) +
+                 allocated_vector_bytes(spring.springs);
+        for (const auto& group : spring.collider_groups)
+            bytes += string_bytes(group.name) + allocated_vector_bytes(group.colliders);
+        for (const auto& chain : spring.springs)
+            bytes += string_bytes(chain.name) + allocated_vector_bytes(chain.joints) +
+                     allocated_vector_bytes(chain.collider_groups);
+    }
+    bytes += allocated_vector_bytes(model.constraints);
     for (const auto& mesh : asset.buffers)
         bytes += allocated_vector_bytes(mesh);
     return bytes;
@@ -1479,6 +1532,10 @@ jobs::JobStepOutcome ModelPreparationTask::step(jobs::JobContext& context) noexc
         auto model = core::decode_prepared_model(std::as_bytes(std::span(state.read.bytes())));
         if (!model)
             return {.status = Status::Failed, .diagnostics = {model.error()}};
+#if !NOVELTEA_ENABLE_MODEL_VRM
+        if (core::prepared_model_requires_vrm(model.value()))
+            return fail("model.evaluator_unavailable", "Player lacks model-3d-vrm.");
+#endif
 #if !NOVELTEA_ENABLE_OZZ_ANIMATION
         for (const auto& clip : model.value().clips) {
             const auto sections = core::inspect_model_clip(clip, model.value().nodes.size());

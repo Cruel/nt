@@ -1023,9 +1023,10 @@ class Validator {
                 auto source = data.at("source").at("path").as<std::string>();
                 std::transform(source.begin(), source.end(), source.begin(),
                                [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-                if (!source.ends_with(".glb") && !source.ends_with(".gltf"))
+                if (!source.ends_with(".glb") && !source.ends_with(".gltf") &&
+                    !source.ends_with(".vrm") && !source.ends_with(".vrma"))
                     issue(errors, path + "/source/path", "semantic." + id,
-                          "Model Assets require a .glb or .gltf source.");
+                          "Model Assets require a .glb, .gltf, .vrm or .vrma source.");
             }
             if (data.contains("modelBindings")) {
                 if (!model)

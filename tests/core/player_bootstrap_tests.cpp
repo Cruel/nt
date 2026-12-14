@@ -25,7 +25,8 @@ std::filesystem::path temporary_directory()
 }
 
 std::vector<std::byte> package_fixture(std::string version, bool spatial = false,
-                                       std::optional<std::uint32_t> model_clips = std::nullopt)
+                                       std::optional<std::uint32_t> model_clips = std::nullopt,
+                                       bool vrm = false)
 {
     std::ifstream fixture(std::filesystem::path(NOVELTEA_SOURCE_DIR) /
                           "editor/src/renderer/test/fixtures/compiled-project-golden/minimal.json");
@@ -46,6 +47,9 @@ std::vector<std::byte> package_fixture(std::string version, bool spatial = false
              {"kind", "model"},
              {"aliases", nlohmann::json::array()},
              {"path", "assets/.prepared-models/model-prop/model.ntpm"}});
+        if (vrm)
+            project["resources"]["assets"].back()["modelVrm"] = {
+                {"animationOnly", false}, {"hasBoneTracks", *model_clips > 0}};
         project["stages"][0]["nodes"].push_back(
             {{"id", "prop"},
              {"model",
@@ -149,6 +153,22 @@ TEST_CASE("Player bootstrap checks asset-wide Model evaluator requirements befor
               .success() == has_models);
     CHECK(verify_player_config_and_package_view(animated_config, animated_package, {}, actual)
               .success() == has_ozz);
+}
+
+TEST_CASE("Player bootstrap gates reachable VRM before asset loading", "[model][vrm]")
+{
+    const auto package = package_fixture("1", true, 0, true);
+    const auto config = player_config_for(package);
+    const std::array<std::string, 2> ordinary{"spatial-3d", "model-3d"};
+    const std::array<std::string, 3> humanoid{"spatial-3d", "model-3d", "model-3d-vrm"};
+    const auto rejected = verify_player_config_and_package_view(config, package, {}, ordinary);
+    REQUIRE_FALSE(rejected.success());
+    CHECK(has_diagnostic(rejected, PlayerBootstrapError::PackageContent, "model-3d-vrm"));
+    CHECK(verify_player_config_and_package_view(config, package, {}, humanoid).success());
+    const auto actual = player_compiled_features();
+    const bool enabled = std::ranges::find(actual, "model-3d-vrm") != actual.end();
+    CHECK(enabled == (NOVELTEA_ENABLE_MODEL_VRM != 0));
+    CHECK(verify_player_config_and_package_view(config, package, {}, actual).success() == enabled);
 }
 
 TEST_CASE("player bootstrap parses the shared player runtime API version one contract")

@@ -33,6 +33,7 @@ struct WorkingRuntimeModelCache {
         std::string source_path;
         std::map<std::string, std::string> source_hashes;
         nlohmann::json files;
+        nlohmann::json attribution;
     };
     std::map<std::string, Entry> entries;
 };

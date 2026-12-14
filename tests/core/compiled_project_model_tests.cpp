@@ -18,6 +18,47 @@ using namespace noveltea::core;
 namespace compiled = noveltea::core::compiled;
 using Catch::Approx;
 
+TEST_CASE("VRM features follow reachable Model and material resources", "[model][vrm]")
+{
+    const auto avatar = AssetId::create("avatar").value();
+    const auto library = AssetId::create("animation").value();
+    const auto toon = MaterialId::create("toon").value();
+    std::vector<compiled::AssetResource> assets{
+        {avatar, compiled::AssetKind::Model, "avatar.ntpm"},
+        {library, compiled::AssetKind::Model, "animation.ntpm"}};
+    assets[0].model_vrm = compiled::ModelVrmCapabilities{false, false};
+    assets[1].model_vrm = compiled::ModelVrmCapabilities{true, false};
+    std::vector<compiled::MaterialInterfaceResource> materials{
+        {toon, compiled::MaterialRole::Engine3D, {}}};
+    materials[0].requires_model_vrm = true;
+    const CompositionAssetKinds kinds{{avatar, compiled::AssetKind::Model},
+                                      {library, compiled::AssetKind::Model}};
+    const auto compile = [&] {
+        return FeatureContractGraph::compile(
+            {}, compiled_feature_resources(assets, {}, {}, materials), {}, {}, &kinds, {}, {}, {},
+            {}, {}, nullptr, compiled_model_ozz_resources(assets), {},
+            compiled_model_vrm_resources(assets, materials));
+    };
+    const auto graph = compile();
+    REQUIRE(graph);
+    CHECK_FALSE(graph.value().validation().required_features.contains("model-3d-vrm"));
+    const std::set<std::string> vrm{"model-3d", "model-3d-vrm", "spatial-3d"};
+    for (const FeatureDependency root :
+         {FeatureDependency{avatar}, FeatureDependency{library}, FeatureDependency{toon}}) {
+        const auto closure = graph.value().projected_package_inclusion(std::span(&root, 1));
+        REQUIRE(closure);
+        CHECK(closure.value().required_features == vrm);
+    }
+    assets[1].model_vrm->has_bone_tracks = true;
+    const auto animated = compile();
+    REQUIRE(animated);
+    const std::array<FeatureDependency, 1> root{library};
+    const auto closure = animated.value().projected_package_inclusion(root);
+    REQUIRE(closure);
+    CHECK(closure.value().required_features ==
+          std::set<std::string>{"model-3d", "model-3d-ozz", "model-3d-vrm", "spatial-3d"});
+}
+
 TEST_CASE("Character blink contract preserves legacy interval and enforces random timing",
           "[character]")
 {

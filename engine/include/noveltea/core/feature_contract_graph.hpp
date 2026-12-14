@@ -26,6 +26,10 @@ compiled_feature_resources(std::span<const compiled::AssetResource> assets,
 [[nodiscard]] std::set<FeatureResource>
 compiled_model_ozz_resources(std::span<const compiled::AssetResource> assets);
 
+[[nodiscard]] std::set<FeatureResource>
+compiled_model_vrm_resources(std::span<const compiled::AssetResource> assets,
+                             std::span<const compiled::MaterialInterfaceResource> materials);
+
 [[nodiscard]] std::vector<FeatureDependency>
 compiled_typography_roots(const compiled::Typography& typography);
 
@@ -77,7 +81,8 @@ public:
             std::span<const compiled::SceneDefinition> scenes = {},
             const compiled::Localization* localization = nullptr,
             const std::set<FeatureResource>& model_ozz_resources = {},
-            std::span<const compiled::CharacterDefinition> characters = {});
+            std::span<const compiled::CharacterDefinition> characters = {},
+            const std::set<FeatureResource>& model_vrm_resources = {});
 
     [[nodiscard]] const FeatureClosure& validation() const { return m_declared; }
     // Physical shader metadata is supplied by the authoring/preview adapter.

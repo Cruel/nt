@@ -17,16 +17,22 @@ interface SpatialNodeFeatures {
 export function spatialRequiredFeatures(
   stages: readonly { space: string; nodes: readonly SpatialNodeFeatures[] }[],
   compositions: readonly { nodes: readonly SpatialNodeFeatures[] }[],
+  assets: Readonly<Record<string, { modelVrm?: { hasBoneTracks: boolean } }>> = {},
 ): string[] {
   let spatial = stages.some((stage) => stage.space === 'world-3d');
   let model = false;
   let ozz = false;
+  let vrm = false;
   const pending = [...stages, ...compositions].flatMap(({ nodes }) => nodes);
   while (pending.length > 0) {
     const node = pending.pop()!;
     if (node.model) {
       model = true;
       spatial = true;
+      const attachment = node.model as { asset?: { id?: string }; requiresModelVrm?: boolean };
+      const capability = attachment.asset?.id ? assets[attachment.asset.id]?.modelVrm : undefined;
+      if (capability || attachment.requiresModelVrm) vrm = true;
+      if (capability?.hasBoneTracks) ozz = true;
       const clipCount =
         typeof node.model === 'object' && node.model !== null && 'ozzClipCount' in node.model
           ? (node.model as { ozzClipCount?: number }).ozzClipCount
@@ -47,8 +53,13 @@ export function spatialRequiredFeatures(
       spatial = true;
     for (const child of node.children ?? []) pending.push(child);
   }
-  if (ozz) return ['model-3d', 'model-3d-ozz', 'spatial-3d'];
-  if (model) return ['model-3d', 'spatial-3d'];
+  if (model)
+    return [
+      'model-3d',
+      ...(ozz ? ['model-3d-ozz'] : []),
+      ...(vrm ? ['model-3d-vrm'] : []),
+      'spatial-3d',
+    ];
   return spatial ? ['spatial-3d'] : [];
 }
 

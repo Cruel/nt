@@ -2,15 +2,20 @@
 import json
 import os
 from pathlib import Path
+import shutil
 import struct
 import subprocess
 import sys
 import tempfile
 import zlib
+from zipfile import ZipFile
+
+from procedural_vrm_fixtures import generate
 
 
 binary, repo = map(lambda path: Path(path).resolve(), sys.argv[1:3])
 env = {**os.environ, "NOVELTEA_NO_DAEMON": "1"}
+compiler_identity = os.environ.get("NOVELTEA_TEST_COMPILER_IDENTITY", "")
 
 
 def invoke(*args, success=True, json_output=True):
@@ -59,6 +64,73 @@ with tempfile.TemporaryDirectory(prefix="noveltea-model-cli-") as directory:
 
     def command(*args, **kwargs):
         return invoke("--project", project, *args, **kwargs)
+
+    fixtures = root / "vrm-fixtures"
+    generate(fixtures)
+    for name in ("avatar.vrm", "animation.vrma"):
+        result = command("asset", "import", fixtures / name)
+        imported = result["assets"][0]
+        assert imported["kind"] == "model", imported
+        inspection = command("asset", "inspect", imported["assetId"])["model"]
+        assert len(inspection["humanoid"]["bones"]) == 15, inspection
+        assert inspection["animationOnly"] == (name == "animation.vrma")
+        if name == "avatar.vrm":
+            assert any(d["code"] == "model.vrm_first_person_ignored" for d in result["diagnostics"])
+            assert inspection["meta"]["name"] == "Procedural Avatar"
+            assert inspection["materials"][0]["mtoon"]["outlineMode"] == "none"
+            assert len(inspection["materials"][0]["mtoon"]["textureSlots"]) == 6
+            assert inspection["springBones"]["interactionCount"] == 2
+            assert len(inspection["constraints"]) == 1
+        else:
+            assert not inspection["scenes"]
+            assert [clip["hasBoneTracks"] for clip in inspection["vrmaClips"]] == [False, False, True]
+        assert '"animationOnly"' in command("asset", "inspect", imported["assetId"], json_output=False)
+
+    # Use the existing export-ready spatial fixture rather than relying on
+    # the empty starter Project's unrelated runtime prerequisites.
+    export_project = root / "vrm-export"
+    shutil.copytree(repo / "tests/projects/spatial-reference-a", export_project,
+                    ignore=shutil.ignore_patterns(".noveltea"))
+
+    def export_command(*args, **kwargs):
+        return invoke("--project", export_project, *args, **kwargs)
+
+    avatar_id = export_command("asset", "import", fixtures / "avatar.vrm")["assets"][0]["assetId"]
+    motion_id = export_command("asset", "import", fixtures / "animation.vrma")["assets"][0]["assetId"]
+    stage = export_project / "records/stages/vrm-world.yaml"
+    stage.write_text(f"""id: vrm-world
+label: VRM World
+data:
+  space: world-3d
+  nodes:
+    - id: camera
+      transform: {{position: [0, 0, 6]}}
+      camera: {{projection: perspective-3d, fovDeg: 50, near: 0.1, far: 100}}
+    - id: avatar
+      model: {{asset: {avatar_id}}}
+""", encoding="utf-8")
+    room = export_project / "records/rooms/hall.yaml"
+    room.write_text(room.read_text().replace("  stages:\n", "  stages:\n    - {slotId: vrm, stage: vrm-world}\n"),
+                    encoding="utf-8")
+    package = root / "vrm.ntpkg"
+    if compiler_identity:
+        exported = export_command("package", "export", "--output", package)
+        attribution = [d for d in exported["diagnostics"] if d["code"] == "model.vrm_attribution"]
+        assert len(attribution) == 1 and attribution[0]["severity"] == "info", exported
+        assert "Procedural Avatar" in attribution[0]["message"] and "NovelTea" in attribution[0]["message"]
+        with ZipFile(package) as archive:
+            features = json.loads(archive.read("manifest.json"))["required_features"]
+            assert "model-3d-vrm" in features and "model-3d" in features, features
+            assert "model-3d-ozz" not in features, features
+            assert f"assets/.prepared-models/{avatar_id}/model.ntpm" in archive.namelist()
+            assert f"assets/.prepared-models/{motion_id}/model.ntpm" not in archive.namelist()
+    else:
+        blocked = export_command("package", "export", "--output", package, success=False)
+        assert any(d["code"] == "CLI_NATIVE_RUNTIME_COMPILER_UNBOUND" for d in blocked["diagnostics"])
+    stage.write_text(stage.read_text().replace(f"asset: {avatar_id}", f"asset: {motion_id}"),
+                     encoding="utf-8")
+    rejected = export_command("validate", success=False)
+    assert any(d["code"] == "model.animation_only_asset" for d in rejected["diagnostics"]), rejected
 
     image = (repo / "tests/projects/feature-lab/assets/images/ui-pattern.png").read_bytes()
     positions = struct.pack("<9f", 0, 0, 0, 1, 0, 0, 0, 1, 0)

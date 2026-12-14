@@ -169,6 +169,7 @@ const compiledMaterialInterfaceSchema = strict({
   role: compiledMaterialRoleSchema,
   parameters: z.array(compiledMaterialParameterSchema),
   textureAssets: z.array(assetReferenceSchema).optional(),
+  requiresModelVrm: z.literal(true).optional(),
   modelTextureChannels: z
     .array(z.enum(['baseColor', 'metallicRoughness', 'normal', 'occlusion', 'emissive']))
     .max(5)
@@ -2674,6 +2675,7 @@ export const assetResourceSchema = z
       path: z.string().min(1),
       localized: z.array(localizedAssetRealizationSchema).optional(),
       modelSpawn: z.lazy(() => modelSpawnCatalogSchema).optional(),
+      modelVrm: strict({ animationOnly: z.boolean(), hasBoneTracks: z.boolean() }).optional(),
     }),
     strict({
       aliases: z.array(z.string().min(1)),

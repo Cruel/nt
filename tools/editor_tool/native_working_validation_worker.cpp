@@ -4,6 +4,7 @@
 #include "native_runtime_artifact.hpp"
 #include "native_runtime_asset_references.hpp"
 #include "native_runtime_preparation_profile.hpp"
+#include <noveltea/core/compiled_project_codec.hpp>
 #include "tooling_native_project_downstream_validation.hpp"
 #include "tooling_native_project_bundle.hpp"
 #include "tooling_native_project_localization.hpp"
@@ -753,6 +754,12 @@ private:
         const auto& artifact = prepared.at("artifact");
         const auto& manifest = artifact.at("manifestPreview");
         const auto& localization = artifact.at("localization");
+        const auto compiled = core::decode_compiled_project(artifact.at("compiledProject"),
+                                                            "export-assessment");
+        if (!compiled)
+            return WorkingRuntimeArtifacts::blocked(
+                "runtime-artifact.compiled.invalid", "The compiled export wire is invalid.",
+                "/compiledProject");
         return {{"status", "prepared"},
                 {"diagnostics", artifact.at("diagnostics")},
                 {"summary",
@@ -762,6 +769,7 @@ private:
                     {"projectVersion", manifest.at("projectVersion")},
                     {"entryCount", manifest.at("entryCount")}}},
                   {"fileCount", artifact.at("fileEntries").size()},
+                  {"requiredFeatures", compiled.value_if()->required_features()},
                   {"excludedUnusedAssetCount", prepared.at("excludedUnusedAssetCount")},
                   {"localization",
                    {{"includedLocales", localization.at("includedLocales")},

@@ -10,10 +10,12 @@
 #include <catch2/catch_approx.hpp>
 #include <nlohmann/json.hpp>
 
+#include <algorithm>
 #include <bit>
 #include <chrono>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
 
 namespace {
 namespace fs = std::filesystem;
@@ -695,4 +697,165 @@ TEST_CASE("Host model preparation preserves PBR channels and emissive strength",
     const auto invalid = fixture.prepare(source);
     REQUIRE_FALSE(invalid);
     CHECK(invalid.error().code == "model.texture_texcoord");
+}
+
+TEST_CASE("Procedural VRM and VRMA share the prepared model contract", "[model][vrm]")
+{
+    const fs::path root = NOVELTEA_VRM_FIXTURE_DIR;
+    const auto avatar = prepare_model_source(root / "avatar.vrm", root);
+    REQUIRE(avatar);
+    const auto& model = avatar.value().model;
+    REQUIRE(model.vrm);
+    CHECK(model.vrm->humanoid.bones.size() == 15);
+    CHECK(model.vrm->meta.name == "Procedural Avatar");
+    CHECK(model.vrm->meta.thumbnail_image == 0);
+    CHECK(model.vrm->expressions.at("happy").morph_binds.size() == 1);
+    CHECK(model.vrm->look_at->type == ModelLookAtType::Expression);
+    REQUIRE(model.materials.at(0).mtoon);
+    for (const auto member : PreparedModelMToon::texture_members) {
+        REQUIRE((*model.materials.at(0).mtoon).*member);
+        CHECK(((*model.materials.at(0).mtoon).*member)->image == 0);
+    }
+    CHECK_FALSE(model.materials.at(0).unlit);
+    REQUIRE(model.spring_bones);
+    CHECK(model.spring_bones->springs.at(0).joints.size() == 2);
+    CHECK(model.constraints.size() == 1);
+    auto encoded = encode_prepared_model(model);
+    REQUIRE(encoded);
+    CHECK(prepared_model_has_current_layout(encoded.value()));
+    auto decoded = decode_prepared_model(encoded.value());
+    REQUIRE(decoded);
+    CHECK(decoded.value() == model);
+    auto obsolete = encoded.value();
+    obsolete[8] = std::byte{'N'};
+    obsolete[9] = std::byte{'D'};
+    obsolete[10] = std::byte{'E'};
+    obsolete[11] = std::byte{'F'};
+    CHECK_FALSE(prepared_model_has_current_layout(obsolete));
+    CHECK_FALSE(decode_prepared_model(obsolete));
+    encoded.value().pop_back();
+    CHECK_FALSE(decode_prepared_model(encoded.value()));
+    CHECK(std::ranges::any_of(avatar.value().diagnostics, [](const auto& diagnostic) {
+        return diagnostic.code == "model.vrm_first_person_ignored";
+    }));
+    auto invalid = model;
+    invalid.vrm->humanoid.bones.erase("hips");
+    CHECK_FALSE(encode_prepared_model(invalid));
+    invalid = model;
+    invalid.constraints.push_back({2, 18});
+    CHECK_FALSE(encode_prepared_model(invalid));
+    invalid = model;
+    invalid.materials[0].mtoon->render_queue_offset = 1;
+    CHECK_FALSE(encode_prepared_model(invalid));
+    invalid = model;
+    invalid.spring_bones->springs.resize(model_limits::springs + 1);
+    CHECK_FALSE(encode_prepared_model(invalid));
+
+    auto animation = prepare_model_source(root / "animation.vrma", root);
+    REQUIRE(animation);
+    auto& prepared = animation.value();
+    REQUIRE(prepared.model.vrma);
+    CHECK(prepared.model.animation_only);
+    CHECK(prepared.model.scenes.empty());
+    CHECK(prepared.model.meshes.empty());
+    const auto& clips = prepared.model.vrma->clips;
+    REQUIRE(clips.size() == 3);
+    CHECK_FALSE(clips[0].model_clip);
+    CHECK(clips[0].expressions.at(0).interpolation == ModelMorphInterpolation::Step);
+    CHECK(clips[1].expressions.at(0).interpolation == ModelMorphInterpolation::CubicSpline);
+    CHECK(clips[1].expressions.at(0).keys.at(0).out_tangent == 0.5f);
+    CHECK(clips[2].model_clip == 0);
+    REQUIRE(clips[2].look_at);
+    CHECK(prepared.clips.size() == 1);
+    const auto selected = resolve_model_occurrence(prepared, {}, {});
+    REQUIRE_FALSE(selected);
+    CHECK(selected.error().code == "model.animation_only_asset");
+    const auto stage_plan = plan_model_stage_import(prepared, {});
+    REQUIRE_FALSE(stage_plan);
+    CHECK(stage_plan.error().code == "model.animation_only_asset");
+#if NOVELTEA_TEST_OZZ
+    REQUIRE(convert_model_clips(prepared));
+    const auto motion = encode_prepared_model(prepared.model);
+    REQUIRE(motion);
+    const auto restored = decode_prepared_model(motion.value());
+    REQUIRE(restored);
+    CHECK(restored.value() == prepared.model);
+#endif
+}
+
+TEST_CASE("VRM source admission rejects unsupported extensions and invalid rig or spring data",
+          "[model][vrm]")
+{
+    std::ifstream stream(fs::path(NOVELTEA_VRM_FIXTURE_DIR) / "avatar.vrm", std::ios::binary);
+    REQUIRE(stream.good());
+    const std::string bytes{std::istreambuf_iterator<char>(stream), {}};
+    REQUIRE(bytes.size() >= 28);
+    const auto word = [&](std::size_t offset) {
+        std::uint32_t value = 0;
+        for (unsigned i = 0; i < 4; ++i)
+            value |= std::uint32_t(static_cast<unsigned char>(bytes.at(offset + i))) << (8 * i);
+        return value;
+    };
+    const auto json_size = word(12);
+    REQUIRE(json_size <= bytes.size() - 28);
+    const auto document = Json::parse(bytes.substr(20, json_size));
+    const auto payload = bytes.substr(28 + json_size);
+    Fixture fixture;
+    const auto prepare = [&](const Json& variant) {
+        auto json = variant.dump();
+        json.append((4 - json.size() % 4) % 4, ' ');
+        std::string glb;
+        append_u32(glb, 0x46546c67);
+        append_u32(glb, 2);
+        append_u32(glb, static_cast<std::uint32_t>(28 + json.size() + payload.size()));
+        append_u32(glb, static_cast<std::uint32_t>(json.size()));
+        append_u32(glb, 0x4e4f534a);
+        glb += json;
+        append_u32(glb, static_cast<std::uint32_t>(payload.size()));
+        append_u32(glb, 0x004e4942);
+        glb += payload;
+        fixture.write("variant.vrm", glb);
+        return prepare_model_source(fixture.root / "variant.vrm", fixture.root);
+    };
+    const auto rejected = [&](const Json& variant, std::string_view code) {
+        const auto result = prepare(variant);
+        REQUIRE_FALSE(result);
+        CHECK(result.error().code == code);
+    };
+    auto variant = document;
+    variant["extensions"]["VRMC_vrm"]["specVersion"] = "0.0";
+    rejected(variant, "model.unsupported_vrm_version");
+    variant = document;
+    variant["extensions"]["VRM"] = Json::object();
+    rejected(variant, "model.unsupported_vrm_version");
+    variant = document;
+    variant["extensionsUsed"].push_back("VRMC_springBone_limit");
+    const auto optional = prepare(variant);
+    REQUIRE(optional);
+    CHECK(std::ranges::any_of(optional.value().diagnostics, [](const auto& diagnostic) {
+        return diagnostic.code == "model.ignored_extension";
+    }));
+    variant["extensionsRequired"] = {"VRMC_springBone_limit"};
+    rejected(variant, "model.unsupported_extension");
+    variant = document;
+    variant["nodes"][0]["scale"] = {0, 1, 1};
+    rejected(variant, "model.invalid_source");
+    variant = document;
+    variant["extensions"]["VRMC_vrm"]["humanoid"]["humanBones"].erase("hips");
+    rejected(variant, "model.invalid_source");
+    variant = document;
+    variant["nodes"][2]["extensions"]["VRMC_node_constraint"] = {
+        {"specVersion", "1.0"}, {"constraint", {{"rotation", {{"source", 18}}}}}};
+    rejected(variant, "model.invalid_source");
+    variant = document;
+    auto& spring = variant["extensions"]["VRMC_springBone"];
+    const auto collider = spring["colliders"].at(0);
+    const auto joint = spring["springs"][0]["joints"].at(0);
+    for (unsigned i = 1; i < 65; ++i) {
+        spring["colliders"].push_back(collider);
+        spring["colliderGroups"][0]["colliders"].push_back(i);
+    }
+    for (unsigned i = 2; i < 64; ++i)
+        spring["springs"][0]["joints"].push_back(joint);
+    rejected(variant, "model.budget_exceeded");
 }

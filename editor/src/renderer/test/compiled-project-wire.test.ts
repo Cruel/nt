@@ -17,6 +17,35 @@ nativeIt('preserves the exact pre-Controller Save Contract for the unchanged gol
   expect(nativeSaveContract(baseline)).toBe('sc2:d10b8a2c1704d33e625412fc2e6cb69a');
 });
 
+nativeIt('does not change the Save Contract when an unused Model gains VRM capability metadata', () => {
+  const model = {
+    id: 'unused-avatar',
+    kind: 'model',
+    aliases: [],
+    path: 'assets/.prepared-models/unused-avatar/model.ntpm',
+  };
+  const baseline = parseCompiledProjectWire({
+    ...minimalGolden,
+    resources: {
+      ...minimalGolden.resources,
+      assets: [...minimalGolden.resources.assets, model],
+    },
+  });
+  const withVrm = parseCompiledProjectWire({
+    ...baseline,
+    resources: {
+      ...baseline.resources,
+      assets: [
+        ...minimalGolden.resources.assets,
+        { ...model, modelVrm: { animationOnly: false, hasBoneTracks: true } },
+      ],
+    },
+  });
+  expect(nativeSaveContract(withVrm)).toBe(
+    nativeSaveContract(baseline),
+  );
+});
+
 nativeIt('strips default lighting fields from Save Contract but retains nondefaults', () => {
   const baseline = parseCompiledProjectWire({
     ...minimalGolden,

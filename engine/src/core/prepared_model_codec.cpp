@@ -16,8 +16,8 @@
 
 namespace noveltea::core {
 namespace {
-constexpr std::uint32_t magic = 0x4d50544e;              // NTPM in little endian
-constexpr std::uint32_t deformation_layout = 0x4645444e; // NDEF in little endian
+constexpr std::uint32_t magic = 0x4d50544e;           // NTPM in little endian
+constexpr std::uint32_t humanoid_layout = 0x4d52564e; // NVRM in little endian
 constexpr auto absent = std::numeric_limits<std::uint32_t>::max();
 constexpr std::size_t max_artifact_bytes = prepared_model_max_artifact_bytes;
 
@@ -282,6 +282,28 @@ template<class E> bool valid_enum(E value, E last)
     return static_cast<unsigned>(value) <= static_cast<unsigned>(last);
 }
 
+bool valid_texture(const PreparedModelTextureSlot& slot, std::size_t image_count,
+                   std::size_t& slots)
+{
+    return ++slots <= model_limits::texture_slots && slot.image < image_count &&
+           valid_enum(slot.wrap_u, ModelWrap::MirroredRepeat) &&
+           valid_enum(slot.wrap_v, ModelWrap::MirroredRepeat) &&
+           valid_enum(slot.min_filter, ModelFilter::Linear) &&
+           valid_enum(slot.mag_filter, ModelFilter::Linear) &&
+           valid_enum(slot.mip_filter, ModelMipFilter::Linear) && finite(slot.offset) &&
+           finite(slot.scale) && std::isfinite(slot.rotation);
+}
+
+bool finite_vec(Vec3 value) { return finite(std::array{value.x, value.y, value.z}); }
+bool finite_vec(Vec2 value) { return finite(std::array{value.x, value.y}); }
+bool unit(float value) { return value >= 0 && value <= 1; }
+bool unit_color(Vec3 value) { return unit(value.x) && unit(value.y) && unit(value.z); }
+bool valid_quaternion(Quaternion q)
+{
+    const auto norm = q.x * q.x + q.y * q.y + q.z * q.z + q.w * q.w;
+    return std::isfinite(norm) && std::abs(norm - 1) <= 1e-3f;
+}
+
 bool valid_material(const PreparedModelMaterial& material, std::size_t image_count,
                     std::size_t& slots)
 {
@@ -300,14 +322,27 @@ bool valid_material(const PreparedModelMaterial& material, std::size_t image_cou
         if (!texture)
             continue;
         const auto& slot = *texture;
-        if (++slots > model_limits::texture_slots || slot.image >= image_count ||
-            !valid_enum(slot.wrap_u, ModelWrap::MirroredRepeat) ||
-            !valid_enum(slot.wrap_v, ModelWrap::MirroredRepeat) ||
-            !valid_enum(slot.min_filter, ModelFilter::Linear) ||
-            !valid_enum(slot.mag_filter, ModelFilter::Linear) ||
-            !valid_enum(slot.mip_filter, ModelMipFilter::Linear) || !finite(slot.offset) ||
-            !finite(slot.scale) || !std::isfinite(slot.rotation))
+        if (!valid_texture(slot, image_count, slots))
             return false;
+    }
+    if (material.mtoon) {
+        const auto& toon = *material.mtoon;
+        if (material.unlit || toon.render_queue_offset < (toon.transparent_with_z_write ? 0 : -9) ||
+            toon.render_queue_offset > (toon.transparent_with_z_write ? 9 : 0) ||
+            !valid_enum(toon.outline_mode, ModelMToonOutlineMode::ScreenCoordinates) ||
+            !unit_color(toon.shade_color) || !unit_color(toon.matcap_factor) ||
+            !unit_color(toon.parametric_rim_color) || !unit_color(toon.outline_color) ||
+            !finite(std::array{toon.shading_shift, toon.shading_shift_texture_scale,
+                               toon.parametric_rim_fresnel_power, toon.parametric_rim_lift,
+                               toon.outline_width, toon.uv_animation_scroll_x,
+                               toon.uv_animation_scroll_y, toon.uv_animation_rotation}) ||
+            !unit(toon.shading_toony) || !unit(toon.gi_equalization) ||
+            !unit(toon.rim_lighting_mix) || !unit(toon.outline_lighting_mix) ||
+            toon.parametric_rim_fresnel_power < 0 || toon.outline_width < 0)
+            return false;
+        for (const auto member : PreparedModelMToon::texture_members)
+            if (toon.*member && !valid_texture(*(toon.*member), image_count, slots))
+                return false;
     }
     return true;
 }
@@ -315,7 +350,8 @@ bool valid_material(const PreparedModelMaterial& material, std::size_t image_cou
 // Check the tree without recursion, including nodes outside the selected scenes.
 bool valid_hierarchy(const PreparedModel& model)
 {
-    if (model.scenes.empty() || !valid_index(model.default_scene, model.scenes.size()))
+    if ((!model.animation_only && model.scenes.empty()) ||
+        !valid_index(model.default_scene, model.scenes.size()))
         return false;
     std::vector<std::uint32_t> parents(model.nodes.size(), absent);
     for (std::uint32_t i = 0; i < model.nodes.size(); ++i) {
@@ -385,7 +421,279 @@ bool valid_hierarchy(const PreparedModel& model)
     return true;
 }
 
-bool valid_model(const PreparedModel& model)
+bool valid_humanoid(const PreparedModel& model, const PreparedHumanoidRig& rig)
+{
+    if (!std::isfinite(rig.rest_hips_height) || rig.bones.size() > model_limits::humanoid_bones)
+        return false;
+    for (const auto required : required_humanoid_bones)
+        if (!rig.bones.contains(required))
+            return false;
+    // valid_hierarchy has already admitted all child indices and tree depth.
+    std::vector<std::uint32_t> parents(model.nodes.size(), absent);
+    for (std::uint32_t node = 0; node < model.nodes.size(); ++node)
+        for (const auto child : model.nodes[node].children)
+            parents[child] = node;
+    std::vector<bool> checked_rest(model.nodes.size());
+    std::vector<bool> used(model.nodes.size());
+    for (const auto& [name, bone] : rig.bones) {
+        if (std::ranges::find(humanoid_bone_names, name) == humanoid_bone_names.end() ||
+            bone.node >= model.nodes.size() || used[bone.node] ||
+            !valid_quaternion(bone.rest_local_orientation) ||
+            !valid_quaternion(bone.rest_world_orientation))
+            return false;
+        used[bone.node] = true;
+        for (auto cursor = bone.node; cursor != absent && !checked_rest[cursor];
+             cursor = parents[cursor]) {
+            const auto& node = model.nodes[cursor];
+            const auto rest =
+                node.rest_trs ? node.rest_trs : decompose_model_rest_matrix(node.local);
+            if (!rest || rest->scale.x <= 0 || rest->scale.y <= 0 || rest->scale.z <= 0)
+                return false;
+            checked_rest[cursor] = true;
+        }
+    }
+    for (const auto& [name, bone] : rig.bones) {
+        const auto parent_of = [](std::string_view child) {
+            const auto found = std::ranges::find(humanoid_bone_names, child);
+            return humanoid_bone_parents[found - humanoid_bone_names.begin()];
+        };
+        auto expected = parent_of(name);
+        if ((name == "upperChest" || name.ends_with("Intermediate") || name.ends_with("Distal") ||
+             name.ends_with("ThumbProximal")) &&
+            !rig.bones.contains(expected))
+            return false;
+        while (!expected.empty() && !rig.bones.contains(expected))
+            expected = parent_of(expected);
+        auto actual = parents[bone.node];
+        while (actual != absent && !used[actual])
+            actual = parents[actual];
+        const auto mapped_parent = rig.bones.find(expected);
+        if (actual != (mapped_parent == rig.bones.end() ? absent : mapped_parent->second.node))
+            return false;
+    }
+    return true;
+}
+
+bool valid_vrm(const PreparedModel& model, std::size_t trs_clips)
+{
+    if (model.animation_only != model.vrma.has_value() || (model.vrm && model.vrma) ||
+        (model.animation_only && (!model.meshes.empty() || model.nodes.empty())))
+        return false;
+    if (model.vrm) {
+        const auto& vrm = *model.vrm;
+        const auto& meta = vrm.meta;
+        if (!valid_humanoid(model, vrm.humanoid) || meta.name.empty() || meta.authors.empty() ||
+            meta.license_url.empty() || !valid_index(meta.thumbnail_image, model.images.size()))
+            return false;
+        for (const auto* value :
+             {&meta.name, &meta.version, &meta.copyright_information, &meta.contact_information,
+              &meta.third_party_licenses, &meta.license_url, &meta.avatar_permission,
+              &meta.commercial_usage, &meta.credit_notation, &meta.modification,
+              &meta.other_license_url})
+            if (!valid_utf8(*value))
+                return false;
+        for (const auto* strings : {&meta.authors, &meta.references})
+            for (const auto& value : *strings)
+                if (!valid_utf8(value) || value.empty())
+                    return false;
+        const auto one_of = [](std::string_view value,
+                               std::initializer_list<std::string_view> allowed) {
+            return std::ranges::find(allowed, value) != allowed.end();
+        };
+        if (!one_of(meta.avatar_permission,
+                    {"onlyAuthor", "onlySeparatelyLicensedPerson", "everyone"}) ||
+            !one_of(meta.commercial_usage,
+                    {"personalNonProfit", "personalProfit", "corporation"}) ||
+            !one_of(meta.credit_notation, {"required", "unnecessary"}) ||
+            !one_of(meta.modification,
+                    {"prohibited", "allowModification", "allowModificationRedistribution"}))
+            return false;
+        for (const auto& [name, expression] : vrm.expressions) {
+            if (name.empty() || !valid_utf8(name) ||
+                !valid_enum(expression.override_blink, ModelExpressionOverride::Blend) ||
+                !valid_enum(expression.override_look_at, ModelExpressionOverride::Blend) ||
+                !valid_enum(expression.override_mouth, ModelExpressionOverride::Blend))
+                return false;
+            for (const auto& bind : expression.morph_binds) {
+                if (bind.node >= model.nodes.size() || !unit(bind.weight))
+                    return false;
+                const auto mesh = model.nodes[bind.node].mesh;
+                if (!mesh || *mesh >= model.meshes.size() ||
+                    bind.target >= model.meshes[*mesh].morph_targets.size())
+                    return false;
+            }
+            for (const auto& bind : expression.color_binds)
+                if (bind.material >= model.materials.size() ||
+                    !valid_enum(bind.type, ModelExpressionColor::OutlineColor) ||
+                    !finite(bind.target_value))
+                    return false;
+            for (const auto& bind : expression.texture_binds)
+                if (bind.material >= model.materials.size() || !finite_vec(bind.scale) ||
+                    !finite_vec(bind.offset))
+                    return false;
+        }
+        if (vrm.look_at) {
+            const auto& look = *vrm.look_at;
+            if (!finite_vec(look.offset_from_head) ||
+                !valid_enum(look.type, ModelLookAtType::Expression))
+                return false;
+            for (const auto* range : {&look.horizontal_inner, &look.horizontal_outer,
+                                      &look.vertical_down, &look.vertical_up})
+                if (!std::isfinite(range->input_max_degrees) || range->input_max_degrees < 0 ||
+                    range->input_max_degrees > 180 || !std::isfinite(range->output_scale) ||
+                    range->output_scale < 0)
+                    return false;
+        }
+    }
+    if (model.vrma) {
+        const auto& vrma = *model.vrma;
+        if (!valid_humanoid(model, vrma.humanoid) || vrma.clips.empty() ||
+            vrma.clips.size() > model_limits::clips)
+            return false;
+        std::vector<bool> seen(trs_clips);
+        for (const auto& clip : vrma.clips) {
+            if (!valid_utf8(clip.name) || !std::isfinite(clip.duration) || clip.duration <= 0 ||
+                (!clip.model_clip && clip.expressions.empty() && !clip.look_at) ||
+                !valid_index(clip.model_clip, trs_clips))
+                return false;
+            if (clip.model_clip) {
+                if (seen[*clip.model_clip])
+                    return false;
+                seen[*clip.model_clip] = true;
+                if (!model.clips.empty()) {
+                    const auto sections = inspect_model_clip(
+                        model.clips[*clip.model_clip], model.nodes.size(), std::span(model.meshes));
+                    if (!sections || sections->animation.empty() ||
+                        sections->duration != clip.duration)
+                        return false;
+                    std::vector<bool> humanoid_nodes(model.nodes.size());
+                    for (const auto& [name, bone] : vrma.humanoid.bones) {
+                        (void)name;
+                        humanoid_nodes[bone.node] = true;
+                    }
+                    for (std::size_t node = 0; node < sections->masks.size(); ++node)
+                        if (sections->masks[node] != std::byte{} && !humanoid_nodes[node])
+                            return false;
+                }
+            }
+            std::map<std::string, bool> names;
+            for (const auto& track : clip.expressions) {
+                if (track.expression.empty() || !valid_utf8(track.expression) ||
+                    !names.emplace(track.expression, true).second ||
+                    !valid_enum(track.interpolation, ModelMorphInterpolation::CubicSpline) ||
+                    track.keys.empty() || track.keys.size() > model_limits::channel_keys)
+                    return false;
+                float prior = -1;
+                for (const auto& key : track.keys) {
+                    if (!finite(std::array{key.time, key.value, key.in_tangent, key.out_tangent}) ||
+                        key.time < 0 || key.time <= prior || key.time > clip.duration ||
+                        !unit(key.value) ||
+                        (track.interpolation != ModelMorphInterpolation::CubicSpline &&
+                         (key.in_tangent != 0 || key.out_tangent != 0)))
+                        return false;
+                    prior = key.time;
+                }
+            }
+            if (clip.look_at) {
+                const auto& track = *clip.look_at;
+                if (!valid_enum(track.interpolation, ModelMorphInterpolation::CubicSpline) ||
+                    track.keys.empty() || track.keys.size() > model_limits::channel_keys)
+                    return false;
+                float prior = -1;
+                for (const auto& key : track.keys) {
+                    if (!std::isfinite(key.time) || key.time < 0 || key.time <= prior ||
+                        key.time > clip.duration || !valid_quaternion(key.value) ||
+                        !finite(key.in_tangent) || !finite(key.out_tangent) ||
+                        (track.interpolation != ModelMorphInterpolation::CubicSpline &&
+                         (key.in_tangent != std::array<float, 4>{} ||
+                          key.out_tangent != std::array<float, 4>{})))
+                        return false;
+                    prior = key.time;
+                }
+            }
+        }
+        if (std::ranges::find(seen, false) != seen.end())
+            return false;
+    }
+    if (model.constraints.size() > model_limits::constraints)
+        return false;
+    std::vector<std::optional<std::uint32_t>> dependencies(model.nodes.size());
+    for (const auto& constraint : model.constraints) {
+        if (constraint.node >= model.nodes.size() || constraint.source >= model.nodes.size() ||
+            dependencies[constraint.node] || !unit(constraint.weight) ||
+            !valid_enum(constraint.type, ModelConstraintType::Rotation) ||
+            !valid_enum(constraint.axis, ModelConstraintAxis::NegativeZ))
+            return false;
+        dependencies[constraint.node] = constraint.source;
+    }
+    for (const auto& constraint : model.constraints) {
+        auto cursor = dependencies[constraint.node];
+        for (std::size_t depth = 0; cursor; ++depth) {
+            if (depth >= model.constraints.size() || *cursor == constraint.node)
+                return false;
+            cursor = dependencies[*cursor];
+        }
+    }
+    if (model.spring_bones) {
+        const auto& bones = *model.spring_bones;
+        if (bones.colliders.size() > model_limits::spring_colliders ||
+            bones.collider_groups.size() > model_limits::spring_collider_groups ||
+            bones.springs.size() > model_limits::springs)
+            return false;
+        for (const auto& collider : bones.colliders)
+            if (collider.node >= model.nodes.size() ||
+                !valid_enum(collider.type, ModelSpringColliderType::Plane) ||
+                !finite_vec(collider.offset) || !finite_vec(collider.tail) ||
+                !finite_vec(collider.normal) || !std::isfinite(collider.radius) ||
+                collider.radius < 0 ||
+                (collider.type == ModelSpringColliderType::Plane &&
+                 (std::abs(std::hypot(collider.normal.x, collider.normal.y, collider.normal.z) -
+                           1) > 1e-3f ||
+                  collider.inside)))
+                return false;
+        for (const auto& group : bones.collider_groups) {
+            if (!valid_utf8(group.name) || group.colliders.empty())
+                return false;
+            std::vector<bool> seen(bones.colliders.size());
+            for (const auto collider : group.colliders) {
+                if (collider >= bones.colliders.size() || seen[collider])
+                    return false;
+                seen[collider] = true;
+            }
+        }
+        std::size_t joints = 0, interactions = 0;
+        for (const auto& spring : bones.springs) {
+            if (!valid_utf8(spring.name) || !valid_index(spring.center, model.nodes.size()) ||
+                spring.joints.empty() ||
+                spring.joints.size() > model_limits::spring_joints - joints)
+                return false;
+            joints += spring.joints.size();
+            std::vector<bool> seen(model.nodes.size());
+            for (const auto& joint : spring.joints) {
+                if (joint.node >= model.nodes.size() || seen[joint.node] ||
+                    !std::isfinite(joint.hit_radius) || joint.hit_radius < 0 ||
+                    !std::isfinite(joint.stiffness) || joint.stiffness < 0 ||
+                    !std::isfinite(joint.gravity_power) || joint.gravity_power < 0 ||
+                    !finite_vec(joint.gravity_direction) || !unit(joint.drag_force))
+                    return false;
+                seen[joint.node] = true;
+            }
+            std::vector<bool> groups(bones.collider_groups.size());
+            for (const auto group : spring.collider_groups) {
+                if (group >= bones.collider_groups.size() || groups[group])
+                    return false;
+                groups[group] = true;
+                interactions +=
+                    spring.joints.size() * bones.collider_groups[group].colliders.size();
+                if (interactions > model_limits::spring_interactions)
+                    return false;
+            }
+        }
+    }
+    return true;
+}
+
+bool valid_model(const PreparedModel& model, std::optional<std::size_t> pending_trs_clips = {})
 {
     if (model.nodes.size() > model_limits::asset_nodes ||
         model.scenes.size() > model_limits::asset_scenes || model.meshes.size() >= absent ||
@@ -480,7 +788,8 @@ bool valid_model(const PreparedModel& model)
             return false;
         raster_bytes -= std::size_t{image.width} * image.height * 4;
     }
-    return valid_hierarchy(model) && valid_deformation(model);
+    return valid_hierarchy(model) && valid_deformation(model) &&
+           valid_vrm(model, pending_trs_clips.value_or(model.clips.size()));
 }
 
 class Writer {
@@ -610,6 +919,442 @@ public:
 private:
     std::span<const std::byte> m_bytes;
 };
+
+// The humanoid tail is mandatory even for ordinary glTFs, so no historical
+// V1 payload can be mistaken for a current artifact.
+void write_vec(Writer& writer, Vec3 value)
+{
+    writer.numbers(std::array{value.x, value.y, value.z});
+}
+void write_vec(Writer& writer, Vec2 value) { writer.numbers(std::array{value.x, value.y}); }
+Vec3 read_vec3(Reader& reader) { return {reader.number(), reader.number(), reader.number()}; }
+Vec2 read_vec2(Reader& reader) { return {reader.number(), reader.number()}; }
+
+void write_quaternion(Writer& writer, Quaternion value)
+{
+    writer.numbers(std::array{value.x, value.y, value.z, value.w});
+}
+Quaternion read_quaternion(Reader& reader)
+{
+    return {reader.number(), reader.number(), reader.number(), reader.number()};
+}
+
+void write_texture(Writer& writer, const std::optional<PreparedModelTextureSlot>& texture)
+{
+    writer.word(texture.has_value());
+    if (!texture)
+        return;
+    const auto& slot = *texture;
+    writer.word(slot.image);
+    writer.word(static_cast<std::uint32_t>(slot.wrap_u));
+    writer.word(static_cast<std::uint32_t>(slot.wrap_v));
+    writer.word(static_cast<std::uint32_t>(slot.min_filter));
+    writer.word(static_cast<std::uint32_t>(slot.mag_filter));
+    writer.word(static_cast<std::uint32_t>(slot.mip_filter));
+    writer.numbers(slot.offset);
+    writer.numbers(slot.scale);
+    writer.number(slot.rotation);
+}
+
+std::optional<PreparedModelTextureSlot> read_texture(Reader& reader, std::size_t& slots)
+{
+    if (!reader.boolean())
+        return {};
+    if (++slots > model_limits::texture_slots) {
+        reader.ok = false;
+        return {};
+    }
+    PreparedModelTextureSlot slot{};
+    slot.image = reader.word();
+    slot.wrap_u = reader.enumeration(ModelWrap::MirroredRepeat);
+    slot.wrap_v = reader.enumeration(ModelWrap::MirroredRepeat);
+    slot.min_filter = reader.enumeration(ModelFilter::Linear);
+    slot.mag_filter = reader.enumeration(ModelFilter::Linear);
+    slot.mip_filter = reader.enumeration(ModelMipFilter::Linear);
+    reader.numbers(slot.offset);
+    reader.numbers(slot.scale);
+    slot.rotation = reader.number();
+    return slot;
+}
+
+void write_mtoon(Writer& writer, const PreparedModelMToon& toon)
+{
+    writer.word(toon.transparent_with_z_write);
+    writer.word(std::bit_cast<std::uint32_t>(toon.render_queue_offset));
+    write_vec(writer, toon.shade_color);
+    writer.number(toon.shading_shift);
+    writer.number(toon.shading_shift_texture_scale);
+    writer.number(toon.shading_toony);
+    writer.number(toon.gi_equalization);
+    write_vec(writer, toon.matcap_factor);
+    write_vec(writer, toon.parametric_rim_color);
+    writer.number(toon.rim_lighting_mix);
+    writer.number(toon.parametric_rim_fresnel_power);
+    writer.number(toon.parametric_rim_lift);
+    writer.word(static_cast<std::uint32_t>(toon.outline_mode));
+    writer.number(toon.outline_width);
+    write_vec(writer, toon.outline_color);
+    writer.number(toon.outline_lighting_mix);
+    writer.number(toon.uv_animation_scroll_x);
+    writer.number(toon.uv_animation_scroll_y);
+    writer.number(toon.uv_animation_rotation);
+    for (const auto member : PreparedModelMToon::texture_members)
+        write_texture(writer, toon.*member);
+}
+PreparedModelMToon read_mtoon(Reader& reader, std::size_t& slots)
+{
+    PreparedModelMToon toon;
+    toon.transparent_with_z_write = reader.boolean();
+    toon.render_queue_offset = std::bit_cast<std::int32_t>(reader.word());
+    toon.shade_color = read_vec3(reader);
+    toon.shading_shift = reader.number();
+    toon.shading_shift_texture_scale = reader.number();
+    toon.shading_toony = reader.number();
+    toon.gi_equalization = reader.number();
+    toon.matcap_factor = read_vec3(reader);
+    toon.parametric_rim_color = read_vec3(reader);
+    toon.rim_lighting_mix = reader.number();
+    toon.parametric_rim_fresnel_power = reader.number();
+    toon.parametric_rim_lift = reader.number();
+    toon.outline_mode = reader.enumeration(ModelMToonOutlineMode::ScreenCoordinates);
+    toon.outline_width = reader.number();
+    toon.outline_color = read_vec3(reader);
+    toon.outline_lighting_mix = reader.number();
+    toon.uv_animation_scroll_x = reader.number();
+    toon.uv_animation_scroll_y = reader.number();
+    toon.uv_animation_rotation = reader.number();
+    for (const auto member : PreparedModelMToon::texture_members)
+        toon.*member = read_texture(reader, slots);
+    return toon;
+}
+void write_rig(Writer& writer, const PreparedHumanoidRig& rig)
+{
+    writer.number(rig.rest_hips_height);
+    writer.size(rig.bones.size());
+    for (const auto& [name, bone] : rig.bones) {
+        writer.string(name);
+        writer.word(bone.node);
+        write_quaternion(writer, bone.rest_local_orientation);
+        write_quaternion(writer, bone.rest_world_orientation);
+    }
+}
+PreparedHumanoidRig read_rig(Reader& reader)
+{
+    PreparedHumanoidRig rig;
+    rig.rest_hips_height = reader.number();
+    const auto count = reader.count(40, model_limits::humanoid_bones);
+    for (std::size_t i = 0; i < count && reader.ok; ++i) {
+        auto name = reader.string();
+        PreparedHumanoidBone bone{reader.word(), read_quaternion(reader), read_quaternion(reader)};
+        if (!rig.bones.emplace(std::move(name), bone).second)
+            reader.ok = false;
+    }
+    return rig;
+}
+void write_meta(Writer& writer, const PreparedVrmMeta& meta)
+{
+    writer.string(meta.name);
+    writer.string(meta.version);
+    writer.string(meta.copyright_information);
+    writer.string(meta.contact_information);
+    writer.string(meta.third_party_licenses);
+    writer.string(meta.license_url);
+    writer.string(meta.avatar_permission);
+    writer.string(meta.commercial_usage);
+    writer.string(meta.credit_notation);
+    writer.string(meta.modification);
+    writer.string(meta.other_license_url);
+    for (const auto* values : {&meta.authors, &meta.references}) {
+        writer.size(values->size());
+        for (const auto& value : *values)
+            writer.string(value);
+    }
+    writer.optional(meta.thumbnail_image);
+    writer.word(meta.allow_excessively_violent_usage);
+    writer.word(meta.allow_excessively_sexual_usage);
+    writer.word(meta.allow_political_or_religious_usage);
+    writer.word(meta.allow_antisocial_or_hate_usage);
+    writer.word(meta.allow_redistribution);
+}
+PreparedVrmMeta read_meta(Reader& reader)
+{
+    PreparedVrmMeta meta;
+    meta.name = reader.string();
+    meta.version = reader.string();
+    meta.copyright_information = reader.string();
+    meta.contact_information = reader.string();
+    meta.third_party_licenses = reader.string();
+    meta.license_url = reader.string();
+    meta.avatar_permission = reader.string();
+    meta.commercial_usage = reader.string();
+    meta.credit_notation = reader.string();
+    meta.modification = reader.string();
+    meta.other_license_url = reader.string();
+    for (auto* values : {&meta.authors, &meta.references}) {
+        const auto count = reader.count(4);
+        for (std::size_t i = 0; i < count && reader.ok; ++i)
+            values->push_back(reader.string());
+    }
+    meta.thumbnail_image = reader.optional();
+    meta.allow_excessively_violent_usage = reader.boolean();
+    meta.allow_excessively_sexual_usage = reader.boolean();
+    meta.allow_political_or_religious_usage = reader.boolean();
+    meta.allow_antisocial_or_hate_usage = reader.boolean();
+    meta.allow_redistribution = reader.boolean();
+    return meta;
+}
+void write_vrm(Writer& writer, const PreparedVrm& vrm)
+{
+    write_rig(writer, vrm.humanoid);
+    write_meta(writer, vrm.meta);
+    writer.size(vrm.expressions.size());
+    for (const auto& [name, expression] : vrm.expressions) {
+        writer.string(name);
+        writer.word(expression.is_binary);
+        writer.word(static_cast<std::uint32_t>(expression.override_blink));
+        writer.word(static_cast<std::uint32_t>(expression.override_look_at));
+        writer.word(static_cast<std::uint32_t>(expression.override_mouth));
+        writer.size(expression.morph_binds.size());
+        for (const auto& bind : expression.morph_binds) {
+            writer.word(bind.node);
+            writer.word(bind.target);
+            writer.number(bind.weight);
+        }
+        writer.size(expression.color_binds.size());
+        for (const auto& bind : expression.color_binds) {
+            writer.word(bind.material);
+            writer.word(static_cast<std::uint32_t>(bind.type));
+            writer.numbers(bind.target_value);
+        }
+        writer.size(expression.texture_binds.size());
+        for (const auto& bind : expression.texture_binds) {
+            writer.word(bind.material);
+            write_vec(writer, bind.scale);
+            write_vec(writer, bind.offset);
+        }
+    }
+    writer.word(vrm.look_at.has_value());
+    if (vrm.look_at) {
+        const auto& look = *vrm.look_at;
+        write_vec(writer, look.offset_from_head);
+        writer.word(static_cast<std::uint32_t>(look.type));
+        for (const auto* range : {&look.horizontal_inner, &look.horizontal_outer,
+                                  &look.vertical_down, &look.vertical_up}) {
+            writer.number(range->input_max_degrees);
+            writer.number(range->output_scale);
+        }
+    }
+}
+PreparedVrm read_vrm(Reader& reader)
+{
+    PreparedVrm vrm;
+    vrm.humanoid = read_rig(reader);
+    vrm.meta = read_meta(reader);
+    const auto expressions = reader.count(32);
+    for (std::size_t i = 0; i < expressions && reader.ok; ++i) {
+        auto name = reader.string();
+        PreparedVrmExpression expression;
+        expression.is_binary = reader.boolean();
+        expression.override_blink = reader.enumeration(ModelExpressionOverride::Blend);
+        expression.override_look_at = reader.enumeration(ModelExpressionOverride::Blend);
+        expression.override_mouth = reader.enumeration(ModelExpressionOverride::Blend);
+        const auto morphs = reader.count(12);
+        for (std::size_t j = 0; j < morphs && reader.ok; ++j)
+            expression.morph_binds.push_back({reader.word(), reader.word(), reader.number()});
+        const auto colors = reader.count(24);
+        for (std::size_t j = 0; j < colors && reader.ok; ++j) {
+            PreparedExpressionColorBind bind;
+            bind.material = reader.word();
+            bind.type = reader.enumeration(ModelExpressionColor::OutlineColor);
+            reader.numbers(bind.target_value);
+            expression.color_binds.push_back(bind);
+        }
+        const auto textures = reader.count(20);
+        for (std::size_t j = 0; j < textures && reader.ok; ++j)
+            expression.texture_binds.push_back(
+                {reader.word(), read_vec2(reader), read_vec2(reader)});
+        if (!vrm.expressions.emplace(std::move(name), std::move(expression)).second)
+            reader.ok = false;
+    }
+    if (reader.boolean()) {
+        auto& look = vrm.look_at.emplace();
+        look.offset_from_head = read_vec3(reader);
+        look.type = reader.enumeration(ModelLookAtType::Expression);
+        for (auto* range : {&look.horizontal_inner, &look.horizontal_outer, &look.vertical_down,
+                            &look.vertical_up}) {
+            range->input_max_degrees = reader.number();
+            range->output_scale = reader.number();
+        }
+    }
+    return vrm;
+}
+void write_vrma(Writer& writer, const PreparedVrma& vrma)
+{
+    write_rig(writer, vrma.humanoid);
+    writer.size(vrma.clips.size());
+    for (const auto& clip : vrma.clips) {
+        writer.string(clip.name);
+        writer.number(clip.duration);
+        writer.optional(clip.model_clip);
+        writer.size(clip.expressions.size());
+        for (const auto& track : clip.expressions) {
+            writer.string(track.expression);
+            writer.word(static_cast<std::uint32_t>(track.interpolation));
+            writer.size(track.keys.size());
+            for (const auto& key : track.keys)
+                writer.numbers(std::array{key.time, key.value, key.in_tangent, key.out_tangent});
+        }
+        writer.word(clip.look_at.has_value());
+        if (clip.look_at) {
+            const auto& track = *clip.look_at;
+            writer.word(static_cast<std::uint32_t>(track.interpolation));
+            writer.size(track.keys.size());
+            for (const auto& key : track.keys) {
+                writer.number(key.time);
+                write_quaternion(writer, key.value);
+                writer.numbers(key.in_tangent);
+                writer.numbers(key.out_tangent);
+            }
+        }
+    }
+}
+PreparedVrma read_vrma(Reader& reader)
+{
+    PreparedVrma vrma;
+    vrma.humanoid = read_rig(reader);
+    const auto clips = reader.count(20, model_limits::clips);
+    for (std::size_t i = 0; i < clips && reader.ok; ++i) {
+        auto& clip = vrma.clips.emplace_back();
+        clip.name = reader.string();
+        clip.duration = reader.number();
+        clip.model_clip = reader.optional();
+        const auto tracks = reader.count(12);
+        for (std::size_t j = 0; j < tracks && reader.ok; ++j) {
+            auto& track = clip.expressions.emplace_back();
+            track.expression = reader.string();
+            track.interpolation = reader.enumeration(ModelMorphInterpolation::CubicSpline);
+            const auto keys = reader.count(16, model_limits::channel_keys);
+            for (std::size_t k = 0; k < keys && reader.ok; ++k)
+                track.keys.push_back(
+                    {reader.number(), reader.number(), reader.number(), reader.number()});
+        }
+        if (reader.boolean()) {
+            auto& track = clip.look_at.emplace();
+            track.interpolation = reader.enumeration(ModelMorphInterpolation::CubicSpline);
+            const auto keys = reader.count(52, model_limits::channel_keys);
+            for (std::size_t k = 0; k < keys && reader.ok; ++k) {
+                auto& key = track.keys.emplace_back();
+                key.time = reader.number();
+                key.value = read_quaternion(reader);
+                reader.numbers(key.in_tangent);
+                reader.numbers(key.out_tangent);
+            }
+        }
+    }
+    return vrma;
+}
+void write_springs(Writer& writer, const PreparedSpringBones& bones)
+{
+    writer.size(bones.colliders.size());
+    for (const auto& collider : bones.colliders) {
+        writer.word(collider.node);
+        writer.word(static_cast<std::uint32_t>(collider.type));
+        write_vec(writer, collider.offset);
+        writer.number(collider.radius);
+        write_vec(writer, collider.tail);
+        write_vec(writer, collider.normal);
+        writer.word(collider.inside);
+    }
+    writer.size(bones.collider_groups.size());
+    for (const auto& group : bones.collider_groups) {
+        writer.string(group.name);
+        writer.words(group.colliders);
+    }
+    writer.size(bones.springs.size());
+    for (const auto& spring : bones.springs) {
+        writer.string(spring.name);
+        writer.optional(spring.center);
+        writer.words(spring.collider_groups);
+        writer.size(spring.joints.size());
+        for (const auto& joint : spring.joints) {
+            writer.word(joint.node);
+            writer.number(joint.hit_radius);
+            writer.number(joint.stiffness);
+            writer.number(joint.gravity_power);
+            write_vec(writer, joint.gravity_direction);
+            writer.number(joint.drag_force);
+        }
+    }
+}
+PreparedSpringBones read_springs(Reader& reader)
+{
+    PreparedSpringBones bones;
+    const auto colliders = reader.count(52, model_limits::spring_colliders);
+    for (std::size_t i = 0; i < colliders && reader.ok; ++i) {
+        auto& collider = bones.colliders.emplace_back();
+        collider.node = reader.word();
+        collider.type = reader.enumeration(ModelSpringColliderType::Plane);
+        collider.offset = read_vec3(reader);
+        collider.radius = reader.number();
+        collider.tail = read_vec3(reader);
+        collider.normal = read_vec3(reader);
+        collider.inside = reader.boolean();
+    }
+    const auto groups = reader.count(8, model_limits::spring_collider_groups);
+    for (std::size_t i = 0; i < groups && reader.ok; ++i)
+        bones.collider_groups.push_back(
+            {reader.string(), reader.words(model_limits::spring_colliders)});
+    const auto springs = reader.count(16, model_limits::springs);
+    std::size_t remaining = model_limits::spring_joints;
+    for (std::size_t i = 0; i < springs && reader.ok; ++i) {
+        auto& spring = bones.springs.emplace_back();
+        spring.name = reader.string();
+        spring.center = reader.optional();
+        spring.collider_groups = reader.words(model_limits::spring_collider_groups);
+        const auto joints = reader.count(32, remaining);
+        remaining -= joints;
+        for (std::size_t j = 0; j < joints && reader.ok; ++j)
+            spring.joints.push_back({reader.word(), reader.number(), reader.number(),
+                                     reader.number(), read_vec3(reader), reader.number()});
+    }
+    return bones;
+}
+void write_humanoid_tail(Writer& writer, const PreparedModel& model)
+{
+    writer.word(model.animation_only);
+    writer.word(model.vrm.has_value());
+    if (model.vrm)
+        write_vrm(writer, *model.vrm);
+    writer.word(model.vrma.has_value());
+    if (model.vrma)
+        write_vrma(writer, *model.vrma);
+    writer.word(model.spring_bones.has_value());
+    if (model.spring_bones)
+        write_springs(writer, *model.spring_bones);
+    writer.size(model.constraints.size());
+    for (const auto& constraint : model.constraints) {
+        writer.word(constraint.node);
+        writer.word(constraint.source);
+        writer.word(static_cast<std::uint32_t>(constraint.type));
+        writer.word(static_cast<std::uint32_t>(constraint.axis));
+        writer.number(constraint.weight);
+    }
+}
+void read_humanoid_tail(Reader& reader, PreparedModel& model)
+{
+    model.animation_only = reader.boolean();
+    if (reader.boolean())
+        model.vrm = read_vrm(reader);
+    if (reader.boolean())
+        model.vrma = read_vrma(reader);
+    if (reader.boolean())
+        model.spring_bones = read_springs(reader);
+    const auto constraints = reader.count(20, model_limits::constraints);
+    for (std::size_t i = 0; i < constraints && reader.ok; ++i)
+        model.constraints.push_back(
+            {reader.word(), reader.word(), reader.enumeration(ModelConstraintType::Rotation),
+             reader.enumeration(ModelConstraintAxis::NegativeZ), reader.number()});
+}
 } // namespace
 
 std::optional<ModelImageInfo> inspect_model_image_header(std::span<const std::byte> bytes,
@@ -633,7 +1378,7 @@ DiagnosticResult<std::vector<std::byte>> encode_prepared_model(const PreparedMod
     Writer writer;
     writer.word(magic);
     writer.word(prepared_model_version);
-    writer.word(deformation_layout);
+    writer.word(humanoid_layout);
     writer.optional(model.default_scene);
     writer.size(model.scenes.size());
     for (const auto& scene : model.scenes) {
@@ -735,22 +1480,11 @@ DiagnosticResult<std::vector<std::byte>> encode_prepared_model(const PreparedMod
         writer.number(material.normal_scale);
         writer.number(material.occlusion_strength);
         writer.numbers(material.emissive_factor);
-        for (const auto channel : model_texture_channels) {
-            const auto& texture = material.texture(channel);
-            writer.word(texture.has_value());
-            if (!texture)
-                continue;
-            const auto& slot = *texture;
-            writer.word(slot.image);
-            writer.word(static_cast<std::uint32_t>(slot.wrap_u));
-            writer.word(static_cast<std::uint32_t>(slot.wrap_v));
-            writer.word(static_cast<std::uint32_t>(slot.min_filter));
-            writer.word(static_cast<std::uint32_t>(slot.mag_filter));
-            writer.word(static_cast<std::uint32_t>(slot.mip_filter));
-            writer.numbers(slot.offset);
-            writer.numbers(slot.scale);
-            writer.number(slot.rotation);
-        }
+        for (const auto channel : model_texture_channels)
+            write_texture(writer, material.texture(channel));
+        writer.word(material.mtoon.has_value());
+        if (material.mtoon)
+            write_mtoon(writer, *material.mtoon);
     }
     writer.size(model.images.size());
     for (const auto& image : model.images) {
@@ -761,9 +1495,23 @@ DiagnosticResult<std::vector<std::byte>> encode_prepared_model(const PreparedMod
     writer.size(model.clips.size());
     for (const auto& clip : model.clips)
         writer.blob(clip);
+    write_humanoid_tail(writer, model);
     if (writer.overflow || writer.bytes.size() > max_artifact_bytes)
         return Output::failure(malformed("Prepared model exceeds artifact byte budget."));
     return Output::success(std::move(writer.bytes));
+}
+
+bool validate_prepared_vrma_source(const PreparedModel& model, std::size_t pending_trs_clips)
+{
+    return model.animation_only && model.vrma && model.clips.empty() &&
+           pending_trs_clips <= model_limits::clips && valid_model(model, pending_trs_clips);
+}
+
+bool prepared_model_has_current_layout(std::span<const std::byte> bytes)
+{
+    Reader reader(bytes);
+    return reader.word() == magic && reader.word() == prepared_model_version &&
+           reader.word() == humanoid_layout && reader.ok;
 }
 
 DiagnosticResult<PreparedModel> decode_prepared_model(std::span<const std::byte> bytes)
@@ -773,7 +1521,7 @@ DiagnosticResult<PreparedModel> decode_prepared_model(std::span<const std::byte>
         return Output::failure(malformed("Prepared model exceeds artifact byte budget."));
     Reader reader(bytes);
     if (reader.word() != magic || reader.word() != prepared_model_version ||
-        reader.word() != deformation_layout)
+        reader.word() != humanoid_layout)
         return Output::failure(malformed("Invalid prepared model magic, version or layout."));
     PreparedModel model;
     model.default_scene = reader.optional();
@@ -920,25 +1668,10 @@ DiagnosticResult<PreparedModel> decode_prepared_model(std::span<const std::byte>
         material.normal_scale = reader.number();
         material.occlusion_strength = reader.number();
         reader.numbers(material.emissive_factor);
-        for (const auto channel : model_texture_channels) {
-            if (!reader.boolean())
-                continue;
-            if (++slots > model_limits::texture_slots) {
-                reader.ok = false;
-                break;
-            }
-            PreparedModelTextureSlot slot{};
-            slot.image = reader.word();
-            slot.wrap_u = reader.enumeration(ModelWrap::MirroredRepeat);
-            slot.wrap_v = reader.enumeration(ModelWrap::MirroredRepeat);
-            slot.min_filter = reader.enumeration(ModelFilter::Linear);
-            slot.mag_filter = reader.enumeration(ModelFilter::Linear);
-            slot.mip_filter = reader.enumeration(ModelMipFilter::Linear);
-            reader.numbers(slot.offset);
-            reader.numbers(slot.scale);
-            slot.rotation = reader.number();
-            material.texture(channel) = slot;
-        }
+        for (const auto channel : model_texture_channels)
+            material.texture(channel) = read_texture(reader, slots);
+        if (reader.boolean())
+            material.mtoon = read_mtoon(reader, slots);
         if (!reader.ok)
             break;
     }
@@ -958,6 +1691,7 @@ DiagnosticResult<PreparedModel> decode_prepared_model(std::span<const std::byte>
             return Output::failure(malformed("Malformed or missing Model clip data."));
         model.clips.emplace_back(clip.begin(), clip.end());
     }
+    read_humanoid_tail(reader, model);
     if (!reader.done() || !valid_model(model))
         return Output::failure(malformed("Malformed, truncated or over-budget prepared model."));
     return Output::success(std::move(model));

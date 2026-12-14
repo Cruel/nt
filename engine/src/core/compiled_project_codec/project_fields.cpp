@@ -1610,7 +1610,7 @@ std::optional<AssetResource> decode_asset(Decoder& decoder, const nlohmann::json
         decoder.object(value, pointer, {"aliases", "audioLoop", "id", "kind", "localized", "path"});
     } else if (*kind == AssetKind::Model) {
         decoder.object(value, pointer,
-                       {"aliases", "id", "kind", "localized", "path", "modelSpawn"});
+                       {"aliases", "id", "kind", "localized", "path", "modelSpawn", "modelVrm"});
     } else {
         decoder.object(value, pointer, {"aliases", "id", "kind", "localized", "path"});
     }
@@ -1714,11 +1714,38 @@ std::optional<AssetResource> decode_asset(Decoder& decoder, const nlohmann::json
                      ? decode_model_spawn_catalog(decoder, *spawn_wire,
                                                   pointer_child(pointer, "modelSpawn"), *id)
                      : nullptr;
-    return AssetResource{std::move(*id),        *kind,
-                         std::move(*path),      std::move(*aliases),
-                         std::move(sampling),   std::move(width),
-                         std::move(height),     std::move(*localized),
-                         std::move(audio_loop), std::move(spawn)};
+    std::optional<ModelVrmCapabilities> vrm;
+    if (const auto* wire = json_access::member(value, "modelVrm")) {
+        const auto path = pointer_child(pointer, "modelVrm");
+        if (*kind != AssetKind::Model ||
+            !decoder.object(*wire, path, {"animationOnly", "hasBoneTracks"}))
+            return std::nullopt;
+        const auto* animation = decoder.member(*wire, "animationOnly", path);
+        const auto* tracks = decoder.member(*wire, "hasBoneTracks", path);
+        const auto animation_only =
+            animation ? decoder.boolean(*animation, pointer_child(path, "animationOnly"))
+                      : std::nullopt;
+        const auto has_bone_tracks =
+            tracks ? decoder.boolean(*tracks, pointer_child(path, "hasBoneTracks")) : std::nullopt;
+        if (!animation_only || !has_bone_tracks)
+            return std::nullopt;
+        if (*animation_only && spawn) {
+            decoder.error(k_code_type, "Animation-only Model cannot have a spawn catalogue.", path);
+            return std::nullopt;
+        }
+        vrm = ModelVrmCapabilities{*animation_only, *has_bone_tracks};
+    }
+    return AssetResource{std::move(*id),
+                         *kind,
+                         std::move(*path),
+                         std::move(*aliases),
+                         std::move(sampling),
+                         std::move(width),
+                         std::move(height),
+                         std::move(*localized),
+                         std::move(audio_loop),
+                         std::move(spawn),
+                         vrm};
 }
 
 std::optional<Visual> decode_visual(Decoder& decoder, const nlohmann::json& value,

@@ -1666,6 +1666,9 @@ int package_from_native_runtime(const Arguments& args)
                     "Runtime Package publication failed: " + error.message(), cache_fields);
     staged.path.clear();
     Json result_diagnostics = project_diagnostics(owner);
+    for (const auto& item : artifact.value("diagnostics", Json::array()))
+        if (item.value("code", "") == "model.vrm_attribution")
+            result_diagnostics.push_back(item);
     for (const auto& item : written.value("diagnostics", Json::array())) {
         auto finding = diagnostic("native." + item.value("code", std::string("operation")),
                                   item.value("path", std::string("/export/runtime")),
