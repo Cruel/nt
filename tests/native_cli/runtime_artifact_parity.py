@@ -248,9 +248,11 @@ data:
         # to static inclusion. It must not retain the otherwise unused Asset.
         scene_path = scenes / "icon-proof.yaml"
         authored = scene_path.read_text()
-        declaration = "targets:\n            - {kind: record, collection: assets, id: icon-lua}"
+        declaration = ("        additionalDependencies:\n"
+                       "          targets:\n"
+                       "            - {kind: record, collection: assets, id: icon-lua}\n")
         assert authored.count(declaration) == 1
-        scene_path.write_text(authored.replace(declaration, "targets: []"))
+        scene_path.write_text(authored.replace(declaration, ""))
         undeclared = invoke([str(binary), str(fixture), "--emit-native-prepared"])
         assert undeclared["status"] == "prepared", undeclared.get("diagnostics", [])
         assert "icon-lua" not in undeclared["referencedAssetIds"]

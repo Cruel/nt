@@ -547,7 +547,8 @@ def main():
         required = {"feature-lab", "unicode-label", "ordering", "missing-entrypoint"}
         if os.environ.get("NOVELTEA_PARITY_CASES"):
             required &= set(os.environ["NOVELTEA_PARITY_CASES"].split(","))
-        assert {entry["name"] for entry in admitted_cases} >= required
+        missing = required - {entry["name"] for entry in admitted_cases}
+        assert not missing, {name: cases[name].get("diagnostics", []) for name in sorted(missing)}
         reference_results = invoke("node", reference,
                                    stdin=json.dumps({"cases": admitted_cases}, ensure_ascii=False))
         references = {value["name"]: value for value in reference_results["results"]}

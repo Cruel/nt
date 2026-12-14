@@ -1333,7 +1333,8 @@ Json native_project_entity(const Json& request, ProjectSession& session,
     // from a caller-supplied collection; the source template registry is the
     // authoritative list of record-owned collections.
     const auto template_json = default_entity_source_json(family);
-    if (!template_json)
+    if (!template_json &&
+        !(family == "assets" && (action == "entity-rename" || action == "entity-delete")))
         return failure("Unknown or unsupported native entity collection.");
     if (action == "entity-rename" || action == "entity-delete")
         return relocate_or_remove(request, session, root, action, family, id);
