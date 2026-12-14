@@ -124,6 +124,91 @@ TEST_CASE("RenderHost allocates depth only for explicit color-depth targets",
     host.frame();
 }
 
+TEST_CASE("Model morph buffers isolate revisions and immutable geometry generations",
+          "[gpu][render][model][morph]")
+{
+    Platform platform;
+    REQUIRE(platform.initialize(
+        {.title = "Morph pool regression", .width = 64, .height = 64, .vsync = false}));
+    RenderHost host;
+    const auto handles = platform.native_window_handles();
+    REQUIRE(host.initialize({.native_display = handles.display,
+                             .native_window = handles.window,
+                             .native_window_type = handles.type,
+                             .vsync = false},
+                            {64, 64}));
+    using namespace core;
+    auto source = std::make_shared<PreparedModelPrimitive>();
+    source->vertices.resize(3);
+    source->morph_deltas = {{{0, {1, 0, 0}}}};
+    auto replacement = std::make_shared<PreparedModelPrimitive>(*source);
+    replacement->morph_deltas = {{{0, {2, 0, 0}}}};
+
+    // The pre-pass only reads static handle identities and immutable CPU data.
+    // Reuse the numeric identities to simulate a replaced asset generation.
+    const auto make_pass = [&](std::uint64_t revision, float weight,
+                               std::shared_ptr<const PreparedModelPrimitive> primitive) {
+        WorldMeshCommand command{};
+        command.model = ModelDrawBuffers{17,           18, ModelAlphaMode::Opaque, .5f, false,
+                                         {0, 0, 1, 1}, 0,  {{0, weight}}};
+        command.model->revision = revision;
+        command.model->occurrence = 1;
+        command.model->morph_source = std::move(primitive);
+        WorldMeshBatch batch{};
+        batch.commands.push_back(std::move(command));
+        return StageSurfacePass{{}, {0, 0, 64, 64}, std::move(batch)};
+    };
+    const auto model = [](const StageSurfacePass& pass) -> const ModelDrawBuffers& {
+        return *std::get<WorldMeshBatch>(pass.content).commands.front().model;
+    };
+    const auto count = [&] {
+        return host.spatial_render_counters().dynamic_morph_vertex_buffer_allocations;
+    };
+    const auto prepare = [&](StageSurfacePass& pass) {
+        REQUIRE(host.prepare_model_deformation(std::span(&pass, 1)));
+    };
+
+    auto rest = make_pass(1, 0, source);
+    prepare(rest);
+    CHECK(model(rest).vertex_kind == ModelDrawBuffers::VertexKind::Static);
+    CHECK(model(rest).vertices == 17);
+    CHECK(count() == 0);
+
+    auto active = make_pass(1, 1, source);
+    auto second_camera = active;
+    prepare(active);
+    prepare(second_camera);
+    REQUIRE(model(active).vertex_kind == ModelDrawBuffers::VertexKind::Dynamic);
+    CHECK(model(active).vertices == model(second_camera).vertices);
+    CHECK(count() == 1);
+
+    auto incoming = make_pass(2, 1, source);
+    prepare(incoming);
+    CHECK(model(incoming).vertices != model(active).vertices);
+    CHECK(count() == 2);
+
+    auto changed_source = make_pass(1, 1, replacement);
+    prepare(changed_source);
+    CHECK(model(changed_source).vertices != model(active).vertices);
+    CHECK(count() == 3);
+
+    host.frame();
+    auto pause = make_pass(1, 0, source);
+    prepare(pause);
+    CHECK(model(pause).vertex_kind == ModelDrawBuffers::VertexKind::Static);
+    CHECK(count() == 3);
+    host.frame();
+    auto resume = make_pass(1, .5f, source);
+    prepare(resume);
+    CHECK(model(resume).vertices == model(active).vertices);
+    CHECK(count() == 3);
+    for (int i = 0; i < 10; ++i)
+        host.frame();
+    auto after_idle = make_pass(1, .5f, source);
+    prepare(after_idle);
+    CHECK(count() == 4);
+}
+
 TEST_CASE("Render surface leases expire and bounded allocation fails without recycling live slots",
           "[render][render-surface]")
 {

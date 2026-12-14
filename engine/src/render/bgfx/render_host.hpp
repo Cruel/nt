@@ -305,6 +305,9 @@ private:
     bgfx::UniformHandle m_skin_sampler = BGFX_INVALID_HANDLE;
     struct MorphBuffer {
         std::tuple<std::uint64_t, std::uint64_t, std::uint32_t, std::uint16_t, std::uint16_t> key;
+        // Keep the immutable source alive through the bounded idle lifetime.
+        // Numeric bgfx handles alone are recyclable across asset generations.
+        std::shared_ptr<const core::PreparedModelPrimitive> source;
         bgfx::DynamicVertexBufferHandle handle;
         std::map<std::uint32_t, float> weights;
         std::uint32_t last_frame;

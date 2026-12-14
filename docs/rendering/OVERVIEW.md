@@ -99,6 +99,9 @@ the existing realization path.
 
 Model deformation is prepared before World passes: RenderHost pools joint-matrix atlas textures
 across frames and dirty-checked dynamic vertex buffers for nonzero sparse morph weights.
+Morph buffers are isolated by Stage revision and immutable geometry identity, with the source
+lease retained only for the buffer's bounded idle lifetime so recycled GPU handles cannot
+alias an earlier asset generation.
 Camera and shadow commands consume the same prepared deformation; rigid draws retain immutable
 vertex buffers. Deformation admission errors retain the preceding complete surface sample.
 

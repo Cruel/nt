@@ -1054,8 +1054,11 @@ RenderHost::prepare_model_deformation(std::span<StageSurfacePass> passes)
             return fail("stage.morph_source", "Missing immutable Model morph geometry.");
         const auto key = std::tuple{model->revision, model->occurrence, model->node,
                                     model->vertices, model->indices};
+        const auto same_geometry = [&](const auto& entry) {
+            return entry.key == key && entry.source == model->morph_source;
+        };
         auto found = std::ranges::find_if(m_morph_buffers, [&](const auto& entry) {
-            return entry.key == key && entry.weights == weights;
+            return same_geometry(entry) && entry.weights == weights;
         });
         if (found == m_morph_buffers.end()) {
             const auto deformed = morph_model_vertices(*model->morph_source, weights);
@@ -1065,7 +1068,7 @@ RenderHost::prepare_model_deformation(std::span<StageSurfacePass> passes)
                 deformed->data(),
                 static_cast<std::uint32_t>(deformed->size() * sizeof(core::PreparedModelVertex)));
             found = std::ranges::find_if(m_morph_buffers, [&](const auto& entry) {
-                return entry.key == key && entry.last_frame != m_bgfx_frame;
+                return same_geometry(entry) && entry.last_frame != m_bgfx_frame;
             });
             if (found == m_morph_buffers.end()) {
                 const auto handle =
@@ -1073,7 +1076,8 @@ RenderHost::prepare_model_deformation(std::span<StageSurfacePass> passes)
                 if (!bgfx::isValid(handle))
                     return fail("stage.morph_buffer", "Could not allocate dynamic morph geometry.");
                 ++m_spatial_counters.dynamic_morph_vertex_buffer_allocations;
-                m_morph_buffers.push_back({key, handle, std::move(weights), m_bgfx_frame});
+                m_morph_buffers.push_back(
+                    {key, model->morph_source, handle, std::move(weights), m_bgfx_frame});
                 found = std::prev(m_morph_buffers.end());
             } else {
                 bgfx::update(found->handle, 0, bytes);
