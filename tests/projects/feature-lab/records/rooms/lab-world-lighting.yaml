@@ -2,6 +2,7 @@ id: lab-world-lighting
 label: World3D Lighting & Materials
 data:
   displayName: World3D Lighting & Materials
+  description: Inspect the lit materials, directional shadows, and animated point light.
   stages:
     - {slotId: world, stage: lab-world-lighting}
   exits:

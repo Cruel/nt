@@ -294,7 +294,7 @@ int main(int argc, char** argv)
         require(argc == 2, "Usage: noveltea-semantic-graph-certify <fixture>");
         Fixture fixture(argv[1]);
         // Explicit, reference-independent oracle: the fixture includes a
-        // valid Map and a source recognizer witness so all 16 generated record
+        // valid Map and a source recognizer witness so the populated record
         // families and all three evidence classes can be exercised without
         // invoking the retired TypeScript Project engine.
         std::filesystem::create_directories(fixture.root / "records/maps");
@@ -350,8 +350,13 @@ int main(int argc, char** argv)
         }
         require(found_room && found_layout && found_trait && found_nested && found_message,
                 "Native graph omitted record, trait, localized or nested identities.");
-        require(collections.size() == 17 && collections.contains("stages"),
-                "Native graph must enumerate all 17 fixture record collections, including Stages.");
+        const std::set<std::string> expected_collections{
+            "animations",   "archetypes", "assets", "characters", "dialogues",     "interactables",
+            "interactions", "layouts",    "maps",   "materials",  "motion-tracks", "rooms",
+            "scenes",       "scripts",    "stages", "tests",      "variables",     "verbs"};
+        require(collections == expected_collections,
+                "Native graph must enumerate every populated fixture record collection, "
+                "including Stages and Motion Tracks.");
         bool room_asset = false, room_asset_repair = false, cursor = false;
         bool linked_stylesheet = false, linked_template = false, imported_module = false;
         bool focused_variable = false, lexical_variable_edge = false;
