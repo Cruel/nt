@@ -35,6 +35,9 @@ data:
     - id: blended
       transform: {position: [4, 0, 2]}
       model: {asset: pbr-grid, scene: Blend, castShadows: true}
+    - id: right-caster
+      transform: {position: [5, 1.5, 2]}
+      mesh: {primitive: box, size: [1, 1, 1], castShadows: true}
   outputs:
     - camera: {compositionInstances: [], terminal: [camera]}
       target: {kind: viewport}
