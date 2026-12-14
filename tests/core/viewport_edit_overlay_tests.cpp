@@ -1128,6 +1128,66 @@ TEST_CASE("Editor Model picking uses prepared triangles and bounded local geomet
     CHECK(pick_model_draws(world.value(), inputs, mirrored, remaining).front());
     world.value().draws.front().world = identity_matrix;
 
+    // The rendered vertices are morphed first, then skinned in Model-root space.
+    // Both translations move the hit outside the rigid mesh bounds.
+    auto& part = std::get<WorldModelPrimitive>(world.value().draws.front().attachment);
+    auto& primitive = model->meshes[0].primitives[0];
+    primitive.has_skin_weights = true;
+    primitive.morph_deltas = {{{0, {2, 0, 0}}, {1, {2, 0, 0}}, {2, {2, 0, 0}}}};
+    part.morph_weights = {{0, 1}};
+    auto palette = std::make_shared<std::vector<Mat4>>(1, identity_matrix);
+    (*palette)[0][12] = 3;
+    part.skin = 0;
+    part.skin_matrices = palette;
+    part.bounds = {{4, -1, 0}, {6, 1, 0}};
+    ModelPickDeformationCache cache;
+    const SpatialRay deformed{{4.75f, -.25f, 5}, {0, 0, -1}, .1f, 100};
+    remaining = model_pick_triangle_cap;
+    CHECK_FALSE(pick_model_draws(world.value(), inputs, front, remaining, {}, &cache).front());
+    CHECK(cache.evaluations() == 0);
+    REQUIRE(pick_model_draws(world.value(), inputs, deformed, remaining, {}, &cache).front());
+    CHECK(cache.evaluations() == 1);
+    part.skin_matrices = std::make_shared<std::vector<Mat4>>(*palette);
+    REQUIRE(pick_model_draws(world.value(), inputs, deformed, remaining, {}, &cache).front());
+    CHECK(cache.evaluations() == 1);
+    // A changed morph sample invalidates the cached positions even if the skin
+    // palette and asset stay identical.
+    part.morph_weights[0] = .5f;
+    part.bounds = {{3, -1, 0}, {5, 1, 0}};
+    const SpatialRay changed{{3.75f, -.25f, 5}, {0, 0, -1}, .1f, 100};
+    REQUIRE(pick_model_draws(world.value(), inputs, changed, remaining, {}, &cache).front());
+    CHECK(cache.evaluations() == 2);
+    auto moved_palette = std::make_shared<std::vector<Mat4>>(*palette);
+    (*moved_palette)[0][12] = 4;
+    part.skin_matrices = moved_palette;
+    part.bounds = {{4, -1, 0}, {6, 1, 0}};
+    REQUIRE(pick_model_draws(world.value(), inputs, deformed, remaining, {}, &cache).front());
+    CHECK(cache.evaluations() == 3);
+    const SpatialRay deformed_back{{4.75f, -.25f, -5}, {0, 0, 1}, .1f, 100};
+    CHECK_FALSE(
+        pick_model_draws(world.value(), inputs, deformed_back, remaining, {}, &cache).front());
+    CHECK(pick_model_draws(world.value(), inputs, deformed_back, remaining, {}, &cache,
+                           [](std::size_t) { return true; })
+              .front());
+    CHECK(cache.evaluations() == 3);
+    // A replacement Prepared Model must not reuse the previous asset's vertices.
+    auto replacement = std::make_shared<PreparedModel>(*model);
+    inputs[node->occurrence] =
+        std::make_shared<ModelPoseInputs>(ModelPoseInputs{replacement, bounds, {}, {}});
+    REQUIRE(pick_model_draws(world.value(), inputs, deformed, remaining, {}, &cache).front());
+    CHECK(cache.evaluations() == 4);
+    inputs[node->occurrence] =
+        std::make_shared<ModelPoseInputs>(ModelPoseInputs{model, bounds, {}, {}});
+    part.skin.reset();
+    part.skin_matrices.reset();
+    model->meshes[0].morph_targets = {{"shift", 0, PreparedModelBounds{{0, 0, 0}, {2, 0, 0}}}};
+    part.morph_weights = {{0, 1}};
+    const SpatialRay morph_only{{1.75f, -.25f, 5}, {0, 0, -1}, .1f, 100};
+    REQUIRE(pick_model_draws(world.value(), inputs, morph_only, remaining, {}, &cache).front());
+    CHECK(cache.evaluations() == 5);
+    part.morph_weights.clear();
+    part.bounds = local_bounds;
+
     // Broad-phase rejection spends no triangle budget, even with a large mesh.
     model->meshes[0].primitives[0].indices.resize(3 * model_pick_triangle_cap, 0);
     const SpatialRay miss{{2, 2, 5}, {0, 0, -1}, .1f, 100};

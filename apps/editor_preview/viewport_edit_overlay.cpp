@@ -737,14 +737,72 @@ std::optional<float> model_triangle_hit(Vec3 origin, Vec3 direction, Vec3 a, Vec
 }
 } // namespace
 
+std::span<const Vec3>
+ModelPickDeformationCache::positions(core::StageOccurrenceId occurrence,
+                                     const std::shared_ptr<const core::PreparedModel>& model,
+                                     const core::WorldModelPrimitive& part)
+{
+    const Key key{occurrence, part.node, part.mesh, part.primitive};
+    const auto found = m_entries.find(key);
+    if (found != m_entries.end()) {
+        const auto& entry = found->second;
+        const bool same_palette =
+            entry.palette == part.skin_matrices ||
+            (entry.palette && part.skin_matrices && *entry.palette == *part.skin_matrices);
+        if (entry.asset.lock() == model && same_palette && entry.weights == part.morph_weights)
+            return entry.positions;
+        m_vertex_count -= entry.positions.size();
+        m_entries.erase(found);
+    }
+    const auto& primitive = model->meshes[part.mesh].primitives[part.primitive];
+    // Bound retained CPU geometry even when the document contains many occurrences.
+    if (m_vertex_count + primitive.vertices.size() > 4 * core::model_limits::vertices)
+        clear();
+    auto& entry = m_entries[key];
+    entry.asset = model;
+    entry.palette = part.skin_matrices;
+    entry.weights = part.morph_weights;
+    entry.positions.reserve(primitive.vertices.size());
+    for (const auto& vertex : primitive.vertices)
+        entry.positions.push_back(model_vec(vertex.position));
+    for (const auto& [target, weight] : part.morph_weights) {
+        if (weight == 0 || target >= primitive.morph_deltas.size())
+            continue;
+        for (const auto& delta : primitive.morph_deltas[target])
+            if (delta.vertex < entry.positions.size())
+                entry.positions[delta.vertex] =
+                    add(entry.positions[delta.vertex], mul(model_vec(delta.position), weight));
+    }
+    if (part.skin_matrices) {
+        const auto& palette = *part.skin_matrices;
+        for (std::size_t i = 0; i < primitive.vertices.size(); ++i) {
+            const auto& vertex = primitive.vertices[i];
+            Vec3 skinned{};
+            for (std::size_t j = 0; j < vertex.joints.size(); ++j)
+                if (vertex.weights[j] != 0 && vertex.joints[j] < palette.size())
+                    skinned = add(skinned, mul(core::transform_point(palette[vertex.joints[j]],
+                                                                     entry.positions[i]),
+                                               vertex.weights[j]));
+            entry.positions[i] = skinned;
+        }
+    }
+    m_vertex_count += entry.positions.size();
+    ++m_evaluations;
+    return entry.positions;
+}
+
 std::vector<std::optional<ModelViewportHit>>
 pick_model_draws(const core::WorldStageOutputFrame& output, const core::ModelPoseInputMap& inputs,
                  const core::SpatialRay& ray, std::size_t& remaining_triangles,
-                 const std::function<void()>& cap_diagnostic)
+                 const std::function<void()>& cap_diagnostic,
+                 ModelPickDeformationCache* deformations,
+                 const std::function<std::optional<bool>(std::size_t)>& double_sided_override)
 {
     struct Candidate {
         std::size_t draw;
         const core::PreparedModelPrimitive* primitive;
+        const core::WorldModelPrimitive* part;
+        const std::shared_ptr<const core::PreparedModel>* model;
         Vec3 origin, direction;
         bool double_sided;
     };
@@ -775,15 +833,35 @@ pick_model_draws(const core::WorldStageOutputFrame& output, const core::ModelPos
             continue;
         const auto origin = core::transform_point(*inverse, ray.origin);
         const auto direction = core::transform_vector(*inverse, ray.direction);
-        const auto broad = model_bounds_hit(origin, direction, *bounds[part->mesh], ray);
+        // Skinned draws already carry the evaluated joint-envelope bounds in
+        // Model-root space. Unskinned morphs expand their mesh-local rest bounds.
+        auto local_bounds = part->skin_matrices ? part->bounds : *bounds[part->mesh];
+        if (!part->skin_matrices) {
+            const auto& targets = model.meshes[part->mesh].morph_targets;
+            for (const auto& [target, weight] : part->morph_weights) {
+                if (target >= targets.size() || !targets[target].position_deltas)
+                    continue;
+                const auto& delta = *targets[target].position_deltas;
+                for (std::size_t axis = 0; axis < 3; ++axis) {
+                    const auto a = delta.min[axis] * weight, b = delta.max[axis] * weight;
+                    local_bounds.min[axis] += std::min(a, b);
+                    local_bounds.max[axis] += std::max(a, b);
+                }
+            }
+        }
+        const auto broad = model_bounds_hit(origin, direction, local_bounds, ray);
         if (!broad)
             continue;
         const auto& primitive = primitives[part->primitive];
-        const bool double_sided = primitive.material &&
-                                  *primitive.material < model.materials.size() &&
-                                  model.materials[*primitive.material].double_sided;
+        const bool source_double_sided = primitive.material &&
+                                         *primitive.material < model.materials.size() &&
+                                         model.materials[*primitive.material].double_sided;
+        const bool double_sided = double_sided_override
+                                      ? double_sided_override(i).value_or(source_double_sided)
+                                      : source_double_sided;
         hits[i] = ModelViewportHit{draw.node, part->node, *broad, true};
-        candidates.push_back({i, &primitive, origin, direction, double_sided});
+        candidates.push_back(
+            {i, &primitive, part, &input->second->model, origin, direction, double_sided});
         const auto triangles = primitive.indices.size() / 3;
         if (triangles > remaining_triangles - needed)
             capped = true;
@@ -797,21 +875,32 @@ pick_model_draws(const core::WorldStageOutputFrame& output, const core::ModelPos
         return hits;
     }
     remaining_triangles -= needed;
+    ModelPickDeformationCache transient;
+    auto& cache = deformations ? *deformations : transient;
     for (const auto& candidate : candidates) {
         auto& hit = hits[candidate.draw];
         const auto fallback = *hit;
         hit.reset();
         const auto& primitive = *candidate.primitive;
+        const auto& part = *candidate.part;
+        std::span<const Vec3> positions;
+        if (part.skin_matrices || std::ranges::any_of(part.morph_weights, [](const auto& weight) {
+                return weight.second != 0;
+            }))
+            positions = cache.positions(fallback.occurrence, *candidate.model, part);
+        const auto position = [&](std::uint32_t index) {
+            return positions.empty() ? model_vec(primitive.vertices[index].position)
+                                     : positions[index];
+        };
         for (std::size_t i = 0; i + 2 < primitive.indices.size(); i += 3) {
             const auto a = primitive.indices[i], b = primitive.indices[i + 1],
                        c = primitive.indices[i + 2];
             if (a >= primitive.vertices.size() || b >= primitive.vertices.size() ||
                 c >= primitive.vertices.size())
                 continue;
-            const auto t = model_triangle_hit(
-                candidate.origin, candidate.direction, model_vec(primitive.vertices[a].position),
-                model_vec(primitive.vertices[b].position),
-                model_vec(primitive.vertices[c].position), candidate.double_sided, ray);
+            const auto t =
+                model_triangle_hit(candidate.origin, candidate.direction, position(a), position(b),
+                                   position(c), candidate.double_sided, ray);
             if (t && (!hit || *t <= hit->distance))
                 hit = ModelViewportHit{fallback.occurrence, fallback.model_node, *t, false};
         }
@@ -842,7 +931,8 @@ pick_viewport_output_bounded(const core::StageSnapshot& snapshot, const Viewport
             const auto model_hits =
                 output.model_inputs
                     ? pick_model_draws(geometry, *output.model_inputs, *ray, remaining_triangles,
-                                       output.model_triangle_cap_diagnostic)
+                                       output.model_triangle_cap_diagnostic,
+                                       output.model_deformations, output.model_double_sided)
                     : std::vector<std::optional<ModelViewportHit>>{};
             for (std::size_t i = 0; i < geometry.draws.size(); ++i) {
                 const auto& draw = geometry.draws[i];

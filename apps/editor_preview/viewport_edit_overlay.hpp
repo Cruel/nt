@@ -3,6 +3,8 @@
 #include "viewport_gizmo_3d.hpp"
 #include "viewport_gizmo_2d.hpp"
 
+#include <tuple>
+
 namespace noveltea::editor_preview {
 
 // Local authoring geometry, independent of gameplay input admission.
@@ -56,6 +58,8 @@ marquee_canvas_nodes(const core::MountedStage& stage, const core::CanvasStageOut
 marquee_world_nodes(const core::MountedStage& stage, const core::WorldStageOutputFrame& output,
                     Vec2 start, Vec2 end);
 
+class ModelPickDeformationCache;
+
 struct ViewportPickOutput {
     const core::CanvasStageOutputFrame& canvas;
     const core::WorldStageOutputFrame* world = nullptr;
@@ -71,6 +75,8 @@ struct ViewportPickOutput {
     std::function<void()> model_triangle_cap_diagnostic = {};
     float reference_per_logical = 1.f;
     std::function<bool(const core::MountedStageNode&)> front_light_marker = {};
+    ModelPickDeformationCache* model_deformations = nullptr;
+    std::function<std::optional<bool>(std::size_t)> model_double_sided = {};
 };
 
 inline constexpr std::size_t model_pick_triangle_cap = 262144;
@@ -81,11 +87,42 @@ struct ModelViewportHit {
     bool bounds_only;
 };
 
-// Results are indexed by World draw order; no geometry is retained here.
+// Retains only editor-local positions, never renderer resources. The immutable
+// asset identity, exact sampled palette and sparse weights identify a revision
+// even when successive frame publications allocate new pose objects.
+class ModelPickDeformationCache {
+public:
+    [[nodiscard]] std::span<const Vec3>
+    positions(core::StageOccurrenceId occurrence,
+              const std::shared_ptr<const core::PreparedModel>& model,
+              const core::WorldModelPrimitive& part);
+    void clear() noexcept
+    {
+        m_entries.clear();
+        m_vertex_count = 0;
+    }
+    [[nodiscard]] std::size_t evaluations() const noexcept { return m_evaluations; }
+
+private:
+    struct Entry {
+        std::weak_ptr<const core::PreparedModel> asset;
+        std::shared_ptr<const std::vector<core::Mat4>> palette;
+        std::map<std::uint32_t, float> weights;
+        std::vector<Vec3> positions;
+    };
+    using Key = std::tuple<core::StageOccurrenceId, std::uint32_t, std::uint32_t, std::size_t>;
+    std::map<Key, Entry> m_entries;
+    std::size_t m_vertex_count = 0;
+    std::size_t m_evaluations = 0;
+};
+
+// Results are indexed by World draw order.
 [[nodiscard]] std::vector<std::optional<ModelViewportHit>>
 pick_model_draws(const core::WorldStageOutputFrame& output, const core::ModelPoseInputMap& inputs,
                  const core::SpatialRay& ray, std::size_t& remaining_triangles,
-                 const std::function<void()>& cap_diagnostic = {});
+                 const std::function<void()>& cap_diagnostic = {},
+                 ModelPickDeformationCache* deformations = nullptr,
+                 const std::function<std::optional<bool>(std::size_t)>& double_sided_override = {});
 
 [[nodiscard]] const core::MountedStageNode*
 pick_viewport_output(const core::StageSnapshot& snapshot, const ViewportPickOutput& output,
@@ -331,6 +368,11 @@ public:
     {
         cancel();
         m_released.clear();
+        m_model_deformations.clear();
+    }
+    [[nodiscard]] ModelPickDeformationCache& model_deformations() noexcept
+    {
+        return m_model_deformations;
     }
     void cancel() noexcept
     {
@@ -362,6 +404,7 @@ public:
     [[nodiscard]] std::optional<CanvasRotationArc> canvas_rotation_arc() const;
 
 private:
+    ModelPickDeformationCache m_model_deformations;
     std::optional<ViewportSnapConfig> m_snap;
     std::optional<core::CompositionId> m_composition_owner;
     struct Released {

@@ -105,6 +105,16 @@ alias an earlier asset generation.
 Camera and shadow commands consume the same prepared deformation; rigid draws retain immutable
 vertex buffers. Deformation admission errors retain the preceding complete surface sample.
 
+Edit-mode Model picking borrows the committed World draw's joint-envelope bounds,
+skin palette and sparse morph sample. The editor overlay rejects broad-phase misses
+before generating any CPU positions; it also checks the shared 262,144-triangle
+query budget before deformation. Admitted positions are morphed then skinned and
+cached by occurrence and primitive, immutable Prepared Model identity and exact
+deformation sample (including palette and morph weights). The cache is bounded
+and discarded when the edit overlay is cleared. The renderer's effective material
+sidedness controls triangle culling. Neither this cache nor its raycaster belongs
+to gameplay Input Region evaluation or release-player linkage.
+
 The pinned pre-refactor performance workload and comparison contract are documented in
 `docs/architecture/certifications/spatial-2d-baseline.md`.
 

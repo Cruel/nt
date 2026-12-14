@@ -1034,7 +1034,17 @@ ViewportPickOutput make_pick_output(const RealizedStageFrame& frame,
                                "model.editor_pick_triangle_cap: Model picking used bounds.");
             },
             EngineTooling::focused_stage_reference_per_logical_pixel(*g_engine),
-            [](const auto& node) { return selected(node) && !selected_model_node; }};
+            [](const auto& node) { return selected(node) && !selected_model_node; },
+            include_markers ? &overlay.model_deformations() : nullptr,
+            [&output](std::size_t i) -> std::optional<bool> {
+                if (!output.world)
+                    return std::nullopt;
+                const auto& commands =
+                    std::get<WorldMeshBatch>(output.world->pass.content).commands;
+                if (i >= commands.size() || !commands[i].model)
+                    return std::nullopt;
+                return commands[i].model->double_sided;
+            }};
 }
 
 std::vector<EditorGizmoDraw> gizmo_overlay(const RealizedStageFrame& frame)
