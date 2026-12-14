@@ -8,8 +8,10 @@ from pathlib import Path
 import shutil
 import subprocess
 import tempfile
+from zipfile import ZipFile
 
 from animated_model_reference import ROOT, SOURCE, call, render, verify_six_axis, weight_at
+from focused_render import decode_png
 from model_reference_player import equal, prepare_package
 
 
@@ -88,7 +90,7 @@ def capture(player, config, name, actions, end):
     return {record["frame"]: record for record in records}
 
 
-def export_fixture(cli, directory, entry_kind, entry):
+def export_fixture(cli, directory, entry_kind, entry, *, facial_only=False):
     directory.mkdir(parents=True, exist_ok=False)
     project = directory / "project"
     shutil.copytree(SOURCE, project, ignore=shutil.ignore_patterns(".noveltea", "__pycache__"))
@@ -97,10 +99,85 @@ def export_fixture(cli, directory, entry_kind, entry):
     assert source.count("entrypoint: {kind: room, id: deformation}") == 1
     manifest.write_text(source.replace("entrypoint: {kind: room, id: deformation}",
                                        f"entrypoint: {{kind: {entry_kind}, id: {entry}}}"))
+    if facial_only:
+        # Retain the whole Asset library, including unused skinned/TRS
+        # sources. Only the morph-only Character is reachable in this leg.
+        keep = {
+            "characters": {"facial-hero"}, "compositions": set(),
+            "dialogues": {"facial-cues"}, "rooms": {"character-cues"},
+            "scenes": {"facial-cues"}, "scripts": {"bootstrap"},
+            "stages": {"character-cues"},
+        }
+        for collection, ids in keep.items():
+            for record in (project / "records" / collection).glob("*.yaml"):
+                if record.stem not in ids:
+                    record.unlink()
     call(cli, project, "validate")
     package = directory / "fixture.ntpkg"
     call(cli, project, "package", "export", "--output", package, "--allow-localization-warnings")
     return project, package
+
+
+def verify_facial_cues(cli, player, directory):
+    project, package = export_fixture(cli, directory, "scene", "facial-cues",
+                                      facial_only=True)
+    assert (project / "assets/models/animated.glb").is_file()
+    with ZipFile(package) as archive:
+        features = set(json.loads(archive.read("manifest.json"))["required_features"])
+        assert features == {"spatial-3d", "model-3d"}, features
+        assert {name for name in archive.namelist() if name.endswith(".ntpm")} == {
+            "assets/.prepared-models/facial/model.ntpm"}
+    config, evidence = prepare_package(player, package, directory / "player",
+                                       project_name="Morph-only Character",
+                                       application_id="org.noveltea.animated-model-reference")
+    records = capture(player, config, "facial-cues", observe(range(10, 240, 3)), 241)
+    mouth = {}
+    for frame, record in records.items():
+        models = stage(record, "character-cues")["models"]
+        assert len(models) == 1
+        actor = models[0]
+        assert not actor["clips"], "Speech clip leaked into durable Model playback"
+        draws = {draw["node"]: draw for draw in actor["draws"]}
+        assert set(draws) == {"Mouth", "Brow"}
+        assert all(draw["skinJointCount"] == 0 for draw in draws.values())
+        equal(draws["Brow"]["morphs"]["0"], .35)
+        mouth[frame] = draws["Mouth"]["morphs"].get("0", 0)
+        assert not record["diagnostics"], record["diagnostics"]
+    # The .4 s triangular mouth clip starts by frame 10 and loops.
+    # The .3 s blink begins during that interval (200 ms after admission).
+    # Speech must replace the blink's constant 1 without replacing brow.
+    # Initial asset/text admission can differ by one tick on a loaded
+    # host. Require one consistent origin for the entire first cycle.
+    def expected_mouth(frame, origin):
+        phase = ((frame - origin) / 60) % .4
+        return min(phase, .4 - phase) / .2
+    assert any(all(abs(mouth[frame] - expected_mouth(frame, origin)) < .005
+                   for frame in range(10, 35, 3)) for origin in (9, 10))
+    assert mouth[16] < .6 and mouth[28] < .6
+    # Speech stops during the locked pause and [wait]; blink can continue.
+    assert mouth[52] > .99 and mouth[70] < .001
+    assert mouth[82] > .99
+    # The [wait] segment still permits the independent .2 s wait /
+    # .3 s blink schedule. Check both the on and off intervals rather
+    # than demanding a permanently neutral mouth during this interval.
+    for frame in range(166, 240, 3):
+        expected = 1 if (frame - 16) % 30 < 18 else 0
+        equal(mouth[frame], expected, .001)
+    log = (config.parent / "facial-cues.log").read_text()
+    text = {}
+    for line in log.splitlines():
+        if line.startswith("NOVELTEA_SMOKE_TEXT "):
+            fields = dict(item.split("=", 1) for item in line.split()[1:])
+            text[int(fields["frame"])] = float(fields["reveal"])
+    equal(text[43], text[91], 0)
+    assert text[121] > text[91]
+    equal(text[166], text[238], 0)
+    evidence.update({"passed": True, "requiredFeatures": sorted(features),
+                     "witnesses": {"looping-speech-clip-and-blink-precedence": True,
+                                   "independent-expression-morph": True,
+                                   "morph-only-package-feature-closure": True}})
+    (config.parent / "report.json").write_text(json.dumps(evidence, indent=2) + "\n")
+    return {"report": "facial-cues/player/report.json", "samples": len(records)}
 
 
 def verify_crossfade(player, config):
@@ -289,8 +366,73 @@ def verify_blink(player, config):
             "samples": len(live) + len(load)}
 
 
+def verify_material_transition(player, config):
+    actions = [(10, "navigate:six-axis"), (40, "navigate:morph-transition")]
+    frames = (36, 39, 40, 41, 42, 50, 60, 70, 90, 100, 102, 103, 110, 120)
+    records = capture(player, config, "morph-transition", actions + observe(frames) +
+                      [(frame, "observe-resources") for frame in frames], 121)
+    oracle(records[40], .5)
+    for frame in frames[3:]:
+        items = stage(records[frame], "morph-transition")["models"]
+        assert len(items) == 1
+        equal(weights(items[0]), [.25, .25])
+        assert items[0]["geometry"] == model(records[40])["geometry"]
+    # The incoming revision allocates two buffers (one per mesh). Both
+    # retained revisions reuse their distinct allocations until completion.
+    before = records[40]["dynamicMorphAllocations"]
+    assert records[41]["dynamicMorphAllocations"] == before + 2
+    for frame in (42, 50, 60, 70, 90, 100):
+        assert records[frame]["dynamicMorphAllocations"] == before + 2
+    # Completion publishes a new current revision and releases the old two.
+    assert records[102]["dynamicMorphAllocations"] == before + 4
+    assert records[120]["dynamicMorphAllocations"] == before + 4
+    transitions, resources = {}, {}
+    for line in (config.parent / "morph-transition.log").read_text().splitlines():
+        if line.startswith(("NOVELTEA_SMOKE_TRANSITION ", "NOVELTEA_SMOKE_RESOURCE_FRAME ")):
+            tag, *fields = line.split()
+            fields = dict(field.split("=", 1) for field in fields)
+            frame = int(fields["frame"])
+            if tag == "NOVELTEA_SMOKE_TRANSITION":
+                transitions[frame] = fields
+            else:
+                resources.setdefault(frame, {})[fields["revision"]] = fields
+    source, target = (transitions[41][key] for key in ("source", "target"))
+    assert source != target and resources[40][source]["current"] == "1"
+    for frame in (41, 42, 50, 60, 70, 90, 100):
+        transition = transitions[frame]
+        assert transition["kind"] == "2"  # WorldTransitionVisualKind::Material
+        assert (transition["source"], transition["target"]) == (source, target)
+        for revision in (source, target):
+            assert resources[frame][revision]["active"] == "1"
+            assert resources[frame][revision]["retained"] == "1"
+    for frame in (102, 103, 110, 120):
+        assert frame not in transitions
+        for revision in (source, target):
+            assert resources[frame][revision]["active"] == "0"
+            assert resources[frame][revision]["retained"] == "0"
+    # Capture the actual Material-composited midpoint. Sample interior
+    # pixels in each revision's morph-only expanded silhouette, beyond
+    # the unmorphed upper edge. Both source and target must contribute.
+    capture(player, config, "morph-transition-mid", actions + observe([70]), 71)
+    width, height, pixels = decode_png(config.parent / "morph-transition-mid.png")
+    assert (width, height) == (1280, 720)
+    def pixel(x, y):
+        return pixels[(y * width + x) * 4:(y * width + x) * 4 + 4]
+    for x, y, channel in ((520, 130, 0), (840, 130, 1),
+                          (480, 305, 0), (800, 305, 1)):
+        sample = pixel(x, y)
+        assert 120 <= sample[channel] <= 170 and sample[3] == 255, (x, y, sample)
+        assert all(sample[i] <= 45 for i in range(3) if i != channel), (x, y, sample)
+    return {"logs": ["morph-transition.log", "morph-transition-mid.log"],
+            "midpoint": "morph-transition-mid.png", "sourceRevision": source,
+            "targetRevision": target}
+
+
 def run(cli, player, directory):
     project, package = export_fixture(cli, directory, "room", "rest")
+    with ZipFile(package) as archive:
+        features = set(json.loads(archive.read("manifest.json"))["required_features"])
+        assert features == {"spatial-3d", "model-3d", "model-3d-ozz"}, features
     config, report = prepare_package(player, package, directory / "player",
                                      project_name="Animated Model Reference",
                                      application_id="org.noveltea.animated-model-reference")
@@ -384,6 +526,9 @@ def run(cli, player, directory):
     mark("crossfade-interruption-and-history", **verify_crossfade(player, config))
     mark("character-cues", **verify_character_cues(cli, player, directory / "character-cues"))
     mark("character-blink-clocks", **verify_blink(player, config))
+    mark("facial-cues-and-morph-only-features",
+         **verify_facial_cues(cli, player, directory / "facial-cues"))
+    mark("material-transition-morph-revisions", **verify_material_transition(player, config))
     report["passed"] = True
     save()
     print("Animated Model actual-player six-axis, Composition, tracked input and rest allocation passed.")

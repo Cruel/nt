@@ -1,0 +1,23 @@
+id: facial-hero
+label: Facial Hero
+data:
+  displayName: Facial Hero
+  defaults: {profileId: mouth-clip, expressionId: raised}
+  profiles:
+    - id: mouth-clip
+      label: Looping mouth clip
+      kind: model-3d
+      asset: facial
+      scene: Main
+      defaultPoseId: rest
+      poses:
+        - {id: rest, label: Rest}
+      automaticAnimations:
+        blink: {intervalMs: 200, clip: Blink}
+        speaking: {syncMode: text, clip: Speak}
+  expressions:
+    - id: raised
+      label: Raised brow
+      profiles:
+        - {profileId: mouth-clip, morphWeights: {brow: 0.35}}
+  inventories: []

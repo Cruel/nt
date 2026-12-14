@@ -1,0 +1,8 @@
+id: morph-transition
+label: Incoming morph revision
+data:
+  displayName: Incoming morph revision
+  stages:
+    - {slotId: witness, stage: morph-transition}
+  exits:
+    - {id: rest, label: Rest, direction: west, target: rest}

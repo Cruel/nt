@@ -1,0 +1,7 @@
+id: dissolve
+label: Model revision dissolve
+data:
+  displayName: Model revision dissolve
+  base: {kind: preset, preset: transition-dissolve}
+  parameters: {}
+  textures: {}

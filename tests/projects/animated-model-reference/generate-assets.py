@@ -84,16 +84,56 @@ def animated_model(masked=False, zero_guard=False):
     return m.glb()
 
 
+def facial_model():
+    # A genuinely morph-only asset: no skeleton, TRS animation or Ozz
+    # dependency. The two independent facial channels make sparse
+    # automatic speech/Expression precedence directly observable.
+    m = Model()
+    m.document["extensionsUsed"] = ["KHR_materials_unlit"]
+    nodes = []
+    for name, key, x, color in (
+        ("Mouth", "mouth", -2, [1, 0, 0, 1]),
+        ("Brow", "brow", 2, [0, 1, 0, 1]),
+    ):
+        material = m.material(name, color, double_sided=True)
+        mesh = m.quad(material)
+        target = {"componentType": 5126, "count": 6, "type": "VEC3",
+                  "min": [0, 0, 0], "max": [0, 1, 0],
+                  "sparse": {"count": 3,
+                             "indices": {"bufferView": m.view(bytes([2, 4, 5])),
+                                         "componentType": 5121},
+                             "values": {"bufferView": m.view(struct.pack("<9f", *([0, 1, 0] * 3)))}}}
+        definition = m.document["meshes"][mesh]
+        definition.update(name=name, weights=[0], extras={"targetNames": [key]})
+        definition["primitives"][0]["targets"] = [{"POSITION": m.add("accessors", target)}]
+        nodes.append(m.node(name, mesh, translation=[x, 0, 0]))
+    m.add("scenes", {"name": "Main", "nodes": nodes})
+    m.document["scene"] = 0
+    for name, times, values, interpolation in (
+        ("Speak", [0, .2, .4], [0, 1, 0], "LINEAR"),
+        ("Blink", [0, .3], [1, 1], "STEP"),
+    ):
+        m.add("animations", {
+            "name": name,
+            "samplers": [{"input": m.floats(times, "SCALAR", [0], [times[-1]]),
+                          "output": m.floats(values, "SCALAR"),
+                          "interpolation": interpolation}],
+            "channels": [{"sampler": 0, "target": {"node": nodes[0], "path": "weights"}}],
+        })
+    return m.glb()
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--check", action="store_true")
     args = parser.parse_args()
-    for name, masked, zero_guard in (
-        ("animated", False, False), ("shadow-casters", True, False),
-        ("zero-guard", False, True),
+    for name, expected in (
+        ("animated", animated_model()),
+        ("shadow-casters", animated_model(masked=True)),
+        ("zero-guard", animated_model(zero_guard=True)),
+        ("facial", facial_model()),
     ):
         destination = ROOT / f"assets/models/{name}.glb"
-        expected = animated_model(masked, zero_guard)
         if args.check:
             if not destination.is_file() or destination.read_bytes() != expected:
                 raise SystemExit(f"Generated asset differs: {destination}")

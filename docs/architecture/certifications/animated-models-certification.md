@@ -20,13 +20,13 @@ These are development results, not a complete clean-revision V2 matrix.
 | Native admission and deformation | `animated_model_reference_native` passed (90.04 s): asset inspection, multi-mesh morph binding, pinned binding rejection, analytical position and silhouette checks, eight layers with masked additive contributions, STEP/LINEAR/CUBICSPLINE, mirrored and non-uniform skin transforms, mesh visibility, repeated scrub, focused Model and Character pose/appearance renders. |
 | Lit and shadow Stages | Expanded native CTest passed (309.10 s). Independent normal/tangent encoding, mirrored/nonuniform skinning and singular weighted-basis fallback passed. Lit opaque and masked shadows passed; disabling casting or removing the silhouette morph removed the corresponding shadow. |
 | Editor WebGL2 | Fresh `web-editor-preview` build and `cxx-policy` passed earlier. Aggregate native/Web readbacks at clean checkout `5f99b4fa6` passed all 70 compared regions, with 100% matching pixels and zero maximum channel error (thresholds: 99.5%, 3/255); six Stages, 500 and 1200 ms, repeated scrub. The retained Web artifact predates observer-only native changes; rebuild it and rerun on the final acceptance revision. |
-| Renderer lifetime/counters | Actual Debug-player rest witness passed: zero dynamic morph vertex-buffer allocations across 11 observed frames with two independent zero-weight Model occurrences. Transition Material dual-revision buffer isolation remains open. |
-| Runtime Model semantics | Actual Debug-player two-mesh Composition morph binding, analytically expanded dynamic bounds and authoritative joint-tracked input region hit passed at 500 and 1200 ms. Recorded durable morph override replay passed. Live interrupted TRS and scalar crossfades passed 97 samples, preserving the visual result at both admission cuts while gameplay picking follows the incoming pose; Save/Load and Semantic Skip settle the incoming writers. The broader blocked-tracking negative witness remains open. |
-| Character semantics | Focused CLI pose/appearance and native plus interactive Web Room cast readbacks at 500 and 1200 ms passed independent position, Idle additive translation, Expression morph and Appearance visibility expectations. Live Scene actor Pose, Dialogue text-driven mouth morph with locked pause and input wait, finite Gesture, appearance hiding and return to Rest passed. Live fixed interval, independent random double-blink streams, Save preservation and Load reset passed 220 samples across three model-3d cast occurrences. Gesture SFX, Voice RMS, looping speech clip, separate non-mouth expression preservation, layered-2d random blink and further automatic clock history checks remain open. |
-| Six-axis and tooling | Permanent six-axis Stage with a two-mesh Composition morph binding passed targeted native/Web parity (eight exact region matches). Actual Debug-player Save/Load, Rollback, Semantic Skip, Replay and Pause passed, with independent static-scrub and live 30/60 Hz cadence oracles at 500 and 1200 ms. Feature gating, graphics-free link closure, release symbol exclusion and editor viewport raycasting remain to be certified. |
+| Renderer lifetime/counters | Actual Debug-player rest witness passed: zero dynamic morph vertex-buffer allocations across 11 observed frames with two independent zero-weight Model occurrences. Material dissolve development witness passed: separate retained source and target revisions reuse their own morph allocations throughout the transition, with independent source/target morph-expanded pixel regions at midpoint; old revisions are released on completion. GPU pool regression independently checks distinct revision/immutable geometry keys. |
+| Runtime Model semantics | Actual Debug-player two-mesh Composition morph binding, analytically expanded dynamic bounds and authoritative joint-tracked input region hit passed at 500 and 1200 ms. Recorded durable morph override replay passed. Live interrupted TRS and scalar crossfades passed 97 samples, preserving the visual result at both admission cuts while gameplay picking follows the incoming pose; Save/Load and Semantic Skip settle the incoming writers. Native mounted Model negative regression passed for explicitly blocked tracking and ambient tracked ancestry. |
+| Character semantics | Focused CLI pose/appearance and native plus interactive Web Room cast readbacks at 500 and 1200 ms passed independent position, Idle additive translation, Expression morph and Appearance visibility expectations. Live Scene actor Pose, Dialogue text-driven mouth morph with locked pause and input wait, finite Gesture, appearance hiding and return to Rest passed. Live fixed interval, independent random double-blink streams, Save preservation and Load reset passed 220 samples across three model-3d cast occurrences. The separate morph-only facial witness passed 77 samples, looping mouth clip, blink-clip precedence, stop on locked pause and wait, and preservation of an independent brow Expression. Native dry Voice RMS and Gesture cue crossing/cancellation tests passed separately. Integrated Voice/SFX, layered-2d random blink and further automatic clock history checks remain open. |
+| Six-axis and tooling | Permanent six-axis Stage with a two-mesh Composition morph binding passed targeted native/Web parity (eight exact region matches). Actual Debug-player Save/Load, Rollback, Semantic Skip, Replay and Pause passed, with independent static-scrub and live 30/60 Hz cadence oracles at 500 and 1200 ms. Morph-only package requires model-3d and spatial-3d but not model-3d-ozz, despite the unused rigged Asset library. Native CMake link-closure policy and dynamic link scan passed; native editor skinned/morphed raycast regression passed. Actual feature-disabled player and release symbol exclusion remain open. |
 | Feature Lab applicability | Dedicated animated Model certification belongs here. At `5f99b4fa6`, all 44 authored Feature Lab tests passed; independent package exports using the historical #805 and current identity-bound CLIs yielded the identical `sc2:9f3ce26570183f77a2a144b5d6c8aaeb` Save Contract. |
 | Matched #653 baseline | Two-leg matched `--check-phase4-gates` report not yet produced. |
-| Remaining build and policy matrix | Linux Debug targeted builds, C++ formatting, compiler/dependency policy, module boundaries, schema policy and editor checks passed. Full editor suite initially had four failures; all 33 tests in the three affected files passed on targeted rerun after staging the CLI and reducing concurrency. Full green editor rerun, full native CTest, final Web builds, and release-player build remain open. Android debug build/policy is also open: no Java executable or configured ANDROID_HOME was found on this host. No waiver is assumed. |
+| Remaining build and policy matrix | Linux Debug targeted builds, C++ formatting, compiler/dependency policy, module boundaries, schema policy and editor checks passed. Domain (53), runtime (139) and presentation (310) test cases passed at the prior documentation revision. Full editor suite initially had four failures; all 33 tests in the three affected files passed on targeted rerun after staging the CLI and reducing concurrency. Full green editor rerun, full native CTest, final Web builds, and release-player build remain open. Android debug build/policy is also open: no Java executable or configured ANDROID_HOME was found on this host. No waiver is assumed. |
 
 An initial probe against the older CLI showed correct morph stretching but
 no joint-255 translation. That binary predated the normalized joint attribute
@@ -135,6 +135,42 @@ Character cues and blink clocks. Retained evidence beneath
   green full editor suite or production CLI packaging attestation. The other
   failures did not reproduce under reduced concurrency; their exact causes
   are not established.
+
+## Further development witnesses
+
+The following tests extend the permanent fixture and registered player
+test using the native engine from the preceding implementation revision.
+They must be rerun together at the final acceptance revision.
+
+- `nt815-facial-final-kdsrj05m/facial-cues/player/report.json`: 77 live
+  samples. The independent 0.4 s looping mouth clip overrides an overlapping
+  constant blink clip; the brow remains at .35. Text pauses and waits
+  stop speech while allowing scheduled blink. Initial text admission was
+  observed one tick apart across runs, so the analytical curve requires
+  a single consistent origin within that one-tick range. The trimmed
+  package preserves the unused rigged source library but includes only
+  the facial prepared Model, and requires exactly model-3d and spatial-3d.
+- `nt815-transition-9axolfqr/verified-player/morph-transition*.log` and
+  `morph-transition-mid.png`: the actual Material dissolve retains both
+  source and target revisions (33 and 34); two new morph-buffer allocations
+  for the incoming meshes, no further allocations while the revisions are
+  retained, two on completion publication, no continued allocations.
+  Four independently selected source/target morph-expanded interior
+  pixels show both revisions at midpoint. The source's animated
+  publications before the transition allocate new revision-scoped
+  buffers; this witness does not claim zero allocations during animation.
+- `renderer-pool-transition-tests.log`: 64 assertions in four GPU pool,
+  Material transition retention, Gesture crossing and cancellation cases.
+- `domain-suite-1b7cc6b8c.log`, `runtime-suite-1b7cc6b8c.log` and
+  `presentation-suite-1b7cc6b8c.log`: 502 test cases passed, including
+  memoized Edit-mode skinned/morphed triangle picking, blocked tracking,
+  and shared automatic motion tests. The focused missing-catalog negative
+  protocol test also passed. The native dry PCM Voice RMS test (82
+  assertions), speaker/clock routing test (40), and automatic Model
+  morph/clip test (41) passed separately; this is not an integrated
+  Voice/SFX witness.
+- `cli-dynamic-closure-1b7cc6b8c.log`: native CLI dynamic dependencies
+  contain only the standard C/C++ runtime and math libraries.
 
 These results qualify the recorded implementation revision only. This
 documentation update does not change the implementation. Rebuild and retain
