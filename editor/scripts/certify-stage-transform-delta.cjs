@@ -461,7 +461,11 @@ async function main() {
     return;
   }
   const parityResolution =
-    stageTextParity || fixtureDParity || fixtureGParity || modelReferenceParity || lightingReferenceParity;
+    stageTextParity ||
+    fixtureDParity ||
+    fixtureGParity ||
+    modelReferenceParity ||
+    lightingReferenceParity;
   const win = new BrowserWindow({
     width: parityResolution ? 1280 : 960,
     height: parityResolution ? 720 : 540,

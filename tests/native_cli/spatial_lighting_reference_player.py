@@ -202,7 +202,7 @@ def run(cli, player, output):
                        observe([152]), 154)
     equal(stage(restored[44])["desired"], stage(restored[8])["desired"])
     equal(direct_intensity(stage(restored[44]), "finite"), 0)
-    for first, second, time in ((12, 48, 0), (42, 78, 500), (102, 138, 1500)):
+    for second, time in ((48, 0), (78, 500), (138, 1500)):
         equal(restored[second]["gameplayUs"] - restored[48]["gameplayUs"], time * 1000, 1000)
         equal(light(stage(restored[second]), "finite"), samples[time]["light"], .0007)
     equal(stage(restored[152])["desired"]["finite"], stage(restored[150])["desired"]["finite"])
@@ -211,6 +211,32 @@ def run(cli, player, output):
     assert "NOVELTEA_SMOKE_CHECKPOINT frame=42 ready=0" in log
     assert "NOVELTEA_SMOKE_CHECKPOINT frame=150 ready=1" in log
     mark("finite-save-load-and-recross", log="scene-player/finite-checkpoints.log")
+
+    rewound = capture(scene_config, "finite-rollback",
+                      observe([8]) + [(8, "save"), (10, "load")] + enter +
+                      observe([12, 42, 102, 115]) + [(116, "rollback")] +
+                      observe([116, 120]) + [(124, "continue")] +
+                      observe([124, 154, 214, 220]), 222)
+    equal(stage(rewound[116])["desired"], stage(rewound[8])["desired"])
+    equal(direct_intensity(stage(rewound[116]), "finite"), 0)
+    for frame, time in ((124, 0), (154, 500), (214, 1500)):
+        equal(rewound[frame]["gameplayUs"] - rewound[124]["gameplayUs"], time * 1000, 1000)
+        equal(light(stage(rewound[frame]), "finite"), samples[time]["light"], .0007)
+    mark("finite-rollback-and-recross", log="scene-player/finite-rollback.log")
+
+    for time, frame in ((0, 13), (500, 42), (1500, 104)):
+        paused = capture(scene_config, f"finite-pause-{time}", enter +
+                         observe([frame]) + [(frame, "pause")] +
+                         observe([frame + 2, frame + 26]) + [(frame + 27, "resume")] +
+                         observe([frame + 35]), frame + 37)
+        before, after = paused[frame + 2], paused[frame + 26]
+        assert before["paused"] and after["paused"]
+        equal(before["gameplayUs"], after["gameplayUs"], 0)
+        assert after["unscaledUs"] > before["unscaledUs"]
+        equal(light(stage(before), "finite"), light(stage(after), "finite"))
+        equal(direct_intensity(stage(before), "finite"), samples[time]["light"]["intensity"], .011)
+        assert paused[frame + 35]["gameplayUs"] > after["gameplayUs"]
+        mark(f"finite-pause-{time}", log=f"scene-player/finite-pause-{time}.log")
 
     for time in (0, 500):
         frame = samples[time]["frame"]
