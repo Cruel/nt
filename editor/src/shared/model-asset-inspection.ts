@@ -26,6 +26,8 @@ export const modelAssetInspectionSchema = z.object({
         named.extend({
           children: z.array(index),
           mesh: index.nullable(),
+          skin: index.nullable().optional(),
+          morphWeights: z.array(z.number().finite()).optional(),
           textureMaterials: z.array(index),
           camera: index.nullable(),
           decomposable: z.boolean(),
@@ -36,6 +38,16 @@ export const modelAssetInspectionSchema = z.object({
       clips: z.array(
         named.extend({
           durationSeconds: z.number().nonnegative(),
+          morphChannels: z
+            .array(
+              z.object({
+                mesh: index,
+                target: index,
+                interpolation: z.enum(['step', 'linear', 'cubic-spline']),
+                keyCount: index,
+              }),
+            )
+            .optional(),
           channels: z.array(
             z.object({
               node: index,
@@ -47,6 +59,24 @@ export const modelAssetInspectionSchema = z.object({
         }),
       ),
       cameras: z.array(named),
+      skins: z
+        .array(
+          named.extend({
+            joints: z.array(
+              z.object({ node: index, inverseBindMatrix: z.array(z.number().finite()).length(16) }),
+            ),
+          }),
+        )
+        .optional(),
+      meshes: z
+        .array(
+          z.object({
+            morphTargets: z.array(
+              named.extend({ defaultWeight: z.number().finite(), sparseDeltaCount: index }),
+            ),
+          }),
+        )
+        .optional(),
       materials: z.array(
         named.extend({
           alphaMode: z.string(),
@@ -83,6 +113,7 @@ export const modelAssetInspectionSchema = z.object({
         z.object({
           bindingKey: z.string(),
           resolvedIndex: index.optional(),
+          resolvedMorphTargets: z.array(z.object({ mesh: index, target: index })).optional(),
           resolvedScene: index.nullable().optional(),
         }),
       ),

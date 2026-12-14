@@ -27,32 +27,6 @@ struct ModelChannel {
     auto operator<=>(const ModelChannel&) const = default;
 };
 
-enum class ModelMorphInterpolation : std::uint8_t {
-    Step,
-    Linear,
-    CubicSpline
-};
-struct ModelMorphKeyframe {
-    float time;
-    float value;
-    float in_tangent = 0.0f;
-    float out_tangent = 0.0f;
-    bool operator==(const ModelMorphKeyframe&) const = default;
-};
-struct ModelMorphTrack {
-    std::uint32_t mesh;
-    std::uint32_t target;
-    ModelMorphInterpolation interpolation;
-    std::vector<ModelMorphKeyframe> keys;
-    bool operator==(const ModelMorphTrack&) const = default;
-};
-struct ModelMorphChannel {
-    std::uint32_t mesh;
-    std::uint32_t target;
-    auto operator<=>(const ModelMorphChannel&) const = default;
-};
-using ModelMorphPose = std::map<ModelMorphChannel, float>;
-
 [[nodiscard]] bool valid_model_morph_track(const ModelMorphTrack& track);
 // The track must have passed valid_model_morph_track at its admission boundary.
 [[nodiscard]] std::optional<float> sample_model_morph_track(const ModelMorphTrack& track,

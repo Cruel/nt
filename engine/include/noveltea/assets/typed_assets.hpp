@@ -227,6 +227,7 @@ struct ModelAsset {
     core::PreparedModel model;
     std::vector<std::optional<core::PreparedModelBounds>> mesh_bounds;
     std::vector<std::vector<ModelPrimitiveBuffers>> buffers;
+    std::vector<std::vector<core::ModelMorphTrack>> morph_tracks = {};
 };
 
 class VideoTextureResidencyPin {

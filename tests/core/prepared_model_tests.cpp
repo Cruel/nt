@@ -75,6 +75,111 @@ TEST_CASE("Prepared model validation rejects invalid geometry and scene topology
     REQUIRE_FALSE(encode_prepared_model(model));
 }
 
+TEST_CASE("Prepared Model deformation geometry round trips and expands joint envelopes", "[model]")
+{
+    auto model = triangle_model();
+    auto& mesh = model.meshes[0];
+    mesh.morph_targets = {{"blink", 0.5f, PreparedModelBounds{{0, 0, 0}, {2, 0, 0}}}};
+    auto& primitive = mesh.primitives[0];
+    primitive.has_skin_weights = true;
+    primitive.morph_deltas = {{{1, {2, 0, 0}, std::array<float, 3>{0, 1, 0}}}};
+    model.skins = {{"skin", {{2, identity_matrix}}}};
+    model.nodes[0].skin = 0;
+    model.nodes[0].children = {2};
+    model.nodes[0].joint_envelopes = {{0, {{0, 0, 0}, {1, 1, 0}}, {{0, {{0, 0, 0}, {2, 0, 0}}}}}};
+    model.nodes.push_back({"joint", *local_matrix(Transform{.position = {5, 0, 0}}), {}, {}});
+    const auto encoded = encode_prepared_model(model);
+    REQUIRE(encoded);
+    const auto decoded = decode_prepared_model(encoded.value());
+    REQUIRE(decoded);
+    CHECK(decoded.value() == model);
+    const auto geometry = prepared_model_geometry_bounds(model);
+    const PreparedModelStaticOccurrence occurrence{.scene = 0};
+    const auto rest = evaluate_static_model_pose(model, geometry, occurrence, identity_matrix);
+    REQUIRE(rest);
+    CHECK(rest.value().world_bounds == PreparedModelBounds{{5, 0, 0}, {7, 1, 0}});
+    const auto negative = evaluate_model_pose(model, geometry, occurrence, identity_matrix, {}, {},
+                                              {}, {}, {}, {{{0, 0}, -1}});
+    REQUIRE(negative);
+    CHECK(negative.value().world_bounds == PreparedModelBounds{{3, 0, 0}, {6, 1, 0}});
+    auto broken = model;
+    broken.meshes[0].primitives[0].vertices[0].joints[0] = 1;
+    CHECK_FALSE(encode_prepared_model(broken));
+    broken = model;
+    broken.meshes[0].primitives[0].vertices[0].weights[0] = 0.5f;
+    CHECK_FALSE(encode_prepared_model(broken));
+    broken = model;
+    broken.meshes[0].primitives[0].morph_deltas[0][0].vertex = 3;
+    CHECK_FALSE(encode_prepared_model(broken));
+    broken = model;
+    broken.skins[0].joints[0].inverse_bind[0] = 0;
+    CHECK_FALSE(encode_prepared_model(broken));
+    broken = model;
+    broken.nodes[0].joint_envelopes.clear();
+    CHECK_FALSE(encode_prepared_model(broken));
+    broken = model;
+    broken.nodes[0].joint_envelopes[0].rest.max[0] = 0.25f;
+    CHECK_FALSE(encode_prepared_model(broken));
+    broken = model;
+    broken.nodes[0].joint_envelopes[0].morph_deltas.clear();
+    CHECK_FALSE(encode_prepared_model(broken));
+    broken = model;
+    broken.meshes[0].morph_targets[0].position_deltas.reset();
+    CHECK_FALSE(encode_prepared_model(broken));
+}
+
+TEST_CASE("Prepared Model scalar morph clips validate exact framing and mesh target bounds",
+          "[model]")
+{
+    auto model = triangle_model();
+    model.meshes[0].morph_targets = {{"blink"}, {"aa"}};
+    model.meshes[0].primitives[0].morph_deltas.resize(2);
+    const std::vector<ModelMorphTrack> tracks{
+        {0, 0, ModelMorphInterpolation::Step, {{0, 0}, {1, 1}}},
+        {0, 1, ModelMorphInterpolation::CubicSpline, {{0, 0, 0, 2}, {1, 1, -2, 0}}}};
+    const auto clip = encode_morph_only_model_clip(model.nodes.size(), tracks);
+    REQUIRE(clip);
+    const auto sections = inspect_model_clip(*clip, model.nodes.size(), std::span(model.meshes));
+    REQUIRE(sections);
+    CHECK(sections->animation.empty());
+    CHECK(sections->duration == 1);
+    CHECK(decode_model_morph_tracks(*sections).value() == tracks);
+    for (std::size_t n = 0; n < clip->size(); ++n)
+        CHECK_FALSE(inspect_model_clip(std::span(*clip).first(n), model.nodes.size()));
+    auto bad = *clip;
+    bad.push_back(std::byte{0});
+    CHECK_FALSE(inspect_model_clip(bad, model.nodes.size()));
+    model.clips = {*clip};
+    auto encoded = encode_prepared_model(model);
+    REQUIRE(encoded);
+    REQUIRE(decode_prepared_model(encoded.value()));
+    CHECK(decode_model_morph_catalog(model).value()[0] == tracks);
+    model.meshes[0].morph_targets.pop_back();
+    model.meshes[0].primitives[0].morph_deltas.pop_back();
+    CHECK_FALSE(encode_prepared_model(model));
+    auto duplicate = tracks;
+    duplicate[1].target = 0;
+    CHECK_FALSE(encode_morph_only_model_clip(model.nodes.size(), duplicate));
+    duplicate = tracks;
+    duplicate[1].keys[1].time = 0;
+    CHECK_FALSE(encode_morph_only_model_clip(model.nodes.size(), duplicate));
+}
+
+TEST_CASE("Prepared morph defaults honor node overrides and the mesh channel contract", "[model]")
+{
+    auto model = triangle_model();
+    model.meshes[0].morph_targets = {{"blink", .5f}};
+    model.meshes[0].primitives[0].morph_deltas.resize(1);
+    model.nodes[1].morph_weights = {.25f};
+    CHECK(prepared_model_morph_defaults(model, {.scene = 0}).value().at({0, 0}) == .5f);
+    CHECK(prepared_model_morph_defaults(model, {.scene = 1}).value().at({0, 0}) == .25f);
+    model.scenes.push_back({"both", {0, 1}});
+    CHECK_FALSE(prepared_model_morph_defaults(model, {.scene = 2}));
+    model.nodes[0].morph_weights = {8};
+    model.nodes[1].morph_weights = {5};
+    CHECK(prepared_model_morph_defaults(model, {.scene = 2}).value().at({0, 0}) == 4);
+}
+
 TEST_CASE("Prepared Model V1 preserves PBR texture channels and tangent handedness", "[model]")
 {
     auto model = triangle_model();

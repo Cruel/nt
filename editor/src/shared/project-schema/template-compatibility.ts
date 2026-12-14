@@ -31,7 +31,10 @@ export function spatialRequiredFeatures(
         typeof node.model === 'object' && node.model !== null && 'ozzClipCount' in node.model
           ? (node.model as { ozzClipCount?: number }).ozzClipCount
           : 0;
-      if ((clipCount ?? 0) > 0) ozz = true;
+      const catalog = (node.model as { playbackCatalog?: { clips: { channels: unknown[] }[] } })
+        .playbackCatalog;
+      if (catalog ? catalog.clips.some((clip) => clip.channels.length > 0) : (clipCount ?? 0) > 0)
+        ozz = true;
     }
     const billboard = node.transform?.billboard;
     if (

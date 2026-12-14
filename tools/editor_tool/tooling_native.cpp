@@ -136,6 +136,11 @@ public:
                                 found->second.bounds = std::make_shared<
                                     const std::vector<std::optional<PreparedModelBounds>>>(
                                     prepared_model_geometry_bounds(*found->second.model));
+                                auto tracks = decode_model_morph_catalog(*found->second.model);
+                                if (tracks)
+                                    found->second.morph_tracks = std::make_shared<
+                                        const std::vector<std::vector<ModelMorphTrack>>>(
+                                        std::move(*tracks));
                             }
                         }
                     }
@@ -143,8 +148,15 @@ public:
 #if NOVELTEA_ENABLE_OZZ_ANIMATION
                     evaluator = default_model_clip_evaluator();
 #endif
+                    if (!found->second.model || !found->second.morph_tracks)
+                        continue;
+                    const auto defaults =
+                        prepared_model_morph_defaults(*found->second.model, model->occurrence);
+                    if (!defaults)
+                        continue;
                     auto sampled = sample_model_pose_inputs(snapshot, node, found->second.model,
-                                                            found->second.bounds, evaluator);
+                                                            found->second.bounds, evaluator,
+                                                            found->second.morph_tracks, *defaults);
                     if (sampled)
                         result.emplace(node.occurrence, std::move(sampled).value());
                 }
@@ -266,6 +278,7 @@ private:
     struct ModelGeometry {
         std::shared_ptr<const PreparedModel> model;
         std::shared_ptr<const std::vector<std::optional<PreparedModelBounds>>> bounds;
+        std::shared_ptr<const std::vector<std::vector<ModelMorphTrack>>> morph_tracks;
     };
     mutable std::map<AssetId, ModelGeometry> m_models;
     void refresh_image_paths()

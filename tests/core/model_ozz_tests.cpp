@@ -131,6 +131,32 @@ TEST_CASE("Ozz samples a multi-scene asset with more than 512 total nodes", "[mo
 }
 } // namespace
 
+TEST_CASE("Mixed Prepared Model clip retains exact scalar morph curves", "[model-ozz]")
+{
+    ModelClipMetadata clip{"mixed",
+                           2,
+                           {{0,
+                             ModelChannelPath::Translation,
+                             ModelInterpolation::Linear,
+                             {0, 1},
+                             {0, 0, 0, 1, 0, 0}}}};
+    clip.morph_tracks = {
+        {0, 0, ModelMorphInterpolation::Step, {{0, 0}, {.25f, 1}, {2, 0}}},
+        {0, 1, ModelMorphInterpolation::Linear, {{0, 0}, {2, 1}}},
+        {0, 2, ModelMorphInterpolation::CubicSpline, {{0, 0, 0, 2}, {2, 1, -2, 0}}}};
+    auto encoded = convert_model_clip(clip, 1);
+    REQUIRE(encoded);
+    auto sections = inspect_model_clip(encoded.value(), 1);
+    REQUIRE(sections);
+    CHECK_FALSE(sections->animation.empty());
+    CHECK(sections->duration == 2);
+    CHECK(decode_model_morph_tracks(*sections).value() == clip.morph_tracks);
+    auto sample = sample_model_clip(encoded.value(), 1, .5f);
+    REQUIRE(sample);
+    REQUIRE(sample->front().position);
+    CHECK(std::abs(sample->front().position->x - .5f) < .001f);
+}
+
 TEST_CASE("Disjoint Ozz writers preserve each other and respect occurrence locks", "[model-ozz]")
 {
     PreparedModel model;

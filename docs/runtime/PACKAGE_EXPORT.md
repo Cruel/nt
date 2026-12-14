@@ -19,20 +19,26 @@ Android templates advertise Model support when built with `NOVELTEA_ENABLE_MODEL
 
 Focused preview, Play and package export use the same pinned source revisions.
 The compiled Model path is `assets/.prepared-models/<asset-id>/model.ntpm`.
-NTPM V1 (current rest-TRS layout) contains geometry, hierarchy (including exact signed glTF rest TRS where authored),
-materials, image metadata and a required trailing clip count followed by length-prefixed clip
-sections. Static Models write zero. A required layout discriminator rejects earlier development
+NTPM V1 (current NDEF deformation layout) contains geometry, hierarchy (including exact signed glTF rest TRS where authored),
+materials, image metadata, skins and normalized joint influences, sparse morph targets and
+joint-local rest/delta envelopes. A required trailing clip count precedes length-prefixed clip
+sections, each with an MR1 scalar morph-track section and optional Ozz TRS payload. Static Models write zero.
+A required layout discriminator rejects earlier development
 artifacts, which must be regenerated rather than migrated.
 Compiled Model attachments preserve sparse authored TRS channels and their blend, rather than
 baking an override into a rest-relative matrix. They carry an Asset-wide
 `ozzClipCount` and a `structureHash` over bindings, scenes, rest hierarchy and clip curves.
 Both fields participate in the existing Stage and Composition Save Contract projection.
-Any declared attachment with a positive count requires `model-3d-ozz`, even if the Stage is
+Any declared attachment whose playback catalogue contains a TRS channel requires `model-3d-ozz`, even if the Stage is
 unmounted or the occurrence excludes every clip. A template must provide all three features
 including `model-3d` and `spatial-3d`. Following [Ozz admission](../architecture/CXX_RUNTIME_DEPENDENCY_POLICY.md#ozz-first-link-admission-780),
 native preparation and player templates enable Ozz by default with Model support. Static-only
 builds explicitly disable Ozz; their templates do not advertise `model-3d-ozz`, and preparation
-without the native Ozz converter rejects animated Models.
+without the native Ozz converter rejects TRS-animated Models but can prepare morph-only clips.
+Morph playback addresses mesh/target pairs; nodes sharing the same mesh within
+an occurrence must agree on effective default weights. Separate occurrences can
+retain different node defaults. Conflicting animated writes to the same mesh
+target are rejected rather than silently choosing one node's curve.
 Encoded raster bytes live separately as `image-<index>.png` or `image-<index>.jpg`
 in that directory. The package inventory includes those files and excludes the raw
 glTF container and mesh dependencies. A linked Image Asset retains its ordinary path.

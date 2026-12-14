@@ -932,6 +932,27 @@ TEST_CASE("Compiled Model attachments validate references and declare only reach
     CHECK(model.occurrence.local_overrides[0].transform.position == noveltea::Vec3{4, 5, 6});
     CHECK(model.excluded_clips.empty());
     auto& raw = document["stages"][0]["nodes"][0];
+    SECTION("Morph-only clip requires Model but not Ozz")
+    {
+        auto& attachment = raw["model"];
+        attachment["ozzClipCount"] = 1;
+        attachment["playbackCatalog"] = nlohmann::json::parse(R"({
+          "nodeCount":4,"writableNodes":[3],
+          "morphChannels":[{"mesh":0,"target":0}],
+          "morphKeys":{"blink":[{"mesh":0,"target":0}]},
+          "clips":[{"duration":1,"channels":[],
+                    "morphChannels":[{"mesh":0,"target":0}]}]
+        })");
+        auto morph = decode_compiled_project(document);
+        REQUIRE(morph);
+        CHECK(morph.value().required_features() == std::set<std::string>{"model-3d", "spatial-3d"});
+        attachment["playbackCatalog"]["clips"][0]["channels"].push_back(
+            {{"node", 3}, {"property", "translation"}});
+        auto mixed = decode_compiled_project(document);
+        REQUIRE(mixed);
+        CHECK(mixed.value().required_features() ==
+              std::set<std::string>{"model-3d", "model-3d-ozz", "spatial-3d"});
+    }
     SECTION("An unmounted static subtree requires every evaluator in its Asset")
     {
         document["roomStageMounts"]["start"] = nlohmann::json::array();

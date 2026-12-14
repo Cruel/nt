@@ -1,5 +1,6 @@
 #include "native_authoring_shared.hpp"
 #include <noveltea/core/model_playback.hpp>
+#include <noveltea/core/prepared_model_codec.hpp>
 #if NOVELTEA_ENABLE_OZZ_ANIMATION
 #include "model_ozz_conversion.hpp"
 #endif
@@ -1838,6 +1839,16 @@ core::ModelBinding decode_authoring_model_binding(const Json& value)
         result.selector = std::move(node);
     } else if (value.at("kind") == "clip") {
         result.selector = ModelClipSelector{selector(value.at("clip"))};
+    } else if (value.at("kind") == "morph") {
+        const auto& raw = value.at("target");
+        ModelMorphSelector morph{raw.value("name", "")};
+        if (raw.contains("mesh"))
+            morph.mesh = raw.at("mesh").get<std::uint32_t>();
+        if (raw.contains("node"))
+            morph.node = raw.at("node").get<std::uint32_t>();
+        if (raw.contains("ordinal"))
+            morph.ordinal = raw.at("ordinal").get<std::uint32_t>();
+        result.selector = std::move(morph);
     } else {
         result.selector = ModelMaterialSelector{selector(value.at("sourceMaterial"))};
     }
@@ -1905,6 +1916,16 @@ authoring::ModelPreparation prepare_pinned_model_asset(const Json& data,
         if (!converted)
             fail(converted.error().code, converted.error().message);
     }
+#else
+    for (const auto& clip : prepared.value().clips) {
+        if (!clip.channels.empty())
+            fail("model.evaluator_unavailable", "TRS animation requires the Ozz converter.");
+        auto bytes =
+            encode_morph_only_model_clip(prepared.value().model.nodes.size(), clip.morph_tracks);
+        if (!bytes)
+            fail("model.invalid_clip", "Invalid prepared morph clip.");
+        prepared.value().model.clips.push_back(std::move(*bytes));
+    }
 #endif
     return std::move(prepared).value();
 }
@@ -1927,7 +1948,21 @@ static std::string model_structure_hash(const authoring::ModelPreparation& prepa
                              rest.rotation.y, rest.rotation.z, rest.rotation.w, rest.scale.x,
                              rest.scale.y, rest.scale.z}));
         }
+        if (node.skin || (node.mesh && !prepared.model.meshes[*node.mesh].morph_targets.empty()))
+            entry.push_back(Json{{"mesh", node.mesh.value_or(UINT32_MAX)},
+                                 {"skin", node.skin.value_or(UINT32_MAX)},
+                                 {"weights", node.morph_weights}});
         structure["nodes"].push_back(std::move(entry));
+    }
+    for (std::uint32_t mesh = 0; mesh < prepared.model.meshes.size(); ++mesh)
+        for (const auto& target : prepared.model.meshes[mesh].morph_targets)
+            structure["morphTargets"].push_back(
+                Json::array({mesh, target.name, target.default_weight}));
+    for (const auto& skin : prepared.model.skins) {
+        Json joints = Json::array();
+        for (const auto& joint : skin.joints)
+            joints.push_back(Json::array({joint.node, joint.inverse_bind}));
+        structure["skins"].push_back(Json::array({skin.name, std::move(joints)}));
     }
     for (const auto& clip : prepared.clips) {
         Json channels = Json::array();
@@ -1936,7 +1971,18 @@ static std::string model_structure_hash(const authoring::ModelPreparation& prepa
                 Json::array({channel.node, channel.path, channel.interpolation,
                              core::sha256_hex(std::as_bytes(std::span(channel.times))),
                              core::sha256_hex(std::as_bytes(std::span(channel.values)))}));
-        structure["clips"].push_back(Json::array({clip.name, clip.duration, channels}));
+        auto entry = Json::array({clip.name, clip.duration, channels});
+        if (!clip.morph_tracks.empty()) {
+            Json tracks = Json::array();
+            for (const auto& track : clip.morph_tracks) {
+                static_assert(sizeof(core::ModelMorphKeyframe) == 4 * sizeof(float));
+                tracks.push_back(
+                    Json::array({track.mesh, track.target, track.interpolation,
+                                 core::sha256_hex(std::as_bytes(std::span(track.keys)))}));
+            }
+            entry.push_back(std::move(tracks));
+        }
+        structure["clips"].push_back(std::move(entry));
     }
     const auto canonical = structure.dump();
     return core::sha256_hex(std::as_bytes(std::span(canonical)));
@@ -2237,7 +2283,15 @@ pinned_model_attachment_lowerer(const Json& project, const std::filesystem::path
                                                                       : "scale";
                         channels.push_back({{"node", ch.node}, {"property", prop_name}});
                     }
-                    catalog_clips.push_back({{"duration", clip.duration}, {"channels", channels}});
+                    Json morph_channels = Json::array();
+                    for (const auto& track : clip.morph_tracks) {
+                        def.morph_channels.insert({track.mesh, track.target});
+                        morph_channels.push_back({{"mesh", track.mesh}, {"target", track.target}});
+                    }
+                    Json wire_clip{{"duration", clip.duration}, {"channels", channels}};
+                    if (!morph_channels.empty())
+                        wire_clip["morphChannels"] = std::move(morph_channels);
+                    catalog_clips.push_back(std::move(wire_clip));
                     catalog.clips.push_back(std::move(def));
                 }
                 result["playbackCatalog"] = {{"nodeCount", node_count},
@@ -2289,6 +2343,8 @@ pinned_model_attachment_lowerer(const Json& project, const std::filesystem::path
                         node_keys[name] = node;
                 }
                 for (const auto& binding : record.bindings) {
+                    if (std::holds_alternative<ModelMorphSelector>(binding.selector))
+                        continue;
                     const auto kind = std::holds_alternative<ModelNodeSelector>(binding.selector)
                                           ? ModelBindingKind::Node
                                       : std::holds_alternative<ModelClipSelector>(binding.selector)
@@ -2308,6 +2364,42 @@ pinned_model_attachment_lowerer(const Json& project, const std::filesystem::path
                     result["clipKeys"] = std::move(clip_keys);
                 if (!node_keys.empty())
                     result["nodeKeys"] = node_keys;
+                std::set<std::string> morph_names;
+                for (const auto node : subtree_nodes) {
+                    const auto mesh = record.prepared.model.nodes[node].mesh;
+                    if (!mesh)
+                        continue;
+                    const auto& targets = binding_source.morph_targets[*mesh];
+                    for (std::uint32_t target = 0; target < targets.size(); ++target) {
+                        catalog.morph_channels.insert({*mesh, target});
+                        if (!targets[target].empty() && !binding_keys.contains(targets[target]))
+                            morph_names.insert(targets[target]);
+                    }
+                }
+                for (const auto& binding : record.bindings)
+                    if (std::holds_alternative<ModelMorphSelector>(binding.selector))
+                        morph_names.insert(binding.key);
+                Json morph_keys = Json::object();
+                for (const auto& name : morph_names) {
+                    const auto targets = resolve_model_morph_name(
+                        binding_source, record.bindings, resolved.value().subtrees.nodes, name);
+                    if (!targets)
+                        continue;
+                    Json channels = Json::array();
+                    for (const auto channel : targets.value().morph_targets) {
+                        catalog.morph_keys[name].insert(channel);
+                        channels.push_back({{"mesh", channel.mesh}, {"target", channel.target}});
+                    }
+                    morph_keys[name] = std::move(channels);
+                }
+                if (!catalog.morph_channels.empty()) {
+                    Json channels = Json::array();
+                    for (const auto channel : catalog.morph_channels)
+                        channels.push_back({{"mesh", channel.mesh}, {"target", channel.target}});
+                    result["playbackCatalog"]["morphChannels"] = std::move(channels);
+                }
+                if (!morph_keys.empty())
+                    result["playbackCatalog"]["morphKeys"] = std::move(morph_keys);
                 const auto resolve_writable_node = [&](const std::string& name) -> std::uint32_t {
                     const auto found = node_keys.find(name);
                     if (found == node_keys.end())

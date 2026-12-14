@@ -1865,6 +1865,8 @@ int inspect(const Arguments& args)
                    : fields.at("record");
     if (fields.contains("model"))
         human = {{"record", fields.at("record")}, {"model", fields.at("model")}};
+    if (fields.contains("model") && !diagnostics.empty())
+        human["diagnostics"] = diagnostics;
     if (provenance && fields.contains("model"))
         human["provenance"] = fields.at("provenance");
     return emit(std::move(result), args.json, human.dump(2));

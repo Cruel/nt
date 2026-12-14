@@ -4,6 +4,35 @@
 
 using namespace noveltea::core;
 
+TEST_CASE("Model morph bindings fan out across selected meshes and pin ordinals", "[model]")
+{
+    ModelBindingSource source;
+    source.source_revision = "first";
+    source.scenes = {{"Head", {0, 1}}, {"Other", {2}}};
+    source.nodes = {{"Face", {}, 0}, {"Lashes", {}, 1}, {"Other", {}, 2}};
+    source.morph_targets = {{"blink", "", "aa"}, {"aa", "blink"}, {"blink"}};
+    const ModelBinding named{"eyes", ModelMorphSelector{"blink"}, {}};
+    const ModelBinding pinned{"unnamed", ModelMorphSelector{"", 0, {}, 1}, "first"};
+    const std::array bindings{named, pinned};
+    const auto both = resolve_model_name(source, bindings, ModelBindingKind::Morph, 0, "eyes");
+    REQUIRE(both);
+    CHECK(both.value().morph_targets == std::vector<ModelMorphChannel>{{0, 0}, {1, 1}});
+    const std::array<std::uint32_t, 1> lash_only{1};
+    const auto one = resolve_model_morph_name(source, bindings, lash_only, "eyes");
+    REQUIRE(one);
+    CHECK(one.value().morph_targets == std::vector<ModelMorphChannel>{{1, 1}});
+    CHECK_FALSE(resolve_model_morph_name(source, bindings, lash_only, "unnamed"));
+    REQUIRE(resolve_model_binding(source, pinned));
+    source.source_revision = "second";
+    CHECK(resolve_model_binding(source, pinned).error() == ModelBindingError::StaleRevision);
+    std::swap(source.morph_targets[0][0], source.morph_targets[0][2]);
+    CHECK(resolve_model_name(source, bindings, ModelBindingKind::Morph, 0, "eyes")
+              .value()
+              .morph_targets == std::vector<ModelMorphChannel>{{0, 2}, {1, 1}});
+    source.morph_targets[0].push_back("blink");
+    CHECK(resolve_model_binding(source, named).error() == ModelBindingError::Ambiguous);
+}
+
 TEST_CASE("Ordinal model bindings require review after source revision changes", "[model]")
 {
     ModelBindingSource source;

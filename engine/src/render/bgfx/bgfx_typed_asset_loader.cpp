@@ -1317,19 +1317,40 @@ std::uint64_t model_cpu_bytes(const assets::ModelAsset& asset)
         sizeof(asset) + string_bytes(asset.path) + allocated_vector_bytes(model.scenes) +
         allocated_vector_bytes(model.nodes) + allocated_vector_bytes(model.meshes) +
         allocated_vector_bytes(model.materials) + allocated_vector_bytes(model.images) +
-        allocated_vector_bytes(model.clips) + allocated_vector_bytes(asset.mesh_bounds) +
-        allocated_vector_bytes(asset.buffers);
+        allocated_vector_bytes(model.clips) + allocated_vector_bytes(model.skins) +
+        allocated_vector_bytes(asset.mesh_bounds) + allocated_vector_bytes(asset.buffers) +
+        allocated_vector_bytes(asset.morph_tracks);
+    for (const auto& tracks : asset.morph_tracks) {
+        bytes += allocated_vector_bytes(tracks);
+        for (const auto& track : tracks)
+            bytes += allocated_vector_bytes(track.keys);
+    }
     for (const auto& clip : model.clips)
         bytes += allocated_vector_bytes(clip);
     for (const auto& scene : model.scenes)
         bytes += string_bytes(scene.name) + allocated_vector_bytes(scene.roots);
-    for (const auto& node : model.nodes)
-        bytes += string_bytes(node.name) + allocated_vector_bytes(node.children);
+    for (const auto& skin : model.skins)
+        bytes += string_bytes(skin.name) + allocated_vector_bytes(skin.joints);
+    for (const auto& node : model.nodes) {
+        bytes += string_bytes(node.name) + allocated_vector_bytes(node.children) +
+                 allocated_vector_bytes(node.morph_weights) +
+                 allocated_vector_bytes(node.joint_envelopes);
+        for (const auto& envelope : node.joint_envelopes)
+            bytes += envelope.morph_deltas.size() *
+                     (sizeof(decltype(envelope.morph_deltas)::value_type) + 4 * sizeof(void*));
+    }
     for (const auto& mesh : model.meshes) {
-        bytes += allocated_vector_bytes(mesh.primitives);
-        for (const auto& primitive : mesh.primitives)
+        bytes +=
+            allocated_vector_bytes(mesh.primitives) + allocated_vector_bytes(mesh.morph_targets);
+        for (const auto& target : mesh.morph_targets)
+            bytes += string_bytes(target.name);
+        for (const auto& primitive : mesh.primitives) {
             bytes += allocated_vector_bytes(primitive.vertices) +
-                     allocated_vector_bytes(primitive.indices);
+                     allocated_vector_bytes(primitive.indices) +
+                     allocated_vector_bytes(primitive.morph_deltas);
+            for (const auto& deltas : primitive.morph_deltas)
+                bytes += allocated_vector_bytes(deltas);
+        }
     }
     for (const auto& material : model.materials)
         bytes += string_bytes(material.name);
@@ -1454,14 +1475,23 @@ jobs::JobStepOutcome ModelPreparationTask::step(jobs::JobContext& context) noexc
         if (!model)
             return {.status = Status::Failed, .diagnostics = {model.error()}};
 #if !NOVELTEA_ENABLE_OZZ_ANIMATION
-        if (!model.value().clips.empty())
-            return {.status = Status::Failed,
+        for (const auto& clip : model.value().clips) {
+            const auto sections = core::inspect_model_clip(clip, model.value().nodes.size());
+            if (!sections || !sections->animation.empty())
+                return {
+                    .status = Status::Failed,
                     .diagnostics = {{"model.evaluator_unavailable", "Player lacks model-3d-ozz."}}};
+        }
 #endif
         auto& upload = state.prepared.emplace();
         auto& asset = upload.asset;
         asset.path = state.request.path;
         asset.model = std::move(model).value();
+        auto morph_tracks = core::decode_model_morph_catalog(asset.model);
+        if (!morph_tracks)
+            return {.status = Status::Failed,
+                    .diagnostics = {{"model.invalid_clip", "Invalid prepared morph catalogue."}}};
+        asset.morph_tracks = std::move(*morph_tracks);
         asset.mesh_bounds = core::prepared_model_geometry_bounds(asset.model);
         asset.buffers.resize(asset.model.meshes.size());
         std::uint64_t gpu = 0;
@@ -1570,8 +1600,9 @@ BgfxTypedAssetLoader::finalize_model_on_owner(PreparedModelUpload prepared) noex
         .add(bgfx::Attrib::Tangent, 4, bgfx::AttribType::Float)
         .add(bgfx::Attrib::TexCoord0, 2, bgfx::AttribType::Float)
         .add(bgfx::Attrib::Color0, 4, bgfx::AttribType::Float)
+        .skip(20)
         .end();
-    static_assert(sizeof(core::PreparedModelVertex) == 16 * sizeof(float));
+    static_assert(sizeof(core::PreparedModelVertex) == 16 * sizeof(float) + 20);
     if (layout.getStride() != sizeof(core::PreparedModelVertex))
         return preparation_failure<assets::ModelAsset>("assets.model_preparation.vertex_layout",
                                                        "Unsupported Model vertex layout.");

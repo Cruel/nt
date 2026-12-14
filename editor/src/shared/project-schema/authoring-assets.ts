@@ -177,6 +177,27 @@ export const modelBindingSchema = z.discriminatedUnion('kind', [
       textureOverrides: modelTextureChannelsSchema.optional(),
     })
     .strict(),
+  z
+    .object({
+      ...modelBindingFields,
+      kind: z.literal('morph'),
+      target: z.union([
+        z.object({ name: z.string().min(1) }).strict(),
+        z
+          .object({
+            mesh: z.number().int().nonnegative(),
+            ordinal: z.number().int().min(0).max(63),
+          })
+          .strict(),
+        z
+          .object({
+            node: z.number().int().nonnegative(),
+            ordinal: z.number().int().min(0).max(63),
+          })
+          .strict(),
+      ]),
+    })
+    .strict(),
 ]);
 export type ModelBinding = z.infer<typeof modelBindingSchema>;
 
@@ -311,9 +332,12 @@ export const assetDataSchema = withSchemaDocumentation(
               ? [binding.scene, ...binding.path]
               : binding.kind === 'clip'
                 ? [binding.clip]
-                : [binding.sourceMaterial];
+                : binding.kind === 'material'
+                  ? [binding.sourceMaterial]
+                  : [];
           if (
-            selectors.some((selector) => selector.occurrence !== undefined) &&
+            (selectors.some((selector) => selector.occurrence !== undefined) ||
+              (binding.kind === 'morph' && 'ordinal' in binding.target)) &&
             !binding.sourceRevision
           )
             context.addIssue({

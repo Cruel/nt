@@ -1658,12 +1658,15 @@ Result<void, Diagnostics> validate_stage_node(const StageNode& node,
                             channel.property > ModelProperty::Scale)
                             return fail<void>("model.selection_invalid",
                                               "Invalid Model playback catalog channel.");
-                    if (!std::ranges::includes(catalog.morph_channels, clip.morph_channels))
-                        return fail<void>("model.selection_invalid",
-                                          "Invalid Model playback morph channel.");
+                    for (const auto channel : clip.morph_channels)
+                        if (channel.mesh >= model_limits::vertices ||
+                            channel.target >= model_limits::morph_targets)
+                            return fail<void>("model.selection_invalid",
+                                              "Invalid Model playback morph channel.");
                 }
                 for (const auto channel : catalog.morph_channels)
-                    if (channel.mesh >= model_limits::scene_nodes || channel.target >= 64)
+                    if (channel.mesh >= model_limits::vertices ||
+                        channel.target >= model_limits::morph_targets)
                         return fail<void>("model.selection_invalid", "Invalid Model morph target.");
                 for (const auto& [key, targets] : catalog.morph_keys)
                     if (key.empty() || targets.empty() ||
@@ -3637,6 +3640,7 @@ evaluate_world_output(const MountedStage& stage, const StageOutputSnapshot& outp
                     // and Activity-local regions/bounds follow the visual pose.
                     std::optional<PreparedModelStaticPose> visual_pose;
                     bool disposable_picking = false;
+                    bool disposable_morphs = false;
                     std::map<std::uint32_t, TransformOverride> disposable;
                     if (const auto controller = samples.controllers.find(node.occurrence);
                         controller != samples.controllers.end()) {
@@ -3652,6 +3656,8 @@ evaluate_world_output(const MountedStage& stage, const StageOutputSnapshot& outp
                         }
                         disposable_picking =
                             node.transient || controller->second.model_activity_local;
+                        disposable_morphs = !controller->second.model_clip_morphs.empty() ||
+                                            !controller->second.model_morph_weights.empty();
                     }
                     if (const auto editor = samples.model_disposable.find(node.occurrence);
                         editor != samples.model_disposable.end()) {
@@ -3667,7 +3673,8 @@ evaluate_world_output(const MountedStage& stage, const StageOutputSnapshot& outp
                         // Never let an editor gesture change gameplay region authority.
                         disposable_picking = false;
                     }
-                    if (!disposable.empty() || source.visual_clips) {
+                    if (!disposable.empty() || source.visual_clips || source.visual_clip_morphs ||
+                        disposable_morphs) {
                         auto evaluated = evaluate_sampled_model_pose(
                             *model, node.occurrence, samples, identity_matrix, disposable, true);
                         if (!evaluated)
@@ -3706,8 +3713,19 @@ evaluate_world_output(const MountedStage& stage, const StageOutputSnapshot& outp
                                                                "Invalid Model world matrix.");
                         sample.mirrored = model_transform_mirrored(sample.world);
                         if (const auto mesh = source.model->nodes[local.node].mesh) {
+                            const auto& prepared_node = source.model->nodes[local.node];
+                            const bool deformed =
+                                prepared_node.skin ||
+                                !source.model->meshes[*mesh].morph_targets.empty();
+                            // Deformed bounds already include joint and morph transforms.
+                            // Keep the exact single-transform path for ordinary rigid meshes.
                             sample.world_bounds =
-                                transform_model_bounds(*(*source.mesh_bounds)[*mesh], sample.world);
+                                deformed
+                                    ? (local.world_bounds
+                                           ? transform_model_bounds(*local.world_bounds, *world)
+                                           : std::nullopt)
+                                    : transform_model_bounds(*(*source.mesh_bounds)[*mesh],
+                                                             sample.world);
                             if (!sample.world_bounds)
                                 return fail<WorldStageOutputFrame>("model.pose_invalid",
                                                                    "Invalid Model bounds.");
@@ -3849,10 +3867,13 @@ DiagnosticResult<PreparedModelStaticPose> evaluate_sampled_model_pose(
         if (finite.scale)
             value.scale = finite.scale;
     }
+    const auto morphs = evaluate_sampled_model_morphs(model, occurrence, samples, visual);
+    if (!morphs)
+        return DiagnosticResult<PreparedModelStaticPose>::failure(morphs.error());
     return evaluate_model_pose(*source.model, *source.mesh_bounds, model.occurrence, world,
                                visual && source.visual_clips ? *source.visual_clips : source.clips,
                                source.desired, replace, layer(samples.model_motion_additive),
-                               disposable);
+                               disposable, morphs.value());
 }
 
 bool sample_model_playback_inputs(ModelPoseInputs& inputs, const ModelPlayback& playback,

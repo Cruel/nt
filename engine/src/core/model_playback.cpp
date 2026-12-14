@@ -58,7 +58,7 @@ std::optional<std::set<std::uint32_t>> expand_mask(const PreparedModel& model,
 
 bool valid_morph_channel(ModelMorphChannel channel)
 {
-    return channel.mesh < model_limits::scene_nodes && channel.target < 64;
+    return channel.mesh < model_limits::vertices && channel.target < model_limits::morph_targets;
 }
 
 bool valid_morph_weight(double weight)

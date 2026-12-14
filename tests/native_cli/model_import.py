@@ -164,6 +164,59 @@ with tempfile.TemporaryDirectory(prefix="noveltea-model-cli-") as directory:
         assert binding["textureOverrides"]["baseColor"]["$ref"]["id"] == images[0]["assetId"], binding
     assert command("asset", "audit")["untrackedFiles"] == []
 
+    # Skin and morph inspection is graphics-free, including fan-out bindings
+    # and exact scalar clip metadata.
+    skin_payload = (positions + bytes(12) + struct.pack("<12f", *([1, 0, 0, 0] * 3))
+                    + struct.pack("<9f", 0, 0, 0, 2, 0, 0, 0, 0, 0)
+                    + struct.pack("<4f", 0, 1, 0, 1))
+    skin_doc = {
+        "asset": {"version": "2.0"}, "scene": 0,
+        "scenes": [{"name": "Head", "nodes": [0, 1, 2]}],
+        "nodes": [{"name": "Face", "mesh": 0, "skin": 0, "weights": [.25]},
+                  {"name": "Lashes", "mesh": 1, "skin": 0}, {"name": "Joint"}],
+        "skins": [{"name": "Rig", "joints": [2]}],
+        "buffers": [{"byteLength": len(skin_payload)}],
+        "bufferViews": [{"buffer": 0, "byteOffset": offset, "byteLength": length}
+                        for offset, length in ((0, 36), (36, 12), (48, 48), (96, 36),
+                                               (132, 8), (140, 8))],
+        "accessors": [
+            {"bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC3",
+             "min": [0, 0, 0], "max": [1, 1, 0]},
+            {"bufferView": 1, "componentType": 5121, "count": 3, "type": "VEC4"},
+            {"bufferView": 2, "componentType": 5126, "count": 3, "type": "VEC4"},
+            {"bufferView": 3, "componentType": 5126, "count": 3, "type": "VEC3"},
+            {"bufferView": 4, "componentType": 5126, "count": 2, "type": "SCALAR",
+             "min": [0], "max": [1]},
+            {"bufferView": 5, "componentType": 5126, "count": 2, "type": "SCALAR"}],
+        "meshes": [{"extras": {"targetNames": ["blink"]}, "weights": [.5],
+                    "primitives": [{"attributes": {"POSITION": 0, "JOINTS_0": 1, "WEIGHTS_0": 2},
+                                    "targets": [{"POSITION": 3}]}]} for _ in range(2)],
+        "animations": [{"name": "Blink", "samplers": [{"input": 4, "output": 5,
+                                                       "interpolation": "STEP"}],
+                        "channels": [{"sampler": 0, "target": {"node": n, "path": "weights"}}
+                                     for n in (0, 1)]}],
+    }
+    skin_file = root / "skin.glb"
+    skin_file.write_bytes(glb(skin_doc, skin_payload))
+    skin_asset = command("asset", "import", skin_file)["assets"][0]
+    skin_record = project / "records/assets" / (skin_asset["assetId"] + ".yaml")
+    with skin_record.open("a", encoding="utf-8") as stream:
+        stream.write("  modelBindings: " + json.dumps([
+            {"bindingKey": "eyes", "kind": "morph", "target": {"name": "blink"}}
+        ]) + "\n")
+    skin_metadata = command("asset", "inspect", skin_asset["assetId"])["model"]
+    assert skin_metadata["skins"][0]["joints"][0]["node"] == 2, skin_metadata
+    assert skin_metadata["nodes"][0]["morphWeights"] == [.25]
+    assert skin_metadata["meshes"][0]["morphTargets"][0] == {
+        "name": "blink", "defaultWeight": .5, "sparseDeltaCount": 1}
+    assert skin_metadata["bindings"][0]["resolvedMorphTargets"] == [
+        {"mesh": 0, "target": 0}, {"mesh": 1, "target": 0}]
+    assert [track["interpolation"] for track in skin_metadata["clips"][0]["morphChannels"]] == [
+        "step", "step"]
+    human = json.loads(command("asset", "inspect", skin_asset["assetId"], json_output=False))
+    assert human["model"]["skins"] == skin_metadata["skins"]
+    assert human["model"]["meshes"] == skin_metadata["meshes"]
+
     # Interrupt extraction on both sides of YAML publication. Recovery must
     # distinguish the old Model record revision from the committed one.
     crash_input = root / "crash.glb"

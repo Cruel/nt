@@ -352,7 +352,8 @@ std::optional<Model> decode_model(Decoder& decoder, const Json& value, const std
                 catalog.writable.assign(*node_count, false);
                 const auto morph_channels = [&](const Json& items, const std::string& mp) {
                     std::set<ModelMorphChannel> channels;
-                    if (!items.is_array() || items.size() > model_limits::scene_nodes * 64u) {
+                    if (!items.is_array() ||
+                        items.size() > model_limits::asset_nodes * model_limits::morph_targets) {
                         decoder.error(k_code_type, "Invalid Model morph channel list.", mp);
                         return channels;
                     }
@@ -369,8 +370,8 @@ std::optional<Model> decode_model(Decoder& decoder, const Json& value, const std
                         const auto t = target ? decoder.unsigned_integer<std::uint32_t>(
                                                     *target, pointer_child(ep, "target"))
                                               : std::nullopt;
-                        if (!m || !t || *m >= model_limits::scene_nodes || *t >= 64 ||
-                            !channels.insert({*m, *t}).second)
+                        if (!m || !t || *m >= model_limits::vertices ||
+                            *t >= model_limits::morph_targets || !channels.insert({*m, *t}).second)
                             decoder.error(k_code_number,
                                           "Invalid or duplicate Model morph channel.", ep);
                     }
@@ -452,9 +453,8 @@ std::optional<Model> decode_model(Decoder& decoder, const Json& value, const std
                         if (const auto* channels = field(item, "morphChannels"))
                             def.morph_channels =
                                 morph_channels(*channels, pointer_child(ep, "morphChannels"));
-                        if (!std::ranges::includes(catalog.morph_channels, def.morph_channels))
-                            decoder.error(k_code_number,
-                                          "Model Clip references an unavailable morph target.", ep);
+                        // Like TRS channels, clip definitions are asset-wide.
+                        // Playback rejects targets outside the selected subtrees.
                         const auto chp = pointer_child(ep, "channels");
                         if (!ch_v || !ch_v->is_array() ||
                             (ch_v->empty() && def.morph_channels.empty()) ||

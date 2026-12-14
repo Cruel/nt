@@ -563,11 +563,16 @@ export function ModelAssetInspector({ assetId, data, ownerTabId, graphRevision }
                         .join(' / ')
                     : binding.kind === 'clip'
                       ? binding.clip.name
-                      : binding.sourceMaterial.name}
+                      : binding.kind === 'material'
+                        ? binding.sourceMaterial.name
+                        : 'name' in binding.target
+                          ? binding.target.name
+                          : JSON.stringify(binding.target)}
                 </div>
-                {resolved?.resolvedIndex === undefined && (
-                  <p className="text-destructive">{t('modelInspector.review')}</p>
-                )}
+                {resolved?.resolvedIndex === undefined &&
+                  !resolved?.resolvedMorphTargets?.length && (
+                    <p className="text-destructive">{t('modelInspector.review')}</p>
+                  )}
                 {findings.map((finding) => (
                   <p key={finding.code} className="text-destructive">
                     {finding.message}

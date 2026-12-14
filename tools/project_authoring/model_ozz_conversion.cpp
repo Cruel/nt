@@ -228,9 +228,13 @@ ConvertedModelClip convert_model_clip(const ModelClipMetadata& clip, uint32_t no
         return ConvertedModelClip::failure(
             "model.clip_fidelity: curve cannot meet Ozz fidelity or sampling bounds");
     };
-    if (!nodes || nodes > core::model_limits::asset_nodes || clip.channels.empty() ||
-        !std::isnormal(clip.duration) || clip.duration <= 0)
+    if (!nodes || nodes > core::model_limits::asset_nodes || !std::isnormal(clip.duration) ||
+        clip.duration <= 0)
         return failure();
+    if (clip.channels.empty()) {
+        auto bytes = core::encode_morph_only_model_clip(nodes, clip.morph_tracks);
+        return bytes ? ConvertedModelClip::success(std::move(*bytes)) : failure();
+    }
     Bytes masks(nodes);
     std::vector<Curve> curves;
     std::set<float> probes;
@@ -269,6 +273,8 @@ ConvertedModelClip convert_model_clip(const ModelClipMetadata& clip, uint32_t no
                 return failure();
         }
         auto bytes = encode(raw, masks);
+        if (bytes.empty() || !core::append_model_morph_tracks(bytes, clip.morph_tracks))
+            return failure();
         bool refined = false;
         bool valid = core::visit_model_clip_samples(
             bytes, nodes, times, [&](float t, const core::ModelClipPose& pose) {

@@ -11,9 +11,20 @@ namespace noveltea::core {
 struct ModelClipSections {
     std::span<const std::byte> masks, skeleton, animation;
     float duration;
+    std::span<const std::byte> morph_section;
 };
-[[nodiscard]] std::optional<ModelClipSections> inspect_model_clip(std::span<const std::byte> bytes,
-                                                                  std::uint32_t nodes);
+[[nodiscard]] std::optional<ModelClipSections>
+inspect_model_clip(std::span<const std::byte> bytes, std::uint32_t nodes,
+                   std::optional<std::span<const PreparedModelMesh>> meshes = std::nullopt);
+[[nodiscard]] std::optional<std::vector<ModelMorphTrack>>
+decode_model_morph_tracks(const ModelClipSections& sections);
+[[nodiscard]] std::optional<std::vector<std::vector<ModelMorphTrack>>>
+decode_model_morph_catalog(const PreparedModel& model);
+// Append the mandatory MR1 section to an OZ1 frame (including an empty frame for morph-only clips).
+[[nodiscard]] bool append_model_morph_tracks(std::vector<std::byte>& bytes,
+                                             std::span<const ModelMorphTrack> tracks);
+[[nodiscard]] std::optional<std::vector<std::byte>>
+encode_morph_only_model_clip(std::uint32_t nodes, std::span<const ModelMorphTrack> tracks);
 
 inline constexpr std::uint32_t prepared_model_version = 1;
 inline constexpr std::size_t prepared_model_max_artifact_bytes = 256 * 1024 * 1024;

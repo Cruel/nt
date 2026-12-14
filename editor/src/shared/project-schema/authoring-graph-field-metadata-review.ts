@@ -1908,7 +1908,7 @@ export const EXPECTED_AUTHORING_GRAPH_FIELD_FINGERPRINTS: Readonly<Record<string
   Object.freeze({
     animations: 'bd5627ba',
     archetypes: '20458452',
-    assets: '35168ec3',
+    assets: '244afd1e',
     bootstrapModule: 'd01eb484',
     characters: '3fffb3a5',
     compositions: 'c52c3ed9',

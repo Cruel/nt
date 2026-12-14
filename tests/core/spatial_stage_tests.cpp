@@ -1137,6 +1137,63 @@ TEST_CASE("Model morph pose composes defaults, clips, overrides, motion and visu
     CHECK_FALSE(evaluate_sampled_model_morphs(model, occurrence, samples, true));
 }
 
+TEST_CASE("Mounted Model publishes deformed bounds instead of rigid mesh bounds", "[model]")
+{
+    SpatialDefinitions source;
+    const auto stage_id = id<StageId>("world");
+    auto camera = node("camera");
+    camera.attachments.emplace_back(Camera{Perspective3D{60, 1, 20}});
+    auto prop = node("prop");
+    prop.transform.position = {1, 0, -6};
+    Model model{id<AssetId>("prop"), {.scene = 0}, {}, {}};
+    model.playback_catalog = ModelPlaybackCatalog{{}, {}, {true, true}};
+    model.playback_catalog->morph_channels = {{0, 0}};
+    model.playback_catalog->morph_keys = {{"blink", {{0, 0}}}};
+    model.morph_weights = {{"blink", 1}};
+    prop.attachments.emplace_back(model);
+    source.stages.emplace(stage_id, Stage{stage_id,
+                                          StageSpace::World3D,
+                                          {camera, prop},
+                                          {{address({"camera"}), ViewportOutput{}}}});
+    StageOccurrences occurrences;
+    const auto mounted = mount(shell(), "main", "world");
+    REQUIRE(occurrences.recompose(source, {mounted}));
+    const auto& snapshot = occurrences.snapshot();
+    const auto key = occurrences.resolve({mounted.key, address({"prop"})})->occurrence;
+    auto prepared = std::make_shared<PreparedModel>();
+    prepared->scenes = {{"world", {0}}};
+    prepared->nodes.resize(2);
+    prepared->nodes[0].mesh = 0;
+    prepared->nodes[0].skin = 0;
+    prepared->nodes[0].children = {1};
+    prepared->nodes[1].local = *local_matrix(Transform{.position = {2, 0, 0}});
+    prepared->skins = {{"rig", {{1, identity_matrix}}}};
+    const PreparedModelBounds rest{{0, 0, 0}, {1, 1, 0}};
+    const PreparedModelBounds delta{{0, 0, 0}, {2, 0, 0}};
+    prepared->nodes[0].joint_envelopes = {{0, rest, {{0, delta}}}};
+    prepared->meshes.resize(1);
+    prepared->meshes[0].morph_targets = {{"blink", 0, delta}};
+    auto mesh_bounds = std::make_shared<std::vector<std::optional<PreparedModelBounds>>>(1, rest);
+    StageEvaluationSamples samples;
+    samples.models[key] = std::make_shared<std::vector<WorldModelPrimitive>>(
+        std::vector<WorldModelPrimitive>{{0, 0, 0, identity_matrix, rest, false}});
+    auto inputs = std::make_shared<ModelPoseInputs>(ModelPoseInputs{prepared, mesh_bounds, {}, {}});
+    inputs->morph_defaults = {{{0, 0}, 0}};
+    samples.model_pose_inputs[key] = inputs;
+    auto frame = evaluate_world_output(snapshot.stages.front(), snapshot.outputs.front(),
+                                       {0, 0, 100, 100}, {}, samples);
+    REQUIRE(frame);
+    CHECK(frame.value().model_poses.at(key).world_bounds ==
+          PreparedModelBounds{{3, 0, -6}, {6, 1, -6}});
+    inputs->visual_clip_morphs = ModelMorphPose{{{0, 0}, 4}};
+    samples.controllers[key].model_morph_weights["blink"] = -2;
+    auto visual = evaluate_world_output(snapshot.stages.front(), snapshot.outputs.front(),
+                                        {0, 0, 100, 100}, {}, samples);
+    REQUIRE(visual);
+    CHECK(visual.value().model_poses.at(key).world_bounds ==
+          frame.value().model_poses.at(key).world_bounds);
+}
+
 TEST_CASE("World output evaluates camera, billboards, draw order and occluded ray hits",
           "[spatial]")
 {

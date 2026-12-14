@@ -136,8 +136,8 @@ Json native_project_model_inspection(const fs::path& root, const Json& record)
     const auto& model = prepared.value();
     Json metadata{{"sourceRevision", model.binding_source.source_revision},
                   {"defaultScene", nullable(model.model.default_scene)}};
-    for (const auto* field :
-         {"scenes", "nodes", "clips", "cameras", "materials", "images", "dependencies", "bindings"})
+    for (const auto* field : {"scenes", "nodes", "clips", "cameras", "materials", "images",
+                              "dependencies", "bindings", "skins", "meshes"})
         metadata[field] = Json::array();
     for (const auto& scene : model.model.scenes)
         metadata["scenes"].push_back({{"name", scene.name}, {"roots", scene.roots}});
@@ -148,6 +148,8 @@ Json native_project_model_inspection(const fs::path& root, const Json& record)
                   {"localMatrix", node.local},
                   {"children", node.children},
                   {"mesh", nullable(node.mesh)},
+                  {"skin", nullable(node.skin)},
+                  {"morphWeights", node.morph_weights},
                   {"camera", nullable(details.camera)},
                   {"decomposable", details.decomposable}};
         std::set<std::uint32_t> slots;
@@ -177,10 +179,29 @@ Json native_project_model_inspection(const fs::path& root, const Json& record)
                                    {"max", details.local_bounds->max}};
         metadata["nodes"].push_back(std::move(item));
     }
+    for (const auto& skin : model.model.skins) {
+        Json joints = Json::array();
+        for (const auto& joint : skin.joints)
+            joints.push_back({{"node", joint.node}, {"inverseBindMatrix", joint.inverse_bind}});
+        metadata["skins"].push_back({{"name", skin.name}, {"joints", std::move(joints)}});
+    }
+    for (const auto& mesh : model.model.meshes) {
+        Json targets = Json::array();
+        for (std::size_t t = 0; t < mesh.morph_targets.size(); ++t) {
+            std::size_t count = 0;
+            for (const auto& primitive : mesh.primitives)
+                count += primitive.morph_deltas[t].size();
+            targets.push_back({{"name", mesh.morph_targets[t].name},
+                               {"defaultWeight", mesh.morph_targets[t].default_weight},
+                               {"sparseDeltaCount", count}});
+        }
+        metadata["meshes"].push_back({{"morphTargets", std::move(targets)}});
+    }
     for (const auto& clip : model.clips) {
         Json item{{"name", clip.name},
                   {"durationSeconds", clip.duration},
                   {"sceneRoots", clip.scene_roots},
+                  {"morphChannels", Json::array()},
                   {"channels", Json::array()}};
         for (const auto& channel : clip.channels) {
             using noveltea::authoring::ModelChannelPath;
@@ -196,6 +217,15 @@ Json native_project_model_inspection(const fs::path& root, const Json& record)
                                        : "cubic-spline"},
                  {"keyCount", channel.times.size()}});
         }
+        for (const auto& track : clip.morph_tracks)
+            item["morphChannels"].push_back(
+                {{"mesh", track.mesh},
+                 {"target", track.target},
+                 {"interpolation", track.interpolation == ModelMorphInterpolation::Step ? "step"
+                                   : track.interpolation == ModelMorphInterpolation::Linear
+                                       ? "linear"
+                                       : "cubic-spline"},
+                 {"keyCount", track.keys.size()}});
         metadata["clips"].push_back(std::move(item));
     }
     for (const auto& camera : model.cameras)
@@ -226,17 +256,18 @@ Json native_project_model_inspection(const fs::path& root, const Json& record)
                 continue;
             const bool srgb = channel == ModelTextureChannel::BaseColor ||
                               channel == ModelTextureChannel::Emissive;
-            item[std::string(model_texture_channel_name(channel)) + "Texture"] = {{"image", slot->image},
-                                        {"wrapU", wrap_name(slot->wrap_u)},
-                                        {"wrapV", wrap_name(slot->wrap_v)},
-                                        {"minFilter", filter_name(slot->min_filter)},
-                                        {"magFilter", filter_name(slot->mag_filter)},
-                                        {"mipFilter", mip_name(slot->mip_filter)},
-                                        {"colorSpace", srgb ? "srgb" : "linear"},
-                                        {"hasAlpha", model.images.at(slot->image).has_alpha},
-                                        {"offset", slot->offset},
-                                        {"scale", slot->scale},
-                                        {"rotation", slot->rotation}};
+            item[std::string(model_texture_channel_name(channel)) + "Texture"] = {
+                {"image", slot->image},
+                {"wrapU", wrap_name(slot->wrap_u)},
+                {"wrapV", wrap_name(slot->wrap_v)},
+                {"minFilter", filter_name(slot->min_filter)},
+                {"magFilter", filter_name(slot->mag_filter)},
+                {"mipFilter", mip_name(slot->mip_filter)},
+                {"colorSpace", srgb ? "srgb" : "linear"},
+                {"hasAlpha", model.images.at(slot->image).has_alpha},
+                {"offset", slot->offset},
+                {"scale", slot->scale},
+                {"rotation", slot->rotation}};
         }
         metadata["materials"].push_back(std::move(item));
     }
@@ -271,7 +302,13 @@ Json native_project_model_inspection(const fs::path& root, const Json& record)
         if (!keys.insert(definition.key).second)
             diagnostic(diagnostics, "model.binding_key", path, "Duplicate Model Binding key.");
         if (result) {
-            item["resolvedIndex"] = result.value().index;
+            if (result.value().kind == ModelBindingKind::Morph) {
+                item["resolvedMorphTargets"] = Json::array();
+                for (const auto channel : result.value().morph_targets)
+                    item["resolvedMorphTargets"].push_back(
+                        {{"mesh", channel.mesh}, {"target", channel.target}});
+            } else
+                item["resolvedIndex"] = result.value().index;
             item["resolvedScene"] = nullable(result.value().scene);
             if (authored[i].contains("textureOverrides"))
                 for (const auto& [name, image] : authored[i].at("textureOverrides").items()) {
@@ -279,13 +316,15 @@ Json native_project_model_inspection(const fs::path& root, const Json& record)
                     const auto channel = parse_model_texture_channel(name);
                     const auto texture_path = path + "/textureOverrides/" + name;
                     if (!channel || result.value().kind != ModelBindingKind::Material ||
-                        (model.model.materials[result.value().index].unlit && !authored[i].contains("material") &&
+                        (model.model.materials[result.value().index].unlit &&
+                         !authored[i].contains("material") &&
                          *channel != ModelTextureChannel::BaseColor))
                         diagnostic(diagnostics, "model.texture_channel_invalid", texture_path,
                                    "Incompatible Model texture channel.");
                     else if (!bound_textures.insert({result.value().index, *channel}).second)
-                        diagnostic(diagnostics, "model.texture_binding_conflict", texture_path,
-                                   "More than one image binding targets the same material channel.");
+                        diagnostic(
+                            diagnostics, "model.texture_binding_conflict", texture_path,
+                            "More than one image binding targets the same material channel.");
                 }
         } else {
             const auto error = model_binding_diagnostic(result.error());
@@ -359,7 +398,8 @@ Json native_project_model_diagnostics(const Json& project, const fs::path& root,
                 const auto image = value.at("$ref").at("id").get<std::string>();
                 if (!assets.contains(image) || assets.at(image).at("data").at("kind") != "image")
                     diagnostic(diagnostics, "model.texture_asset_kind",
-                               "/assets/" + id + "/data/modelBindings/" + std::to_string(i) + "/textureOverrides/" + channel,
+                               "/assets/" + id + "/data/modelBindings/" + std::to_string(i) +
+                                   "/textureOverrides/" + channel,
                                "Model texture binding must reference an Image Asset.");
             }
         }

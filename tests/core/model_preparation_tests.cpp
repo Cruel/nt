@@ -89,6 +89,91 @@ TEST_CASE("Host model preparation accepts multiple scenes without default", "[mo
     CHECK_FALSE(fixture.prepare(source));
 }
 
+TEST_CASE("Host prepares skinned sparse morph geometry and exact scalar animation", "[model]")
+{
+    Fixture fixture;
+    auto source = Json::parse(R"({
+      "asset":{"version":"2.0"},"scene":0,
+      "scenes":[{"nodes":[0]}],
+      "nodes":[{"name":"Face","mesh":0,"skin":0,"children":[1],"weights":[0.25]},
+               {"name":"Joint"}],
+      "skins":[{"name":"Rig","joints":[1]}],
+      "meshes":[{"extras":{"targetNames":["blink"]},"weights":[0.5],
+        "primitives":[{"attributes":{"POSITION":0,"JOINTS_0":1,"WEIGHTS_0":2,
+         "JOINTS_1":6,"WEIGHTS_1":7},"targets":[{"POSITION":3}]}]}],
+      "buffers":[{"uri":"fixture.bin","byteLength":208}],
+      "bufferViews":[
+        {"buffer":0,"byteOffset":0,"byteLength":36},
+        {"buffer":0,"byteOffset":36,"byteLength":12},
+        {"buffer":0,"byteOffset":48,"byteLength":48},
+        {"buffer":0,"byteOffset":96,"byteLength":36},
+        {"buffer":0,"byteOffset":132,"byteLength":8},
+        {"buffer":0,"byteOffset":140,"byteLength":8},
+        {"buffer":0,"byteOffset":148,"byteLength":12},
+        {"buffer":0,"byteOffset":160,"byteLength":48}],
+      "accessors":[
+        {"bufferView":0,"componentType":5126,"count":3,"type":"VEC3","min":[0,0,0],"max":[1,1,0]},
+        {"bufferView":1,"componentType":5121,"count":3,"type":"VEC4"},
+        {"bufferView":2,"componentType":5126,"count":3,"type":"VEC4"},
+        {"bufferView":3,"componentType":5126,"count":3,"type":"VEC3"},
+        {"bufferView":4,"componentType":5126,"count":2,"type":"SCALAR","min":[0],"max":[1]},
+        {"bufferView":5,"componentType":5126,"count":2,"type":"SCALAR"},
+        {"bufferView":6,"componentType":5121,"count":3,"type":"VEC4"},
+        {"bufferView":7,"componentType":5126,"count":3,"type":"VEC4"}],
+      "animations":[{"name":"Blink","samplers":[{"input":4,"output":5,"interpolation":"STEP"}],
+        "channels":[{"sampler":0,"target":{"node":0,"path":"weights"}}]}]})");
+    auto bytes = float_bytes({0, 0, 0, 1, 0, 0, 0, 1, 0});
+    bytes.append(12, '\0');
+    bytes += float_bytes({0.99995f, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0});
+    bytes += float_bytes({1e-7f, 0, 0, 2, 0, 0, 0, 0, 0});
+    bytes += float_bytes({0, 1, 0, 1});
+    bytes.append(12, '\0');
+    const auto secondary_offset = bytes.size();
+    bytes += float_bytes({0.00005f, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0});
+    REQUIRE(bytes.size() == 208);
+    fixture.write("fixture.bin", bytes);
+    const auto result = fixture.prepare(source);
+    REQUIRE(result);
+    const auto& prepared = result.value();
+    REQUIRE(prepared.model.skins.size() == 1);
+    CHECK(prepared.model.skins[0].joints[0].node == 1);
+    const auto& mesh = prepared.model.meshes[0];
+    REQUIRE(mesh.morph_targets.size() == 1);
+    CHECK(mesh.morph_targets[0].name == "blink");
+    CHECK(mesh.morph_targets[0].default_weight == 0.5f);
+    REQUIRE(mesh.primitives[0].morph_deltas[0].size() == 1);
+    CHECK(mesh.primitives[0].morph_deltas[0][0].vertex == 1);
+    CHECK(mesh.primitives[0].vertices[0].weights == std::array<float, 4>{1, 0, 0, 0});
+    REQUIRE(prepared.model.nodes[0].joint_envelopes.size() == 1);
+    CHECK(prepared.model.nodes[0].joint_envelopes[0].rest ==
+          PreparedModelBounds{{0, 0, 0}, {1, 1, 0}});
+    CHECK(prepared.model.nodes[0].morph_weights == std::vector<float>{0.25f});
+    CHECK(std::ranges::any_of(prepared.diagnostics, [](const auto& diagnostic) {
+        return diagnostic.code == "model.skin_weights_pruned";
+    }));
+    REQUIRE(prepared.clips.size() == 1);
+    CHECK(prepared.clips[0].channels.empty());
+    REQUIRE(prepared.clips[0].morph_tracks.size() == 1);
+    CHECK(prepared.clips[0].morph_tracks[0].interpolation == ModelMorphInterpolation::Step);
+    const auto clip =
+        encode_morph_only_model_clip(prepared.model.nodes.size(), prepared.clips[0].morph_tracks);
+    REQUIRE(clip);
+    auto model = prepared.model;
+    model.clips.push_back(*clip);
+    REQUIRE(encode_prepared_model(model));
+    bytes.replace(secondary_offset, 4, float_bytes({0.01f}));
+    fixture.write("fixture.bin", bytes);
+    const auto rejected = fixture.prepare(source);
+    REQUIRE_FALSE(rejected);
+    CHECK(rejected.error().code == "model.skin_secondary_weights");
+    bytes.replace(secondary_offset, 4, float_bytes({0.00005f}));
+    // The secondary joint index is invalid even though its influence is
+    // small enough to prune.
+    bytes[secondary_offset - 12] = 1;
+    fixture.write("fixture.bin", bytes);
+    CHECK_FALSE(fixture.prepare(source));
+}
+
 TEST_CASE("Stage import preserves Model-owned animation and exact nested rest frames", "[model]")
 {
     Fixture fixture;

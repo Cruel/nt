@@ -16,8 +16,8 @@
 
 namespace noveltea::core {
 namespace {
-constexpr std::uint32_t magic = 0x4d50544e;      // NTPM in little endian
-constexpr std::uint32_t pbr_layout = 0x5242504e; // NPBR in little endian
+constexpr std::uint32_t magic = 0x4d50544e;              // NTPM in little endian
+constexpr std::uint32_t deformation_layout = 0x4645444e; // NDEF in little endian
 constexpr auto absent = std::numeric_limits<std::uint32_t>::max();
 constexpr std::size_t max_artifact_bytes = prepared_model_max_artifact_bytes;
 
@@ -144,6 +144,139 @@ bool valid_index(std::optional<std::uint32_t> index, std::size_t count)
     return !index || *index < count;
 }
 
+bool valid_bounds(const PreparedModelBounds& bounds)
+{
+    if (!finite(bounds.min) || !finite(bounds.max))
+        return false;
+    for (std::size_t axis = 0; axis < 3; ++axis)
+        if (bounds.min[axis] > bounds.max[axis])
+            return false;
+    return true;
+}
+
+bool contains_point(const PreparedModelBounds& bounds, Vec3 point)
+{
+    const std::array coordinates{point.x, point.y, point.z};
+    if (!finite(coordinates))
+        return false;
+    for (std::size_t axis = 0; axis < 3; ++axis) {
+        // Host and player can use different floating-point contraction settings.
+        const auto tolerance = 4 * std::numeric_limits<float>::epsilon() *
+                               std::max({1.0f, std::abs(coordinates[axis]),
+                                         std::abs(bounds.min[axis]), std::abs(bounds.max[axis])});
+        if (coordinates[axis] < bounds.min[axis] - tolerance ||
+            coordinates[axis] > bounds.max[axis] + tolerance)
+            return false;
+    }
+    return true;
+}
+
+bool valid_deformation(const PreparedModel& model)
+{
+    if (model.skins.size() > model_limits::skins)
+        return false;
+    for (const auto& skin : model.skins) {
+        if (!valid_utf8(skin.name) || skin.joints.empty() ||
+            skin.joints.size() > model_limits::skin_joints)
+            return false;
+        std::vector<bool> seen(model.nodes.size());
+        for (const auto& joint : skin.joints) {
+            if (joint.node >= model.nodes.size() || seen[joint.node] ||
+                !inverse_affine(joint.inverse_bind))
+                return false;
+            seen[joint.node] = true;
+        }
+    }
+    // Multiple nodes can share one mesh/skin pair. Check the geometry only once
+    // per pairing, and require the same validated envelopes on every instance.
+    std::map<std::pair<std::uint32_t, std::uint32_t>,
+             const std::vector<PreparedModelJointEnvelope>*>
+        validated;
+    for (const auto& node : model.nodes) {
+        if (!valid_index(node.skin, model.skins.size()) ||
+            !valid_index(node.mesh, model.meshes.size()))
+            return false;
+        if (!node.mesh) {
+            if (node.skin || !node.morph_weights.empty() || !node.joint_envelopes.empty())
+                return false;
+            continue;
+        }
+        const auto& mesh = model.meshes[*node.mesh];
+        if ((!node.morph_weights.empty() &&
+             node.morph_weights.size() != mesh.morph_targets.size()) ||
+            !finite(node.morph_weights))
+            return false;
+        if (!node.skin) {
+            if (!node.joint_envelopes.empty())
+                return false;
+            continue;
+        }
+        const auto [cached, inserted] =
+            validated.try_emplace(std::pair{*node.mesh, *node.skin}, &node.joint_envelopes);
+        if (!inserted) {
+            if (*cached->second != node.joint_envelopes)
+                return false;
+            continue;
+        }
+        const auto& skin = model.skins[*node.skin];
+        const auto joint_count = skin.joints.size();
+        std::vector<bool> influencing(joint_count);
+        std::vector<const PreparedModelJointEnvelope*> envelopes(joint_count);
+        for (const auto& envelope : node.joint_envelopes) {
+            if (envelope.joint >= joint_count || envelopes[envelope.joint] ||
+                !valid_bounds(envelope.rest))
+                return false;
+            envelopes[envelope.joint] = &envelope;
+            for (const auto& [target, bounds] : envelope.morph_deltas)
+                if (target >= mesh.morph_targets.size() || !valid_bounds(bounds) ||
+                    !contains_point(bounds, {}))
+                    return false;
+        }
+        for (const auto& primitive : mesh.primitives) {
+            if (!primitive.has_skin_weights)
+                return false;
+            for (const auto& vertex : primitive.vertices)
+                for (std::size_t i = 0; i < vertex.joints.size(); ++i) {
+                    if (vertex.joints[i] >= joint_count)
+                        return false;
+                    if (vertex.weights[i] > 0) {
+                        const auto joint = vertex.joints[i];
+                        influencing[joint] = true;
+                        if (!envelopes[joint] ||
+                            !contains_point(envelopes[joint]->rest,
+                                            transform_point(skin.joints[joint].inverse_bind,
+                                                            {vertex.position[0], vertex.position[1],
+                                                             vertex.position[2]})))
+                            return false;
+                    }
+                }
+            for (std::uint32_t target = 0; target < primitive.morph_deltas.size(); ++target)
+                for (const auto& delta : primitive.morph_deltas[target]) {
+                    if (delta.position == std::array<float, 3>{})
+                        continue;
+                    const auto& vertex = primitive.vertices[delta.vertex];
+                    for (std::size_t i = 0; i < vertex.joints.size(); ++i) {
+                        if (vertex.weights[i] == 0)
+                            continue;
+                        const auto joint = vertex.joints[i];
+                        const auto& envelope = *envelopes[joint];
+                        const auto bounds = envelope.morph_deltas.find(target);
+                        const auto local = transform_vector(
+                            skin.joints[joint].inverse_bind,
+                            {delta.position[0], delta.position[1], delta.position[2]});
+                        if (local != Vec3{} && (bounds == envelope.morph_deltas.end() ||
+                                                !contains_point(bounds->second, local)))
+                            return false;
+                    }
+                }
+        }
+        for (std::size_t joint = 0; joint < joint_count; ++joint)
+            if (influencing[joint] != (envelopes[joint] != nullptr))
+                return false;
+    }
+    return true;
+}
+
 template<class E> bool valid_enum(E value, E last)
 {
     return static_cast<unsigned>(value) <= static_cast<unsigned>(last);
@@ -261,20 +394,26 @@ bool valid_model(const PreparedModel& model)
     if (model.clips.size() > model_limits::clips)
         return false;
     for (const auto& clip : model.clips)
-        if (!inspect_model_clip(clip, model.nodes.size()))
+        if (!inspect_model_clip(clip, model.nodes.size(), std::span(model.meshes)))
             return false;
-    std::size_t vertices = 0, indices = 0, slots = 0;
+    std::size_t vertices = 0, indices = 0, slots = 0, deltas = 0;
     std::size_t raster_bytes = model_decoded_image_bytes;
     for (const auto& mesh : model.meshes) {
-        if (mesh.primitives.empty())
+        if (mesh.primitives.empty() || mesh.morph_targets.size() > model_limits::morph_targets)
             return false;
+        for (const auto& target : mesh.morph_targets)
+            if (!valid_utf8(target.name) || !std::isfinite(target.default_weight) ||
+                (target.position_deltas && (!valid_bounds(*target.position_deltas) ||
+                                            !contains_point(*target.position_deltas, {}))))
+                return false;
         for (const auto& primitive : mesh.primitives) {
             if (primitive.vertices.empty() ||
                 primitive.vertices.size() > model_limits::primitive_vertices ||
                 primitive.indices.empty() || primitive.indices.size() % 3 ||
                 primitive.vertices.size() > model_limits::vertices - vertices ||
                 primitive.indices.size() > model_limits::indices - indices ||
-                !valid_index(primitive.material, model.materials.size()))
+                !valid_index(primitive.material, model.materials.size()) ||
+                primitive.morph_deltas.size() != mesh.morph_targets.size())
                 return false;
             vertices += primitive.vertices.size();
             indices += primitive.indices.size();
@@ -283,6 +422,47 @@ bool valid_model(const PreparedModel& model)
                     (vertex.tangent[3] != 1 && vertex.tangent[3] != -1) || !finite(vertex.uv) ||
                     !finite(vertex.color))
                     return false;
+                float sum = 0;
+                for (const auto weight : vertex.weights) {
+                    if (!std::isfinite(weight) || weight < 0 || weight > 1)
+                        return false;
+                    sum += weight;
+                }
+                if (std::abs(sum - 1) > 1e-5f ||
+                    (!primitive.has_skin_weights &&
+                     (vertex.joints != std::array<std::uint8_t, 4>{} ||
+                      vertex.weights != std::array<float, 4>{1, 0, 0, 0})))
+                    return false;
+            }
+            for (std::size_t target_index = 0; target_index < primitive.morph_deltas.size();
+                 ++target_index) {
+                const auto& target = primitive.morph_deltas[target_index];
+                if (target.size() > model_limits::sparse_morph_deltas - deltas)
+                    return false;
+                deltas += target.size();
+                std::optional<std::uint32_t> prior;
+                for (const auto& delta : target) {
+                    if (delta.vertex >= primitive.vertices.size() ||
+                        (prior && *prior >= delta.vertex) || !finite(delta.position) ||
+                        (delta.normal && !finite(*delta.normal)) ||
+                        (delta.tangent && !finite(*delta.tangent)))
+                        return false;
+                    const auto significant = [](const auto& values) {
+                        return std::ranges::any_of(values, [](float value) {
+                            return std::abs(value) > model_limits::morph_delta_epsilon;
+                        });
+                    };
+                    if ((delta.normal && !significant(*delta.normal)) ||
+                        (delta.tangent && !significant(*delta.tangent)) ||
+                        (!significant(delta.position) && !delta.normal && !delta.tangent))
+                        return false;
+                    const auto& bounds = mesh.morph_targets[target_index].position_deltas;
+                    if (delta.position != std::array<float, 3>{} &&
+                        (!bounds || !contains_point(*bounds, {delta.position[0], delta.position[1],
+                                                              delta.position[2]})))
+                        return false;
+                    prior = delta.vertex;
+                }
             }
             for (const auto index : primitive.indices)
                 if (index >= primitive.vertices.size())
@@ -300,7 +480,7 @@ bool valid_model(const PreparedModel& model)
             return false;
         raster_bytes -= std::size_t{image.width} * image.height * 4;
     }
-    return valid_hierarchy(model);
+    return valid_hierarchy(model) && valid_deformation(model);
 }
 
 class Writer {
@@ -453,7 +633,7 @@ DiagnosticResult<std::vector<std::byte>> encode_prepared_model(const PreparedMod
     Writer writer;
     writer.word(magic);
     writer.word(prepared_model_version);
-    writer.word(pbr_layout);
+    writer.word(deformation_layout);
     writer.optional(model.default_scene);
     writer.size(model.scenes.size());
     for (const auto& scene : model.scenes) {
@@ -473,12 +653,47 @@ DiagnosticResult<std::vector<std::byte>> encode_prepared_model(const PreparedMod
         }
         writer.optional(node.mesh);
         writer.words(node.children);
+        writer.optional(node.skin);
+        writer.size(node.morph_weights.size());
+        writer.numbers(node.morph_weights);
+        writer.size(node.joint_envelopes.size());
+        for (const auto& envelope : node.joint_envelopes) {
+            writer.word(envelope.joint);
+            writer.numbers(envelope.rest.min);
+            writer.numbers(envelope.rest.max);
+            writer.size(envelope.morph_deltas.size());
+            for (const auto& [target, bounds] : envelope.morph_deltas) {
+                writer.word(target);
+                writer.numbers(bounds.min);
+                writer.numbers(bounds.max);
+            }
+        }
+    }
+    writer.size(model.skins.size());
+    for (const auto& skin : model.skins) {
+        writer.string(skin.name);
+        writer.size(skin.joints.size());
+        for (const auto& joint : skin.joints) {
+            writer.word(joint.node);
+            writer.numbers(joint.inverse_bind);
+        }
     }
     writer.size(model.meshes.size());
     for (const auto& mesh : model.meshes) {
+        writer.size(mesh.morph_targets.size());
+        for (const auto& target : mesh.morph_targets) {
+            writer.string(target.name);
+            writer.number(target.default_weight);
+            writer.word(target.position_deltas.has_value());
+            if (target.position_deltas) {
+                writer.numbers(target.position_deltas->min);
+                writer.numbers(target.position_deltas->max);
+            }
+        }
         writer.size(mesh.primitives.size());
         for (const auto& primitive : mesh.primitives) {
             writer.optional(primitive.material);
+            writer.word(primitive.has_skin_weights);
             writer.size(primitive.vertices.size());
             for (const auto& vertex : primitive.vertices) {
                 writer.numbers(vertex.position);
@@ -486,8 +701,25 @@ DiagnosticResult<std::vector<std::byte>> encode_prepared_model(const PreparedMod
                 writer.numbers(vertex.tangent);
                 writer.numbers(vertex.uv);
                 writer.numbers(vertex.color);
+                std::uint32_t packed = 0;
+                for (std::size_t j = 0; j < 4; ++j)
+                    packed |= std::uint32_t{vertex.joints[j]} << (8 * j);
+                writer.word(packed);
+                writer.numbers(vertex.weights);
             }
             writer.words(primitive.indices);
+            for (const auto& target : primitive.morph_deltas) {
+                writer.size(target.size());
+                for (const auto& delta : target) {
+                    writer.word(delta.vertex);
+                    writer.numbers(delta.position);
+                    writer.word((delta.normal ? 1u : 0u) | (delta.tangent ? 2u : 0u));
+                    if (delta.normal)
+                        writer.numbers(*delta.normal);
+                    if (delta.tangent)
+                        writer.numbers(*delta.tangent);
+                }
+            }
         }
     }
     writer.size(model.materials.size());
@@ -541,7 +773,7 @@ DiagnosticResult<PreparedModel> decode_prepared_model(std::span<const std::byte>
         return Output::failure(malformed("Prepared model exceeds artifact byte budget."));
     Reader reader(bytes);
     if (reader.word() != magic || reader.word() != prepared_model_version ||
-        reader.word() != pbr_layout)
+        reader.word() != deformation_layout)
         return Output::failure(malformed("Invalid prepared model magic, version or layout."));
     PreparedModel model;
     model.default_scene = reader.optional();
@@ -555,7 +787,7 @@ DiagnosticResult<PreparedModel> decode_prepared_model(std::span<const std::byte>
         if (!reader.ok)
             break;
     }
-    const auto nodes = reader.count(80);
+    const auto nodes = reader.count(92);
     if (nodes > model_limits::asset_nodes)
         return Output::failure(malformed("Prepared Model asset node budget exceeded."));
     for (std::size_t i = 0; i < nodes && reader.ok; ++i) {
@@ -570,21 +802,66 @@ DiagnosticResult<PreparedModel> decode_prepared_model(std::span<const std::byte>
         }
         node.mesh = reader.optional();
         node.children = reader.words();
+        node.skin = reader.optional();
+        node.morph_weights.resize(reader.count(4, model_limits::morph_targets));
+        reader.numbers(node.morph_weights);
+        const auto envelopes = reader.count(32, model_limits::skin_joints);
+        for (std::size_t j = 0; j < envelopes && reader.ok; ++j) {
+            auto& envelope = node.joint_envelopes.emplace_back();
+            envelope.joint = reader.word();
+            reader.numbers(envelope.rest.min);
+            reader.numbers(envelope.rest.max);
+            const auto targets = reader.count(28, model_limits::morph_targets);
+            for (std::size_t k = 0; k < targets && reader.ok; ++k) {
+                const auto target = reader.word();
+                PreparedModelBounds bounds;
+                reader.numbers(bounds.min);
+                reader.numbers(bounds.max);
+                if (!envelope.morph_deltas.emplace(target, bounds).second)
+                    reader.ok = false;
+            }
+        }
         if (!reader.ok)
             break;
     }
+    const auto skins = reader.count(8, model_limits::skins);
+    for (std::size_t i = 0; i < skins && reader.ok; ++i) {
+        auto& skin = model.skins.emplace_back();
+        skin.name = reader.string();
+        const auto joints = reader.count(68, model_limits::skin_joints);
+        for (std::size_t j = 0; j < joints && reader.ok; ++j) {
+            auto& joint = skin.joints.emplace_back();
+            joint.node = reader.word();
+            reader.numbers(joint.inverse_bind);
+            if (joint.node >= model.nodes.size() || !inverse_affine(joint.inverse_bind))
+                reader.ok = false;
+        }
+    }
     std::size_t remaining_vertices = model_limits::vertices;
     std::size_t remaining_indices = model_limits::indices;
+    std::size_t remaining_deltas = model_limits::sparse_morph_deltas;
     // Every mesh has at least one nonempty primitive.
-    const auto meshes = reader.count(4 + 12 + 64 + 12, model_limits::vertices);
+    const auto meshes = reader.count(8 + 16 + 84 + 12, model_limits::vertices);
     for (std::size_t i = 0; i < meshes && reader.ok; ++i) {
         auto& mesh = model.meshes.emplace_back();
-        const auto primitives = reader.count(12 + 64 + 12, remaining_vertices);
+        const auto targets = reader.count(12, model_limits::morph_targets);
+        for (std::size_t j = 0; j < targets && reader.ok; ++j) {
+            auto& target = mesh.morph_targets.emplace_back();
+            target.name = reader.string();
+            target.default_weight = reader.number();
+            if (reader.boolean()) {
+                auto& bounds = target.position_deltas.emplace();
+                reader.numbers(bounds.min);
+                reader.numbers(bounds.max);
+            }
+        }
+        const auto primitives = reader.count(16 + 84 + 12, remaining_vertices);
         for (std::size_t j = 0; j < primitives && reader.ok; ++j) {
             auto& primitive = mesh.primitives.emplace_back();
             primitive.material = reader.optional();
+            primitive.has_skin_weights = reader.boolean();
             const auto vertices = reader.count(
-                64, std::min<std::size_t>(remaining_vertices, model_limits::primitive_vertices));
+                84, std::min<std::size_t>(remaining_vertices, model_limits::primitive_vertices));
             remaining_vertices -= vertices;
             primitive.vertices.resize(vertices);
             for (auto& vertex : primitive.vertices) {
@@ -593,9 +870,35 @@ DiagnosticResult<PreparedModel> decode_prepared_model(std::span<const std::byte>
                 reader.numbers(vertex.tangent);
                 reader.numbers(vertex.uv);
                 reader.numbers(vertex.color);
+                const auto packed = reader.word();
+                for (std::size_t k = 0; k < 4; ++k)
+                    vertex.joints[k] = static_cast<std::uint8_t>(packed >> (8 * k));
+                reader.numbers(vertex.weights);
             }
             primitive.indices = reader.words(remaining_indices);
             remaining_indices -= primitive.indices.size();
+            for (std::size_t k = 0; k < targets && reader.ok; ++k) {
+                auto& target = primitive.morph_deltas.emplace_back();
+                const auto deltas = reader.count(20, std::min(remaining_deltas, vertices));
+                remaining_deltas -= deltas;
+                for (std::size_t d = 0; d < deltas && reader.ok; ++d) {
+                    PreparedModelMorphDelta delta{};
+                    delta.vertex = reader.word();
+                    reader.numbers(delta.position);
+                    const auto flags = reader.word();
+                    if (flags > 3 || delta.vertex >= vertices ||
+                        (!target.empty() && target.back().vertex >= delta.vertex)) {
+                        reader.ok = false;
+                        break;
+                    }
+                    if (flags & 1)
+                        reader.numbers(delta.normal.emplace());
+                    if (flags & 2)
+                        reader.numbers(delta.tangent.emplace());
+                    if (reader.ok)
+                        target.push_back(delta);
+                }
+            }
             if (!reader.ok)
                 break;
         }
@@ -651,8 +954,8 @@ DiagnosticResult<PreparedModel> decode_prepared_model(std::span<const std::byte>
     const auto clips = reader.count(4, model_limits::clips);
     for (size_t i = 0; i < clips && reader.ok; ++i) {
         auto clip = reader.blob(model_limits::source_bytes);
-        if (!reader.ok || clip.empty())
-            return Output::failure(malformed("Missing Model clip data."));
+        if (!reader.ok || !inspect_model_clip(clip, model.nodes.size(), std::span(model.meshes)))
+            return Output::failure(malformed("Malformed or missing Model clip data."));
         model.clips.emplace_back(clip.begin(), clip.end());
     }
     if (!reader.done() || !valid_model(model))

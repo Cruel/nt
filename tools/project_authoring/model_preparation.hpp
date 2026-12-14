@@ -40,6 +40,7 @@ struct ModelClipMetadata {
     std::vector<ModelClipChannel> channels;
     // Scene-indexed sets of roots targeted by this clip; multiple roots are coupled.
     std::vector<std::vector<std::uint32_t>> scene_roots;
+    std::vector<core::ModelMorphTrack> morph_tracks = {};
 };
 
 struct ModelCameraMetadata {

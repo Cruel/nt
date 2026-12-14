@@ -3050,7 +3050,7 @@ const spatialInputRegionSchema = strict({
 });
 const modelIndex = z.number().int().min(0).max(4294967295);
 const modelMorphChannelSchema = strict({
-  mesh: modelIndex.max(511),
+  mesh: modelIndex.max(262143),
   target: modelIndex.max(63),
 });
 const modelPlaybackCatalogSchema = strict({
@@ -3073,7 +3073,7 @@ const modelPlaybackCatalogSchema = strict({
             }),
           )
           .max(3072),
-        morphChannels: z.array(modelMorphChannelSchema).max(32768).optional(),
+        morphChannels: z.array(modelMorphChannelSchema).max(65536).optional(),
       }),
     )
     .max(128),
@@ -3212,7 +3212,8 @@ const modelWireSchema = strict({
       for (const clip of playbackCatalog.clips) {
         if (
           (!clip.channels.length && !clip.morphChannels?.length) ||
-          !validMorphs(clip.morphChannels ?? [])
+          new Set((clip.morphChannels ?? []).map(channelKey)).size !==
+            (clip.morphChannels ?? []).length
         )
           return false;
         const seenChannels = new Set<string>();
@@ -3235,6 +3236,7 @@ const modelWireSchema = strict({
         )
           return false;
         if (definition.channels.some((channel) => !writable.has(channel.node))) return false;
+        if (!validMorphs(definition.morphChannels ?? [])) return false;
         if (layer !== 0) {
           if (occupiedLayers.has(layer)) return false;
           occupiedLayers.add(layer);

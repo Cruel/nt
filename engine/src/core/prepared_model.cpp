@@ -46,6 +46,17 @@ void include_bounds(std::optional<PreparedModelBounds>& total, const PreparedMod
     }
 }
 
+void expand_morph_bounds(PreparedModelBounds& bounds, const PreparedModelBounds& delta,
+                         float weight)
+{
+    for (std::size_t axis = 0; axis < 3; ++axis) {
+        const auto a = delta.min[axis] * weight;
+        const auto b = delta.max[axis] * weight;
+        bounds.min[axis] += std::min(a, b);
+        bounds.max[axis] += std::max(a, b);
+    }
+}
+
 double determinant(const Mat4& m)
 {
     const auto at = [&](std::size_t i) { return static_cast<double>(m[i]); };
@@ -56,6 +67,43 @@ double determinant(const Mat4& m)
 } // namespace
 
 bool model_transform_mirrored(const Mat4& world) { return determinant(world) < 0; }
+
+std::optional<ModelMorphPose>
+prepared_model_morph_defaults(const PreparedModel& model,
+                              const PreparedModelStaticOccurrence& occurrence)
+{
+    if (occurrence.scene >= model.scenes.size())
+        return {};
+    ModelMorphPose selected;
+    std::set<std::uint32_t> visited;
+    auto pending = occurrence.roots.value_or(model.scenes[occurrence.scene].roots);
+    while (!pending.empty()) {
+        const auto index = pending.back();
+        pending.pop_back();
+        if (index >= model.nodes.size() || !visited.insert(index).second)
+            return {};
+        const auto& node = model.nodes[index];
+        pending.insert(pending.end(), node.children.begin(), node.children.end());
+        if (!node.mesh)
+            continue;
+        if (*node.mesh >= model.meshes.size())
+            return {};
+        const auto& mesh = model.meshes[*node.mesh];
+        if (!node.morph_weights.empty() && node.morph_weights.size() != mesh.morph_targets.size())
+            return {};
+        for (std::uint32_t t = 0; t < mesh.morph_targets.size(); ++t) {
+            const auto weight = node.morph_weights.empty() ? mesh.morph_targets[t].default_weight
+                                                           : node.morph_weights[t];
+            if (!std::isfinite(weight))
+                return {};
+            const auto clamped = std::clamp(weight, -4.0f, 4.0f);
+            const auto [it, inserted] = selected.emplace(ModelMorphChannel{*node.mesh, t}, clamped);
+            if (!inserted && it->second != clamped)
+                return {};
+        }
+    }
+    return selected;
+}
 
 std::optional<Transform> decompose_model_rest_matrix(const Mat4& matrix)
 {
@@ -116,15 +164,14 @@ std::optional<PreparedModelBounds> transform_model_bounds(const PreparedModelBou
     return result;
 }
 
-DiagnosticResult<PreparedModelStaticPose>
-evaluate_model_pose(const PreparedModel& model,
-                    std::span<const std::optional<PreparedModelBounds>> mesh_bounds,
-                    const PreparedModelStaticOccurrence& occurrence, const Mat4& stage_world,
-                    std::span<const TransformOverride> clip_poses,
-                    const std::map<std::uint32_t, ModelNodeOverride>& desired,
-                    const std::map<std::uint32_t, TransformOverride>& motion_replace,
-                    const std::map<std::uint32_t, TransformOverride>& motion_additive,
-                    const std::map<std::uint32_t, TransformOverride>& disposable)
+DiagnosticResult<PreparedModelStaticPose> evaluate_model_pose(
+    const PreparedModel& model, std::span<const std::optional<PreparedModelBounds>> mesh_bounds,
+    const PreparedModelStaticOccurrence& occurrence, const Mat4& stage_world,
+    std::span<const TransformOverride> clip_poses,
+    const std::map<std::uint32_t, ModelNodeOverride>& desired,
+    const std::map<std::uint32_t, TransformOverride>& motion_replace,
+    const std::map<std::uint32_t, TransformOverride>& motion_additive,
+    const std::map<std::uint32_t, TransformOverride>& disposable, const ModelMorphPose& morphs)
 {
     using Output = DiagnosticResult<PreparedModelStaticPose>;
     const auto fail = [](std::string code, std::string message) {
@@ -266,14 +313,72 @@ evaluate_model_pose(const PreparedModel& model,
         if (node.mesh) {
             if (*node.mesh >= mesh_bounds.size() || !mesh_bounds[*node.mesh])
                 return fail("model.pose_invalid", "Model Node has no prepared geometry bounds.");
-            sample.world_bounds = transform_model_bounds(*mesh_bounds[*node.mesh], world);
-            if (!sample.world_bounds)
-                return fail("model.pose_invalid", "Model Node world bounds are invalid.");
-            include_bounds(pose.world_bounds, *sample.world_bounds);
         }
         pose.nodes.push_back(std::move(sample));
         for (auto it = node.children.rbegin(); it != node.children.rend(); ++it)
             work.push_back({*it, world, current.depth + 1});
+    }
+    // Joints may be siblings or later descendants. Resolve all worlds before
+    // evaluating envelopes; no vertex data is traversed in this pass.
+    std::vector<const PreparedModelNodePose*> worlds(model.nodes.size(), nullptr);
+    for (const auto& sample : pose.nodes)
+        worlds[sample.node] = &sample;
+    for (auto& sample : pose.nodes) {
+        const auto& node = model.nodes[sample.node];
+        if (!node.mesh)
+            continue;
+        const auto mesh_index = *node.mesh;
+        const auto& mesh = model.meshes[mesh_index];
+        std::vector<std::pair<std::uint32_t, float>> active;
+        std::array<float, model_limits::morph_targets> weights{};
+        for (std::uint32_t target = 0; target < mesh.morph_targets.size(); ++target) {
+            const auto found = morphs.find({mesh_index, target});
+            const auto weight = found != morphs.end() ? found->second
+                                : !node.morph_weights.empty()
+                                    ? node.morph_weights[target]
+                                    : mesh.morph_targets[target].default_weight;
+            if (!std::isfinite(weight))
+                return fail("model.pose_invalid", "Model morph weight is non-finite.");
+            weights[target] = std::clamp(weight, -4.0f, 4.0f);
+            if (weights[target] != 0)
+                active.emplace_back(target, weights[target]);
+        }
+        if (node.skin) {
+            const auto& skin = model.skins[*node.skin];
+            for (const auto& envelope : node.joint_envelopes) {
+                const auto joint = skin.joints[envelope.joint].node;
+                if (!worlds[joint])
+                    return fail("model.skin_joint_outside_roots",
+                                "An influencing skin joint is outside the selected subtrees.");
+                auto local = envelope.rest;
+                // Visit the smaller of the active list and this joint's sparse
+                // incidence list. Sparse facial targets do not scan every
+                // active target for every joint.
+                if (active.size() < envelope.morph_deltas.size()) {
+                    for (const auto& [target, weight] : active)
+                        if (const auto it = envelope.morph_deltas.find(target);
+                            it != envelope.morph_deltas.end())
+                            expand_morph_bounds(local, it->second, weight);
+                } else {
+                    for (const auto& [target, delta] : envelope.morph_deltas)
+                        if (weights[target] != 0)
+                            expand_morph_bounds(local, delta, weights[target]);
+                }
+                const auto bound = transform_model_bounds(local, worlds[joint]->world);
+                if (!bound)
+                    return fail("model.pose_invalid", "Model joint world bounds are invalid.");
+                include_bounds(sample.world_bounds, *bound);
+            }
+        } else {
+            auto local = *mesh_bounds[mesh_index];
+            for (const auto& [target, weight] : active)
+                if (const auto& delta = mesh.morph_targets[target].position_deltas)
+                    expand_morph_bounds(local, *delta, weight);
+            sample.world_bounds = transform_model_bounds(local, sample.world);
+        }
+        if (!sample.world_bounds)
+            return fail("model.pose_invalid", "Model Node world bounds are invalid.");
+        include_bounds(pose.world_bounds, *sample.world_bounds);
     }
     for (const auto& entry : overrides)
         if (!visited.contains(entry.first))

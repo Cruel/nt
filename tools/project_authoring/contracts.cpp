@@ -747,6 +747,8 @@ class Validator {
                             ordinal |= part.contains("occurrence");
                     } else if (binding.at("kind") == "clip") {
                         ordinal = binding.at("clip").contains("occurrence");
+                    } else if (binding.at("kind") == "morph") {
+                        ordinal = binding.at("target").contains("ordinal");
                     } else {
                         ordinal = binding.at("sourceMaterial").contains("occurrence");
                     }

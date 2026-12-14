@@ -45,6 +45,13 @@ struct SceneHierarchy {
                 return true;
         return false;
     }
+
+    Index root_of(Index node) const
+    {
+        while (parents[node])
+            node = *parents[node];
+        return node;
+    }
 };
 
 bool targets(const ModelClipMetadata& clip, Index node)
@@ -116,6 +123,27 @@ plan_model_stage_import(const ModelPreparation& model, const ModelStageImportReq
         // Union all root groups joined by a non-excluded clip, including transitive coupling.
         std::vector<std::size_t> group(roots.size());
         std::iota(group.begin(), group.end(), 0);
+        const auto unite = [&](std::size_t first, std::size_t second) {
+            const auto old = group[second];
+            const auto replacement = group[first];
+            std::replace(group.begin(), group.end(), old, replacement);
+        };
+        std::map<Index, std::size_t> root_indices;
+        for (std::size_t i = 0; i < roots.size(); ++i)
+            root_indices.emplace(roots[i], i);
+        // Skin dependencies couple roots even when there are no animation clips.
+        for (const auto node : hierarchy.reachable) {
+            const auto skin = model.model.nodes[node].skin;
+            if (!skin)
+                continue;
+            for (const auto& joint : model.model.skins[*skin].joints) {
+                if (!hierarchy.reachable.contains(joint.node))
+                    return fail("model.skin_joint_outside_roots",
+                                "Model scene omits a skin joint.");
+                unite(root_indices.at(hierarchy.root_of(node)),
+                      root_indices.at(hierarchy.root_of(joint.node)));
+            }
+        }
         for (const auto clip : scene_clips) {
             if (excluded.contains(clip))
                 continue;
@@ -126,11 +154,8 @@ plan_model_stage_import(const ModelPreparation& model, const ModelStageImportReq
                     continue;
                 if (!first)
                     first = i;
-                else {
-                    const auto old = group[i];
-                    const auto replacement = group[*first];
-                    std::replace(group.begin(), group.end(), old, replacement);
-                }
+                else
+                    unite(*first, i);
             }
         }
         std::map<std::size_t, std::vector<Index>> groups;
@@ -151,6 +176,16 @@ plan_model_stage_import(const ModelPreparation& model, const ModelStageImportReq
                     hierarchy.includes(request.selected_nodes[j], request.selected_nodes[i]))
                     return fail("model.roots_overlap", "Selected Model Nodes overlap.");
         for (const auto node : request.selected_nodes) {
+            for (const auto member : hierarchy.reachable) {
+                const auto skin = model.model.nodes[member].skin;
+                if (!skin || !hierarchy.includes(node, member))
+                    continue;
+                for (const auto& joint : model.model.skins[*skin].joints)
+                    if (!hierarchy.includes(node, joint.node))
+                        return fail("model.skin_joint_outside_roots",
+                                    "Selected subtree omits a skin joint; import the coupled roots "
+                                    "together.");
+            }
             for (const auto clip : scene_clips) {
                 if (excluded.contains(clip))
                     continue;
@@ -164,6 +199,17 @@ plan_model_stage_import(const ModelPreparation& model, const ModelStageImportReq
                         outside = true;
                         ancestor |= hierarchy.includes(channel.node, node);
                     }
+                }
+                for (const auto member : hierarchy.reachable) {
+                    const auto mesh = model.model.nodes[member].mesh;
+                    if (!mesh || std::ranges::none_of(
+                                     model.clips[clip].morph_tracks,
+                                     [&](const auto& track) { return track.mesh == *mesh; }))
+                        continue;
+                    if (hierarchy.includes(node, member))
+                        inside = true;
+                    else
+                        outside = true;
                 }
                 if (ancestor || (inside && outside))
                     return fail("model.import_split_clip",

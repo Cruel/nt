@@ -518,6 +518,16 @@ StagePresentationBackend::prepare(std::shared_ptr<const core::StageSnapshot> sna
                         {},
                         {},
                         core::default_model_clip_evaluator()});
+                    inputs->morph_tracks =
+                        std::shared_ptr<const std::vector<std::vector<core::ModelMorphTrack>>>(
+                            pin, &asset.morph_tracks);
+                    const auto defaults =
+                        core::prepared_model_morph_defaults(asset.model, model->occurrence);
+                    if (!defaults)
+                        return failure<std::shared_ptr<RealizedStageFrame>>(
+                            "model.morph_defaults_conflict",
+                            "Invalid or conflicting Model morph defaults.");
+                    inputs->morph_defaults = *defaults;
                     if (const auto playback = candidate->snapshot->model_playback.find(node.key);
                         playback != candidate->snapshot->model_playback.end()) {
                         if (!core::sample_model_playback_inputs(*inputs, playback->second,

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "noveltea/core/result.hpp"
+#include "noveltea/core/prepared_model.hpp"
 
 #include <cstdint>
 #include <optional>
@@ -31,8 +32,15 @@ struct ModelMaterialSelector {
     ModelNameSelector material;
 };
 
+struct ModelMorphSelector {
+    std::string name;
+    std::optional<std::uint32_t> mesh = std::nullopt;
+    std::optional<std::uint32_t> node = std::nullopt;
+    std::optional<std::uint32_t> ordinal = std::nullopt;
+};
+
 using ModelBindingSelector =
-    std::variant<ModelNodeSelector, ModelClipSelector, ModelMaterialSelector>;
+    std::variant<ModelNodeSelector, ModelClipSelector, ModelMaterialSelector, ModelMorphSelector>;
 
 struct ModelBinding {
     std::string key;
@@ -43,6 +51,7 @@ struct ModelBinding {
 struct ModelNamedNode {
     std::string name;
     std::vector<std::uint32_t> children;
+    std::optional<std::uint32_t> mesh = std::nullopt;
 };
 
 struct ModelNamedScene {
@@ -61,12 +70,14 @@ struct ModelBindingSource {
     std::vector<std::string> clips;
     // One entry per material, including texture-free and synthesized default slots.
     std::vector<std::string> materials;
+    std::vector<std::vector<std::string>> morph_targets = {};
 };
 
 enum class ModelBindingKind {
     Node,
     Clip,
-    Material
+    Material,
+    Morph
 };
 enum class ModelBindingError {
     StaleRevision,
@@ -83,6 +94,7 @@ struct ResolvedModelBinding {
     ModelBindingKind kind;
     std::uint32_t index;
     std::optional<std::uint32_t> scene;
+    std::vector<ModelMorphChannel> morph_targets = {};
 };
 
 using ModelBindingResult = Result<ResolvedModelBinding, ModelBindingError>;
@@ -117,5 +129,10 @@ struct ResolvedModelSubtrees {
 [[nodiscard]] Result<ResolvedModelSubtrees, ModelBindingError>
 resolve_model_subtrees(const ModelBindingSource& source, std::span<const ModelBinding> bindings,
                        std::uint32_t scene, const std::optional<std::vector<std::string>>& roots);
+
+[[nodiscard]] ModelBindingResult
+resolve_model_morph_name(const ModelBindingSource& source, std::span<const ModelBinding> bindings,
+                         std::span<const std::uint32_t> selected_nodes,
+                         std::string_view key_or_name);
 
 } // namespace noveltea::core

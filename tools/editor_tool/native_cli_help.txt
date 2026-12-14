@@ -60,7 +60,7 @@ Commands:
   localization accept <locale> <message-id>... [--dry-run]
   localization review <locale> <message-id>... [--dry-run]
   asset audit
-  asset inspect <id> [--provenance]
+  asset inspect <id> [--provenance]  (Models: scenes, skins, morphs, clips, bindings)
   stage import-gltf <asset-id> <stage-id> [--mode top-level|whole-scene|selected]
       [--scene <name> | --scene-index <index>] [--node <index>]... [--exclude-clip <index>]...
       [--source-revision <hash>] [--camera <node-index>] [--no-cameras] [--no-default-lights] [--dry-run]

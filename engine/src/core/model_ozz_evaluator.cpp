@@ -40,7 +40,9 @@ bool visit_model_clip_samples(Bytes bytes, std::uint32_t nodes, std::span<const 
     auto checked = inspect_model_clip(bytes, nodes);
     if (!checked || !visit)
         return false;
-    auto [masks, skeleton, animation, duration] = *checked;
+    if (checked->animation.empty())
+        return false;
+    const auto& [masks, skeleton, animation, duration, morph_section] = *checked;
     const auto padded = (nodes + 3u) & ~3u;
     ozz::animation::Skeleton joints;
     ozz::animation::Animation clip;

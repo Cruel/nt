@@ -147,7 +147,12 @@ void collect_node(Entry& entry, const StageNodeType& node, const Transform& tran
                 } else if constexpr (std::is_same_v<T, Model>) {
                     entry.requires_spatial_3d = true;
                     entry.requires_model_3d = true;
-                    entry.requires_model_ozz |= feature.ozz_clip_count > 0;
+                    entry.requires_model_ozz |=
+                        feature.playback_catalog
+                            ? std::ranges::any_of(
+                                  feature.playback_catalog->clips,
+                                  [](const auto& clip) { return !clip.channels.empty(); })
+                            : feature.ozz_clip_count > 0;
                     entry.edges.insert(feature.asset);
                     for (const auto& [slot, image] : feature.textures) {
                         (void)slot;
@@ -513,9 +518,14 @@ compiled_model_ozz_resources(std::span<const compiled::AssetResource> assets)
 {
     std::set<FeatureResource> result;
     for (const auto& asset : assets)
-        if (asset.model_spawn && !asset.model_spawn->scenes.empty() &&
-            asset.model_spawn->scenes.front().model.ozz_clip_count > 0)
-            result.emplace(asset.id);
+        if (asset.model_spawn && !asset.model_spawn->scenes.empty()) {
+            const auto& model = asset.model_spawn->scenes.front().model;
+            if (model.playback_catalog
+                    ? std::ranges::any_of(model.playback_catalog->clips,
+                                          [](const auto& clip) { return !clip.channels.empty(); })
+                    : model.ozz_clip_count > 0)
+                result.emplace(asset.id);
+        }
     return result;
 }
 

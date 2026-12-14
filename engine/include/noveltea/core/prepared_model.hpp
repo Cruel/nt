@@ -29,6 +29,11 @@ inline constexpr std::uint32_t hierarchy_depth = 64;
 inline constexpr std::uint32_t clips = 128;
 inline constexpr std::uint32_t channel_keys = 16384;
 inline constexpr std::uint32_t texture_slots = 64;
+inline constexpr std::uint32_t skins = 64;
+inline constexpr std::uint32_t skin_joints = 256;
+inline constexpr std::uint32_t morph_targets = 64;
+inline constexpr std::uint32_t sparse_morph_deltas = 1048576;
+inline constexpr float morph_delta_epsilon = 1e-6f;
 } // namespace model_limits
 
 struct PreparedModelVertex {
@@ -37,6 +42,8 @@ struct PreparedModelVertex {
     std::array<float, 4> tangent{1, 0, 0, 1};
     std::array<float, 2> uv{};
     std::array<float, 4> color{1, 1, 1, 1};
+    std::array<std::uint8_t, 4> joints{};
+    std::array<float, 4> weights{1, 0, 0, 0};
     bool operator==(const PreparedModelVertex&) const = default;
 };
 
@@ -46,15 +53,80 @@ struct PreparedModelBounds {
     bool operator==(const PreparedModelBounds&) const = default;
 };
 
+struct ModelMorphChannel {
+    std::uint32_t mesh;
+    std::uint32_t target;
+    auto operator<=>(const ModelMorphChannel&) const = default;
+};
+using ModelMorphPose = std::map<ModelMorphChannel, float>;
+
+enum class ModelMorphInterpolation : std::uint8_t {
+    Step,
+    Linear,
+    CubicSpline
+};
+struct ModelMorphKeyframe {
+    float time;
+    float value;
+    float in_tangent = 0.0f;
+    float out_tangent = 0.0f;
+    bool operator==(const ModelMorphKeyframe&) const = default;
+};
+struct ModelMorphTrack {
+    std::uint32_t mesh;
+    std::uint32_t target;
+    ModelMorphInterpolation interpolation;
+    std::vector<ModelMorphKeyframe> keys;
+    bool operator==(const ModelMorphTrack&) const = default;
+};
+
+struct PreparedModelMorphDelta {
+    std::uint32_t vertex;
+    std::array<float, 3> position{};
+    std::optional<std::array<float, 3>> normal = std::nullopt;
+    std::optional<std::array<float, 3>> tangent = std::nullopt;
+    bool operator==(const PreparedModelMorphDelta&) const = default;
+};
+
+struct PreparedModelMorphTarget {
+    std::string name;
+    float default_weight = 0;
+    std::optional<PreparedModelBounds> position_deltas = std::nullopt;
+    bool operator==(const PreparedModelMorphTarget&) const = default;
+};
+
+struct PreparedModelSkinJoint {
+    std::uint32_t node;
+    Mat4 inverse_bind = identity_matrix;
+    bool operator==(const PreparedModelSkinJoint&) const = default;
+};
+
+struct PreparedModelSkin {
+    std::string name;
+    std::vector<PreparedModelSkinJoint> joints;
+    bool operator==(const PreparedModelSkin&) const = default;
+};
+
+struct PreparedModelJointEnvelope {
+    std::uint32_t joint;
+    PreparedModelBounds rest;
+    std::map<std::uint32_t, PreparedModelBounds> morph_deltas = {};
+    bool operator==(const PreparedModelJointEnvelope&) const = default;
+};
+
 struct PreparedModelPrimitive {
     std::optional<std::uint32_t> material;
     std::vector<PreparedModelVertex> vertices;
     std::vector<std::uint32_t> indices;
+    bool has_skin_weights = false;
+    // Indexed by the owning mesh's target ordinal. Entries are vertex-sorted.
+    std::vector<std::vector<PreparedModelMorphDelta>> morph_deltas = {};
     bool operator==(const PreparedModelPrimitive&) const = default;
 };
 
 struct PreparedModelMesh {
     std::vector<PreparedModelPrimitive> primitives;
+    std::vector<PreparedModelMorphTarget> morph_targets = {};
     bool operator==(const PreparedModelMesh&) const = default;
 };
 
@@ -188,6 +260,10 @@ struct PreparedModelNode {
     // glTF TRS-authored nodes retain their signed axes; matrix-authored nodes
     // are decomposed only when a channel write requires it.
     std::optional<Transform> rest_trs = std::nullopt;
+    std::optional<std::uint32_t> skin = std::nullopt;
+    std::vector<float> morph_weights = {};
+    // Skin and mesh are independently shareable; envelopes belong to their pairing.
+    std::vector<PreparedModelJointEnvelope> joint_envelopes = {};
     bool operator==(const PreparedModelNode&) const = default;
 };
 
@@ -205,6 +281,7 @@ struct PreparedModel {
     std::vector<PreparedModelMaterial> materials;
     std::vector<PreparedModelImage> images;
     std::vector<std::vector<std::byte>> clips;
+    std::vector<PreparedModelSkin> skins = {};
     bool operator==(const PreparedModel&) const = default;
 };
 
@@ -241,6 +318,10 @@ struct PreparedModelStaticOccurrence {
     std::vector<PreparedModelLocalOverride> local_overrides;
     bool operator==(const PreparedModelStaticOccurrence&) const = default;
 };
+
+[[nodiscard]] std::optional<ModelMorphPose>
+prepared_model_morph_defaults(const PreparedModel& model,
+                              const PreparedModelStaticOccurrence& occurrence);
 
 [[nodiscard]] bool model_transform_mirrored(const Mat4& world);
 
@@ -280,7 +361,8 @@ evaluate_model_pose(const PreparedModel& model,
                     const std::map<std::uint32_t, ModelNodeOverride>& desired = {},
                     const std::map<std::uint32_t, TransformOverride>& motion_replace = {},
                     const std::map<std::uint32_t, TransformOverride>& motion_additive = {},
-                    const std::map<std::uint32_t, TransformOverride>& disposable = {});
+                    const std::map<std::uint32_t, TransformOverride>& disposable = {},
+                    const ModelMorphPose& morphs = {});
 
 [[nodiscard]] DiagnosticResult<PreparedModelStaticPose> evaluate_static_model_pose(
     const PreparedModel& model, std::span<const std::optional<PreparedModelBounds>> mesh_bounds,

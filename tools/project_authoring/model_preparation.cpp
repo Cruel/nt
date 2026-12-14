@@ -444,7 +444,8 @@ Direction tangent_direction(const Direction& normal, Direction tangent)
 // Preserve source vertex indices for their first corner, duplicating only incompatible frames.
 template<class Key, class Assign>
 void split_model_corners(PreparedModelPrimitive& primitive, std::span<const Key> corner_keys,
-                         std::size_t remaining_vertices, Assign assign)
+                         std::size_t remaining_vertices,
+                         std::vector<std::uint32_t>& source_vertices, Assign assign)
 {
     std::vector<bool> visited(primitive.vertices.size());
     std::map<std::pair<std::uint32_t, Key>, std::uint32_t> remap;
@@ -460,6 +461,7 @@ void split_model_corners(PreparedModelPrimitive& primitive, std::span<const Key>
                 found->second = static_cast<std::uint32_t>(primitive.vertices.size());
                 const auto copy = primitive.vertices[source];
                 primitive.vertices.push_back(copy);
+                source_vertices.push_back(source_vertices[source]);
             }
             visited[source] = true;
             assign(primitive.vertices[found->second], key);
@@ -468,7 +470,8 @@ void split_model_corners(PreparedModelPrimitive& primitive, std::span<const Key>
     }
 }
 
-void synthesize_normals(PreparedModelPrimitive& primitive, std::size_t remaining_vertices)
+void synthesize_normals(PreparedModelPrimitive& primitive, std::size_t remaining_vertices,
+                        std::vector<std::uint32_t>& source_vertices)
 {
     using Normal = std::array<float, 3>;
     std::vector<Normal> corner_normals(primitive.indices.size());
@@ -484,11 +487,13 @@ void synthesize_normals(PreparedModelPrimitive& primitive, std::size_t remaining
     for (auto& vertex : primitive.vertices)
         vertex.normal = {0, 0, 1};
     split_model_corners(primitive, std::span<const Normal>(corner_normals), remaining_vertices,
+                        source_vertices,
                         [](auto& vertex, const auto& normal) { vertex.normal = normal; });
 }
 
 void synthesize_tangents(PreparedModelPrimitive& primitive, bool has_uv,
-                         std::size_t remaining_vertices)
+                         std::size_t remaining_vertices,
+                         std::vector<std::uint32_t>& source_vertices)
 {
     std::vector<int> signs(primitive.indices.size(), 1);
     std::vector<Direction> directions(primitive.indices.size());
@@ -516,7 +521,7 @@ void synthesize_tangents(PreparedModelPrimitive& primitive, bool has_uv,
                 dot_direction(cross_direction(normal, direction), bitangent) < 0 ? -1 : 1;
         }
     }
-    split_model_corners(primitive, std::span<const int>(signs), remaining_vertices,
+    split_model_corners(primitive, std::span<const int>(signs), remaining_vertices, source_vertices,
                         [](auto& vertex, int sign) { vertex.tangent[3] = float(sign); });
     std::vector<Direction> sums(primitive.vertices.size());
     for (std::size_t corner = 0; corner < primitive.indices.size(); ++corner)
@@ -529,17 +534,142 @@ void synthesize_tangents(PreparedModelPrimitive& primitive, bool has_uv,
     }
 }
 
+void prepare_influences(PreparedModelPrimitive& primitive,
+                        const std::array<const cgltf_accessor*, 2>& joints,
+                        const std::array<const cgltf_accessor*, 2>& weights,
+                        std::size_t joint_limit, ModelPreparation& output)
+{
+    const auto count = primitive.vertices.size();
+    require(bool(joints[0]) == bool(weights[0]) && bool(joints[1]) == bool(weights[1]) &&
+                (!joints[1] || joints[0]),
+            "Model joint and weight attribute sets must be paired.");
+    if (!joints[0])
+        return;
+    primitive.has_skin_weights = true;
+    for (std::size_t set = 0; set < joints.size() && joints[set]; ++set) {
+        const auto& j = *joints[set];
+        const auto& w = *weights[set];
+        require(j.count == count && w.count == count && !j.normalized &&
+                    (j.component_type == cgltf_component_type_r_8u ||
+                     j.component_type == cgltf_component_type_r_16u) &&
+                    ((w.component_type == cgltf_component_type_r_32f && !w.normalized) ||
+                     ((w.component_type == cgltf_component_type_r_8u ||
+                       w.component_type == cgltf_component_type_r_16u) &&
+                      w.normalized)),
+                "Invalid Model joint or weight accessor.");
+        const auto indices = floats(j, 4);
+        const auto values = floats(w, 4);
+        for (std::size_t i = 0; i < count; ++i) {
+            auto& vertex = primitive.vertices[i];
+            float sum = 0;
+            for (std::size_t k = 0; k < 4; ++k) {
+                const auto weight = values[i * 4 + k];
+                const auto index = indices[i * 4 + k];
+                require(weight >= 0 && weight <= 1 && index >= 0 && index < joint_limit &&
+                            index <= 255 && std::floor(index) == index,
+                        "Model joint index or weight is out of range.");
+                if (set == 1) {
+                    if (weight > 1e-4f)
+                        reject("model.skin_secondary_weights",
+                               "Secondary skin influence exceeds 1e-4.");
+                    if (weight > 0)
+                        warn(output, "model.skin_weights_pruned",
+                             "Negligible secondary skin influences were pruned and normalized.");
+                } else {
+                    vertex.joints[k] = static_cast<std::uint8_t>(index);
+                    vertex.weights[k] = weight;
+                    sum += weight;
+                }
+            }
+            if (set == 0) {
+                require(sum > 0, "Model vertex has no positive primary skin influence.");
+                for (auto& weight : vertex.weights)
+                    weight /= sum;
+            }
+        }
+    }
+}
+
+void prepare_morph_deltas(const cgltf_primitive& source, PreparedModelPrimitive& primitive,
+                          std::span<const std::uint32_t> source_vertices, std::size_t source_count,
+                          std::size_t& remaining)
+{
+    for (std::size_t t = 0; t < source.targets_count; ++t) {
+        const auto& target = source.targets[t];
+        std::array<std::vector<float>, 3> values;
+        for (std::size_t a = 0; a < target.attributes_count; ++a) {
+            const auto& attribute = target.attributes[a];
+            const auto slot = attribute.type == cgltf_attribute_type_position  ? 0u
+                              : attribute.type == cgltf_attribute_type_normal  ? 1u
+                              : attribute.type == cgltf_attribute_type_tangent ? 2u
+                                                                               : 3u;
+            require(slot < values.size() && values[slot].empty() && attribute.data &&
+                        attribute.data->count == source_count &&
+                        attribute.data->component_type == cgltf_component_type_r_32f &&
+                        !attribute.data->normalized,
+                    "Invalid Model morph target attribute.");
+            values[slot] = floats(*attribute.data, 3);
+        }
+        auto& deltas = primitive.morph_deltas.emplace_back();
+        for (std::size_t i = 0; i < source_vertices.size(); ++i) {
+            const auto read = [&](std::size_t slot) -> std::optional<std::array<float, 3>> {
+                if (values[slot].empty())
+                    return {};
+                std::array<float, 3> delta{};
+                std::copy_n(values[slot].data() + 3 * source_vertices[i], 3, delta.begin());
+                if (std::ranges::none_of(delta, [](float component) {
+                        return std::abs(component) > model_limits::morph_delta_epsilon;
+                    }))
+                    return {};
+                return delta;
+            };
+            const auto position = read(0), normal = read(1), tangent = read(2);
+            if (!position && !normal && !tangent)
+                continue;
+            budget(remaining > 0, "Model sparse morph delta budget exceeded.");
+            --remaining;
+            deltas.push_back({static_cast<std::uint32_t>(i),
+                              position.value_or(std::array<float, 3>{}), normal, tangent});
+        }
+    }
+}
+
 void prepare_geometry(const cgltf_data& data, ModelPreparation& output)
 {
     std::size_t total_vertices = 0, total_indices = 0;
+    std::size_t remaining_deltas = model_limits::sparse_morph_deltas;
+    // Validate both primary and discarded secondary indices against every
+    // skin using a shared mesh, before pruning secondary influences.
+    std::map<const cgltf_mesh*, std::size_t> joint_limits;
+    for (std::size_t n = 0; n < data.nodes_count; ++n) {
+        const auto& node = data.nodes[n];
+        if (!node.mesh || !node.skin)
+            continue;
+        const auto [it, inserted] = joint_limits.try_emplace(
+            node.mesh, std::min<std::size_t>(node.skin->joints_count, model_limits::skin_joints));
+        if (!inserted)
+            it->second = std::min(it->second, node.skin->joints_count);
+    }
     for (std::size_t m = 0; m < data.meshes_count; ++m) {
         const auto& mesh = data.meshes[m];
-        require(mesh.primitives_count && !mesh.weights_count, "Invalid mesh or morph targets.");
+        require(mesh.primitives_count, "Invalid empty mesh.");
         PreparedModelMesh prepared_mesh;
+        const auto target_count = mesh.primitives[0].targets_count;
+        budget(target_count <= model_limits::morph_targets, "Model morph target budget exceeded.");
+        require((!mesh.weights_count || mesh.weights_count == target_count) &&
+                    (!mesh.target_names_count || mesh.target_names_count == target_count),
+                "Model morph target metadata count mismatch.");
+        for (std::size_t t = 0; t < target_count; ++t) {
+            const auto weight = mesh.weights_count ? mesh.weights[t] : 0.f;
+            require(std::isfinite(weight), "Non-finite default morph weight.");
+            prepared_mesh.morph_targets.push_back(
+                {mesh.target_names_count ? name(mesh.target_names[t]) : "", weight});
+        }
         for (std::size_t p = 0; p < mesh.primitives_count; ++p) {
             const auto& primitive = mesh.primitives[p];
-            require(!primitive.has_draco_mesh_compression && !primitive.targets_count,
-                    "Draco compression and morph targets are unsupported.");
+            require(!primitive.has_draco_mesh_compression &&
+                        primitive.targets_count == target_count,
+                    "Draco compression or inconsistent mesh morph targets.");
             require(primitive.type == cgltf_primitive_type_triangles ||
                         primitive.type == cgltf_primitive_type_triangle_strip ||
                         primitive.type == cgltf_primitive_type_triangle_fan,
@@ -549,6 +679,7 @@ void prepare_geometry(const cgltf_data& data, ModelPreparation& output)
             const cgltf_accessor* tangents = nullptr;
             const cgltf_accessor* uvs = nullptr;
             const cgltf_accessor* colors = nullptr;
+            std::array<const cgltf_accessor*, 2> joints{}, weights{};
             for (std::size_t a = 0; a < primitive.attributes_count; ++a) {
                 const auto& attribute = primitive.attributes[a];
                 require(attribute.data, "Missing model vertex accessor.");
@@ -573,7 +704,12 @@ void prepare_geometry(const cgltf_data& data, ModelPreparation& output)
                     break;
                 case cgltf_attribute_type_joints:
                 case cgltf_attribute_type_weights:
-                    reject("model.unsupported_skin", "Skinning attributes are unsupported.");
+                    require(attribute.index >= 0 && attribute.index < 2,
+                            "Model supports only two source skin influence sets.");
+                    destination = attribute.type == cgltf_attribute_type_joints
+                                      ? &joints[attribute.index]
+                                      : &weights[attribute.index];
+                    break;
                 default:
                     break;
                 }
@@ -626,6 +762,10 @@ void prepare_geometry(const cgltf_data& data, ModelPreparation& output)
                 require(components == 3 || components == 4, "COLOR_0 must be VEC3 or VEC4.");
                 apply(colors, components, &PreparedModelVertex::color);
             }
+            const auto limit = joint_limits.find(&mesh);
+            prepare_influences(
+                prepared, joints, weights,
+                limit == joint_limits.end() ? model_limits::skin_joints : limit->second, output);
             if (triangles) {
                 prepared.indices = indices;
             } else {
@@ -643,14 +783,34 @@ void prepare_geometry(const cgltf_data& data, ModelPreparation& output)
                 }
             }
             const auto remaining_vertices = model_limits::vertices - total_vertices;
+            std::vector<std::uint32_t> source_vertices(count);
+            for (std::uint32_t i = 0; i < count; ++i)
+                source_vertices[i] = i;
             if (!normals)
-                synthesize_normals(prepared, remaining_vertices);
+                synthesize_normals(prepared, remaining_vertices, source_vertices);
             if (!tangents)
-                synthesize_tangents(prepared, uvs != nullptr, remaining_vertices);
+                synthesize_tangents(prepared, uvs != nullptr, remaining_vertices, source_vertices);
+            prepare_morph_deltas(primitive, prepared, source_vertices, count, remaining_deltas);
+            for (std::size_t t = 0; t < target_count; ++t) {
+                auto& bounds = prepared_mesh.morph_targets[t].position_deltas;
+                for (const auto& delta : prepared.morph_deltas[t]) {
+                    if (delta.position == std::array<float, 3>{})
+                        continue;
+                    if (!bounds)
+                        bounds.emplace();
+                    for (std::size_t axis = 0; axis < 3; ++axis) {
+                        bounds->min[axis] = std::min(bounds->min[axis], delta.position[axis]);
+                        bounds->max[axis] = std::max(bounds->max[axis], delta.position[axis]);
+                    }
+                }
+            }
             total_vertices += prepared.vertices.size();
             total_indices += prepared.indices.size();
             prepared_mesh.primitives.push_back(std::move(prepared));
         }
+        auto& names = output.binding_source.morph_targets.emplace_back();
+        for (const auto& target : prepared_mesh.morph_targets)
+            names.push_back(target.name);
         output.model.meshes.push_back(std::move(prepared_mesh));
     }
 }
@@ -881,6 +1041,99 @@ void prepare_materials(const cgltf_data& data, ModelPreparation& output)
     }
 }
 
+void prepare_skins(const cgltf_data& data, ModelPreparation& output)
+{
+    budget(data.skins_count <= model_limits::skins, "Model skin budget exceeded.");
+    for (std::size_t i = 0; i < data.skins_count; ++i) {
+        const auto& source = data.skins[i];
+        budget(source.joints_count <= model_limits::skin_joints,
+               "Model skin joint budget exceeded.");
+        require(source.joints_count > 0, "Model skin has no joints.");
+        std::vector<float> inverse_binds;
+        if (source.inverse_bind_matrices) {
+            const auto& accessor = *source.inverse_bind_matrices;
+            require(accessor.count == source.joints_count && accessor.type == cgltf_type_mat4 &&
+                        accessor.component_type == cgltf_component_type_r_32f &&
+                        !accessor.normalized,
+                    "Invalid Model inverse bind matrix accessor.");
+            inverse_binds = floats(accessor, 16);
+        }
+        auto& skin = output.model.skins.emplace_back();
+        skin.name = name(source.name);
+        std::set<std::uint32_t> seen;
+        for (std::size_t j = 0; j < source.joints_count; ++j) {
+            require(source.joints[j], "Missing Model skin joint.");
+            const auto node = index_of(data.nodes, source.joints[j]);
+            require(node < data.nodes_count && seen.insert(node).second,
+                    "Invalid or duplicate Model skin joint.");
+            PreparedModelSkinJoint joint{node};
+            if (!inverse_binds.empty())
+                std::copy_n(inverse_binds.data() + j * 16, 16, joint.inverse_bind.begin());
+            require(inverse_affine(joint.inverse_bind).has_value(),
+                    "Model inverse bind matrix is non-finite or singular.");
+            skin.joints.push_back(joint);
+        }
+    }
+}
+
+void include_point(PreparedModelBounds& bounds, Vec3 point)
+{
+    const std::array components{point.x, point.y, point.z};
+    require(finite(components), "Model joint envelope exceeds finite bounds.");
+    for (std::size_t axis = 0; axis < 3; ++axis) {
+        bounds.min[axis] = std::min(bounds.min[axis], components[axis]);
+        bounds.max[axis] = std::max(bounds.max[axis], components[axis]);
+    }
+}
+
+std::vector<PreparedModelJointEnvelope> prepare_joint_envelopes(const PreparedModelMesh& mesh,
+                                                                const PreparedModelSkin& skin)
+{
+    std::map<std::uint32_t, PreparedModelJointEnvelope> envelopes;
+    for (const auto& primitive : mesh.primitives) {
+        require(primitive.has_skin_weights, "Skinned Model primitive is missing joint weights.");
+        for (const auto& vertex : primitive.vertices) {
+            for (std::size_t i = 0; i < 4; ++i) {
+                const auto joint = vertex.joints[i];
+                require(joint < skin.joints.size(),
+                        "Model vertex joint index exceeds skin joint count.");
+                if (vertex.weights[i] == 0)
+                    continue;
+                const auto point =
+                    transform_point(skin.joints[joint].inverse_bind,
+                                    {vertex.position[0], vertex.position[1], vertex.position[2]});
+                const std::array coordinates{point.x, point.y, point.z};
+                auto& envelope =
+                    envelopes
+                        .try_emplace(joint,
+                                     PreparedModelJointEnvelope{joint, {coordinates, coordinates}})
+                        .first->second;
+                include_point(envelope.rest, point);
+            }
+        }
+        for (std::uint32_t target = 0; target < primitive.morph_deltas.size(); ++target) {
+            for (const auto& delta : primitive.morph_deltas[target]) {
+                const auto& vertex = primitive.vertices[delta.vertex];
+                for (std::size_t i = 0; i < 4; ++i) {
+                    if (vertex.weights[i] == 0)
+                        continue;
+                    const auto joint = vertex.joints[i];
+                    const auto vector =
+                        transform_vector(skin.joints[joint].inverse_bind,
+                                         {delta.position[0], delta.position[1], delta.position[2]});
+                    // Zero represents vertices absent from the sparse target.
+                    if (vector != Vec3{})
+                        include_point(envelopes.at(joint).morph_deltas[target], vector);
+                }
+            }
+        }
+    }
+    std::vector<PreparedModelJointEnvelope> result;
+    for (auto& [joint, envelope] : envelopes)
+        result.push_back(std::move(envelope));
+    return result;
+}
+
 void prepare_hierarchy(const cgltf_data& data, ModelPreparation& output)
 {
     require(data.scenes_count, "Model must contain at least one glTF scene.");
@@ -893,10 +1146,13 @@ void prepare_hierarchy(const cgltf_data& data, ModelPreparation& output)
         bounds.push_back(prepared_model_mesh_bounds(mesh));
     if (data.scene)
         output.model.default_scene = index_of(data.scenes, data.scene);
+    std::map<std::pair<std::uint32_t, std::uint32_t>, std::vector<PreparedModelJointEnvelope>>
+        envelope_cache;
     for (std::size_t i = 0; i < data.nodes_count; ++i) {
         const auto& node = data.nodes[i];
-        require(!node.skin && !node.weights_count && !node.has_mesh_gpu_instancing,
-                "Skinning, morph weights and GPU instancing are unsupported.");
+        require(!node.has_mesh_gpu_instancing, "GPU instancing is unsupported.");
+        require(node.mesh || (!node.skin && !node.weights_count),
+                "Model skin or morph weights require a mesh.");
         const auto* ancestor = &node;
         std::size_t depth = 0;
         while (ancestor) {
@@ -936,12 +1192,28 @@ void prepare_hierarchy(const cgltf_data& data, ModelPreparation& output)
         if (node.mesh) {
             prepared.mesh = index_of(data.meshes, node.mesh);
             metadata.local_bounds = bounds[*prepared.mesh];
+            const auto& mesh = output.model.meshes[*prepared.mesh];
+            require(!node.weights_count || node.weights_count == mesh.morph_targets.size(),
+                    "Model node morph weight count mismatch.");
+            if (node.weights_count) {
+                prepared.morph_weights.assign(node.weights, node.weights + node.weights_count);
+                require(finite(prepared.morph_weights), "Non-finite Model node morph weights.");
+            }
+            if (node.skin) {
+                prepared.skin = index_of(data.skins, node.skin);
+                const auto key = std::pair{*prepared.mesh, *prepared.skin};
+                auto [cached, inserted] = envelope_cache.try_emplace(key);
+                if (inserted)
+                    cached->second =
+                        prepare_joint_envelopes(mesh, output.model.skins[*prepared.skin]);
+                prepared.joint_envelopes = cached->second;
+            }
         }
         if (node.camera)
             metadata.camera = index_of(data.cameras, node.camera);
         for (std::size_t j = 0; j < node.children_count; ++j)
             prepared.children.push_back(index_of(data.nodes, node.children[j]));
-        output.binding_source.nodes.push_back({prepared.name, prepared.children});
+        output.binding_source.nodes.push_back({prepared.name, prepared.children, prepared.mesh});
         output.model.nodes.push_back(std::move(prepared));
         output.nodes.push_back(metadata);
     }
@@ -986,6 +1258,16 @@ void prepare_clips(const cgltf_data& data, ModelPreparation& output)
         for (const auto root : output.model.scenes[scene].roots)
             root_scenes[root].push_back(scene);
     std::size_t remaining_root_memberships = max_clip_root_memberships;
+    std::map<std::uint32_t, std::vector<std::uint32_t>> mesh_roots;
+    std::vector<std::uint32_t> node_roots(data.nodes_count);
+    for (std::uint32_t n = 0; n < data.nodes_count; ++n) {
+        auto* root = &data.nodes[n];
+        while (root->parent)
+            root = root->parent;
+        node_roots[n] = index_of(data.nodes, root);
+        if (output.model.nodes[n].mesh)
+            mesh_roots[*output.model.nodes[n].mesh].push_back(node_roots[n]);
+    }
     // Shared/sparse accessors can amplify a small input many times. Bound the
     // expanded host keyframe storage independently of the encoded source size.
     std::size_t remaining_key_bytes = model_limits::source_bytes * 4;
@@ -995,7 +1277,21 @@ void prepare_clips(const cgltf_data& data, ModelPreparation& output)
         clip.name = name(animation.name);
         clip.scene_roots.resize(data.scenes_count);
         std::set<std::pair<std::uint32_t, ModelChannelPath>> written;
+        std::map<ModelMorphChannel, ModelMorphTrack> morph_tracks;
         std::set<std::uint32_t> written_roots;
+        std::set<std::uint32_t> morph_nodes;
+        std::set<std::uint32_t> marked_meshes;
+        const auto mark_root = [&](std::uint32_t root_index) {
+            if (written_roots.insert(root_index).second) {
+                if (const auto found = root_scenes.find(root_index); found != root_scenes.end()) {
+                    budget(found->second.size() <= remaining_root_memberships,
+                           "Aggregate Model clip root coupling budget exceeded.");
+                    remaining_root_memberships -= found->second.size();
+                    for (const auto scene : found->second)
+                        clip.scene_roots[scene].push_back(root_index);
+                }
+            }
+        };
         for (std::size_t j = 0; j < animation.channels_count; ++j) {
             const auto& channel = animation.channels[j];
             require(channel.target_node && channel.sampler && channel.sampler->input &&
@@ -1003,7 +1299,8 @@ void prepare_clips(const cgltf_data& data, ModelPreparation& output)
                     "Model animation channel has a missing target or sampler.");
             ModelClipChannel prepared{};
             prepared.node = index_of(data.nodes, channel.target_node);
-            require(output.nodes[prepared.node].decomposable,
+            const bool morph = channel.target_path == cgltf_animation_path_type_weights;
+            require(morph || output.nodes[prepared.node].decomposable,
                     "TRS animation targets a sheared model node.");
             std::size_t components = 3;
             switch (channel.target_path) {
@@ -1017,10 +1314,18 @@ void prepare_clips(const cgltf_data& data, ModelPreparation& output)
             case cgltf_animation_path_type_scale:
                 prepared.path = ModelChannelPath::Scale;
                 break;
+            case cgltf_animation_path_type_weights:
+                require(output.model.nodes[prepared.node].mesh.has_value(),
+                        "Model morph animation targets a node without a mesh.");
+                components = output.model.meshes[*output.model.nodes[prepared.node].mesh]
+                                 .morph_targets.size();
+                require(components != 0, "Model morph animation targets a mesh without morphs.");
+                break;
             default:
                 reject("model.unsupported_channel", "Unsupported model animation channel.");
             }
-            require(written.emplace(prepared.node, prepared.path).second,
+            require(morph ? morph_nodes.insert(prepared.node).second
+                          : written.emplace(prepared.node, prepared.path).second,
                     "Model clip writes the same node channel more than once.");
             const auto& sampler = *channel.sampler;
             std::size_t multiplier = 1;
@@ -1042,14 +1347,17 @@ void prepare_clips(const cgltf_data& data, ModelPreparation& output)
                    "Model clip channel exceeds 16,384 keys.");
             require(sampler.input->component_type == cgltf_component_type_r_32f &&
                         sampler.output->component_type == cgltf_component_type_r_32f &&
-                        sampler.output->count == sampler.input->count * multiplier,
+                        sampler.output->count ==
+                            sampler.input->count * multiplier * (morph ? components : 1),
                     "Invalid model clip sampler accessors.");
-            const auto bytes = sampler.input->count * (1 + multiplier * components) * sizeof(float);
+            const auto bytes =
+                sampler.input->count * (morph ? components * sizeof(ModelMorphKeyframe)
+                                              : (1 + multiplier * components) * sizeof(float));
             budget(bytes <= remaining_key_bytes, "Expanded Model clip data exceeds 256 MiB.");
             remaining_key_bytes -= bytes;
             prepared.times = floats(*sampler.input, 1);
-            prepared.values = floats(*sampler.output, components);
-            if (prepared.path == ModelChannelPath::Rotation) {
+            prepared.values = floats(*sampler.output, morph ? 1 : components);
+            if (!morph && prepared.path == ModelChannelPath::Rotation) {
                 for (std::size_t key = 0; key < prepared.times.size(); ++key) {
                     const auto start = (key * multiplier + (multiplier == 3 ? 1 : 0)) * 4;
                     double norm = 0;
@@ -1065,22 +1373,41 @@ void prepare_clips(const cgltf_data& data, ModelPreparation& output)
                                            std::greater_equal<float>{}) == prepared.times.end(),
                     "Model clip keyframe times must be nonnegative and strictly increasing.");
             clip.duration = std::max(clip.duration, prepared.times.back());
-            const auto* root = channel.target_node;
-            while (root->parent)
-                root = root->parent;
-            const auto root_index = index_of(data.nodes, root);
-            if (written_roots.insert(root_index).second) {
-                if (const auto found = root_scenes.find(root_index); found != root_scenes.end()) {
-                    budget(found->second.size() <= remaining_root_memberships,
-                           "Aggregate Model clip root coupling budget exceeded.");
-                    remaining_root_memberships -= found->second.size();
-                    for (const auto scene : found->second)
-                        clip.scene_roots[scene].push_back(root_index);
+            if (morph) {
+                const auto mesh = *output.model.nodes[prepared.node].mesh;
+                if (marked_meshes.insert(mesh).second)
+                    for (const auto root_index : mesh_roots.at(mesh))
+                        mark_root(root_index);
+                for (std::uint32_t target = 0; target < components; ++target) {
+                    ModelMorphTrack track{
+                        mesh,
+                        target,
+                        static_cast<ModelMorphInterpolation>(prepared.interpolation),
+                        {}};
+                    for (std::size_t k = 0; k < prepared.times.size(); ++k) {
+                        const auto offset = k * multiplier * components + target;
+                        ModelMorphKeyframe key{prepared.times[k], prepared.values[offset]};
+                        if (multiplier == 3) {
+                            key.in_tangent = key.value;
+                            key.value = prepared.values[offset + components];
+                            key.out_tangent = prepared.values[offset + 2 * components];
+                        }
+                        track.keys.push_back(key);
+                    }
+                    const auto [existing, inserted] =
+                        morph_tracks.try_emplace({mesh, target}, track);
+                    require(inserted || existing->second == track,
+                            "Model clip has conflicting channels for a shared morph mesh.");
                 }
+            } else {
+                mark_root(node_roots[prepared.node]);
+                clip.channels.push_back(std::move(prepared));
             }
-            clip.channels.push_back(std::move(prepared));
         }
-        require(!clip.channels.empty(), "Model clip has no channels.");
+        for (auto& [channel, track] : morph_tracks)
+            clip.morph_tracks.push_back(std::move(track));
+        require(!clip.channels.empty() || !clip.morph_tracks.empty(),
+                "Model clip has no channels.");
         for (std::size_t scene = 0; scene < clip.scene_roots.size(); ++scene)
             if (!clip.scene_roots[scene].empty())
                 output.binding_source.scenes[scene].clips.push_back(static_cast<std::uint32_t>(i));
@@ -1149,7 +1476,7 @@ ModelPreparation prepare(const fs::path& source, const fs::path& boundary)
     std::unique_ptr<cgltf_data, decltype(&cgltf_free)> data(raw, cgltf_free);
     require(data->asset.version && std::string_view(data->asset.version) == "2.0",
             "Only glTF 2.0 sources are supported.");
-    require(data->skins_count == 0, "Model skins are unsupported.");
+    budget(data->skins_count <= model_limits::skins, "Model skin budget exceeded.");
     const auto supported = [](std::string_view extension_name) {
         return extension_name == "KHR_materials_unlit" ||
                extension_name == "KHR_texture_transform" ||
@@ -1196,6 +1523,7 @@ ModelPreparation prepare(const fs::path& source, const fs::path& boundary)
     }
     validate_accessors(*data);
     prepare_geometry(*data, output);
+    prepare_skins(*data, output);
     prepare_hierarchy(*data, output);
     prepare_clips(*data, output);
     prepare_cameras(*data, output);
@@ -1273,6 +1601,14 @@ resolve_model_occurrence(const ModelPreparation& model,
     ResolvedModelOccurrence result{scene_index, std::move(subtrees.value()), {}, {}, {}, {}};
     const std::set<std::uint32_t> selected(result.subtrees.nodes.begin(),
                                            result.subtrees.nodes.end());
+    for (const auto node : selected) {
+        const auto& prepared = model.model.nodes[node];
+        if (prepared.skin)
+            for (const auto& joint : model.model.skins[*prepared.skin].joints)
+                if (!selected.contains(joint.node))
+                    return failure("model.skin_joint_outside_roots",
+                                   "Model roots must include the skin's joints.");
+    }
     const auto resolve = [&](ModelBindingKind kind, const std::vector<std::string>& keys,
                              std::vector<std::uint32_t>& indices) -> std::optional<Diagnostic> {
         std::set<std::uint32_t> unique;
@@ -1360,6 +1696,9 @@ core::DiagnosticResult<core::PreparedModelStaticOccurrence> lower_static_model_o
                                                       ? std::optional(occurrence.subtrees.roots)
                                                       : std::nullopt,
                                          .stage_owned_root = occurrence.locked_root.has_value()};
+    if (!prepared_model_morph_defaults(model.model, result))
+        return Output::failure({"model.morph_defaults_conflict",
+                                "Selected nodes sharing a mesh have conflicting morph defaults."});
     for (std::size_t i = 0; i < overrides.size(); ++i) {
         const auto& authored = overrides[i];
         const auto node = occurrence.node_overrides[i];

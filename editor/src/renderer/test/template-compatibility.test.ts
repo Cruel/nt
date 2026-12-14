@@ -120,6 +120,25 @@ describe('template compatibility', () => {
       ],
     );
     expect(animatedFeatures).toEqual(['model-3d', 'model-3d-ozz', 'spatial-3d']);
+    const morphFeatures = spatialRequiredFeatures(
+      [world],
+      [
+        {
+          nodes: [
+            {
+              model: {
+                asset: 'face',
+                ozzClipCount: 1,
+                playbackCatalog: {
+                  clips: [{ channels: [], morphChannels: [{ mesh: 0, target: 0 }] }],
+                },
+              },
+            },
+          ],
+        },
+      ],
+    );
+    expect(morphFeatures).toEqual(['model-3d', 'spatial-3d']);
     const staticOnlyTemplate = evaluateTemplateCompatibility(
       {
         ...descriptor,
