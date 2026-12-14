@@ -6,6 +6,51 @@
 namespace {
 using namespace noveltea::core;
 
+TEST_CASE("Humanoid intents preserve only authoritative state across reconstruction", "[model-ozz]")
+{
+    ModelPlayback playback;
+    REQUIRE(playback.set_expression_weight("happy", 0.0));
+    CHECK_FALSE(playback.set_expression_weight("happy", 1.1));
+    REQUIRE(playback.set_gaze(ModelGazeIntent{ModelGazeNone{}, 100}));
+    REQUIRE(playback.set_gaze(ModelGazeIntent{ModelGazePointer{}, 150}));
+    const ModelIkChain chain{ModelIkNodes{0, 1, 2},
+                             ModelWorldPointTarget{{1, 2, 3}},
+                             noveltea::Vec3{0, 1, 0},
+                             .5f,
+                             10.f,
+                             .8f};
+    REQUIRE(playback.set_ik({{chain, 200}}));
+    CHECK_FALSE(playback.set_ik({{chain}, {chain}}));
+    CHECK_FALSE(playback.set_ik(std::vector<ModelIkIntent>(5, {chain})));
+    const auto snapshot = playback.save_snapshot();
+    REQUIRE(snapshot.gaze);
+    CHECK(std::holds_alternative<ModelGazeNone>(*snapshot.gaze));
+    CHECK(snapshot.expression_weights.at("happy") == 0);
+    REQUIRE(snapshot.ik.size() == 1);
+    CHECK(snapshot.ik.front() == chain);
+    auto restored = ModelPlayback::restore(snapshot);
+    REQUIRE(restored);
+    CHECK(restored.value().save_snapshot() == snapshot);
+    CHECK_FALSE(restored.value().pointer_gaze());
+    CHECK_FALSE(restored.value().gaze_smooth_ms());
+    CHECK_FALSE(restored.value().ik().front().smooth_ms);
+    ModelPlaybackCatalog catalog;
+    catalog.writable = {true, true, true};
+    catalog.parents = std::vector<std::optional<std::uint32_t>>{std::nullopt, 0, 1};
+    CHECK(restored.value().validate(catalog));
+    catalog.writable[1] = false;
+    CHECK_FALSE(restored.value().validate(catalog));
+    catalog.writable[1] = true;
+    (*catalog.parents)[2] = 0;
+    CHECK_FALSE(restored.value().validate(catalog));
+    playback.skip();
+    CHECK_FALSE(playback.pointer_gaze());
+    CHECK(playback.save_snapshot() == snapshot);
+    ModelPlayback pointer_only;
+    REQUIRE(pointer_only.set_gaze(ModelGazeIntent{ModelGazePointer{}, 100}));
+    CHECK(pointer_only.save_snapshot().empty());
+}
+
 TEST_CASE("Model scalar morph tracks sample glTF interpolation in random access", "[model-ozz]")
 {
     using Catch::Approx;

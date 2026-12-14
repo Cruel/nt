@@ -154,6 +154,24 @@ void collect_node(Entry& entry, const StageNodeType& node, const Transform& tran
                                   [](const auto& clip) { return !clip.channels.empty(); })
                             : feature.ozz_clip_count > 0;
                     entry.edges.insert(feature.asset);
+                    entry.requires_model_ozz |=
+                        !feature.ik.empty() ||
+                        (feature.gaze &&
+                         !std::holds_alternative<ModelGazeNone>(feature.gaze->target));
+                    entry.requires_model_vrm |= !feature.ik.empty() || feature.gaze.has_value() ||
+                                                !feature.expression_weights.empty();
+                    for (const auto& clip : feature.initial_clips)
+                        if (clip.clip_asset) {
+                            entry.edges.insert(*clip.clip_asset);
+                            entry.requires_model_vrm = true;
+                            if (feature.playback_catalog) {
+                                const auto& external = feature.playback_catalog->external_clips;
+                                const auto found = external.find(*clip.clip_asset);
+                                if (found != external.end() && clip.clip < found->second.size())
+                                    entry.requires_model_ozz |=
+                                        !found->second[clip.clip].channels.empty();
+                            }
+                        }
                     for (const auto& [slot, image] : feature.textures) {
                         (void)slot;
                         entry.edges.insert(image);
@@ -1137,6 +1155,8 @@ Result<FeatureContractGraph, Diagnostics> FeatureContractGraph::compile(
             candidate.value().required_features.emplace(model_3d_feature);
         if (effective.requires_model_ozz)
             candidate.value().required_features.emplace(model_ozz_feature);
+        if (effective.requires_model_vrm)
+            candidate.value().required_features.emplace(model_vrm_feature);
         graph.m_shadow_caster_materials.insert(effective.shadow_caster_materials.begin(),
                                                effective.shadow_caster_materials.end());
         graph.m_effective_stages.emplace(id, std::move(candidate.value()));
@@ -1188,6 +1208,8 @@ FeatureContractGraph::closure(std::span<const FeatureDependency> roots,
             result.required_features.emplace(model_3d_feature);
         if (found->second.requires_model_ozz)
             result.required_features.emplace(model_ozz_feature);
+        if (found->second.requires_model_vrm)
+            result.required_features.emplace(model_vrm_feature);
         result.explicit_region_masks.insert(found->second.explicit_region_masks.begin(),
                                             found->second.explicit_region_masks.end());
         result.region_highlight_masks.insert(found->second.region_highlight_masks.begin(),
@@ -1377,6 +1399,8 @@ FeatureContractGraph::mounted_readiness(const StageSnapshot& snapshot) const
         result.value().required_features.emplace(model_3d_feature);
     if (effective.requires_model_ozz)
         result.value().required_features.emplace(model_ozz_feature);
+    if (effective.requires_model_vrm)
+        result.value().required_features.emplace(model_vrm_feature);
     if (!std::ranges::includes(m_declared.required_features, result.value().required_features))
         return graph_error<FeatureClosure>("spatial.unadmitted_feature",
                                            "Mounted candidate requires an undeclared feature");

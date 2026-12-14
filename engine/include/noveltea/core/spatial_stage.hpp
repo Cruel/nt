@@ -184,6 +184,9 @@ struct Model {
     std::map<std::string, double> morph_weights = {};
     std::map<std::uint32_t, ModelMaterialOverride> material_overrides = {};
     std::optional<CharacterModelPresentation> character = std::nullopt;
+    std::map<std::string, double> expression_weights = {};
+    std::optional<ModelGazeIntent> gaze = std::nullopt;
+    std::vector<ModelIkIntent> ik = {};
 
     [[nodiscard]] ModelPlaybackCatalog effective_playback_catalog() const
     {

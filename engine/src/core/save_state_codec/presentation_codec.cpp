@@ -2213,6 +2213,201 @@ std::optional<CompositionInputs> decode_composition_inputs(Decoder& d, const nlo
     return result;
 }
 
+nlohmann::json model_target_vector(Vec3 v) { return nlohmann::json::array({v.x, v.y, v.z}); }
+
+template<class Target> nlohmann::json encode_model_target(const Target& target)
+{
+    return std::visit(
+        [](const auto& v) -> nlohmann::json {
+            using T = std::decay_t<decltype(v)>;
+            if constexpr (std::is_same_v<T, ModelGazeNone>)
+                return {{"kind", "none"}};
+            else if constexpr (std::is_same_v<T, ModelGazeActiveCamera>)
+                return {{"kind", "activeCamera"}};
+            else if constexpr (std::is_same_v<T, ModelWorldPointTarget>)
+                return {{"kind", "worldPoint"}, {"position", model_target_vector(v.position)}};
+            else {
+                nlohmann::json result;
+                if constexpr (std::is_same_v<T, ModelStageNodeTarget>)
+                    result = {{"kind", "stageNode"}, {"address", encode_stage_address(v.address)}};
+                else
+                    result = {{"kind", "anchor"}, {"anchor", v.anchor.text()}};
+                if (v.offset)
+                    result["offset"] = model_target_vector(*v.offset);
+                return result;
+            }
+        },
+        target);
+}
+
+std::optional<Vec3> decode_model_target_vector(Decoder& d, const nlohmann::json& v,
+                                               std::string_view path)
+{
+    const auto vec = decode_stage_vector<3>(d, v, path);
+    if (!vec)
+        return std::nullopt;
+    return Vec3{(*vec)[0], (*vec)[1], (*vec)[2]};
+}
+
+std::optional<ModelAuthoritativeGaze> decode_model_target(Decoder& d, const nlohmann::json& value,
+                                                          std::string_view path)
+{
+    if (!value.is_object()) {
+        d.error(k_value, "Expected a Model target object.", std::string(path));
+        return std::nullopt;
+    }
+    const auto* kind_v = d.member(value, "kind", path);
+    const auto kind = kind_v ? d.string(*kind_v, child(path, "kind")) : std::nullopt;
+    if (!kind)
+        return std::nullopt;
+    if (*kind == "none" || *kind == "activeCamera") {
+        if (!d.object(value, path, {"kind"}))
+            return std::nullopt;
+        if (*kind == "none")
+            return ModelGazeNone{};
+        return ModelGazeActiveCamera{};
+    }
+    if (*kind == "worldPoint") {
+        if (!d.object(value, path, {"kind", "position"}))
+            return std::nullopt;
+        const auto* position = d.member(value, "position", path);
+        if (position)
+            if (const auto point =
+                    decode_model_target_vector(d, *position, child(path, "position")))
+                return ModelWorldPointTarget{*point};
+        return std::nullopt;
+    }
+    if (*kind != "stageNode" && *kind != "anchor") {
+        d.error(k_value, "Invalid authoritative Model target kind.", child(path, "kind"));
+        return std::nullopt;
+    }
+    std::optional<Vec3> offset;
+    if (const auto field = value.find("offset"); field != value.end()) {
+        offset = decode_model_target_vector(d, *field, child(path, "offset"));
+        if (!offset)
+            return std::nullopt;
+    }
+    if (*kind == "stageNode") {
+        if (!d.object(value, path, {"kind", "address", "offset"}))
+            return std::nullopt;
+        const auto* address = d.member(value, "address", path);
+        if (address)
+            if (auto parsed = decode_stage_address(d, *address, child(path, "address")))
+                return ModelStageNodeTarget{std::move(*parsed), offset};
+    } else {
+        if (!d.object(value, path, {"kind", "anchor", "offset"}))
+            return std::nullopt;
+        const auto* anchor = d.member(value, "anchor", path);
+        if (anchor)
+            if (auto parsed = d.id<RoomAnchorId>(*anchor, child(path, "anchor")))
+                return ModelAnchorTarget{std::move(*parsed), offset};
+    }
+    return std::nullopt;
+}
+
+constexpr std::array<std::string_view, 4> model_limb_names{"leftArm", "rightArm", "leftLeg",
+                                                           "rightLeg"};
+
+nlohmann::json encode_model_ik(const ModelIkChain& chain)
+{
+    nlohmann::json binding;
+    if (const auto* limb = std::get_if<ModelHumanoidLimb>(&chain.binding)) {
+        const auto index = static_cast<std::size_t>(*limb);
+        binding = {{"limb", index < model_limb_names.size() ? model_limb_names[index] : "invalid"}};
+    } else if (const auto* nodes = std::get_if<ModelIkNodes>(&chain.binding))
+        binding = {{"start", nodes->start}, {"mid", nodes->mid}, {"end", nodes->end}};
+    nlohmann::json result{{"binding", std::move(binding)},
+                          {"target", encode_model_target(chain.target)}};
+    if (chain.pole)
+        result["poleVector"] = model_target_vector(*chain.pole);
+    if (chain.weight != 1)
+        result["weight"] = chain.weight;
+    if (chain.twist_angle_deg != 0)
+        result["twistAngleDeg"] = chain.twist_angle_deg;
+    if (chain.soften != 1)
+        result["soften"] = chain.soften;
+    return result;
+}
+
+std::optional<ModelIkChain> decode_model_ik(Decoder& d, const nlohmann::json& value,
+                                            std::string_view path)
+{
+    if (!d.object(value, path,
+                  {"binding", "target", "poleVector", "weight", "twistAngleDeg", "soften"}))
+        return std::nullopt;
+    const auto* binding = d.member(value, "binding", path);
+    const auto* target = d.member(value, "target", path);
+    if (!binding || !target)
+        return std::nullopt;
+    ModelIkChain result;
+    const auto bp = child(path, "binding");
+    if (binding->contains("limb")) {
+        if (!d.object(*binding, bp, {"limb"}))
+            return std::nullopt;
+        const auto limb = d.string(*d.member(*binding, "limb", bp), child(bp, "limb"));
+        if (!limb)
+            return std::nullopt;
+        const auto found = std::ranges::find(model_limb_names, *limb);
+        if (found == model_limb_names.end()) {
+            d.error(k_value, "Unknown Model humanoid limb.", bp);
+            return std::nullopt;
+        }
+        result.binding = static_cast<ModelHumanoidLimb>(found - model_limb_names.begin());
+    } else {
+        if (!d.object(*binding, bp, {"start", "mid", "end"}))
+            return std::nullopt;
+        const auto node = [&](std::string_view key) -> std::optional<std::uint32_t> {
+            const auto* field = d.member(*binding, key, bp);
+            return field ? d.unsigned_integer<std::uint32_t>(*field, child(bp, key)) : std::nullopt;
+        };
+        const auto start = node("start"), mid = node("mid"), end = node("end");
+        if (!start || !mid || !end)
+            return std::nullopt;
+        result.binding = ModelIkNodes{*start, *mid, *end};
+    }
+    const auto tp = child(path, "target");
+    const auto parsed = decode_model_target(d, *target, tp);
+    if (!parsed)
+        return std::nullopt;
+    if (!std::visit(
+            [&](const auto& v) {
+                using T = std::decay_t<decltype(v)>;
+                if constexpr (std::is_same_v<T, ModelGazeNone> ||
+                              std::is_same_v<T, ModelGazeActiveCamera>)
+                    return false;
+                else {
+                    result.target = v;
+                    return true;
+                }
+            },
+            *parsed)) {
+        d.error(k_value, "Model IK requires a spatial target.", tp);
+        return std::nullopt;
+    }
+    if (const auto pole = value.find("poleVector"); pole != value.end()) {
+        result.pole = decode_model_target_vector(d, *pole, child(path, "poleVector"));
+        if (!result.pole)
+            return std::nullopt;
+    }
+    const auto number = [&](const char* key, float& out, bool bounded = false) {
+        const auto found = value.find(key);
+        if (found == value.end())
+            return true;
+        const auto v = d.finite_number(*found, child(path, key));
+        if (!v || std::abs(*v) > std::numeric_limits<float>::max() ||
+            (bounded && (*v < 0 || *v > 1))) {
+            d.error(k_value, "Invalid Model IK parameter.", child(path, key));
+            return false;
+        }
+        out = static_cast<float>(*v);
+        return true;
+    };
+    if (!number("weight", result.weight, true) || !number("soften", result.soften, true) ||
+        !number("twistAngleDeg", result.twist_angle_deg))
+        return std::nullopt;
+    return result;
+}
+
 nlohmann::json encode_model_playback(const SavedModelPlayback& playback)
 {
     auto entries = nlohmann::json::array();
@@ -2232,6 +2427,8 @@ nlohmann::json encode_model_playback(const SavedModelPlayback& playback)
                            {"channels", std::move(channels)}});
         if (entry.request.layer != 0)
             entries.back()["layer"] = entry.request.layer;
+        if (entry.request.clip_asset)
+            entries.back()["clipAsset"] = entry.request.clip_asset->text();
         if (!entry.definition.morph_channels.empty()) {
             auto morph_channels = nlohmann::json::array();
             for (const auto channel : entry.definition.morph_channels)
@@ -2272,6 +2469,20 @@ nlohmann::json encode_model_playback(const SavedModelPlayback& playback)
             visibility.push_back({{"node", node}, {"visible", visible}});
         result["nodeVisibility"] = std::move(visibility);
     }
+    if (!playback.expression_weights.empty()) {
+        auto weights = nlohmann::json::array();
+        for (const auto& [name, weight] : playback.expression_weights)
+            weights.push_back({{"expression", name}, {"weight", weight}});
+        result["expressionWeights"] = std::move(weights);
+    }
+    if (playback.gaze)
+        result["gaze"] = encode_model_target(*playback.gaze);
+    if (!playback.ik.empty()) {
+        auto chains = nlohmann::json::array();
+        for (const auto& chain : playback.ik)
+            chains.push_back(encode_model_ik(chain));
+        result["ik"] = std::move(chains);
+    }
     return result;
 }
 
@@ -2279,7 +2490,8 @@ std::optional<SavedModelPlayback> decode_model_playback(Decoder& d, const nlohma
                                                         std::string_view pointer)
 {
     if (!d.object(value, pointer,
-                  {"lastId", "entries", "overrides", "layers", "morphWeights", "nodeVisibility"}))
+                  {"lastId", "entries", "overrides", "layers", "morphWeights", "nodeVisibility",
+                   "expressionWeights", "gaze", "ik"}))
         return std::nullopt;
     const auto* last_v = d.member(value, "lastId", pointer);
     const auto* entries_v = d.member(value, "entries", pointer);
@@ -2300,7 +2512,7 @@ std::optional<SavedModelPlayback> decode_model_playback(Decoder& d, const nlohma
         const auto path = child(child(pointer, "entries"), std::to_string(i));
         if (!d.object(item, path,
                       {"id", "clip", "loopMode", "clock", "rate", "paused", "elapsed", "duration",
-                       "channels", "layer", "morphChannels"}))
+                       "channels", "layer", "morphChannels", "clipAsset"}))
             return std::nullopt;
         const auto number = [&](std::string_view key) -> std::optional<double> {
             const auto* field = d.member(item, key, path);
@@ -2383,10 +2595,14 @@ std::optional<SavedModelPlayback> decode_model_playback(Decoder& d, const nlohma
             }
             layer = *parsed;
         }
-        result.entries.push_back({ModelEntryId::from_number(*id),
-                                  {*clip, *loop, *clock, *rate, *paused, layer},
-                                  *elapsed,
-                                  std::move(definition)});
+        ModelClipRequest request{*clip, *loop, *clock, *rate, *paused, layer};
+        if (const auto field = item.find("clipAsset"); field != item.end()) {
+            request.clip_asset = d.id<AssetId>(*field, child(path, "clipAsset"));
+            if (!request.clip_asset)
+                return std::nullopt;
+        }
+        result.entries.push_back(
+            {ModelEntryId::from_number(*id), std::move(request), *elapsed, std::move(definition)});
     }
     for (std::size_t i = 0; i < overrides_v->size(); ++i) {
         const auto& item = (*overrides_v)[i];
@@ -2505,12 +2721,51 @@ std::optional<SavedModelPlayback> decode_model_playback(Decoder& d, const nlohma
             }
         }
     }
+    if (const auto weights = value.find("expressionWeights"); weights != value.end()) {
+        const auto path = child(pointer, "expressionWeights");
+        if (!weights->is_array() || weights->empty()) {
+            d.error(k_value, "Invalid saved Model expression weights.", path);
+            return std::nullopt;
+        }
+        for (std::size_t i = 0; i < weights->size(); ++i) {
+            const auto& item = (*weights)[i];
+            const auto wp = child(path, std::to_string(i));
+            if (!d.object(item, wp, {"expression", "weight"}))
+                return std::nullopt;
+            const auto* name_v = d.member(item, "expression", wp);
+            const auto* weight_v = d.member(item, "weight", wp);
+            const auto name = name_v ? d.string(*name_v, child(wp, "expression")) : std::nullopt;
+            const auto weight =
+                weight_v ? d.finite_number(*weight_v, child(wp, "weight")) : std::nullopt;
+            if (!name || !weight || !result.expression_weights.emplace(*name, *weight).second) {
+                d.error(k_value, "Invalid or duplicate saved Model expression weight.", wp);
+                return std::nullopt;
+            }
+        }
+    }
+    if (const auto gaze = value.find("gaze"); gaze != value.end()) {
+        result.gaze = decode_model_target(d, *gaze, child(pointer, "gaze"));
+        if (!result.gaze)
+            return std::nullopt;
+    }
+    if (const auto chains = value.find("ik"); chains != value.end()) {
+        const auto path = child(pointer, "ik");
+        if (!chains->is_array() || chains->empty() || chains->size() > model_ik_chain_limit) {
+            d.error(k_value, "Invalid saved Model IK chain count.", path);
+            return std::nullopt;
+        }
+        for (std::size_t i = 0; i < chains->size(); ++i) {
+            auto chain = decode_model_ik(d, (*chains)[i], child(path, std::to_string(i)));
+            if (!chain)
+                return std::nullopt;
+            result.ik.push_back(std::move(*chain));
+        }
+    }
     if (auto restored = ModelPlayback::restore(result); !restored) {
         d.error(k_value, restored.error().message, std::string(pointer));
         return std::nullopt;
     }
-    if (result.last_id == 0 && result.entries.empty() && result.overrides.empty() &&
-        result.layers.empty() && result.morph_weights.empty() && result.node_visibility.empty()) {
+    if (result.empty()) {
         d.error(k_value, "Empty saved Model playback must be omitted.", std::string(pointer));
         return std::nullopt;
     }

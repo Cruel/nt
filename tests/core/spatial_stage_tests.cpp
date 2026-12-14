@@ -1929,6 +1929,48 @@ TEST_CASE("Controller declarations and exact mount allowlists are validated", "[
     CHECK_FALSE(FeatureContractGraph::compile(source, resources));
 }
 
+TEST_CASE("Reachable explicit Model IK derives both humanoid and Ozz features", "[model][spatial]")
+{
+    SpatialDefinitions source;
+    const auto asset = id<AssetId>("prop");
+    const auto external = id<AssetId>("motion");
+    const auto stage_id = id<StageId>("world");
+    Model model{asset, {.scene = 0}, {}, {}};
+    model.playback_catalog = ModelPlaybackCatalog{
+        {}, {}, {true, true, true}, std::vector<std::optional<std::uint32_t>>{std::nullopt, 0, 1}};
+    auto prop = node("prop");
+    prop.attachments.emplace_back(model);
+    source.stages.emplace(stage_id, Stage{stage_id, StageSpace::World3D, {prop}, {}});
+    const FeatureResources resources{{asset, {}}, {external, {}}};
+    const CompositionAssetKinds kinds{{asset, compiled::AssetKind::Model},
+                                      {external, compiled::AssetKind::Model}};
+    auto compile = [&] { return FeatureContractGraph::compile(source, resources, {}, {}, &kinds); };
+    auto graph = compile();
+    REQUIRE(graph);
+    CHECK_FALSE(graph.value().required_features().contains("model-3d-ozz"));
+    CHECK_FALSE(graph.value().required_features().contains("model-3d-vrm"));
+    auto& attached = std::get<Model>(source.stages.at(stage_id).nodes[0].attachments[0]);
+    attached.ik = {{ModelIkChain{ModelIkNodes{0, 1, 2}, ModelWorldPointTarget{{1, 2, 3}}}}};
+    graph = compile();
+    REQUIRE(graph);
+    CHECK(graph.value().required_features().contains("model-3d-ozz"));
+    CHECK(graph.value().required_features().contains("model-3d-vrm"));
+    attached.ik.clear();
+    attached.expression_weights["happy"] = .5;
+    graph = compile();
+    REQUIRE(graph);
+    CHECK_FALSE(graph.value().required_features().contains("model-3d-ozz"));
+    CHECK(graph.value().required_features().contains("model-3d-vrm"));
+    attached.expression_weights.clear();
+    attached.playback_catalog->external_clips[external] = {{1.0, {{0, ModelProperty::Rotation}}}};
+    attached.initial_clips = {ModelClipRequest{.clip = 0, .clip_asset = external}};
+    graph = compile();
+    REQUIRE(graph);
+    CHECK(graph.value().required_features().contains("model-3d-ozz"));
+    CHECK(graph.value().required_features().contains("model-3d-vrm"));
+    CHECK(graph.value().package_inclusion().resources.contains(external));
+}
+
 TEST_CASE("Controller Model dependencies remain scoped to their declaring occurrence",
           "[stage][controller][model-controller]")
 {
@@ -3096,6 +3138,75 @@ TEST_CASE("Canvas group flatten survives Composition mounting and shares resourc
     CHECK_FALSE(validate_stage_node(group));
 }
 
+TEST_CASE("Raw Model humanoid Save V1 round-trips external clip identity and spatial intents",
+          "[model-ozz][save-contract]")
+{
+    std::ifstream input(std::string(NOVELTEA_SOURCE_DIR) +
+                        "/editor/src/renderer/test/fixtures/compiled-project-golden/minimal.json");
+    REQUIRE(input.good());
+    auto document = nlohmann::json::parse(input);
+    document["resources"]["assets"] = nlohmann::json::parse(R"([
+        {"id":"prop","kind":"model","aliases":[],"path":"assets/.prepared-models/prop/model.ntpm"},
+        {"id":"motion","kind":"model","aliases":[],"path":"assets/.prepared-models/motion/model.ntpm"}
+    ])");
+    document["stages"].push_back(nlohmann::json::parse(R"({
+        "id":"world","space":"world-3d","nodes":[{"id":"prop","model":{
+          "asset":{"kind":"asset","id":"prop"},"scene":0,"ozzClipCount":0,
+          "structureHash":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "playbackCatalog":{"nodeCount":3,"writableNodes":[0,1,2],"nodeParents":[null,0,1],"clips":[],
+            "externalClips":{"motion":[{"duration":2,"channels":[{"node":0,"property":"rotation"}]}]}},
+          "clips":[{"clip":0,"clipAsset":{"kind":"asset","id":"motion"}}],
+          "expressionWeights":{"happy":0.5},"gaze":{"kind":"activeCamera","smoothMs":50},
+          "ik":[{"binding":{"start":0,"mid":1,"end":2},"target":{"kind":"worldPoint","position":[1,2,3]}}]
+        }}]
+    })"));
+    document["roomStageMounts"]["start"].push_back(
+        {{"slotId", "main"}, {"stage", {{"kind", "stage"}, {"id", "world"}}}});
+    auto project = decode_compiled_project(document, "humanoid-model.json");
+    REQUIRE(project);
+    const auto& model = std::get<Model>(project.value()
+                                            .spatial()
+                                            ->stages.at(id<StageId>("world"))
+                                            .nodes.front()
+                                            .attachments.front());
+    REQUIRE(model.gaze);
+    REQUIRE(model.ik.size() == 1);
+    CHECK(model.expression_weights.at("happy") == .5);
+    auto state = SessionState::create(project.value());
+    REQUIRE(state);
+    REQUIRE(state.value().commit_room_entry(project.value(), id<RoomId>("start")));
+    const auto owner = state.value().current_room_presentation_owner();
+    REQUIRE(owner);
+    const StageNodeKey key{{*owner, id<StageMountSlotId>("main")}, address({"prop"})};
+    ModelPlayback playback;
+    REQUIRE(playback.play(model.effective_playback_catalog(), model.initial_clips.front()));
+    REQUIRE(playback.set_expression_weight("happy", .5));
+    REQUIRE(playback.set_gaze(
+        ModelGazeIntent{ModelAnchorTarget{id<RoomAnchorId>("target"), Vec3{0, 1, 0}}, 100}));
+    REQUIRE(playback.set_gaze(ModelGazeIntent{ModelGazePointer{}, 150}));
+    REQUIRE(playback.set_ik({{ModelIkChain{ModelIkNodes{0, 1, 2},
+                                           ModelStageNodeTarget{address({"prop"}), Vec3{0, 0, 1}}},
+                              200}}));
+    const auto expected = playback.save_snapshot();
+    REQUIRE(state.value().set_model_playback(project.value(), key, playback));
+    const auto snapshot = make_save_state(project.value(), state.value());
+    REQUIRE(snapshot);
+    const auto encoded = encode_save_state(project.value(), snapshot.value());
+    REQUIRE(encoded);
+    const auto& wire = encoded.value()["presentation"]["stageNodes"][0]["modelPlayback"];
+    CHECK(wire["entries"][0]["clipAsset"] == "motion");
+    CHECK(wire["gaze"]["kind"] == "anchor");
+    CHECK_FALSE(wire["gaze"].contains("smoothMs"));
+    CHECK_FALSE(wire["ik"][0].contains("smoothMs"));
+    CHECK_FALSE(wire["ik"][0].contains("weight"));
+    CHECK_FALSE(wire["ik"][0].contains("soften"));
+    CHECK_FALSE(wire["ik"][0].contains("twistAngleDeg"));
+    const auto decoded = decode_save_state(project.value(), encoded.value(), "humanoid-save.json");
+    REQUIRE(decoded);
+    REQUIRE(decoded.value().model_playback.size() == 1);
+    CHECK(decoded.value().model_playback.begin()->second == expected);
+}
+
 TEST_CASE("V1 stageNodes 7-key contract round-trips motion overrides and rejects 5-key or "
           "malformed rows fail-closed",
           "[spatial][save]")
@@ -3265,6 +3376,32 @@ TEST_CASE("V1 stageNodes 7-key contract round-trips motion overrides and rejects
     CHECK(layered.entries.back().definition.morph_channels.contains({0, 1}));
     CHECK(layered.morph_weights.at("smile") == .5);
     CHECK_FALSE(layered.node_visibility.at(0));
+    auto humanoid_wire = layered_wire;
+    auto& humanoid = humanoid_wire["presentation"]["stageNodes"][0]["modelPlayback"];
+    humanoid["entries"][1]["clipAsset"] = "external-motion";
+    humanoid["expressionWeights"] =
+        nlohmann::json::array({{{"expression", "happy"}, {"weight", .75}}});
+    humanoid["gaze"] = {{"kind", "none"}};
+    humanoid["ik"] =
+        nlohmann::json::array({{{"binding", {{"limb", "leftArm"}}},
+                                {"target", {{"kind", "worldPoint"}, {"position", {1, 2, 3}}}},
+                                {"poleVector", {0, 1, 0}},
+                                {"weight", .5}}});
+    auto humanoid_decoded = decode_save_state_wire(humanoid_wire, "humanoid-model-playback.json");
+    REQUIRE(humanoid_decoded);
+    const auto& humanoid_saved = humanoid_decoded.value().model_playback.begin()->second;
+    CHECK(humanoid_saved.entries.back().request.clip_asset == id<AssetId>("external-motion"));
+    CHECK(humanoid_saved.expression_weights.at("happy") == .75);
+    REQUIRE(humanoid_saved.gaze);
+    CHECK(std::holds_alternative<ModelGazeNone>(*humanoid_saved.gaze));
+    REQUIRE(humanoid_saved.ik.size() == 1);
+    CHECK(humanoid_saved.ik.front().binding == ModelIkBinding{ModelHumanoidLimb::LeftArm});
+    auto invalid_pointer = humanoid_wire;
+    invalid_pointer["presentation"]["stageNodes"][0]["modelPlayback"]["gaze"] = {
+        {"kind", "pointer"}};
+    CHECK_FALSE(decode_save_state_wire(invalid_pointer, "disposable-model-gaze.json"));
+    humanoid["ik"][0]["smoothMs"] = 100;
+    CHECK_FALSE(decode_save_state_wire(humanoid_wire, "disposable-model-ik.json"));
     auto invalid_morph = layered_wire;
     invalid_morph["presentation"]["stageNodes"][0]["modelPlayback"]["morphWeights"][0]["weight"] =
         5;

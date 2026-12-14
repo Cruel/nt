@@ -3114,6 +3114,60 @@ const modelMorphChannelSchema = strict({
   mesh: modelIndex.max(262143),
   target: modelIndex.max(63),
 });
+const modelClipDefinitionSchema = strict({
+  duration: finiteNumber.positive(),
+  channels: z
+    .array(
+      strict({
+        node: modelIndex.max(1023),
+        property: z.enum(['translation', 'rotation', 'scale']),
+      }),
+    )
+    .max(3072),
+  morphChannels: z.array(modelMorphChannelSchema).max(65536).optional(),
+});
+const modelSmoothMsSchema = modelIndex.optional();
+const modelWorldPointSchema = strict({
+  kind: z.literal('worldPoint'),
+  position: spatialVec3Schema,
+});
+const modelStageNodeTargetSchema = strict({
+  kind: z.literal('stageNode'),
+  address: strict({
+    compositionInstances: z.array(z.array(id).min(1).max(128)).max(16),
+    terminal: z.array(id).min(1).max(128),
+  }),
+  offset: spatialVec3Schema.optional(),
+});
+const modelAnchorTargetSchema = strict({
+  kind: z.literal('anchor'),
+  anchor: id,
+  offset: spatialVec3Schema.optional(),
+});
+const modelIkTargetSchema = z.discriminatedUnion('kind', [
+  modelWorldPointSchema,
+  modelStageNodeTargetSchema,
+  modelAnchorTargetSchema,
+]);
+const modelGazeSchema = z.discriminatedUnion('kind', [
+  strict({ kind: z.literal('none'), smoothMs: modelSmoothMsSchema }),
+  strict({ kind: z.literal('activeCamera'), smoothMs: modelSmoothMsSchema }),
+  modelWorldPointSchema.extend({ smoothMs: modelSmoothMsSchema }),
+  modelStageNodeTargetSchema.extend({ smoothMs: modelSmoothMsSchema }),
+  modelAnchorTargetSchema.extend({ smoothMs: modelSmoothMsSchema }),
+]);
+const modelIkSchema = strict({
+  binding: z.union([
+    strict({ limb: z.enum(['leftArm', 'rightArm', 'leftLeg', 'rightLeg']) }),
+    strict({ start: modelIndex.max(1023), mid: modelIndex.max(1023), end: modelIndex.max(1023) }),
+  ]),
+  target: modelIkTargetSchema,
+  poleVector: spatialVec3Schema.refine((v) => Math.abs(Math.hypot(...v) - 1) <= 1e-4).optional(),
+  weight: finiteNumber.min(0).max(1).optional(),
+  twistAngleDeg: finiteNumber.optional(),
+  soften: finiteNumber.min(0).max(1).optional(),
+  smoothMs: modelSmoothMsSchema,
+});
 const modelPlaybackCatalogSchema = strict({
   nodeCount: modelIndex.min(1).max(1024),
   writableNodes: z.array(modelIndex.max(1023)).max(512),
@@ -3122,25 +3176,12 @@ const modelPlaybackCatalogSchema = strict({
   morphKeys: z
     .record(z.string().min(1), z.array(modelMorphChannelSchema).min(1).max(32768))
     .optional(),
-  clips: z
-    .array(
-      strict({
-        duration: finiteNumber.positive(),
-        channels: z
-          .array(
-            strict({
-              node: modelIndex.max(1023),
-              property: z.enum(['translation', 'rotation', 'scale']),
-            }),
-          )
-          .max(3072),
-        morphChannels: z.array(modelMorphChannelSchema).max(65536).optional(),
-      }),
-    )
-    .max(128),
+  clips: z.array(modelClipDefinitionSchema).max(128),
+  externalClips: z.record(id, z.array(modelClipDefinitionSchema).max(128)).optional(),
 });
 const modelInitialClipWireSchema = strict({
   clip: modelIndex.max(127),
+  clipAsset: assetReferenceSchema.optional(),
   loopMode: z.enum(['once', 'loop', 'ping-pong']).optional(),
   rate: finiteNumber.positive().max(64).optional(),
   paused: z.boolean().optional(),
@@ -3204,6 +3245,9 @@ const modelWireSchema = strict({
     .max(512)
     .optional(),
   morphWeights: z.record(z.string().min(1), finiteNumber.min(-4).max(4)).optional(),
+  expressionWeights: z.record(z.string().min(1), finiteNumber.min(0).max(1)).optional(),
+  gaze: modelGazeSchema.optional(),
+  ik: z.array(modelIkSchema).max(4).optional(),
 }).refine(
   ({
     excludedClips = [],
@@ -3216,6 +3260,7 @@ const modelWireSchema = strict({
     morphWeights = {},
     materialOverrides = [],
     textures = [],
+    ik = [],
   }) => {
     if (
       new Set(materialOverrides.map((entry) => entry.slot)).size !== materialOverrides.length ||
@@ -3223,6 +3268,34 @@ const modelWireSchema = strict({
     )
       return false;
     const excluded = new Set(excludedClips);
+    const ikBindings = new Set<string>();
+    for (const chain of ik) {
+      const binding = chain.binding;
+      const key =
+        'limb' in binding ? binding.limb : `${binding.start}:${binding.mid}:${binding.end}`;
+      if (ikBindings.has(key)) return false;
+      ikBindings.add(key);
+      if (!('limb' in binding)) {
+        const parents = playbackCatalog?.nodeParents;
+        const writable = playbackCatalog?.writableNodes;
+        if (!parents || !writable || new Set([binding.start, binding.mid, binding.end]).size !== 3)
+          return false;
+        if (![binding.start, binding.mid, binding.end].every((node) => writable.includes(node)))
+          return false;
+        const isAncestor = (ancestor: number, descendant: number) => {
+          const visited = new Set<number>();
+          let node: number | null = descendant;
+          while (node !== null && node < parents.length && !visited.has(node)) {
+            if (node === ancestor) return true;
+            visited.add(node);
+            node = parents[node]!;
+          }
+          return false;
+        };
+        if (!isAncestor(binding.start, binding.mid) || !isAncestor(binding.mid, binding.end))
+          return false;
+      }
+    }
     if (
       excluded.size !== excludedClips.length ||
       excludedClips.some((clip) => clip >= ozzClipCount)
@@ -3270,7 +3343,10 @@ const modelWireSchema = strict({
         playbackCatalog.writableNodes.some((node) => node >= playbackCatalog.nodeCount)
       )
         return false;
-      for (const clip of playbackCatalog.clips) {
+      for (const clip of [
+        ...playbackCatalog.clips,
+        ...Object.values(playbackCatalog.externalClips ?? {}).flat(),
+      ]) {
         if (
           (!clip.channels.length && !clip.morphChannels?.length) ||
           new Set((clip.morphChannels ?? []).map(channelKey)).size !==
@@ -3288,7 +3364,9 @@ const modelWireSchema = strict({
       const ownedChannels = new Set<string>();
       for (const entry of clips) {
         const layer = entry.layer ?? 0;
-        const definition = playbackCatalog.clips[entry.clip];
+        const definition = entry.clipAsset
+          ? playbackCatalog.externalClips?.[entry.clipAsset.id]?.[entry.clip]
+          : playbackCatalog.clips[entry.clip];
         if (
           !definition ||
           (entry.mask &&
@@ -3312,10 +3390,19 @@ const modelWireSchema = strict({
           }
         }
       }
-    } else if (nodeVisibility.length || Object.keys(morphWeights).length) {
+    } else if (
+      nodeVisibility.length ||
+      Object.keys(morphWeights).length ||
+      clips.some((entry) => entry.clipAsset)
+    ) {
       return false;
     }
-    if (clips.some((entry) => entry.clip >= ozzClipCount || excluded.has(entry.clip))) return false;
+    if (
+      clips.some(
+        (entry) => !entry.clipAsset && (entry.clip >= ozzClipCount || excluded.has(entry.clip)),
+      )
+    )
+      return false;
     if (clipKeys && Object.values(clipKeys).some((index) => index >= ozzClipCount)) return false;
     const nodeLimit = playbackCatalog ? playbackCatalog.nodeCount : 1024;
     if (nodeKeys && Object.values(nodeKeys).some((index) => index >= nodeLimit)) return false;

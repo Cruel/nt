@@ -1,4 +1,5 @@
 #include <noveltea/core/model_playback_catalog.hpp>
+#include <noveltea/core/model_ik_evaluator.hpp>
 #include <noveltea/core/prepared_model_codec.hpp>
 #include "model_ozz_conversion.hpp"
 #include <catch2/catch_test_macros.hpp>
@@ -7,6 +8,82 @@
 namespace {
 using namespace noveltea::authoring;
 using namespace noveltea::core;
+
+TEST_CASE("Ozz two-bone IK reaches model-space targets with finite local corrections",
+          "[model-ozz]")
+{
+    const auto evaluate = default_model_ik_evaluator();
+    REQUIRE(evaluate.two_bone);
+    ModelTwoBoneIkInput input{identity_matrix, identity_matrix, identity_matrix, {1, 1, 0}};
+    input.mid[12] = 1;
+    input.end[12] = 2;
+    auto result = evaluate.two_bone(input);
+    REQUIRE(result);
+    REQUIRE(result->reached);
+    const auto start = local_matrix({.rotation = result->start});
+    const auto mid = local_matrix({.position = {1, 0, 0}, .rotation = result->mid});
+    REQUIRE(start);
+    REQUIRE(mid);
+    const auto tip = transform_point(multiply(*start, *mid), {1, 0, 0});
+    REQUIRE(std::abs(tip.x - 1) < .002f);
+    REQUIRE(std::abs(tip.y - 1) < .002f);
+    REQUIRE(std::abs(tip.z) < .002f);
+
+    input.weight = 0;
+    result = evaluate.two_bone(input);
+    REQUIRE(result);
+    REQUIRE(result->start == Quaternion{});
+    REQUIRE(result->mid == Quaternion{});
+    input.weight = 1;
+    input.target = {10, 0, 0};
+    input.pole = {1, 0, 0};
+    input.soften = .5f;
+    input.twist_angle_deg = 25;
+    result = evaluate.two_bone(input);
+    REQUIRE(result);
+    REQUIRE_FALSE(result->reached);
+    REQUIRE(local_matrix({.rotation = result->start}));
+    REQUIRE(local_matrix({.rotation = result->mid}));
+    input.mid = input.start;
+    result = evaluate.two_bone(input);
+    REQUIRE(result);
+    REQUIRE_FALSE(result->reached);
+    REQUIRE(result->start == Quaternion{});
+    REQUIRE(result->mid == Quaternion{});
+    input.weight = 2;
+    REQUIRE_FALSE(evaluate.two_bone(input));
+}
+
+TEST_CASE("Ozz aim distributes bounded yaw across chest, neck and head", "[model-ozz]")
+{
+    const auto evaluate = default_model_ik_evaluator();
+    REQUIRE(evaluate.aim);
+    ModelAimInput input{};
+    input.target = {10, 0, 0};
+    for (auto& joint : input.joints)
+        joint = ModelAimJoint{
+            .joint = identity_matrix, .weight = .5f, .max_yaw_deg = 20, .max_pitch_deg = 10};
+    const auto result = evaluate.aim(input);
+    REQUIRE(result);
+    Mat4 composed = identity_matrix;
+    for (const auto& correction : *result) {
+        REQUIRE(correction);
+        const auto rotation = local_matrix({.rotation = *correction});
+        REQUIRE(rotation);
+        const auto forward = transform_vector(*rotation, {0, 0, 1});
+        REQUIRE(std::abs(std::atan2(forward.x, forward.z) - .1745329f) < .002f);
+        composed = multiply(composed, *rotation);
+    }
+    const auto forward = transform_vector(composed, {0, 0, 1});
+    REQUIRE(std::abs(std::atan2(forward.x, forward.z) - .5235988f) < .002f);
+    input.target = {};
+    const auto neutral = evaluate.aim(input);
+    REQUIRE(neutral);
+    for (const auto& correction : *neutral)
+        REQUIRE(correction == Quaternion{});
+    input.joints[0]->max_pitch_deg = 91;
+    REQUIRE_FALSE(evaluate.aim(input));
+}
 
 TEST_CASE("Prepared Ozz clips reject malformed inner archives before sampling", "[model-ozz]")
 {

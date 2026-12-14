@@ -127,6 +127,54 @@ TEST_CASE("World3D lighting defaults preserve the native and editor Save Contrac
     CHECK(noveltea::cli::compiled_project_save_contract(document) != baseline);
 }
 
+TEST_CASE("Humanoid Save Contract preserves defaults and authoritative intent",
+          "[model][save-contract]")
+{
+    auto document =
+        Json::parse(read(std::filesystem::path(NOVELTEA_SOURCE_DIR) /
+                         "editor/src/renderer/test/fixtures/compiled-project-golden/minimal.json"));
+    CHECK(noveltea::cli::compiled_project_save_contract(document) ==
+          "sc2:d10b8a2c1704d33e625412fc2e6cb69a");
+    document["stages"].push_back(Json::parse(R"({
+        "id":"world","space":"world-3d","nodes":[{"id":"prop","model":{
+          "asset":{"kind":"asset","id":"prop"},"scene":0,"ozzClipCount":0,
+          "playbackCatalog":{"nodeCount":1,"writableNodes":[0],"clips":[]}
+        }}]
+    })"));
+    auto& model = document["stages"].back()["nodes"][0]["model"];
+    const auto legacy = noveltea::cli::compiled_project_save_contract(document);
+    model["expressionWeights"] = Json::object();
+    model["ik"] = Json::array();
+    model["playbackCatalog"]["externalClips"] = Json::object();
+    CHECK(noveltea::cli::compiled_project_save_contract(document) == legacy);
+    model["gaze"] = {{"kind", "none"}};
+    const auto neutral = noveltea::cli::compiled_project_save_contract(document);
+    CHECK(neutral != legacy);
+    model["gaze"]["smoothMs"] = 250;
+    CHECK(noveltea::cli::compiled_project_save_contract(document) == neutral);
+    model["expressionWeights"]["happy"] = .5;
+    const auto expressed = noveltea::cli::compiled_project_save_contract(document);
+    CHECK(expressed != neutral);
+    model["ik"] = Json::parse(R"([{"binding":{"limb":"leftArm"},
+        "target":{"kind":"worldPoint","position":[1,2,3]}}])");
+    const auto ik = noveltea::cli::compiled_project_save_contract(document);
+    CHECK(ik != expressed);
+    auto& chain = model["ik"][0];
+    chain["weight"] = 1;
+    chain["soften"] = 1;
+    chain["twistAngleDeg"] = 0;
+    chain["smoothMs"] = 125;
+    CHECK(noveltea::cli::compiled_project_save_contract(document) == ik);
+    chain["weight"] = .5;
+    CHECK(noveltea::cli::compiled_project_save_contract(document) != ik);
+    chain["weight"] = 1;
+    model["clips"] = Json::parse(R"([{"clip":0,"clipAsset":{"kind":"asset","id":"motion"}}])");
+    const auto external = noveltea::cli::compiled_project_save_contract(document);
+    CHECK(external != ik);
+    model["clips"][0]["clipAsset"]["id"] = "other-motion";
+    CHECK(noveltea::cli::compiled_project_save_contract(document) != external);
+}
+
 TEST_CASE("Character Profile kind and blink defaults preserve the native and editor Save Contract",
           "[character][save-contract]")
 {

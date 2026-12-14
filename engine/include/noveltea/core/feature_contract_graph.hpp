@@ -35,6 +35,7 @@ collect_scene_motion_track_roots(std::span<const compiled::SceneDefinition> scen
 inline constexpr std::string_view spatial_3d_feature = "spatial-3d";
 inline constexpr std::string_view model_ozz_feature = "model-3d-ozz";
 inline constexpr std::string_view model_3d_feature = "model-3d";
+inline constexpr std::string_view model_vrm_feature = "model-3d-vrm";
 
 struct FeatureClosure {
     std::set<FeatureDependency> reachable;
@@ -124,6 +125,7 @@ private:
         bool requires_spatial_3d = false;
         bool requires_model_3d = false;
         bool requires_model_ozz = false;
+        bool requires_model_vrm = false;
         std::size_t direct_nodes = 0;
         std::map<CompositionId, std::size_t> composition_counts;
         std::set<AssetId> explicit_region_masks;

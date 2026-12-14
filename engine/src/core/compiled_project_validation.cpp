@@ -1308,6 +1308,14 @@ private:
                         if (!resource || resource->kind != AssetKind::Model)
                             error("model.asset_kind", "Model must reference a Model Asset.",
                                   location + "/model/asset");
+                        for (const auto& clip : model->initial_clips)
+                            if (clip.clip_asset) {
+                                const auto* external = asset(*clip.clip_asset);
+                                if (!external || external->kind != AssetKind::Model)
+                                    error("model.asset_kind",
+                                          "External Model Clip must reference a Model Asset.",
+                                          location + "/model/clips/clipAsset");
+                            }
                         for (const auto& [slot, texture] : model->textures) {
                             (void)slot;
                             image(texture, location + "/model/textures");

@@ -66,6 +66,48 @@ bool valid_morph_weight(double weight)
     return std::isfinite(weight) && weight >= -4.0 && weight <= 4.0;
 }
 
+bool valid_expression_weight(double weight)
+{
+    return std::isfinite(weight) && weight >= 0 && weight <= 1;
+}
+
+bool finite_vector(Vec3 v)
+{
+    return std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z);
+}
+
+template<class Target> bool valid_target(const Target& target)
+{
+    return std::visit(
+        [](const auto& value) {
+            using T = std::decay_t<decltype(value)>;
+            if constexpr (std::is_same_v<T, ModelWorldPointTarget>)
+                return finite_vector(value.position);
+            else if constexpr (std::is_same_v<T, ModelStageNodeTarget>)
+                return valid_stage_node_address(value.address) &&
+                       (!value.offset || finite_vector(*value.offset));
+            else if constexpr (std::is_same_v<T, ModelAnchorTarget>)
+                return !value.offset || finite_vector(*value.offset);
+            else
+                return true;
+        },
+        target);
+}
+
+const ModelClipDefinition* find_clip_definition(const ModelPlaybackCatalog& catalog,
+                                                const ModelClipRequest& request)
+{
+    if (request.clip_asset) {
+        const auto found = catalog.external_clips.find(*request.clip_asset);
+        if (found == catalog.external_clips.end() || request.clip >= found->second.size())
+            return nullptr;
+        return &found->second[request.clip];
+    }
+    if (request.clip >= catalog.clips.size() || catalog.excluded.contains(request.clip))
+        return nullptr;
+    return &catalog.clips[request.clip];
+}
+
 Vec3 lerp_vector(Vec3 a, Vec3 b, float t)
 {
     return {std::lerp(a.x, b.x, t), std::lerp(a.y, b.y, t), std::lerp(a.z, b.z, t)};
@@ -197,6 +239,37 @@ bool channels_overlap(const ModelClipDefinition& clip, const ModelLayerCrossfade
 
 } // namespace
 
+bool valid_model_gaze(const ModelAuthoritativeGaze& target) { return valid_target(target); }
+
+bool valid_model_ik_chains(std::span<const ModelIkChain> chains)
+{
+    if (chains.size() > model_ik_chain_limit)
+        return false;
+    for (std::size_t i = 0; i < chains.size(); ++i) {
+        const auto& chain = chains[i];
+        if (!valid_target(chain.target) || !valid_expression_weight(chain.weight) ||
+            !valid_expression_weight(chain.soften) || !std::isfinite(chain.twist_angle_deg) ||
+            (chain.pole &&
+             (!finite_vector(*chain.pole) ||
+              std::abs(std::hypot(chain.pole->x, chain.pole->y, chain.pole->z) - 1.f) > 1e-4f)))
+            return false;
+        if (const auto* limb = std::get_if<ModelHumanoidLimb>(&chain.binding)) {
+            if (*limb > ModelHumanoidLimb::RightLeg)
+                return false;
+        } else if (const auto* nodes = std::get_if<ModelIkNodes>(&chain.binding)) {
+            if (nodes->start >= model_limits::asset_nodes ||
+                nodes->mid >= model_limits::asset_nodes ||
+                nodes->end >= model_limits::asset_nodes || nodes->start == nodes->mid ||
+                nodes->start == nodes->end || nodes->mid == nodes->end)
+                return false;
+        }
+        for (std::size_t j = 0; j < i; ++j)
+            if (chain.binding == chains[j].binding)
+                return false;
+    }
+    return true;
+}
+
 bool valid_model_morph_track(const ModelMorphTrack& track)
 {
     if (!valid_morph_channel({track.mesh, track.target}) ||
@@ -264,14 +337,15 @@ DiagnosticResult<ModelEntryId> ModelPlayback::play(const ModelPlaybackCatalog& c
                                                    const ModelPlaybackSampleSource* source)
 {
     using Result = DiagnosticResult<ModelEntryId>;
-    if (request.clip >= catalog.clips.size() || catalog.excluded.contains(request.clip))
+    const auto* definition = find_clip_definition(catalog, request);
+    if (!definition)
         return Result::failure({"model.clip_unavailable", "Unknown or excluded Model Clip."});
-    const auto& incoming = catalog.clips[request.clip];
-    if (fade_ms > 10000 || request.layer >= model_layer_count ||
-        request.clock > ModelClock::Ambient || request.loop > MotionTrackLoop::PingPong ||
-        !std::isfinite(request.rate) || request.rate <= 0 || request.rate > 64.0 ||
-        !std::isfinite(incoming.duration) || incoming.duration <= 0 ||
-        incoming.duration > std::numeric_limits<float>::max() ||
+    const auto& incoming = *definition;
+    if (request.clip >= model_limits::clips || fade_ms > 10000 ||
+        request.layer >= model_layer_count || request.clock > ModelClock::Ambient ||
+        request.loop > MotionTrackLoop::PingPong || !std::isfinite(request.rate) ||
+        request.rate <= 0 || request.rate > 64.0 || !std::isfinite(incoming.duration) ||
+        incoming.duration <= 0 || incoming.duration > std::numeric_limits<float>::max() ||
         (incoming.channels.empty() && incoming.morph_channels.empty()) || m_last_id == UINT64_MAX)
         return Result::failure(
             {"model.invalid_playback", "Invalid Model Clip or playback policy."});
@@ -434,6 +508,63 @@ bool ModelPlayback::set_node_visibility(const ModelPlaybackCatalog& catalog, std
     return true;
 }
 
+bool ModelPlayback::set_expression_weight(std::string expression, std::optional<double> weight)
+{
+    if (expression.empty() || (weight && !valid_expression_weight(*weight)))
+        return false;
+    if (weight)
+        m_expression_weights.insert_or_assign(std::move(expression), *weight);
+    else
+        m_expression_weights.erase(expression);
+    return true;
+}
+
+bool ModelPlayback::set_gaze(std::optional<ModelGazeIntent> intent)
+{
+    if (!intent) {
+        m_gaze.reset();
+        m_gaze_smooth_ms.reset();
+        m_pointer_gaze.reset();
+        return true;
+    }
+    if (!valid_target(intent->target))
+        return false;
+    if (std::holds_alternative<ModelGazePointer>(intent->target)) {
+        m_pointer_gaze = std::move(intent);
+        return true;
+    }
+    std::visit(
+        [&](const auto& target) {
+            using T = std::decay_t<decltype(target)>;
+            if constexpr (!std::is_same_v<T, ModelGazePointer>)
+                m_gaze = target;
+        },
+        intent->target);
+    m_gaze_smooth_ms = intent->smooth_ms;
+    return true;
+}
+
+bool ModelPlayback::set_ik(std::vector<ModelIkIntent> intents)
+{
+    if (intents.size() > model_ik_chain_limit)
+        return false;
+    std::vector<ModelIkChain> chains;
+    for (const auto& intent : intents)
+        chains.push_back(intent.chain);
+    if (!valid_model_ik_chains(chains))
+        return false;
+    m_ik = std::move(intents);
+    return true;
+}
+
+void ModelPlayback::snap_humanoid_disposable() noexcept
+{
+    m_pointer_gaze.reset();
+    m_gaze_smooth_ms.reset();
+    for (auto& intent : m_ik)
+        intent.smooth_ms.reset();
+}
+
 bool ModelPlayback::pause(ModelEntryId id, bool paused)
 {
     auto it = m_entries.find(id);
@@ -498,8 +629,11 @@ bool ModelPlayback::advance(double gameplay, double ambient)
 }
 bool ModelPlayback::skip()
 {
-    bool changed = !m_crossfades.empty();
+    bool changed =
+        !m_crossfades.empty() || m_pointer_gaze || m_gaze_smooth_ms ||
+        std::ranges::any_of(m_ik, [](const auto& intent) { return intent.smooth_ms.has_value(); });
     snap_crossfades();
+    snap_humanoid_disposable();
     for (auto& [id, e] : m_entries)
         if (e.request.loop == MotionTrackLoop::Once && e.elapsed != e.definition.duration) {
             e.elapsed = e.definition.duration;
@@ -516,11 +650,13 @@ std::optional<double> ModelPlayback::time(ModelEntryId id) const
     return e.elapsed > e.definition.duration ? 2 * e.definition.duration - e.elapsed : e.elapsed;
 }
 
-std::optional<ModelEntryId> ModelPlayback::find_clip(std::uint32_t clip,
-                                                     std::uint8_t layer) const noexcept
+std::optional<ModelEntryId>
+ModelPlayback::find_clip(std::uint32_t clip, std::uint8_t layer,
+                         const std::optional<AssetId>& asset) const noexcept
 {
     for (const auto& [id, entry] : m_entries)
-        if (entry.request.clip == clip && entry.request.layer == layer)
+        if (entry.request.clip == clip && entry.request.layer == layer &&
+            entry.request.clip_asset == asset)
             return id;
     return std::nullopt;
 }
@@ -550,6 +686,10 @@ SavedModelPlayback ModelPlayback::save_snapshot() const
     saved.layers = m_layers;
     saved.morph_weights = m_morph_weights;
     saved.node_visibility = m_node_visibility;
+    saved.expression_weights = m_expression_weights;
+    saved.gaze = m_gaze;
+    for (const auto& intent : m_ik)
+        saved.ik.push_back(intent.chain);
     return saved;
 }
 
@@ -698,6 +838,16 @@ DiagnosticResult<ModelPlayback> ModelPlayback::restore(const SavedModelPlayback&
             return invalid("Invalid saved Model visibility override.");
         restored.m_node_visibility.emplace(node, visible);
     }
+    for (const auto& [name, weight] : saved.expression_weights)
+        if (!restored.set_expression_weight(name, weight))
+            return invalid("Invalid saved Model expression weight.");
+    if (saved.gaze && !valid_model_gaze(*saved.gaze))
+        return invalid("Invalid saved Model gaze target.");
+    restored.m_gaze = saved.gaze;
+    if (!valid_model_ik_chains(saved.ik))
+        return invalid("Invalid saved Model IK chains.");
+    for (const auto& chain : saved.ik)
+        restored.m_ik.push_back({chain});
     return Result::success(std::move(restored));
 }
 
@@ -708,11 +858,11 @@ DiagnosticResult<void> ModelPlayback::validate(const ModelPlaybackCatalog& catal
         if (!valid_layer_mask(catalog, settings))
             return Result::failure({"model.locked_node", "Saved Model layer has an invalid mask."});
     for (const auto& [id, entry] : m_entries) {
-        if (entry.request.clip >= catalog.clips.size() ||
-            catalog.excluded.contains(entry.request.clip))
+        const auto* definition = find_clip_definition(catalog, entry.request);
+        if (!definition)
             return Result::failure(
                 {"model.clip_unavailable", "Saved Model Clip is unknown or excluded."});
-        if (!(entry.definition == catalog.clips[entry.request.clip]))
+        if (!(entry.definition == *definition))
             return Result::failure(
                 {"model.stale_playback", "Saved Model Clip no longer matches the Model."});
         for (const auto channel : entry.definition.channels)
@@ -746,6 +896,19 @@ DiagnosticResult<void> ModelPlayback::validate(const ModelPlaybackCatalog& catal
         if (node >= catalog.writable.size() || !catalog.writable[node])
             return Result::failure(
                 {"model.locked_node", "Saved Model visibility targets a locked node."});
+    for (const auto& intent : m_ik) {
+        const auto* nodes = std::get_if<ModelIkNodes>(&intent.chain.binding);
+        if (!nodes)
+            continue;
+        for (const auto node : {nodes->start, nodes->mid, nodes->end})
+            if (node >= catalog.writable.size() || !catalog.writable[node])
+                return Result::failure({"model.locked_node", "Model IK targets a locked node."});
+        const auto mid = model_tracking_ancestry(catalog, nodes->mid);
+        const auto end = model_tracking_ancestry(catalog, nodes->end);
+        if (!mid || !end || !mid->contains(nodes->start) || !end->contains(nodes->mid))
+            return Result::failure(
+                {"model.invalid_ik", "Model IK nodes must form an ancestral chain."});
+    }
     return Result::success();
 }
 
@@ -777,7 +940,7 @@ ModelPlayback::compose_clip_layer(const PreparedModel& model, const ModelClipEva
                              const std::set<std::uint32_t>& included) {
         if (entry.definition.channels.empty())
             return true;
-        if (!evaluate || entry.request.clip >= model.clips.size())
+        if (entry.request.clip_asset || !evaluate || entry.request.clip >= model.clips.size())
             return false;
         auto values = evaluate(model.clips[entry.request.clip], model.nodes.size(),
                                static_cast<float>(sampled_time(entry)));
@@ -855,7 +1018,7 @@ std::optional<ModelMorphPose> ModelPlayback::compose_morph_layer(
                              const std::set<std::uint32_t>& masked_meshes) {
         if (entry.definition.morph_channels.empty())
             return true;
-        if (entry.request.clip >= tracks.size())
+        if (entry.request.clip_asset || entry.request.clip >= tracks.size())
             return false;
         std::set<ModelMorphChannel> sampled;
         for (const auto& track : tracks[entry.request.clip]) {

@@ -494,12 +494,15 @@ Result<SaveState, Diagnostics> make_save_state(const CompiledProject& project,
         }
     }
     for (const auto& [key, playback] : session.m_model_playback) {
+        auto snapshot = playback.save_snapshot();
+        if (snapshot.empty())
+            continue;
         auto owner = save_presentation_owner(session, frame_ids, key.mount.owner);
         if (!owner)
             return Result<SaveState, Diagnostics>::failure(owner.error());
         if (*owner.value_if()) {
             SavedStageNodeKey saved_key{**owner.value_if(), key.mount.slot, key.address};
-            if (!save.model_playback.emplace(std::move(saved_key), playback.save_snapshot()).second)
+            if (!save.model_playback.emplace(std::move(saved_key), std::move(snapshot)).second)
                 return Result<SaveState, Diagnostics>::failure(
                     {Diagnostic{.code = "spatial.duplicate_saved_key",
                                 .message = "Duplicate saved Model playback key"}});

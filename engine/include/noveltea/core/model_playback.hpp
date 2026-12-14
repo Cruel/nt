@@ -16,6 +16,71 @@
 
 namespace noveltea::core {
 
+inline constexpr std::size_t model_ik_chain_limit = 4;
+
+struct ModelWorldPointTarget {
+    Vec3 position;
+    bool operator==(const ModelWorldPointTarget&) const = default;
+};
+struct ModelStageNodeTarget {
+    StageNodeAddress address;
+    std::optional<Vec3> offset = std::nullopt;
+    bool operator==(const ModelStageNodeTarget&) const = default;
+};
+struct ModelAnchorTarget {
+    RoomAnchorId anchor;
+    std::optional<Vec3> offset = std::nullopt;
+    bool operator==(const ModelAnchorTarget&) const = default;
+};
+struct ModelGazeNone {
+    bool operator==(const ModelGazeNone&) const = default;
+};
+struct ModelGazeActiveCamera {
+    bool operator==(const ModelGazeActiveCamera&) const = default;
+};
+struct ModelGazePointer {
+    bool operator==(const ModelGazePointer&) const = default;
+};
+using ModelIkTarget = std::variant<ModelWorldPointTarget, ModelStageNodeTarget, ModelAnchorTarget>;
+using ModelAuthoritativeGaze =
+    std::variant<ModelGazeNone, ModelGazeActiveCamera, ModelWorldPointTarget, ModelStageNodeTarget,
+                 ModelAnchorTarget>;
+using ModelGazeTarget = std::variant<ModelGazeNone, ModelGazeActiveCamera, ModelWorldPointTarget,
+                                     ModelStageNodeTarget, ModelAnchorTarget, ModelGazePointer>;
+struct ModelGazeIntent {
+    ModelGazeTarget target;
+    std::optional<std::uint32_t> smooth_ms = std::nullopt;
+    bool operator==(const ModelGazeIntent&) const = default;
+};
+enum class ModelHumanoidLimb : std::uint8_t {
+    LeftArm,
+    RightArm,
+    LeftLeg,
+    RightLeg
+};
+struct ModelIkNodes {
+    std::uint32_t start, mid, end;
+    bool operator==(const ModelIkNodes&) const = default;
+};
+using ModelIkBinding = std::variant<ModelHumanoidLimb, ModelIkNodes>;
+struct ModelIkChain {
+    ModelIkBinding binding;
+    ModelIkTarget target;
+    // When absent, the resolved humanoid/rest chain supplies an anatomical pole.
+    std::optional<Vec3> pole = std::nullopt;
+    float weight = 1;
+    float twist_angle_deg = 0;
+    float soften = 1;
+    bool operator==(const ModelIkChain&) const = default;
+};
+struct ModelIkIntent {
+    ModelIkChain chain;
+    std::optional<std::uint32_t> smooth_ms = std::nullopt;
+    bool operator==(const ModelIkIntent&) const = default;
+};
+[[nodiscard]] bool valid_model_gaze(const ModelAuthoritativeGaze& target);
+[[nodiscard]] bool valid_model_ik_chains(std::span<const ModelIkChain> chains);
+
 enum class ModelProperty {
     Translation,
     Rotation,
@@ -65,6 +130,9 @@ struct ModelPlaybackCatalog {
     std::map<std::string, std::set<ModelMorphChannel>> morph_keys = {};
     // Non-reconstructible pose ancestry cannot drive gameplay Input Regions.
     std::set<std::uint32_t> blocked_tracking_nodes = {};
+    // External definitions are resolved against this occurrence, never against
+    // the embedded clip index space of the Model.
+    std::map<AssetId, std::vector<ModelClipDefinition>> external_clips = {};
     bool operator==(const ModelPlaybackCatalog&) const = default;
 };
 
@@ -109,6 +177,7 @@ struct ModelClipRequest {
     std::uint8_t layer = 0;
     // Submission-only settings; the active layer owns the durable policy.
     std::optional<ModelLayerSettings> layer_settings = std::nullopt;
+    std::optional<AssetId> clip_asset = std::nullopt;
     bool operator==(const ModelClipRequest&) const = default;
 };
 
@@ -154,6 +223,15 @@ struct SavedModelPlayback {
     std::map<std::uint8_t, ModelLayerSettings> layers = {};
     std::map<std::string, double> morph_weights = {};
     std::map<std::uint32_t, bool> node_visibility = {};
+    std::map<std::string, double> expression_weights = {};
+    std::optional<ModelAuthoritativeGaze> gaze = std::nullopt;
+    std::vector<ModelIkChain> ik = {};
+    [[nodiscard]] bool empty() const noexcept
+    {
+        return last_id == 0 && entries.empty() && overrides.empty() && layers.empty() &&
+               morph_weights.empty() && node_visibility.empty() && expression_weights.empty() &&
+               !gaze && ik.empty();
+    }
     bool operator==(const SavedModelPlayback&) const = default;
 };
 
@@ -168,6 +246,10 @@ public:
                                         std::optional<double> weight);
     [[nodiscard]] bool set_node_visibility(const ModelPlaybackCatalog& catalog, std::uint32_t node,
                                            std::optional<bool> visible);
+    [[nodiscard]] bool set_expression_weight(std::string expression, std::optional<double> weight);
+    [[nodiscard]] bool set_gaze(std::optional<ModelGazeIntent> intent);
+    [[nodiscard]] bool set_ik(std::vector<ModelIkIntent> intents);
+    void snap_humanoid_disposable() noexcept;
     [[nodiscard]] bool pause(ModelEntryId id, bool paused);
     [[nodiscard]] bool seek(ModelEntryId id, double seconds);
     [[nodiscard]] bool stop(ModelEntryId id);
@@ -203,20 +285,27 @@ public:
     compose_steps(const ModelPlaybackSampleSource& source,
                   std::span<const ModelPoseCompositionStep> steps, bool visual = false) const;
     [[nodiscard]] std::optional<double> time(ModelEntryId id) const;
-    [[nodiscard]] std::optional<ModelEntryId> find_clip(std::uint32_t clip,
-                                                        std::uint8_t layer = 0) const noexcept;
+    [[nodiscard]] std::optional<ModelEntryId>
+    find_clip(std::uint32_t clip, std::uint8_t layer = 0,
+              const std::optional<AssetId>& asset = std::nullopt) const noexcept;
     [[nodiscard]] const auto& entries() const { return m_entries; }
     [[nodiscard]] const auto& overrides() const { return m_overrides; }
     [[nodiscard]] const auto& layers() const { return m_layers; }
     [[nodiscard]] const auto& morph_weights() const { return m_morph_weights; }
     [[nodiscard]] const auto& node_visibility() const { return m_node_visibility; }
+    [[nodiscard]] const auto& expression_weights() const { return m_expression_weights; }
+    [[nodiscard]] const auto& gaze() const { return m_gaze; }
+    [[nodiscard]] const auto& pointer_gaze() const { return m_pointer_gaze; }
+    [[nodiscard]] const auto& gaze_smooth_ms() const { return m_gaze_smooth_ms; }
+    [[nodiscard]] const auto& ik() const { return m_ik; }
     [[nodiscard]] const auto& crossfades() const { return m_crossfades; }
     void snap_crossfades() noexcept { m_crossfades.clear(); }
     [[nodiscard]] std::uint64_t last_id() const noexcept { return m_last_id; }
     [[nodiscard]] bool empty() const noexcept
     {
         return m_entries.empty() && m_overrides.empty() && m_layers.empty() &&
-               m_morph_weights.empty() && m_node_visibility.empty();
+               m_morph_weights.empty() && m_node_visibility.empty() &&
+               m_expression_weights.empty() && !m_gaze && !m_pointer_gaze && m_ik.empty();
     }
     [[nodiscard]] SavedModelPlayback save_snapshot() const;
     [[nodiscard]] static DiagnosticResult<ModelPlayback> restore(const SavedModelPlayback& saved);
@@ -231,6 +320,11 @@ private:
     std::map<std::uint8_t, ModelLayerSettings> m_layers;
     std::map<std::string, double> m_morph_weights;
     std::map<std::uint32_t, bool> m_node_visibility;
+    std::map<std::string, double> m_expression_weights;
+    std::optional<ModelAuthoritativeGaze> m_gaze;
+    std::vector<ModelIkIntent> m_ik;
+    std::optional<ModelGazeIntent> m_pointer_gaze;
+    std::optional<std::uint32_t> m_gaze_smooth_ms;
     // Disposable, intentionally absent from SavedModelPlayback.
     std::map<ModelEntryId, ModelLayerCrossfade> m_crossfades;
 };

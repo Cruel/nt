@@ -378,10 +378,12 @@ set(NOVELTEA_MODULE_FILES_noveltea_engine
     engine/src/core/editor_asset_profiler_service.hpp
     engine/src/core/editor_asset_profiler_json.cpp
     engine/include/noveltea/core/model_ozz_evaluator.hpp
+    engine/include/noveltea/core/model_ik_evaluator.hpp
     engine/src/core/editor_asset_profiler_json.hpp
     engine/src/core/editor_playback_expectations.cpp
     engine/src/core/editor_runtime_protocol.cpp
     engine/src/core/model_ozz_evaluator.cpp
+    engine/src/core/model_ik_evaluator.cpp
     engine/src/devtools/imgui_bgfx.cpp
     engine/src/devtools/imgui_bgfx.hpp
     engine/src/engine.cpp

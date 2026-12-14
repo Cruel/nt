@@ -214,21 +214,40 @@ std::string compiled_project_save_contract(const nlohmann::json& compiled_projec
                             node.at(kind).erase(key);
             if (node.contains("model")) {
                 auto& model = node.at("model");
-                for (const auto* key : {"morphWeights", "nodeVisibility", "materialOverrides"})
+                for (const auto* key : {"morphWeights", "nodeVisibility", "materialOverrides",
+                                        "expressionWeights", "ik"})
                     if (model.contains(key) && model.at(key).empty())
                         model.erase(key);
+                if (model.contains("gaze"))
+                    model.at("gaze").erase("smoothMs");
+                if (model.contains("ik"))
+                    for (auto& chain : model.at("ik")) {
+                        chain.erase("smoothMs");
+                        if (chain.value("weight", 1.0) == 1.0)
+                            chain.erase("weight");
+                        if (chain.value("twistAngleDeg", 0.0) == 0.0)
+                            chain.erase("twistAngleDeg");
+                        if (chain.value("soften", 1.0) == 1.0)
+                            chain.erase("soften");
+                    }
                 if (model.contains("nodeVisibility"))
                     std::sort(
                         model.at("nodeVisibility").begin(), model.at("nodeVisibility").end(),
                         [](const auto& a, const auto& b) { return a.at("node") < b.at("node"); });
                 if (model.contains("playbackCatalog")) {
                     auto& catalog = model.at("playbackCatalog");
-                    for (const auto* key : {"morphChannels", "morphKeys"})
+                    for (const auto* key : {"morphChannels", "morphKeys", "externalClips"})
                         if (catalog.contains(key) && catalog.at(key).empty())
                             catalog.erase(key);
                     for (auto& clip : catalog.at("clips"))
                         if (clip.contains("morphChannels") && clip.at("morphChannels").empty())
                             clip.erase("morphChannels");
+                    if (catalog.contains("externalClips"))
+                        for (auto& clips : catalog.at("externalClips"))
+                            for (auto& clip : clips)
+                                if (clip.contains("morphChannels") &&
+                                    clip.at("morphChannels").empty())
+                                    clip.erase("morphChannels");
                 }
                 if (model.contains("clips")) {
                     std::set<unsigned> layer_policies;

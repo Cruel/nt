@@ -479,6 +479,8 @@ struct SaveState {
     SavedStageFeatureState stage_features;
     SavedStageMotionState stage_motion;
     SavedModelMotionPhases model_motion_phases;
+    // Raw Model desired playback, expression weights and authoritative gaze/IK.
+    // Pointer gaze, damping and semantic Character loop phases are disposable.
     SavedModelPlaybackState model_playback;
     SavedStageCompositionInputs stage_composition_inputs;
     std::vector<SavedMotionSelection> motion_selections;

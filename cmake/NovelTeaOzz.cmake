@@ -36,7 +36,9 @@ if(NOT CMAKE_CROSSCOMPILING AND NOT ANDROID AND NOT EMSCRIPTEN)
 endif()
 
 # Runtime Ozz clip evaluator adapter shared by host conversion and isolated probes.
-add_library(noveltea_model_ozz STATIC EXCLUDE_FROM_ALL engine/src/core/model_ozz_evaluator.cpp)
+add_library(noveltea_model_ozz STATIC EXCLUDE_FROM_ALL
+    engine/src/core/model_ozz_evaluator.cpp
+    engine/src/core/model_ik_evaluator.cpp)
 target_include_directories(noveltea_model_ozz PUBLIC engine/include)
 target_compile_definitions(noveltea_model_ozz PRIVATE NOVELTEA_ENABLE_OZZ_ANIMATION=1)
 target_link_libraries(noveltea_model_ozz PRIVATE ozz_animation)

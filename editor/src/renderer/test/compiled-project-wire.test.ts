@@ -284,6 +284,72 @@ it('keeps default Model layer fields sparse in the Save Contract and validates w
   expect(() => wire({ clips: [{ clip: 0 }, { clip: 0, layer: 2 }] })).not.toThrow();
 });
 
+it('admits typed humanoid Model wire intents without admitting disposable pointer gaze', () => {
+  const asset = { kind: 'asset', id: 'prop' };
+  const external = { kind: 'asset', id: 'motion' };
+  const chain = {
+    binding: { start: 0, mid: 1, end: 2 },
+    target: { kind: 'worldPoint', position: [1, 2, 3] },
+    poleVector: [0, 1, 0],
+    smoothMs: 100,
+  };
+  const model = {
+    asset,
+    scene: 0,
+    structureHash: 'a'.repeat(64),
+    ozzClipCount: 0,
+    playbackCatalog: {
+      nodeCount: 3,
+      writableNodes: [0, 1, 2],
+      nodeParents: [null, 0, 1],
+      clips: [],
+      externalClips: { motion: [{ duration: 1, channels: [{ node: 0, property: 'rotation' }] }] },
+    },
+    clips: [{ clip: 0, clipAsset: external }],
+    expressionWeights: { happy: 0.5 },
+    gaze: { kind: 'activeCamera', smoothMs: 60 },
+    ik: [chain],
+  };
+  const wire = (override: Record<string, unknown>) => ({
+    ...minimalGolden,
+    resources: {
+      ...minimalGolden.resources,
+      assets: [asset, external].map(({ id }) => ({
+        id,
+        kind: 'model',
+        aliases: [],
+        path: `assets/.prepared-models/${id}/model.ntpm`,
+      })),
+    },
+    stages: [
+      {
+        id: 'world',
+        space: 'world-3d',
+        nodes: [{ id: 'prop', model: { ...model, ...override } }],
+      },
+    ],
+    roomStageMounts: { start: [] },
+  });
+  expect(compiledProjectWireSchema.safeParse(wire({})).success).toBe(true);
+  expect(compiledProjectWireSchema.safeParse(wire({ gaze: { kind: 'pointer' } })).success).toBe(
+    false,
+  );
+  expect(
+    compiledProjectWireSchema.safeParse(wire({ expressionWeights: { happy: 1.1 } })).success,
+  ).toBe(false);
+  expect(compiledProjectWireSchema.safeParse(wire({ ik: [chain, chain] })).success).toBe(false);
+  expect(
+    compiledProjectWireSchema.safeParse(wire({ ik: [{ ...chain, poleVector: [0, 2, 0] }] }))
+      .success,
+  ).toBe(false);
+  expect(
+    compiledProjectWireSchema.safeParse(
+      wire({ ik: [{ ...chain, binding: { start: 2, mid: 1, end: 0 } }] }),
+    ).success,
+  ).toBe(false);
+  expect(compiledProjectWireSchema.safeParse(wire({ clips: [{ clip: 0 }] })).success).toBe(false);
+});
+
 it('normalizes default Model command timing without dropping layer policy resets', () => {
   const command = {
     kind: 'model-playback',

@@ -157,14 +157,172 @@ std::optional<Id> reference_field(Decoder& decoder, const Json& value, const std
                 : std::nullopt;
 }
 
+std::optional<StageNodeAddress> stage_address(Decoder& decoder, const Json& value,
+                                              const std::string& path);
+
+std::optional<ModelGazeIntent> model_gaze(Decoder& decoder, const Json& value,
+                                          const std::string& path, bool allow_damping)
+{
+    if (!value.is_object()) {
+        decoder.error(k_code_type, "Expected Model gaze target.", path);
+        return std::nullopt;
+    }
+    const auto* kind_value = decoder.member(value, "kind", path);
+    const auto kind =
+        kind_value ? decoder.string(*kind_value, pointer_child(path, "kind")) : std::nullopt;
+    if (!kind)
+        return std::nullopt;
+    ModelGazeIntent result;
+    if (*kind == "none" || *kind == "activeCamera") {
+        decoder.object(value, path, {"kind", "smoothMs"});
+        if (*kind == "activeCamera")
+            result.target = ModelGazeActiveCamera{};
+    } else if (*kind == "worldPoint") {
+        decoder.object(value, path, {"kind", "position", "smoothMs"});
+        const auto* position = decoder.member(value, "position", path);
+        if (!position)
+            return std::nullopt;
+        result.target =
+            ModelWorldPointTarget{vector3(decoder, *position, pointer_child(path, "position"))};
+    } else if (*kind == "stageNode" || *kind == "anchor") {
+        std::optional<Vec3> offset;
+        if (const auto* item = field(value, "offset"))
+            offset = vector3(decoder, *item, pointer_child(path, "offset"));
+        if (*kind == "stageNode") {
+            decoder.object(value, path, {"kind", "address", "offset", "smoothMs"});
+            const auto* item = decoder.member(value, "address", path);
+            const auto address =
+                item ? stage_address(decoder, *item, pointer_child(path, "address")) : std::nullopt;
+            if (!address)
+                return std::nullopt;
+            result.target = ModelStageNodeTarget{*address, offset};
+        } else {
+            decoder.object(value, path, {"kind", "anchor", "offset", "smoothMs"});
+            const auto* item = decoder.member(value, "anchor", path);
+            const auto anchor = item
+                                    ? decoder.id<RoomAnchorId>(*item, pointer_child(path, "anchor"))
+                                    : std::nullopt;
+            if (!anchor)
+                return std::nullopt;
+            result.target = ModelAnchorTarget{*anchor, offset};
+        }
+    } else {
+        decoder.error(k_code_variant, "Invalid authoritative Model gaze target.", path);
+        return std::nullopt;
+    }
+    if (const auto* damping = field(value, "smoothMs")) {
+        if (!allow_damping)
+            decoder.error(k_code_type, "Damping belongs to the Model IK intent.", path);
+        else
+            result.smooth_ms =
+                decoder.unsigned_integer<std::uint32_t>(*damping, pointer_child(path, "smoothMs"));
+    }
+    return result;
+}
+
+std::optional<ModelIkIntent> model_ik(Decoder& decoder, const Json& value, const std::string& path)
+{
+    if (!decoder.object(
+            value, path,
+            {"binding", "target", "poleVector", "weight", "twistAngleDeg", "soften", "smoothMs"}))
+        return std::nullopt;
+    const auto* binding = decoder.member(value, "binding", path);
+    const auto* target = decoder.member(value, "target", path);
+    if (!binding || !target)
+        return std::nullopt;
+    ModelIkIntent result;
+    const auto bp = pointer_child(path, "binding");
+    if (const auto* limb = field(*binding, "limb")) {
+        decoder.object(*binding, bp, {"limb"});
+        const auto parsed =
+            decoder.enumeration<ModelHumanoidLimb>(*limb, pointer_child(bp, "limb"),
+                                                   {{"leftArm", ModelHumanoidLimb::LeftArm},
+                                                    {"rightArm", ModelHumanoidLimb::RightArm},
+                                                    {"leftLeg", ModelHumanoidLimb::LeftLeg},
+                                                    {"rightLeg", ModelHumanoidLimb::RightLeg}});
+        if (!parsed)
+            return std::nullopt;
+        result.chain.binding = *parsed;
+    } else {
+        if (!decoder.object(*binding, bp, {"start", "mid", "end"}))
+            return std::nullopt;
+        const auto index = [&](const char* name) -> std::optional<std::uint32_t> {
+            const auto* item = decoder.member(*binding, name, bp);
+            return item ? decoder.unsigned_integer<std::uint32_t>(*item, pointer_child(bp, name))
+                        : std::nullopt;
+        };
+        const auto start = index("start"), mid = index("mid"), end = index("end");
+        if (!start || !mid || !end)
+            return std::nullopt;
+        result.chain.binding = ModelIkNodes{*start, *mid, *end};
+    }
+    const auto tp = pointer_child(path, "target");
+    const auto parsed = model_gaze(decoder, *target, tp, false);
+    if (!parsed)
+        return std::nullopt;
+    if (!std::visit(
+            [&](const auto& item) {
+                using T = std::decay_t<decltype(item)>;
+                if constexpr (std::is_same_v<T, ModelWorldPointTarget> ||
+                              std::is_same_v<T, ModelStageNodeTarget> ||
+                              std::is_same_v<T, ModelAnchorTarget>) {
+                    result.chain.target = item;
+                    return true;
+                }
+                return false;
+            },
+            parsed->target)) {
+        decoder.error(k_code_variant, "Model IK requires a spatial target.", tp);
+        return std::nullopt;
+    }
+    if (const auto* pole = field(value, "poleVector"))
+        result.chain.pole = vector3(decoder, *pole, pointer_child(path, "poleVector"));
+    const auto ratio_field = [&](const char* key) {
+        const auto* item = field(value, key);
+        if (!item)
+            return 1.f;
+        const auto p = pointer_child(path, key);
+        const auto parsed = decoder.finite_number(*item, p);
+        if (!parsed || *parsed < 0 || *parsed > 1) {
+            decoder.error(k_code_number, "Model IK ratio must be in [0, 1].", p);
+            return 1.f;
+        }
+        return static_cast<float>(*parsed);
+    };
+    result.chain.weight = ratio_field("weight");
+    result.chain.twist_angle_deg = number_field(decoder, value, path, "twistAngleDeg", 0);
+    result.chain.soften = ratio_field("soften");
+    if (const auto* damping = field(value, "smoothMs"))
+        result.smooth_ms =
+            decoder.unsigned_integer<std::uint32_t>(*damping, pointer_child(path, "smoothMs"));
+    return result;
+}
+
 std::optional<Model> decode_model(Decoder& decoder, const Json& value, const std::string& path)
 {
     if (!decoder.object(value, path,
-                        {"asset", "scene", "roots", "rootTransformMode", "nodeOverrides",
-                         "textures", "excludedClips", "ozzClipCount", "structureHash",
-                         "playbackCatalog", "clips", "clipKeys", "nodeKeys", "activeNodeCount",
-                         "castShadows", "receiveShadows", "nodeVisibility", "morphWeights",
-                         "materialOverrides"}))
+                        {"asset",
+                         "scene",
+                         "roots",
+                         "rootTransformMode",
+                         "nodeOverrides",
+                         "textures",
+                         "excludedClips",
+                         "ozzClipCount",
+                         "structureHash",
+                         "playbackCatalog",
+                         "clips",
+                         "clipKeys",
+                         "nodeKeys",
+                         "activeNodeCount",
+                         "castShadows",
+                         "receiveShadows",
+                         "nodeVisibility",
+                         "morphWeights",
+                         "materialOverrides",
+                         "expressionWeights",
+                         "gaze",
+                         "ik"}))
         return std::nullopt;
     auto asset = reference_field<AssetId>(decoder, value, path, "asset", "asset", true);
     const auto* scene_value = decoder.member(value, "scene", path);
@@ -337,7 +495,7 @@ std::optional<Model> decode_model(Decoder& decoder, const Json& value, const std
         const auto cp = pointer_child(path, "playbackCatalog");
         if (decoder.object(*catalog_value, cp,
                            {"nodeCount", "writableNodes", "clips", "nodeParents", "morphChannels",
-                            "morphKeys"})) {
+                            "morphKeys", "externalClips"})) {
             const auto* count_v = decoder.member(*catalog_value, "nodeCount", cp);
             const auto* writable_v = decoder.member(*catalog_value, "writableNodes", cp);
             const auto* clips_v = decoder.member(*catalog_value, "clips", cp);
@@ -430,13 +588,14 @@ std::optional<Model> decode_model(Decoder& decoder, const Json& value, const std
                             catalog.writable[*idx] = true;
                     }
                 }
-                const auto clp = pointer_child(cp, "clips");
-                if (!clips_v->is_array() || clips_v->size() != result.ozz_clip_count)
-                    decoder.error(k_code_type,
-                                  "playbackCatalog clips count must match ozzClipCount.", clp);
-                else {
-                    for (std::size_t i = 0; i < clips_v->size(); ++i) {
-                        const auto& item = (*clips_v)[i];
+                const auto decode_clips = [&](const Json& items, const std::string& clp,
+                                              std::vector<ModelClipDefinition>& definitions) {
+                    if (!items.is_array() || items.size() > model_limits::clips) {
+                        decoder.error(k_code_type, "Invalid Model Clip definitions list.", clp);
+                        return;
+                    }
+                    for (std::size_t i = 0; i < items.size(); ++i) {
+                        const auto& item = items[i];
                         const auto ep = pointer_index(clp, i);
                         if (!decoder.object(item, ep, {"duration", "channels", "morphChannels"}))
                             continue;
@@ -487,8 +646,26 @@ std::optional<Model> decode_model(Decoder& decoder, const Json& value, const std
                                 }
                             }
                         }
-                        catalog.clips.push_back(std::move(def));
+                        definitions.push_back(std::move(def));
                     }
+                };
+                const auto clp = pointer_child(cp, "clips");
+                if (!clips_v->is_array() || clips_v->size() != result.ozz_clip_count)
+                    decoder.error(k_code_type,
+                                  "playbackCatalog clips count must match ozzClipCount.", clp);
+                else
+                    decode_clips(*clips_v, clp, catalog.clips);
+                if (const auto* external = field(*catalog_value, "externalClips")) {
+                    const auto xp = pointer_child(cp, "externalClips");
+                    if (!external->is_object())
+                        decoder.error(k_code_type, "Invalid external Model Clip catalog.", xp);
+                    else
+                        for (const auto& [key, items] : external->items()) {
+                            const auto ep = pointer_child(xp, key);
+                            const auto id = decoder.id<AssetId>(Json(key), ep);
+                            if (id)
+                                decode_clips(items, ep, catalog.external_clips[*id]);
+                        }
                 }
                 result.playback_catalog = std::move(catalog);
             }
@@ -504,7 +681,7 @@ std::optional<Model> decode_model(Decoder& decoder, const Json& value, const std
                 const auto ep = pointer_index(p, i);
                 if (!decoder.object(item, ep,
                                     {"clip", "loopMode", "rate", "paused", "clock", "layer", "mode",
-                                     "weight", "mask"}))
+                                     "weight", "mask", "clipAsset"}))
                     continue;
                 const auto* clip_v = decoder.member(item, "clip", ep);
                 const auto clip = clip_v ? decoder.unsigned_integer<std::uint32_t>(
@@ -513,6 +690,7 @@ std::optional<Model> decode_model(Decoder& decoder, const Json& value, const std
                 if (!clip)
                     continue;
                 ModelClipRequest req{*clip};
+                req.clip_asset = reference_field<AssetId>(decoder, item, ep, "clipAsset", "asset");
                 if (const auto* loop_v = field(item, "loopMode"))
                     req.loop = decoder
                                    .enumeration<MotionTrackLoop>(
@@ -632,6 +810,31 @@ std::optional<Model> decode_model(Decoder& decoder, const Json& value, const std
                 else
                     result.morph_weights.emplace(key, *weight);
             }
+    }
+    if (const auto* weights = field(value, "expressionWeights")) {
+        const auto p = pointer_child(path, "expressionWeights");
+        if (!weights->is_object())
+            decoder.error(k_code_type, "Invalid Model expression weights map.", p);
+        else
+            for (const auto& [key, item] : weights->items()) {
+                const auto weight = decoder.finite_number(item, pointer_child(p, key));
+                if (key.empty() || !weight || *weight < 0 || *weight > 1)
+                    decoder.error(k_code_number, "Invalid Model expression weight.",
+                                  pointer_child(p, key));
+                else
+                    result.expression_weights.emplace(key, *weight);
+            }
+    }
+    if (const auto* gaze = field(value, "gaze"))
+        result.gaze = model_gaze(decoder, *gaze, pointer_child(path, "gaze"), true);
+    if (const auto* chains = field(value, "ik")) {
+        const auto p = pointer_child(path, "ik");
+        if (!chains->is_array() || chains->size() > model_ik_chain_limit)
+            decoder.error(k_code_type, "Invalid Model IK list size.", p);
+        else
+            for (std::size_t i = 0; i < chains->size(); ++i)
+                if (auto chain = model_ik(decoder, (*chains)[i], pointer_index(p, i)))
+                    result.ik.push_back(std::move(*chain));
     }
     return result;
 }

@@ -1716,11 +1716,28 @@ Result<void, Diagnostics> validate_stage_node(const StageNode& node,
                         return fail<void>("model.morph_unavailable",
                                           "Invalid Model morph override.");
             }
+            if (!model->expression_weights.empty() || model->gaze || !model->ik.empty()) {
+                ModelPlayback probe;
+                for (const auto& [key, weight] : model->expression_weights)
+                    if (!probe.set_expression_weight(key, weight))
+                        return fail<void>("model.invalid_expression",
+                                          "Invalid Model expression weight.");
+                if ((model->gaze &&
+                     std::holds_alternative<ModelGazePointer>(model->gaze->target)) ||
+                    !probe.set_gaze(model->gaze) || !probe.set_ik(model->ik))
+                    return fail<void>("model.invalid_ik",
+                                      "Invalid authoritative Model gaze or IK.");
+                const auto checked = probe.validate(model->effective_playback_catalog());
+                if (!checked)
+                    return Result<void, Diagnostics>::failure({checked.error()});
+            }
             if (!model->initial_clips.empty()) {
                 for (const auto& request : model->initial_clips) {
-                    if (request.clip >= model->ozz_clip_count ||
-                        std::ranges::find(model->excluded_clips, request.clip) !=
-                            model->excluded_clips.end() ||
+                    if ((!request.clip_asset &&
+                         (request.clip >= model->ozz_clip_count ||
+                          std::ranges::find(model->excluded_clips, request.clip) !=
+                              model->excluded_clips.end())) ||
+                        (request.clip_asset && !model->playback_catalog) ||
                         request.loop > MotionTrackLoop::PingPong ||
                         request.layer >= model_layer_count || request.clock > ModelClock::Ambient ||
                         !std::isfinite(request.rate) || request.rate <= 0.0 || request.rate > 64.0)
@@ -2980,6 +2997,9 @@ apply_model_playback_command(const Model& model, const ModelPlayback* previous,
                              const compiled::ModelPlaybackCommand& command, bool skipping,
                              const ModelPoseInputs* source)
 {
+    if (command.clip_asset)
+        return fail<ModelPlayback>("model.clip_unavailable",
+                                   "External Model clip command realization is unavailable.");
     if (model.character)
         return fail<ModelPlayback>(
             "model.character_semantic_target",

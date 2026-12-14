@@ -2,6 +2,7 @@
 #include <noveltea/core/character_automatic_motion.hpp>
 #include <noveltea/core/feature_contract_graph.hpp>
 #include <noveltea/core/presentation_contracts.hpp>
+#include <noveltea/core/save_state.hpp>
 #include <noveltea/core/session_state.hpp>
 #include <noveltea/core/spatial_stage.hpp>
 
@@ -307,6 +308,76 @@ TEST_CASE("Model Character profiles validate prepared selectors and declare Mode
         }));
     }
     CHECK_FALSE(CompiledProject::create(input));
+}
+
+TEST_CASE("Raw Model durable snapshot preserves external clip identity and spatial intents",
+          "[model][save-contract]")
+{
+    auto input = project_input();
+    const auto asset = id<AssetId>("prop");
+    const auto external = id<AssetId>("motion");
+    const auto world = id<StageId>("world");
+    const auto prop = id<StageNodeId>("prop");
+    const auto slot = id<StageMountSlotId>("main");
+    const auto room = id<RoomId>("atrium");
+    const auto anchor = id<RoomAnchorId>("target");
+    input.assets.push_back({.id = asset,
+                            .kind = compiled::AssetKind::Model,
+                            .path = "assets/.prepared-models/prop/model.ntpm"});
+    input.assets.push_back({.id = external,
+                            .kind = compiled::AssetKind::Model,
+                            .path = "assets/.prepared-models/motion/model.ntpm"});
+    Model model{asset, {.scene = 0}, {}, {}};
+    model.structure_hash = std::string(64, 'a');
+    model.playback_catalog =
+        ModelPlaybackCatalog{{{1, {{2, ModelProperty::Scale}}}},
+                             {},
+                             {true, true, true},
+                             std::vector<std::optional<std::uint32_t>>{std::nullopt, 0, 1}};
+    model.ozz_clip_count = 1;
+    model.playback_catalog->external_clips[external] = {{2, {{0, ModelProperty::Rotation}}}};
+    model.initial_clips = {ModelClipRequest{.clip = 0, .clip_asset = external}};
+    auto spatial = std::make_shared<SpatialDefinitions>();
+    spatial->stages.emplace(
+        world, Stage{world, StageSpace::World3D, {{.id = prop, .attachments = {model}}}, {}});
+    spatial->room_mounts.emplace(room, std::vector<RoomStageMount>{{slot, world}});
+    input.spatial = spatial;
+    auto project = CompiledProject::create(input);
+    REQUIRE(project);
+    auto state = SessionState::create(project.value());
+    REQUIRE(state);
+    REQUIRE(state.value().commit_room_entry(project.value(), room));
+    const auto owner = state.value().current_room_presentation_owner();
+    REQUIRE(owner);
+    const StageNodeKey key{{*owner, slot}, {{}, {prop}}};
+    const auto catalog = model.effective_playback_catalog();
+    ModelPlayback playback;
+    const auto played = playback.play(catalog, model.initial_clips.front());
+    REQUIRE(played);
+    CHECK_FALSE(playback.find_clip(0));
+    CHECK(playback.find_clip(0, 0, external) == *played.value_if());
+    REQUIRE(playback.set_expression_weight("happy", .5));
+    REQUIRE(playback.set_gaze(
+        ModelGazeIntent{ModelAnchorTarget{anchor, noveltea::Vec3{0, 1, 0}}, 100}));
+    REQUIRE(playback.set_gaze(ModelGazeIntent{ModelGazePointer{}, 150}));
+    REQUIRE(
+        playback.set_ik({{ModelIkChain{ModelIkNodes{0, 1, 2},
+                                       ModelStageNodeTarget{{{}, {prop}}, noveltea::Vec3{0, 0, 1}}},
+                          200}}));
+    const auto expected = playback.save_snapshot();
+    REQUIRE(state.value().set_model_playback(project.value(), key, playback));
+    const auto snapshot = make_save_state(project.value(), state.value());
+    REQUIRE(snapshot);
+    REQUIRE(snapshot.value().model_playback.size() == 1);
+    CHECK(snapshot.value().model_playback.begin()->second == expected);
+    const auto restored = ModelPlayback::restore(snapshot.value().model_playback.begin()->second);
+    REQUIRE(restored);
+    CHECK_FALSE(restored.value().pointer_gaze());
+    CHECK_FALSE(restored.value().gaze_smooth_ms());
+    CHECK_FALSE(restored.value().ik()[0].smooth_ms);
+    CHECK(restored.value().validate(catalog));
+    input.assets.back().kind = compiled::AssetKind::Data;
+    CHECK_FALSE(CompiledProject::create(std::move(input)));
 }
 
 TEST_CASE("compiled wire identity families remain strongly separated")
