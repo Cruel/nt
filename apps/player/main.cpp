@@ -96,13 +96,13 @@ std::optional<std::vector<SmokeRuntimeAction>> read_smoke_runtime_actions(const 
             action.action != "skip" && action.action != "skip-blocked" &&
             action.action != "observe" && action.action != "observe-stages" &&
             action.action != "observe-resources" && action.action != "observe-models" &&
-            action.action != "capture-signal" && action.action != "replay-signal" &&
-            action.action != "capture-dialogue-advance" && action.action != "record-begin" &&
-            action.action != "record-capture" && action.action != "replay-begin" &&
-            action.action != "replay-batches" && action.action != "replay-activity" &&
-            action.action != "rate-30" && action.action != "rate-60" &&
-            action.action != "rate-120" && action.action != "replay-dialogue-advance" &&
-            !action.action.starts_with("navigate:") &&
+            action.action != "observe-lights" && action.action != "capture-signal" &&
+            action.action != "replay-signal" && action.action != "capture-dialogue-advance" &&
+            action.action != "record-begin" && action.action != "record-capture" &&
+            action.action != "replay-begin" && action.action != "replay-batches" &&
+            action.action != "replay-activity" && action.action != "rate-30" &&
+            action.action != "rate-60" && action.action != "rate-120" &&
+            action.action != "replay-dialogue-advance" && !action.action.starts_with("navigate:") &&
             !action.action.starts_with("inspect-feature:") &&
             !action.action.starts_with("save-slot:") && !action.action.starts_with("load-slot:") &&
             !action.action.starts_with("key:") && !action.action.starts_with("key-down:") &&
@@ -268,6 +268,8 @@ bool run_smoke_runtime_action(noveltea::Engine& engine, const SmokeRuntimeAction
         ok = EngineTooling::replay_smoke_dialogue_advance(engine);
     else if (action.action == "observe-models")
         ok = EngineTooling::observe_smoke_models(engine, action.frame);
+    else if (action.action == "observe-lights")
+        ok = EngineTooling::observe_smoke_lights(engine, action.frame);
     else if (action.action == "observe-resources") {
         static std::vector<core::PresentationSnapshotRevision> revisions;
         ok = EngineTooling::observe_smoke_stage_resources(engine, action.frame, revisions);

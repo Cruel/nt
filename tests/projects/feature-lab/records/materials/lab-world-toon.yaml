@@ -1,0 +1,6 @@
+id: lab-world-toon
+label: World Toon
+data:
+  base: {kind: preset, preset: engine-3d-toon}
+  parameters:
+    u_baseColorFactor: {value: [0.4, 0.65, 0.9, 1]}

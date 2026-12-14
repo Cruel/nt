@@ -1,0 +1,7 @@
+id: lab-world-pbr
+label: World PBR
+data:
+  base: {kind: preset, preset: engine-3d-pbr}
+  parameters:
+    u_baseColorFactor: {value: [0.4, 0.65, 0.9, 1]}
+    u_pbrParams: {value: [0, 0.6, 1, 1]}

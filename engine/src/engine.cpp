@@ -6128,6 +6128,95 @@ bool EngineTooling::observe_smoke_models(const Engine& engine, std::uint32_t tic
     return true;
 }
 
+bool EngineTooling::observe_smoke_lights(const Engine& engine, std::uint32_t tick)
+{
+    using Json = nlohmann::json;
+    const auto& impl = *engine.m_impl;
+    const auto& backend = impl.m_stage_presentation;
+    const auto* frame = backend.input_resource_frame();
+    if (!frame || !frame->snapshot)
+        return false;
+    const auto vec = [](Vec3 value) { return Json::array({value.x, value.y, value.z}); };
+    const auto color = [](Color value) {
+        return Json::array({value.r, value.g, value.b, value.a});
+    };
+    const auto patch = [&](const core::LightOverride& value) {
+        Json result = Json::object();
+        if (value.enabled)
+            result["enabled"] = *value.enabled;
+        if (value.intensity)
+            result["intensity"] = *value.intensity;
+        if (value.color)
+            result["color"] = color(*value.color);
+        if (value.ground_color)
+            result["groundColor"] = color(*value.ground_color);
+        if (value.range)
+            result["range"] = *value.range;
+        if (value.inner_cone_angle_deg)
+            result["innerConeAngleDeg"] = *value.inner_cone_angle_deg;
+        if (value.outer_cone_angle_deg)
+            result["outerConeAngleDeg"] = *value.outer_cone_angle_deg;
+        return result;
+    };
+    Json outputs = Json::array();
+    for (const auto& output : backend.input_outputs()) {
+        if (!output.world)
+            continue;
+        const auto& world = output.world->geometry;
+        const auto stage =
+            std::ranges::find(frame->snapshot->stages, world.stage, &core::MountedStage::key);
+        if (stage == frame->snapshot->stages.end())
+            return false;
+        const auto* batch = std::get_if<WorldMeshBatch>(&output.world->pass.content);
+        if (!batch)
+            return false;
+        const auto& lighting = batch->lighting;
+        Json result = {{"stage", stage->stage.text()},   {"sky", vec(lighting.sky)},
+                       {"ground", vec(lighting.ground)}, {"capExceeded", lighting.cap_exceeded},
+                       {"lights", Json::array()},        {"desired", Json::object()},
+                       {"disposable", Json::object()}};
+        for (const auto& light : lighting.direct) {
+            const auto node = std::ranges::find(stage->nodes, light.occurrence,
+                                                &core::MountedStageNode::occurrence);
+            if (node == stage->nodes.end())
+                return false;
+            result["lights"].push_back({{"node", node->key.address.terminal.back().text()},
+                                        {"intensity", light.light.intensity},
+                                        {"color", color(light.light.color)},
+                                        {"linearRgb", vec(light.linear_rgb)},
+                                        {"range", light.light.range},
+                                        {"position", vec(light.position)},
+                                        {"direction", vec(light.direction)},
+                                        {"castShadows", light.light.cast_shadows}});
+        }
+        for (const auto& node : stage->nodes) {
+            const auto& name = node.key.address.terminal.back().text();
+            if (node.desired_light != core::LightOverride{})
+                result["desired"][name] = patch(node.desired_light);
+            const auto& samples = impl.m_game_host.stage_controller_samples();
+            if (const auto sample = samples.find(node.occurrence);
+                sample != samples.end() && sample->second.light != core::LightOverride{})
+                result["disposable"][name] = patch(sample->second.light);
+        }
+        outputs.push_back(std::move(result));
+    }
+    if (outputs.empty())
+        return false;
+    const auto& clock = impl.m_runtime_clock.current();
+    Json diagnostics = Json::array();
+    for (const auto& item : impl.m_game_host.runtime_diagnostics())
+        diagnostics.push_back({{"code", item.code}, {"message", item.message}});
+    const auto report = Json{{"frame", tick},
+                             {"gameplayUs", clock.gameplay_time.count()},
+                             {"unscaledUs", clock.unscaled_presentation_time.count()},
+                             {"paused", clock.gameplay_paused},
+                             {"outputs", std::move(outputs)},
+                             {"diagnostics", std::move(diagnostics)}}
+                            .dump();
+    std::fprintf(stderr, "NOVELTEA_SMOKE_LIGHTS %s\n", report.c_str());
+    return true;
+}
+
 void EngineTooling::arm_smoke_dialogue_advance_capture(Engine& engine)
 {
     engine.m_impl->m_game_host.arm_smoke_dialogue_advance_capture();

@@ -1,0 +1,32 @@
+id: lab-world-lighting
+label: World3D lighting swatches
+data:
+  space: world-3d
+  toneMapping: aces
+  nodes:
+    - id: camera
+      transform: {position: [0, 0, 12]}
+      camera: {projection: orthographic-3d, verticalSize: 9, near: 0.1, far: 100}
+    - id: fill
+      light: {kind: hemisphere, intensity: 0.15}
+    - id: sun
+      transform: {position: [4, 0, 10], rotationDeg: [0, 25, 0]}
+      light: {kind: directional, intensity: 1, castShadows: true, shadowExtent: 10, shadowFar: 30, shadowResolution: 512}
+    - id: pulse
+      transform: {position: [0, -2, 3]}
+      light: {kind: point, color: "#ff9060", intensity: 0, range: 6}
+      motion: {track: lab-world-light-pulse}
+    - id: receiver
+      mesh: {primitive: plane, size: [15, 8, 1], materialApplication: {material: lab-world-receiver}, receiveShadows: true}
+    - id: pbr
+      transform: {position: [-4, 0, 2], rotationDeg: [20, 35, 0]}
+      mesh: {primitive: box, size: [2.6, 2.6, 2.6], materialApplication: {material: lab-world-pbr}, castShadows: true}
+    - id: toon
+      transform: {position: [0, 0, 2], rotationDeg: [20, 35, 0]}
+      mesh: {primitive: box, size: [2.6, 2.6, 2.6], materialApplication: {material: lab-world-toon}, castShadows: true}
+    - id: unlit
+      transform: {position: [4, 0, 2], rotationDeg: [20, 35, 0]}
+      mesh: {primitive: box, size: [2.6, 2.6, 2.6]}
+  outputs:
+    - camera: {compositionInstances: [], terminal: [camera]}
+      target: {kind: viewport}

@@ -172,15 +172,16 @@ def verify_imported(observations):
         assert len({model["geometry"] for model in models.values()}) == 1
 
 
-def prepare_package(player, package, output):
+def prepare_package(player, package, output, *, project_name="Model Reference",
+                    application_id="org.noveltea.model-reference"):
     output.mkdir(parents=True, exist_ok=False)
     copied_package = output / "fixture.ntpkg"
     shutil.copyfile(package, copied_package)
     config = output / "player.json"
     config.write_text(json.dumps({
         "format": "noveltea.player-config", "formatVersion": 1,
-        "displayName": "Model Reference", "applicationId": "org.noveltea.model-reference",
-        "saveNamespace": "org.noveltea.model-reference", "versionName": "0.1.0",
+        "displayName": project_name, "applicationId": application_id,
+        "saveNamespace": application_id, "versionName": "0.1.0",
         "capabilities": [],
         "package": {"path": copied_package.name,
                     "sha256": hashlib.sha256(copied_package.read_bytes()).hexdigest()},

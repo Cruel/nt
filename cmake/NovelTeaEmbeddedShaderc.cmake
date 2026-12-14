@@ -10,13 +10,16 @@ set(NOVELTEA_PREBUILT_SHADERC_ROOT "" CACHE PATH
     "Extracted nt-tools static shaderc closure; empty builds the pinned source locally")
 
 function(noveltea_prepare_embedded_engine_shader_resources)
-    file(GLOB _noveltea_engine_shader_files CONFIGURE_DEPENDS
+    file(GLOB_RECURSE _noveltea_engine_shader_files CONFIGURE_DEPENDS
         "${CMAKE_SOURCE_DIR}/engine/shaders/bgfx/*.sc")
     list(SORT _noveltea_engine_shader_files)
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+        ${_noveltea_engine_shader_files})
     set(_declarations "")
     set(_entries "")
     foreach(_shader_path IN LISTS _noveltea_engine_shader_files)
-        get_filename_component(_shader_name "${_shader_path}" NAME)
+        file(RELATIVE_PATH _shader_name "${CMAKE_SOURCE_DIR}/engine/shaders/bgfx"
+            "${_shader_path}")
         string(REGEX REPLACE "[^A-Za-z0-9_]" "_" _shader_symbol "${_shader_name}")
         file(SHA256 "${_shader_path}" _shader_sha256)
         file(READ "${_shader_path}" _shader_hex HEX)

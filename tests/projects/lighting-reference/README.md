@@ -42,5 +42,19 @@ flag at a time on a disposable Project and compare the ninth-light exclusion,
 stacked Stage isolation and day/night resolve. A static rendering pass does
 not certify live playback, Save/Load, Rollback, Semantic Skip, Replay or Pause.
 
+For the live runtime witnesses, use the Debug player from the same candidate:
+
+```sh
+xvfb-run -a python3 tests/native_cli/spatial_lighting_reference_player.py \
+  --cli <native-cli> --player <linux-debug-player> --output <new-report-directory>
+```
+
+The driver exports disposable copies with Room and Scene entrypoints and
+uses real player commands and the Debug-only read-only lighting observer.
+It retains the admitted light samples, desired overrides, disposable Controller
+samples, gameplay/unscaled clock values, package identities, and smoke logs.
+Its schedules must be verified on the built player before claiming six-axis
+certification.
+
 See the [certification ledger](../../../docs/architecture/certifications/lighting-materials-certification.md)
 for the current gate status.

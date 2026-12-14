@@ -63,7 +63,9 @@ def grid():
     model.document["scenes"] = [
         {"name": "PBR", "nodes": roots},
         {"name": "Mask", "nodes": [model.node("MaskCaster", mask_mesh)]},
-        {"name": "Blend", "nodes": [model.node("BlendNonCaster", blend_mesh)]},
+        {"name": "Blend", "nodes": [model.node("BlendNonCaster", blend_mesh),
+                                   model.node("OutsideCaster", white_mesh, translation=[1000, 0, 0])]},
+        {"name": "BlendOnly", "nodes": [model.node("BlendOnly", blend_mesh)]},
         {"name": "Custom", "nodes": [model.node("CustomTile", white_mesh)]},
     ]
     model.document["scene"] = 0

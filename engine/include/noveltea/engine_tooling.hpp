@@ -255,6 +255,8 @@ public:
     // Read-only Model witness of the committed input sample and its actual
     // draw matrices and retained GPU leases. Debug player certification only.
     static bool observe_smoke_models(const Engine& engine, std::uint32_t frame);
+    // Actual admitted lighting, including disposable samples and durable overrides.
+    static bool observe_smoke_lights(const Engine& engine, std::uint32_t frame);
     static void arm_smoke_composition_signal_capture(Engine& engine);
     [[nodiscard]] static bool replay_smoke_composition_signal(Engine& engine);
     static void arm_smoke_dialogue_advance_capture(Engine& engine);

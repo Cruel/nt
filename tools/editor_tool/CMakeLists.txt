@@ -682,6 +682,11 @@ if(BUILD_TESTING)
         add_test(NAME native_cli_lighting_reference_oracles
             COMMAND "${Python3_EXECUTABLE}" -m unittest discover
                 -s "${CMAKE_SOURCE_DIR}/tests/native_cli" -p spatial_lighting_reference.py)
+        add_test(NAME native_cli_lighting_reference_admission
+            COMMAND "${Python3_EXECUTABLE}"
+                "${CMAKE_SOURCE_DIR}/tests/native_cli/spatial_lighting_reference.py"
+                --cli "$<TARGET_FILE:noveltea-native-cli>" --validate-only)
+        set_tests_properties(native_cli_lighting_reference_admission PROPERTIES TIMEOUT 180)
         unset(_model_reference_player_options)
     endif()
     unset(_gltf_stage_import_options)

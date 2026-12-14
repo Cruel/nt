@@ -9,7 +9,8 @@ import subprocess
 
 from spatial_lighting_reference import (
     ROOT, SOURCE, WIDTH, HEIGHT, TOLERANCE, MATCH_FRACTION, TIMES, REGIONS,
-    auxiliary_checks, bgra_capture, call, compare, copy_project, native_samples, semantic_checks,
+    auxiliary_checks, bgra_capture, compare, copy_project, native_samples, semantic_checks,
+    validate_fixture,
 )
 
 
@@ -54,7 +55,7 @@ def main():
     save()
     if not any(name.endswith(".wasm") for name in report["webFiles"]):
         raise ValueError("Missing built Editor WASM binary")
-    call(cli, project, "validate")
+    validate_fixture(cli, project)
     electron = ROOT / "editor/node_modules/.bin/electron"
     harness = ROOT / "editor/scripts/certify-stage-transform-delta.cjs"
     originals = {}

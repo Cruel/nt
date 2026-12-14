@@ -179,7 +179,8 @@ def semantic_checks(stage, captures):
         check("lit-receiver", all(visible(first[name]) for name in
                                   ("receiver", "opaque-shadow", "mask-shadow", "point-zone")))
         check("multi-camera", visible(first["second-camera"]))
-        check("colored-lights", distance(first["receiver"], first["point-zone"]) > 10)
+        point = first["point-zone"]
+        check("colored-lights", point[1] > max(point[0], point[2]) + 15)
     elif stage == "unlit-isolation":
         check("zero-light-black", max(first["zero-light"][:3]) <= 3)
         check("emissive-only", distance(first["emissive"], (255, 0, 0, 255)) <= 3)
@@ -219,6 +220,28 @@ def render(cli, project, subject, stage, time, output):
 def copy_project(destination):
     subprocess.run([sys.executable, str(SOURCE / "generate-assets.py"), "--check"], check=True)
     shutil.copytree(SOURCE, destination, ignore=shutil.ignore_patterns(".noveltea", "__pycache__"))
+
+
+def validate_fixture(cli, project):
+    call(cli, project, "validate")
+    # The mixed Model may request shadows, but an explicitly blend-only
+    # selection must fail at the authoring boundary.
+    shadow_path = project / "records/stages/shadows.yaml"
+    original = shadow_path.read_text()
+    assert original.count("scene: Blend, castShadows: true") == 1
+    try:
+        shadow_path.write_text(original.replace("scene: Blend, castShadows: true",
+                                                "scene: BlendOnly, castShadows: true"))
+        result = subprocess.run([str(cli), "--no-daemon", "--json", "--project",
+                                 str(project), "validate"], capture_output=True,
+                                text=True, timeout=180)
+        response = json.loads(result.stdout)
+        assert result.returncode != 0 and not response["success"], response
+        assert any(item["severity"] == "error" and
+                   "spatial.blend_model_shadow_ignored" in item["message"]
+                   for item in response["diagnostics"]), response
+    finally:
+        shadow_path.write_text(original)
 
 
 def native_samples(cli, project, stage, output):
@@ -332,7 +355,7 @@ def main():
     with tempfile.TemporaryDirectory(prefix="noveltea-lighting-reference-") as temp:
         project = Path(temp) / "project"
         copy_project(project)
-        call(cli, project, "validate")
+        validate_fixture(cli, project)
         if args.validate_only:
             return
         output = args.output.resolve() if args.output else Path(temp) / "report"

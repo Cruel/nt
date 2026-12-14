@@ -1,0 +1,14 @@
+id: lab-world-light-pulse
+label: Gameplay point light pulse
+data:
+  durationMs: 2000
+  loop: ping-pong
+  clock: gameplay
+  root:
+    type: keyframes
+    durationMs: 2000
+    target: self
+    property: lightIntensity
+    frames:
+      - {timeMs: 0, value: 0}
+      - {timeMs: 2000, value: 15}

@@ -1,0 +1,7 @@
+id: lab-world-receiver
+label: World shadow receiver
+data:
+  base: {kind: preset, preset: engine-3d-pbr}
+  parameters:
+    u_baseColorFactor: {value: [0.4, 0.4, 0.4, 1]}
+    u_pbrParams: {value: [0, 0.8, 1, 1]}

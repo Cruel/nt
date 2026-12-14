@@ -23,7 +23,7 @@ data:
       light: {kind: spot, color: "#9090ff", intensity: 12, range: 12, innerConeAngleDeg: 15, outerConeAngleDeg: 35, castShadows: true, shadowResolution: 512}
     - id: point
       transform: {position: [0, -3, 3]}
-      light: {kind: point, color: "#90ff90", intensity: 3, range: 5}
+      light: {kind: point, color: "#90ff90", intensity: 15, range: 5}
     - id: receiver
       mesh: {primitive: plane, size: [15, 8, 1], materialApplication: {material: pbr}, receiveShadows: true}
     - id: opaque

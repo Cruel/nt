@@ -66,6 +66,10 @@
       "roomId": "materials-engine2d-lab"
     },
     {
+      "id": "world-lighting",
+      "roomId": "lab-world-lighting"
+    },
+    {
       "id": "room-lifecycle",
       "roomId": "room-lifecycle-start"
     },
@@ -584,6 +588,20 @@
         { "id": "mix-and-duck", "title": "Preferences, gain and Voice ducking", "action": "At Mix intro read the control gap, then Continue spoken Voice over Music with Project ducking enabled. Instance gain replacement earlier is not a master/Purpose mix control.", "expected": "Instance gain is independent; Voice reduces Music/Ambience by configured factor then releases. Listening is required; no Property asserts mix proof.", "verification": "audio", "status": "blocked", "statusReason": "Project Purpose volume/mute and Voice ducking settings exist, but current shell and normal Lua expose no live master/Purpose mix/mute control. Duck/release is playable; interactive mix requires an admitted runtime authoring path, not a surrogate gain flag.", "created": "2026-10-04T06:27:26Z", "modified": "2026-10-04T06:27:26Z", "assetRequirements": ["music-loop", "pilot-dialogue-voice"], "automation": [] },
         { "id": "pan-source", "title": "Actor/Anchor stereo bindings", "action": "Headphones: Continue Pan intro for left Room Anchor then sliding actor under zoomed framing; compare earlier numeric pan.", "expected": "Pan sources derive stereo position relative to Camera View; actor pan follows presentation movement. Explicit pan is independent of semantic Location, not 3D simulation.", "verification": "audio", "status": "ready", "created": "2026-10-04T06:27:26Z", "modified": "2026-10-04T06:27:26Z", "assetRequirements": ["pilot-dialogue-sfx", "pilot-character-neutral"], "automation": [] },
         { "id": "audio-owner-pause-skip", "title": "Pause/skip/owner cleanup", "action": "Continue Pause intro and pause immediately; restart and skip stop/play/suppress sequence. End Flow, leave Room, restart. Visit/session loops share presentation-effects/presentation-ownership.", "expected": "Gameplay-following and foreground-owner audio pause, unscaled continues, causal stop/play differs from disposable suppress. Flow one-shots end with owner; session Music survives Flow/Room and ends on restart. Semantic owner witness is not orphan-audio perceptual proof.", "verification": "audio", "status": "provisional", "statusReason": "Music seam and actual host listening await acceptance.", "created": "2026-10-04T06:27:26Z", "modified": "2026-10-04T06:27:26Z", "assetRequirements": ["music-loop", "pilot-dialogue-sfx"], "automation": [] }
+      ]
+    },
+    {
+      "id": "world-lighting",
+      "categoryId": "rendering-materials",
+      "title": "World3D Lighting & Materials",
+      "description": "Side-by-side PBR, toon and unlit primitive boxes with a moving-intensity point light and directional shadows.",
+      "status": "ready",
+      "created": "2026-12-13T00:00:00Z",
+      "modified": "2026-12-13T00:00:00Z",
+      "launch": { "entry": "world-lighting" },
+      "checks": [
+        { "id": "world-materials", "title": "PBR, toon and unlit", "action": "Compare the left blue PBR box, center toon box and right white unlit box while the warm light pulses.", "expected": "The lit boxes respond to the changing point light with smooth PBR or banded toon shading. The unlit box remains white. Directional shadows stay anchored to the receiver behind the lit boxes.", "verification": "visual", "status": "ready", "created": "2026-12-13T00:00:00Z", "modified": "2026-12-13T00:00:00Z", "assetRequirements": [], "automation": [] },
+        { "id": "world-light-clock", "title": "Gameplay light clock", "action": "Pause during the light pulse, then resume; reopen the station from the Feature Lab catalog.", "expected": "The light intensity freezes during gameplay pause and resumes afterward. A fresh launch reconstructs the authored initial state. Dedicated Lighting Reference tests cover the numerical pixel and durable-state assertions.", "verification": "visual", "status": "ready", "created": "2026-12-13T00:00:00Z", "modified": "2026-12-13T00:00:00Z", "assetRequirements": [], "automation": [] }
       ]
     },
     {

@@ -1,0 +1,8 @@
+id: lab-world-lighting
+label: World3D Lighting & Materials
+data:
+  displayName: World3D Lighting & Materials
+  stages:
+    - {slotId: world, stage: lab-world-lighting}
+  exits:
+    - {id: home, label: Feature Lab, direction: west, target: feature-lab-home}
