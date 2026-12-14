@@ -38,6 +38,13 @@ Scene instruction or Dialogue cue replacement. Action changes strip irrelevant
 parameters, and acknowledged Undo/Redo resets the local draft. The shared
 Model playback field tests exercise these draft and Apply boundaries.
 
+#810 separates the Motion Track Model Node and morph selectors. The morph
+selector is a validated Motion Track-owned semantic edit (S), requiring a
+nonempty logical morph binding on scalar keyframe lanes. The node selector
+remains limited to non-morph lanes. Neither changes the preview clock.
+`motion-track-timeline.test.tsx` verifies the required morph selector,
+scalar values, additive mode and rejection of a conflicting node selector.
+
 #800/#804 extend the Model Asset binding draft with per-channel Image and
 Material selectors (O until the existing revision-checked Apply command).
 The Model Stage import default-light checkbox is a local review option (O);
