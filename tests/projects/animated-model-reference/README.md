@@ -55,7 +55,11 @@ xvfb-run -a python3 tests/native_cli/animated_model_reference_player.py \
   --output build/linux-debug/reports/animated-model-reference/player-witness
 ```
 
-Use a new output directory for each run. The harness is not yet qualified.
+Use a new output directory for each run (or `--output-root` for automatic
+unique directories). The Linux Debug CTest registration requires a bound CLI
+compiler identity, Model and Ozz support and `xvfb-run`.
+The six-axis live witness passed; the separate live Character and
+crossfade witnesses remain to be completed.
 
 See [the certification ledger](../../../docs/architecture/certifications/animated-models-certification.md)
 for coverage and outstanding gates. The existence of a record is not proof

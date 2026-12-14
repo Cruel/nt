@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import tempfile
 
 from animated_model_reference import ROOT, SOURCE, call, render, verify_six_axis, weight_at
 from model_reference_player import equal, prepare_package
@@ -38,17 +39,27 @@ def weights(item):
 def oracle(record, t, morph=None):
     animated = model(record)
     equal(phase(record), t, .001)
-    equal(animated["pose"]["Joint255"][12:15], [t, 0, 0])
-    equal(weights(animated), [weight_at(round(t * 1000), "Linear") if morph is None else morph] * 2)
+    # The observer emits the joint in world space; the authored Stage
+    # occurrence is translated two metres upward.
+    equal(animated["pose"]["Joint255"][12:15], [t, 2, 0])
+    weight = weight_at(round(t * 1000), "Linear") if morph is None else morph
+    equal(weights(animated), [weight] * 2)
     bound = next(item for item in stage(record)["models"] if item["node"] == "pair")
     equal(weights(bound), [.75, .75])
     region = next(item for item in stage(record)["regions"] if item["id"] == "tracked-joint")
     equal(region["world"][12:15], [t, 2, 0])
     assert region["hit"], region
     # The picker is evaluated from the authoritative joint, independently
-    # of the visual morph. The expanded bounds must cover the deformed mesh.
+    # of the visual morph. Bounds are in Model occurrence space (before
+    # the Stage translation). Independently predict the expanded envelope.
     for draw in animated["draws"]:
-        assert all(a <= b for a, b in zip(draw["bounds"]["min"], draw["bounds"]["max"]))
+        x = -2 if draw["node"] == "Left" else 2
+        equal(draw["bounds"]["min"], [x + t - .5, -.5, 0])
+        equal(draw["bounds"]["max"], [x + t + .5, .5 + weight, 0])
+    for draw in bound["draws"]:
+        x = -2 if draw["node"] == "Left" else 2
+        equal(draw["bounds"]["min"], [x - .5, -.5, 0])
+        equal(draw["bounds"]["max"], [x + .5, 1.25, 0])
 
 
 def run(cli, player, directory):
@@ -182,7 +193,17 @@ def run(cli, player, directory):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    for name in ("cli", "player", "output"):
+    for name in ("cli", "player"):
         parser.add_argument("--" + name, required=True, type=Path)
+    destinations = parser.add_mutually_exclusive_group(required=True)
+    destinations.add_argument("--output", type=Path)
+    destinations.add_argument("--output-root", type=Path)
     args = parser.parse_args()
-    run(args.cli.resolve(strict=True), args.player.resolve(strict=True), args.output.resolve())
+    if args.output_root:
+        root = args.output_root.resolve()
+        root.mkdir(parents=True, exist_ok=True)
+        output = Path(tempfile.mkdtemp(prefix="player-", dir=root)) / "witness"
+    else:
+        output = args.output.resolve()
+    print(f"Evidence: {output}", flush=True)
+    run(args.cli.resolve(strict=True), args.player.resolve(strict=True), output)

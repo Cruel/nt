@@ -676,6 +676,17 @@ if(BUILD_TESTING)
            NOVELTEA_NATIVE_CLI_COMPILER_IDENTITY AND CMAKE_SYSTEM_NAME STREQUAL "Linux" AND
            CMAKE_BUILD_TYPE STREQUAL "Debug")
             list(APPEND _model_reference_player_options --player "$<TARGET_FILE:noveltea-player>")
+            find_program(NOVELTEA_ANIMATED_MODEL_XVFB_RUN xvfb-run)
+            if(NOVELTEA_ANIMATED_MODEL_XVFB_RUN)
+                add_test(NAME animated_model_reference_player
+                    COMMAND "${NOVELTEA_ANIMATED_MODEL_XVFB_RUN}" -a "${Python3_EXECUTABLE}"
+                        "${CMAKE_SOURCE_DIR}/tests/native_cli/animated_model_reference_player.py"
+                        --cli "$<TARGET_FILE:noveltea-native-cli>"
+                        --player "$<TARGET_FILE:noveltea-player>"
+                        --output-root "${CMAKE_BINARY_DIR}/reports/animated-model-reference")
+                set_tests_properties(animated_model_reference_player PROPERTIES
+                    LABELS "gpu;presentation;model;player" TIMEOUT 600)
+            endif()
         endif()
         add_test(NAME native_cli_model_reference
             COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tests/native_cli/model_reference.py"
