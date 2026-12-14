@@ -561,6 +561,7 @@ export function defaultCharacterData(label = 'Character'): LayeredCharacterData 
       {
         id: 'stage',
         label: 'Stage',
+        kind: 'layered-2d',
         layers: [{ id: 'body', label: 'Body', role: 'body' }],
         defaultPoseId: 'default',
         animationClips: [],

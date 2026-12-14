@@ -791,6 +791,7 @@ export function CharacterEditor({ tab }: WorkbenchEditorProps) {
         {
           id,
           label: 'Profile',
+          kind: 'layered-2d',
           layers: [{ id: 'body', label: 'Body', role: 'body' }],
           defaultPoseId: 'default',
           animationClips: [],

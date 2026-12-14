@@ -15,11 +15,16 @@ import {
   resolveCharacterPresentationLayers,
 } from '../../shared/project-schema/character-project';
 import { assetDataFromImportMetadata } from '../../shared/project-schema/authoring-assets';
+import {
+  decodeSparseRecordYaml,
+  encodeSparseRecordYaml,
+} from '../../shared/project-workspace/sparse-record-yaml-source';
 
 describe('authoring characters schema', () => {
   it('accepts sparse layered-2d and fixed blink defaults and enforces random ranges', () => {
     const profile = defaultCharacterData('Iris').profiles[0]!;
-    expect(characterPresentationProfileDataSchema.safeParse(profile).success).toBe(true);
+    const { kind: _kind, ...sparseProfile } = profile;
+    expect(characterPresentationProfileDataSchema.safeParse(sparseProfile).success).toBe(true);
     expect(
       characterPresentationProfileDataSchema.safeParse({ ...profile, kind: 'layered-2d' }).success,
     ).toBe(true);
@@ -154,6 +159,7 @@ describe('authoring characters schema', () => {
       profiles: [
         {
           id: 'stage',
+          kind: 'layered-2d',
           defaultPoseId: 'default',
           layers: [{ id: 'body', role: 'body' }],
           poses: [{ id: 'default', layers: [{ layerId: 'body' }] }],
@@ -162,6 +168,20 @@ describe('authoring characters schema', () => {
       expressions: [{ id: 'neutral', profiles: [] }],
       appearances: [],
     });
+  });
+
+  it('round trips the default Character through sparse source without changing the record', () => {
+    const record = {
+      id: 'iris',
+      label: 'Iris',
+      data: defaultCharacterData('Iris'),
+      archetype: null,
+      archetypeOverrides: {},
+      traits: [],
+      localProperties: [],
+    };
+    const source = encodeSparseRecordYaml('characters', record);
+    expect(decodeSparseRecordYaml('characters', source)).toEqual(record);
   });
 
   it('resolves expression layers per profile with fallback to the default expression', () => {
