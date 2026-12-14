@@ -52,7 +52,13 @@ data:
     - id: slide
       label: Slide
       profiles:
-        - {profileId: world, clip: Slide, layerMask: joint, fadeInMs: 100, fadeOutMs: 100}
+        - profileId: world
+          clip: Slide
+          layerMask: joint
+          fadeInMs: 100
+          fadeOutMs: 100
+          cues:
+            - {kind: audio, id: impact, atMs: 500, asset: gesture, gain: 0.5}
   idles:
     - id: idle
       label: Idle

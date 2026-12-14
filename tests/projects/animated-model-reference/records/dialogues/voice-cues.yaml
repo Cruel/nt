@@ -1,0 +1,35 @@
+id: voice-cues
+label: Voice and auto speech morph witness
+data:
+  displayName: Voice and auto speech morph witness
+  defaultSpeaker: facial-hero
+  stageSlots:
+    - id: voice
+      initial:
+        character: facial-hero
+        profileId: mouth-voice
+        poseId: rest
+        expressionId: raised
+        position: left
+        offset: {x: 0, "y": 0}
+        scale: 1
+    - id: auto
+      initial:
+        character: facial-hero
+        profileId: mouth-auto
+        poseId: rest
+        expressionId: raised
+        position: right
+        offset: {x: 0, "y": 0}
+        scale: 1
+  entryBlockId: main
+  blocks:
+    - id: main
+      type: sequence
+      segments:
+        - id: voiced
+          type: line
+          speaker: facial-hero
+          text: {text: "Voice[pause 4s lock] continues while text is held.", markup: active-text}
+          cues:
+            - {id: voice, kind: voice, asset: voice, pausePolicy: owner, gain: 0.5}

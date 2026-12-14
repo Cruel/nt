@@ -15,9 +15,31 @@ data:
       automaticAnimations:
         blink: {intervalMs: 200, clip: Blink}
         speaking: {syncMode: text, clip: Speak}
+    - id: mouth-voice
+      label: Voice RMS morph
+      kind: model-3d
+      asset: facial
+      scene: Main
+      defaultPoseId: rest
+      poses:
+        - {id: rest, label: Rest}
+      automaticAnimations:
+        speaking: {syncMode: voice, morphWeights: {mouth: 1}, attackMs: 100, releaseMs: 150}
+    - id: mouth-auto
+      label: Automatic voice/text morph
+      kind: model-3d
+      asset: facial
+      scene: Main
+      defaultPoseId: rest
+      poses:
+        - {id: rest, label: Rest}
+      automaticAnimations:
+        speaking: {syncMode: auto, morphWeights: {mouth: 1}, attackMs: 100, releaseMs: 150}
   expressions:
     - id: raised
       label: Raised brow
       profiles:
         - {profileId: mouth-clip, morphWeights: {brow: 0.35}}
+        - {profileId: mouth-voice, morphWeights: {brow: 0.35}}
+        - {profileId: mouth-auto, morphWeights: {brow: 0.35}}
   inventories: []

@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 """Deterministic 256-joint, sparse morph and scalar curve witness source."""
 import argparse
+import io
 import runpy
 import struct
+import wave
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
@@ -123,6 +125,19 @@ def facial_model():
     return m.glb()
 
 
+def audio_witness(seconds, amplitude):
+    # Integer PCM, independently known dry RMS. The periodic polarity
+    # changes avoid a DC-only test signal. No recorded speech is needed.
+    result = io.BytesIO()
+    with wave.open(result, "wb") as output:
+        output.setnchannels(1)
+        output.setsampwidth(2)
+        output.setframerate(16000)
+        cycle = struct.pack("<40h", *([amplitude] * 20 + [-amplitude] * 20))
+        output.writeframes(cycle * round(seconds * 400))
+    return result.getvalue()
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--check", action="store_true")
@@ -134,6 +149,15 @@ def main():
         ("facial", facial_model()),
     ):
         destination = ROOT / f"assets/models/{name}.glb"
+        if args.check:
+            if not destination.is_file() or destination.read_bytes() != expected:
+                raise SystemExit(f"Generated asset differs: {destination}")
+        else:
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            destination.write_bytes(expected)
+    for name, expected in (("voice", audio_witness(20, 13107)),
+                           ("gesture", audio_witness(.25, 6553))):
+        destination = ROOT / f"assets/audio/{name}.wav"
         if args.check:
             if not destination.is_file() or destination.read_bytes() != expected:
                 raise SystemExit(f"Generated asset differs: {destination}")

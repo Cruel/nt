@@ -1,0 +1,11 @@
+id: unvoiced-cues
+label: Automatic text-only speech witness
+data:
+  displayName: Automatic text-only speech witness
+  stage: {kind: staged-room, room: character-cues}
+  events:
+    - id: dialogue
+      type: call-dialogue
+      dialogue: unvoiced-cues
+      startBlockId: null
+  terminal: {kind: complete-game}

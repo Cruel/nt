@@ -104,8 +104,8 @@ def export_fixture(cli, directory, entry_kind, entry, *, facial_only=False):
         # sources. Only the morph-only Character is reachable in this leg.
         keep = {
             "characters": {"facial-hero"}, "compositions": set(),
-            "dialogues": {"facial-cues"}, "rooms": {"character-cues"},
-            "scenes": {"facial-cues"}, "scripts": {"bootstrap"},
+            "dialogues": {entry}, "rooms": {"character-cues"},
+            "scenes": {entry}, "scripts": {"bootstrap"},
             "stages": {"character-cues"},
         }
         for collection, ids in keep.items():
@@ -178,6 +178,61 @@ def verify_facial_cues(cli, player, directory):
                                    "morph-only-package-feature-closure": True}})
     (config.parent / "report.json").write_text(json.dumps(evidence, indent=2) + "\n")
     return {"report": "facial-cues/player/report.json", "samples": len(records)}
+
+
+def verify_voice_cues(cli, player, directory):
+    evidence = {}
+    for name, frames, end in (("voice-cues", range(12, 132, 6), 133),
+                              ("unvoiced-cues", range(12, 222, 6), 223)):
+        _, package = export_fixture(cli, directory / name, "scene", name,
+                                    facial_only=True)
+        config, report = prepare_package(player, package, directory / name / "player",
+                                         project_name="Character Voice RMS",
+                                         application_id="org.noveltea.animated-model-reference")
+        records = capture(player, config, name, observe(frames), end)
+        mouth = {}
+        for frame, record in records.items():
+            models = stage(record, "character-cues")["models"]
+            assert len(models) == 2 and not record["diagnostics"]
+            mouth[frame] = {}
+            for actor in models:
+                profile = actor["node"].rsplit("-", 1)[-1]
+                assert profile in ("voice", "auto") and not actor["clips"]
+                draws = {draw["node"]: draw for draw in actor["draws"]}
+                assert set(draws) == {"Mouth", "Brow"}
+                equal(draws["Brow"]["morphs"]["0"], .35)
+                mouth[frame][profile] = draws["Mouth"]["morphs"].get("0", 0)
+        log = (config.parent / f"{name}.log").read_text()
+        voice_starts = [line for line in log.splitlines()
+                        if "[audio:miniaudio] started voice" in line
+                        and "path='project:/assets/audio/voice.wav'" in line]
+        text_samples = {}
+        for line in log.splitlines():
+            if line.startswith("NOVELTEA_SMOKE_TEXT "):
+                fields = dict(item.split("=", 1) for item in line.split()[1:])
+                text_samples[int(fields["frame"])] = float(fields["reveal"])
+        if name == "voice-cues":
+            assert len(voice_starts) == 1
+            assert "volume=0.500" in voice_starts[0]
+            # Dry PCM amplitude is 13107/32768 ~= .4; interpolation in
+            # the device mixer slightly attenuates the square wave.
+            # A gain-scaled meter would incorrectly settle near .2.
+            equal(text_samples[24], text_samples[120], 0)
+            for frame in range(60, 132, 6):
+                equal(mouth[frame]["voice"], .4, .025)
+                equal(mouth[frame]["auto"], mouth[frame]["voice"], .005)
+        else:
+            assert not voice_starts
+            assert all(sample["voice"] == 0 for sample in mouth.values())
+            assert max(mouth[f]["auto"] for f in range(18, 48, 6)) > .5
+            assert mouth[102]["auto"] < .01
+            assert max(mouth[f]["auto"] for f in range(120, 180, 6)) > .5
+            assert mouth[216]["auto"] < .04
+            equal(text_samples[60], text_samples[102], 0)
+        report.update({"passed": True, "samples": len(records)})
+        (config.parent / "report.json").write_text(json.dumps(report, indent=2) + "\n")
+        evidence[name] = f"{name}/player/report.json"
+    return evidence
 
 
 def verify_crossfade(player, config):
@@ -293,9 +348,18 @@ def verify_character_cues(cli, player, directory):
         assert [d["node"] for d in value["draws"]] == ["Left"]
         equal(value["pose"]["Joint255"][12], 0)
     assert not any(record["diagnostics"] for record in records.values())
+    # Crossed once at the authored 500 ms Gesture timestamp, through the
+    # actual typed audio operation and native backend, not a fake cue queue.
+    starts = [line for line in log.splitlines()
+              if "[audio:miniaudio] started voice" in line
+              and "path='project:/assets/audio/gesture.wav'" in line]
+    assert len(starts) == 1 and "volume=0.500" in starts[0], starts
+    assert log.index(starts[0]) > log.index("NOVELTEA_SMOKE_ACTION frame=280 action=observe-models")
+    assert log.index(starts[0]) < log.index("NOVELTEA_SMOKE_ACTION frame=290 action=observe-models")
     evidence.update({"passed": True, "witnesses": {
         "scene-actor-pose": True, "dialogue-speech-and-text-pauses": True,
-        "dialogue-gesture-and-appearance": True}})
+        "dialogue-gesture-and-appearance": True,
+        "gesture-sfx-crossing": True}})
     (config.parent / "report.json").write_text(json.dumps(evidence, indent=2) + "\n")
     return {"report": "character-cues/player/report.json"}
 
@@ -529,6 +593,7 @@ def run(cli, player, directory):
     mark("facial-cues-and-morph-only-features",
          **verify_facial_cues(cli, player, directory / "facial-cues"))
     mark("material-transition-morph-revisions", **verify_material_transition(player, config))
+    mark("voice-and-auto-speech-morphs", **verify_voice_cues(cli, player, directory / "speech"))
     report["passed"] = True
     save()
     print("Animated Model actual-player six-axis, Composition, tracked input and rest allocation passed.")
