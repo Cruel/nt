@@ -426,8 +426,21 @@ def verify_blink(player, config):
     reset_samples = {frame: value for frame, value in load.items() if frame >= 110}
     interval_oracle(reset_samples, 111)
     random_oracle(reset_samples, 111, 1)
-    return {"logs": ["blink-baseline.log", "blink-save-load.log"],
-            "samples": len(live) + len(load)}
+    # Seed a checkpoint by Load, leave the Room during an active blink,
+    # then Rollback. The automatic state must be reconstructed, not saved
+    # with the durable Model phase or inherited from the abandoned Room.
+    rolled_back = capture(player, config, "blink-rollback", enter +
+                          [(68, "save"), (110, "load"), (160, "navigate:rest"),
+                           (180, "rollback")] +
+                          observe([68, 110, 159] + list(range(180, 310, 2))), 311)
+    rollback = {frame: values(record) for frame, record in rolled_back.items()}
+    assert rollback[159][0] > .7
+    equal(rollback[180], [0, 0, 0])
+    reset_samples = {frame: value for frame, value in rollback.items() if frame >= 180}
+    interval_oracle(reset_samples, 181)
+    random_oracle(reset_samples, 181, 1)
+    return {"logs": ["blink-baseline.log", "blink-save-load.log", "blink-rollback.log"],
+            "samples": len(live) + len(load) + len(rollback)}
 
 
 def verify_material_transition(player, config):

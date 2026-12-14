@@ -302,6 +302,13 @@ def verify_character_and_model(cli, project, root):
         for i, time in enumerate((0, 500, 500))]
     assert character_samples[0] != character_samples[1], "Character Pose did not scrub"
     assert character_samples[1] == character_samples[2], "Character Pose scrub changed"
+    # At 800 ms a live 600 ms interval blink would be closing/opening.
+    # Static focused rendering must keep the automatic channel neutral.
+    blink_samples = [
+        capture("character", "animated-hero", f"blink-{i}", "--profile", "blink-interval",
+                "--pose", "rest", "--time-ms", time)
+        for i, time in enumerate((0, 800, 1400, 800))]
+    assert all(sample == blink_samples[0] for sample in blink_samples)
     hidden = capture("character", "animated-hero", "hero-hidden", "--appearance", "hide-right")
     color_bounds(hidden, WIDTH, HEIGHT, COLORS["left"], 0, HEIGHT)
     assert_hidden(hidden, COLORS["right"])

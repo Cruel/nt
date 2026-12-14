@@ -22,8 +22,8 @@ These are development results, not a complete clean-revision V2 matrix.
 | Editor WebGL2 | Fresh `web-editor-preview` build and `cxx-policy` passed earlier. Aggregate native/Web readbacks at clean checkout `5f99b4fa6` passed all 70 compared regions, with 100% matching pixels and zero maximum channel error (thresholds: 99.5%, 3/255); six Stages, 500 and 1200 ms, repeated scrub. The retained Web artifact predates observer-only native changes; rebuild it and rerun on the final acceptance revision. |
 | Renderer lifetime/counters | Actual Debug-player rest witness passed: zero dynamic morph vertex-buffer allocations across 11 observed frames with two independent zero-weight Model occurrences. Material dissolve development witness passed: separate retained source and target revisions reuse their own morph allocations throughout the transition, with independent source/target morph-expanded pixel regions at midpoint; old revisions are released on completion. GPU pool regression independently checks distinct revision/immutable geometry keys. |
 | Runtime Model semantics | Actual Debug-player two-mesh Composition morph binding, analytically expanded dynamic bounds and authoritative joint-tracked input region hit passed at 500 and 1200 ms. Recorded durable morph override replay passed. Live interrupted TRS and scalar crossfades passed 97 samples, preserving the visual result at both admission cuts while gameplay picking follows the incoming pose; Save/Load and Semantic Skip settle the incoming writers. Native mounted Model negative regression passed for explicitly blocked tracking and ambient tracked ancestry. |
-| Character semantics | Focused CLI pose/appearance and native plus interactive Web Room cast readbacks at 500 and 1200 ms passed independent position, Idle additive translation, Expression morph and Appearance visibility expectations. Live Scene actor Pose, Dialogue text-driven mouth morph with locked pause and input wait, finite Gesture, appearance hiding and return to Rest passed. Live fixed interval, independent random double-blink streams, Save preservation and Load reset passed 220 samples across three model-3d cast occurrences. The separate morph-only facial witness passed 77 samples, looping mouth clip, blink-clip precedence, stop on locked pause and wait, and preservation of an independent brow Expression. Native dry Voice RMS and Gesture cue crossing/cancellation tests passed separately. Integrated Voice/SFX, layered-2d random blink and further automatic clock history checks remain open. |
-| Six-axis and tooling | Permanent six-axis Stage with a two-mesh Composition morph binding passed targeted native/Web parity (eight exact region matches). Actual Debug-player Save/Load, Rollback, Semantic Skip, Replay and Pause passed, with independent static-scrub and live 30/60 Hz cadence oracles at 500 and 1200 ms. Morph-only package requires model-3d and spatial-3d but not model-3d-ozz, despite the unused rigged Asset library. Native CMake link-closure policy and dynamic link scan passed; native editor skinned/morphed raycast regression passed. Actual feature-disabled player and release symbol exclusion remain open. |
+| Character semantics | Focused CLI pose/appearance and native plus interactive Web Room cast readbacks at 500 and 1200 ms passed independent position, Idle additive translation, Expression morph and Appearance visibility expectations. Live Scene actor Pose, Dialogue text-driven mouth morph with locked pause and input wait, finite Gesture, appearance hiding and return to Rest passed. Live fixed interval, independent random double-blink streams, Save preservation, Load and Rollback reset passed; focused interval blink is neutral during static scrubs. Shared layered-2d interval/random/restore tests passed. The separate morph-only facial witness passed 77 samples, looping mouth clip, blink-clip precedence, stop on locked pause and wait, and preservation of an independent brow Expression. Live Voice/auto dry PCM and unvoiced auto fallback probes passed. Integrated Gesture SFX exposed an invalid disposable audio request; fix committed at `4d31c8419`, rebuilt player verification pending. |
+| Six-axis and tooling | Permanent six-axis Stage with a two-mesh Composition morph binding passed targeted native/Web parity (eight exact region matches). Actual Debug-player Save/Load, Rollback, Semantic Skip, Replay and Pause passed, with independent static-scrub and live 30/60 Hz cadence oracles at 500 and 1200 ms. Morph-only package requires model-3d and spatial-3d but not model-3d-ozz, despite the unused rigged Asset library. Native CMake link-closure policy and dynamic link scan passed; native editor skinned/morphed raycast regression passed. Release build and editor symbol exclusion passed on the source revision preceding the audio fix; repeat on the final revision. Feature-disabled player verification remains open. |
 | Feature Lab applicability | Dedicated animated Model certification belongs here. At `5f99b4fa6`, all 44 authored Feature Lab tests passed; independent package exports using the historical #805 and current identity-bound CLIs yielded the identical `sc2:9f3ce26570183f77a2a144b5d6c8aaeb` Save Contract. |
 | Matched #653 baseline | Two-leg matched `--check-phase4-gates` report not yet produced. |
 | Remaining build and policy matrix | Linux Debug targeted builds, C++ formatting, compiler/dependency policy, module boundaries, schema policy and editor checks passed. Domain (53), runtime (139) and presentation (310) test cases passed at the prior documentation revision. Full editor suite initially had four failures; all 33 tests in the three affected files passed on targeted rerun after staging the CLI and reducing concurrency. Full green editor rerun, full native CTest, final Web builds, and release-player build remain open. Android debug build/policy is also open: no Java executable or configured ANDROID_HOME was found on this host. No waiver is assumed. |
@@ -171,6 +171,52 @@ They must be rerun together at the final acceptance revision.
   Voice/SFX witness.
 - `cli-dynamic-closure-1b7cc6b8c.log`: native CLI dynamic dependencies
   contain only the standard C/C++ runtime and math libraries.
+
+## Gesture audio and automatic-clock follow-up
+
+- `nt815-voice-agdllkaj/player/voice.log`: live generated 16 kHz PCM
+  Voice, dry amplitude approximately .4, playback gain .5. Both Voice
+  and Auto mouth envelopes settle at .393 during a locked text pause;
+  the independent brow remains .35. The initial probe also demonstrated
+  that advancing within the same Dialogue does not retire the existing
+  Voice owner. The permanent unvoiced leg uses a separate entrypoint
+  rather than claiming a within-Dialogue owner transition.
+- `nt815-unvoiced-gesture-t8q9cdm8/unvoiced-player/unvoiced.log`: the
+  voice-only profile remains zero throughout unvoiced text; Auto rises,
+  releases during the locked pause, and resumes afterward, without
+  changing the brow.
+- `nt815-unvoiced-gesture-t8q9cdm8/character-cues/player/character-cues.log`:
+  the actual Gesture cue was rejected with
+  `presentation.invalid_audio_operation` at its 500 ms crossing. The
+  operation supplied no Audio Owner and set the synchronized flag on
+  disposable audio. Commit `4d31c8419` carries the initiating Dialogue
+  Owner through the finite operation and cue crossing, and submits
+  an unsynchronized disposable SFX through the typed audio path. The
+  permanent fixture asserts exactly one backend playback at the crossing
+  and no runtime diagnostic. Native rebuild and post-fix execution
+  are not yet attested.
+- `nt815-blink-rollback-6xxy5ytf/player/rollback.log`: actual player
+  Rollback after Load and Room departure resets an active interval and
+  both random schedules. The independent interval and double-blink
+  oracles passed 65 post-Rollback samples.
+- `nt815-static-blink-cfjjoy1v/`: four pixel-identical focused Character
+  renders at 0, 800, 1400, and repeat 800 ms; no automatic blink at a
+  time that would be active in live playback. Layered-2d interval/random
+  and World sprite post-picking restore tests also passed (32 assertions
+  across two renderer test cases).
+- `release-build-25ebb609d.log` and `release-exclusion-25ebb609d.log`:
+  Linux Release player built with Model and Ozz enabled,
+  `NOVELTEA_ENABLE_EDITOR_VIEWPORT=OFF`, `BUILD_TESTING=OFF` (the
+  release test dependency cache did not contain Catch2). The executable
+  SHA-256 is recorded. The demangled exclusion scan produced an empty
+  `release-excluded-symbols-25ebb609d.txt`, with a positive control from
+  the Debug presentation test binary. This build predates the audio
+  fix and is not a final exact-revision attestation.
+
+The historical #653 matched report is available under
+`/home/dev/certification-reports/noveltea/phase5a-68903b2b9/w5-historical-matched/`.
+The preparation/comparator test suite passed 13/13; candidate benchmark
+measurement and matched gate evaluation remain pending.
 
 These results qualify the recorded implementation revision only. This
 documentation update does not change the implementation. Rebuild and retain
