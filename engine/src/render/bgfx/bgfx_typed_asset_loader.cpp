@@ -6,6 +6,7 @@
 #include "noveltea/render/material_contract.hpp"
 #include "noveltea/core/prepared_model_codec.hpp"
 #include "render/bgfx/bgfx_material_binder.hpp"
+#include "render/bgfx/bgfx_world_mesh.hpp"
 
 #include <bimg/bimg.h>
 #include <bimg/decode.h>
@@ -1593,15 +1594,7 @@ core::Result<assets::PreparedAsset<assets::ModelAsset>, core::Diagnostics>
 BgfxTypedAssetLoader::finalize_model_on_owner(PreparedModelUpload prepared) noexcept
 {
     auto& asset = prepared.asset;
-    bgfx::VertexLayout layout;
-    layout.begin()
-        .add(bgfx::Attrib::Position, 3, bgfx::AttribType::Float)
-        .add(bgfx::Attrib::Normal, 3, bgfx::AttribType::Float)
-        .add(bgfx::Attrib::Tangent, 4, bgfx::AttribType::Float)
-        .add(bgfx::Attrib::TexCoord0, 2, bgfx::AttribType::Float)
-        .add(bgfx::Attrib::Color0, 4, bgfx::AttribType::Float)
-        .skip(20)
-        .end();
+    const auto layout = engine_3d_vertex_layout();
     static_assert(sizeof(core::PreparedModelVertex) == 16 * sizeof(float) + 20);
     if (layout.getStride() != sizeof(core::PreparedModelVertex))
         return preparation_failure<assets::ModelAsset>("assets.model_preparation.vertex_layout",

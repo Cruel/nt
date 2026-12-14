@@ -21,6 +21,7 @@ struct SpatialRenderCounters {
     std::uint32_t color_target_allocations = 0;
     std::uint32_t depth_target_allocations = 0;
     std::uint32_t merged_quads = 0;
+    std::uint32_t dynamic_morph_vertex_buffer_allocations = 0;
 };
 
 struct RendererConfig {

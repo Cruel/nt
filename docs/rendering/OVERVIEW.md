@@ -97,6 +97,11 @@ Static retained world batches skip clock-only rebuilding; resource invalidation 
 changes still reconcile normally. Clock-sensitive animation, media and material commands retain
 the existing realization path.
 
+Model deformation is prepared before World passes: RenderHost pools joint-matrix atlas textures
+across frames and dirty-checked dynamic vertex buffers for nonzero sparse morph weights.
+Camera and shadow commands consume the same prepared deformation; rigid draws retain immutable
+vertex buffers. Deformation admission errors retain the preceding complete surface sample.
+
 The pinned pre-refactor performance workload and comparison contract are documented in
 `docs/architecture/certifications/spatial-2d-baseline.md`.
 

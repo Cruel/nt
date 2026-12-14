@@ -441,6 +441,8 @@ bool GeometrySubmission::submit_world_mesh(std::uint16_t view, const WorldMeshCo
             bgfx::setUniform(uniform, data, 3);
             bgfx::setTexture(0, bgfx::UniformHandle{m_sampler}, texture);
         }
+        if (!m_render_host->bind_model_skin(&part, {m_white_texture}))
+            return false;
         bgfx::setTransform(command.world.data());
         auto state = BGFX_STATE_WRITE_RGB | BGFX_STATE_WRITE_A | BGFX_STATE_DEPTH_TEST_LEQUAL;
         if (!part.double_sided)
@@ -452,7 +454,7 @@ bool GeometrySubmission::submit_world_mesh(std::uint16_t view, const WorldMeshCo
             state |= BGFX_STATE_WRITE_Z;
         bgfx::setState(state);
         bgfx::setScissor(UINT16_MAX);
-        m_render_host->pass(view).submit_static(program, {part.vertices}, {part.indices});
+        m_render_host->pass(view).submit_model(program, part);
         return true;
 #else
         return false;
@@ -496,6 +498,8 @@ bool GeometrySubmission::submit_world_mesh(std::uint16_t view, const WorldMeshCo
         if (!bound || !bound.value().ok || !bound.value().pipeline_state)
             return false;
         prepared.bind();
+        if (!m_render_host->bind_model_skin(nullptr, {m_white_texture}))
+            return false;
         return submit_indexed_world_mesh(*m_render_host, view, command, bound.value().program.idx,
                                          m_world_surface_program, m_white_texture, m_sampler,
                                          bound.value().pipeline_state, true);
@@ -505,6 +509,8 @@ bool GeometrySubmission::submit_world_mesh(std::uint16_t view, const WorldMeshCo
                                                                   : m_white_texture};
         if (!m_render_host->material_binder ||
             !m_render_host->material_binder->bind_unmaterialed_world_mesh(command, texture))
+            return false;
+        if (!m_render_host->bind_model_skin(nullptr, {m_white_texture}))
             return false;
         return submit_indexed_world_mesh(*m_render_host, view, command, m_engine_3d_unlit_program,
                                          m_world_surface_program, m_white_texture, m_sampler,
@@ -631,6 +637,9 @@ bool GeometrySubmission::submit_shadow_caster(std::uint16_t view, const WorldMes
     if (!double_sided)
         state |=
             engine_3d_transform_mirrored(command.world) ? BGFX_STATE_CULL_CCW : BGFX_STATE_CULL_CW;
+    if (!m_render_host->bind_model_skin(command.model ? &*command.model : nullptr,
+                                        {m_white_texture}))
+        return false;
     if (command.model) {
 #if NOVELTEA_ENABLE_MODEL_3D
         const auto& part = *command.model;
@@ -639,7 +648,7 @@ bool GeometrySubmission::submit_shadow_caster(std::uint16_t view, const WorldMes
         bgfx::setTransform(command.world.data());
         bgfx::setState(state);
         bgfx::setScissor(UINT16_MAX);
-        m_render_host->pass(view).submit_static({program}, {part.vertices}, {part.indices});
+        m_render_host->pass(view).submit_model({program}, part);
         return true;
 #else
         return false;

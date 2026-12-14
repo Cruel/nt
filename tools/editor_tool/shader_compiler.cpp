@@ -479,24 +479,25 @@ void add_contract_diagnostic(std::vector<ShaderCompileDiagnostic>& diagnostics, 
         const bool reserved_renderer_uniform = contains_name(role.renderer_uniforms, input.name);
         const bool reserved_sampler = find_sampler(role.samplers, input.name) != nullptr;
         if (reserved_attribute || reserved_varying) {
-            add_contract_diagnostic(
-                diagnostics, stage, source_path,
-                "Shader resource name '" + input.name +
-                    "' collides with a renderer-owned attribute or varying.");
+            add_contract_diagnostic(diagnostics, stage, source_path,
+                                    "Shader resource name '" + input.name +
+                                        "' collides with a renderer-owned attribute or varying.");
             valid = false;
             continue;
         }
         if (input.kind == ShaderReflectedInputKind::SampledImage) {
-            if (role.id == "engine-3d" && input.register_index > 14) {
+            if (role.id == "engine-3d" &&
+                (input.register_index > 15 ||
+                 (input.register_index == 15 &&
+                  (input.name != "s_skinMatrices" || stage != ShaderStage::Vertex)))) {
                 add_contract_diagnostic(diagnostics, stage, source_path,
-                                        "Engine3D sampler stages must be in 0..14.");
+                                        "Engine3D stage 15 is reserved for vertex skin matrices.");
                 valid = false;
             }
             if (reserved_predefined || reserved_renderer_uniform) {
-                add_contract_diagnostic(
-                    diagnostics, stage, source_path,
-                    "Sampler '" + input.name +
-                        "' collides with a renderer-owned uniform name.");
+                add_contract_diagnostic(diagnostics, stage, source_path,
+                                        "Sampler '" + input.name +
+                                            "' collides with a renderer-owned uniform name.");
                 valid = false;
                 continue;
             }
@@ -2341,29 +2342,27 @@ ShaderSourceProgramCompileResult ShaderCompilerService::compile_source_program(
         // A draw has one texture binding per stage, even when both shader
         // stages sample it. Validate the combined interface for each profile.
         for (const auto& variant : effective_options.variants) {
-            std::array<std::string_view, 15> names{};
+            std::array<std::string_view, 16> names{};
             for (const auto& output : result.outputs) {
                 if (output.variant != variant.name)
                     continue;
-                const auto source = std::ranges::find_if(stages, [&](const auto& stage) {
-                    return stage.stage == output.stage;
-                });
+                const auto source = std::ranges::find_if(
+                    stages, [&](const auto& stage) { return stage.stage == output.stage; });
                 for (const auto& input : output.reflected_inputs) {
                     if (input.kind != ShaderReflectedInputKind::SampledImage ||
                         input.register_index >= names.size())
                         continue;
                     auto& name = names[input.register_index];
                     if (!name.empty() && name != input.name)
-                        add_diagnostic(result.diagnostics, ShaderCompileSeverity::Error,
-                                       ShaderCompileDiagnosticCode::ContractViolation, ShaderId{},
-                                       output.stage, variant.name,
-                                       source != stages.end() ? source->source.path
-                                                              : std::filesystem::path{},
-                                       output.output_path, {}, 0,
-                                       "Engine3D sampler stage " +
-                                           std::to_string(input.register_index) +
-                                           " is shared by '" + std::string(name) +
-                                           "' and '" + input.name + "'.");
+                        add_diagnostic(
+                            result.diagnostics, ShaderCompileSeverity::Error,
+                            ShaderCompileDiagnosticCode::ContractViolation, ShaderId{},
+                            output.stage, variant.name,
+                            source != stages.end() ? source->source.path : std::filesystem::path{},
+                            output.output_path, {}, 0,
+                            "Engine3D sampler stage " + std::to_string(input.register_index) +
+                                " is shared by '" + std::string(name) + "' and '" + input.name +
+                                "'.");
                     name = input.name;
                 }
             }

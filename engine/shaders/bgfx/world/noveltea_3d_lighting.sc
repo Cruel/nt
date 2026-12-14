@@ -4,21 +4,84 @@
 #if BGFX_SHADER_TYPE_VERTEX
 uniform mat4 u_worldTransform;
 uniform mat4 u_normalMatrix;
+uniform vec4 u_skinParams;
+SAMPLER2D(s_skinMatrices, 15);
+
+highp vec3 noveltea_safe_direction(highp vec3 v, highp vec3 fallback)
+{
+    highp float lengthSquared = dot(v, v);
+    return lengthSquared > 1e-12 ? v * inversesqrt(lengthSquared) : fallback;
+}
+
+highp vec3 noveltea_safe_tangent(highp vec3 t, highp vec3 n)
+{
+    highp vec3 axis = abs(n.x) < 0.9 ? vec3(1.0, 0.0, 0.0) : vec3(0.0, 1.0, 0.0);
+    return noveltea_safe_direction(t - n * dot(n, t),
+        noveltea_safe_direction(axis - n * dot(n, axis), vec3(0.0, 0.0, 1.0)));
+}
+
+struct NtSkinRows
+{
+    highp vec4 x;
+    highp vec4 y;
+    highp vec4 z;
+};
+
+NtSkinRows noveltea_skin_rows(highp vec4 indices, highp vec4 weights)
+{
+    NtSkinRows rows;
+    rows.x = vec4(1.0, 0.0, 0.0, 0.0);
+    rows.y = vec4(0.0, 1.0, 0.0, 0.0);
+    rows.z = vec4(0.0, 0.0, 1.0, 0.0);
+    if (u_skinParams.z < 0.5)
+        return rows;
+    rows.x = vec4_splat(0.0);
+    rows.y = vec4_splat(0.0);
+    rows.z = vec4_splat(0.0);
+    for (int i = 0; i < 4; ++i)
+    {
+        highp float u = (indices[i] * 3.0 + 0.5) * u_skinParams.y;
+        highp vec2 uv = vec2(u, u_skinParams.x);
+        rows.x += weights[i] * texture2DLod(s_skinMatrices, uv, 0.0);
+        rows.y += weights[i] * texture2DLod(s_skinMatrices, uv + vec2(u_skinParams.y, 0.0), 0.0);
+        rows.z += weights[i] * texture2DLod(s_skinMatrices, uv + vec2(2.0 * u_skinParams.y, 0.0), 0.0);
+    }
+    return rows;
+}
+
+highp vec3 noveltea_skin_position(NtSkinRows rows, highp vec3 position)
+{
+    highp vec4 p = vec4(position, 1.0);
+    return vec3(dot(rows.x, p), dot(rows.y, p), dot(rows.z, p));
+}
 
 struct NtWorldVertex
 {
+    highp vec3 localPosition;
     highp vec3 position;
     highp vec3 normal;
     highp vec4 tangent;
 };
 
-NtWorldVertex noveltea_3d_world_vertex(vec3 pos, vec3 normal, vec4 tangent)
+NtWorldVertex noveltea_3d_world_vertex(vec3 pos, vec3 normal, vec4 tangent,
+                                      vec4 indices, vec4 weights)
 {
     NtWorldVertex result;
-    result.position = mul(u_worldTransform, vec4(pos, 1.0)).xyz;
-    result.normal = normalize(mul(u_normalMatrix, vec4(normal, 0.0)).xyz);
-    vec3 t = mul(u_worldTransform, vec4(tangent.xyz, 0.0)).xyz;
-    t = normalize(t - result.normal * dot(result.normal, t));
+    NtSkinRows skin = noveltea_skin_rows(indices, weights);
+    highp vec3 sx = vec3(skin.x.x, skin.y.x, skin.z.x);
+    highp vec3 sy = vec3(skin.x.y, skin.y.y, skin.z.y);
+    highp vec3 sz = vec3(skin.x.z, skin.y.z, skin.z.z);
+    highp float detSign = dot(cross(sx, sy), sz) < 0.0 ? -1.0 : 1.0;
+    highp vec3 n = detSign * (cross(sy, sz) * normal.x + cross(sz, sx) * normal.y
+                             + cross(sx, sy) * normal.z);
+    n = noveltea_safe_direction(n, noveltea_safe_direction(normal, vec3(0.0, 0.0, 1.0)));
+    highp vec3 st = sx * tangent.x + sy * tangent.y + sz * tangent.z;
+    st = noveltea_safe_tangent(st, n);
+    result.localPosition = noveltea_skin_position(skin, pos);
+    result.position = mul(u_worldTransform, vec4(result.localPosition, 1.0)).xyz;
+    result.normal = noveltea_safe_direction(mul(u_normalMatrix, vec4(n, 0.0)).xyz, n);
+    highp vec3 t = mul(u_worldTransform, vec4(st, 0.0)).xyz;
+    t = noveltea_safe_tangent(t, result.normal);
     vec3 x = mul(u_worldTransform, vec4(1.0, 0.0, 0.0, 0.0)).xyz;
     vec3 y = mul(u_worldTransform, vec4(0.0, 1.0, 0.0, 0.0)).xyz;
     vec3 z = mul(u_worldTransform, vec4(0.0, 0.0, 1.0, 0.0)).xyz;

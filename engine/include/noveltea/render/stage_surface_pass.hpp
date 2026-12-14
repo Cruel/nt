@@ -30,6 +30,20 @@ struct ModelDrawBuffers {
     float rotation;
     std::map<std::uint32_t, float> morph_weights = {};
     std::optional<ModelPbrDraw> pbr = std::nullopt;
+    enum class VertexKind : std::uint8_t {
+        Static,
+        Dynamic
+    };
+    VertexKind vertex_kind = VertexKind::Static;
+    // Candidate-local source and identity, retained through all camera/shadow passes.
+    std::shared_ptr<const core::PreparedModelPrimitive> morph_source = {};
+    std::uint64_t revision = 0;
+    std::uint64_t occurrence = 0;
+    std::uint32_t node = 0;
+    std::optional<std::uint32_t> skin = std::nullopt;
+    std::shared_ptr<const std::vector<core::Mat4>> skin_matrices = {};
+    Texture skin_texture{};
+    std::array<float, 4> skin_params{0.5f, 1.f / 768.f, 0, 0};
 };
 
 struct WorldMeshCommand {

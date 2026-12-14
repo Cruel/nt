@@ -18,6 +18,7 @@
 #include "platform/sdl/sdl_platform.hpp"
 #include "render/bgfx/bgfx_renderer_internal.hpp"
 #include "render/bgfx/bgfx_shader_loader.hpp"
+#include "render/bgfx/bgfx_world_mesh.hpp"
 #include "render/bgfx/render_surface_pool.hpp"
 
 #include <bgfx/bgfx.h>
@@ -1743,6 +1744,7 @@ TEST_CASE("World Stage surfaces depth test indexed primitives and composite with
     bool shadow = false, shadow_spot = false, shadow_model = false, shadow_masked_out = false;
     bool shadow_blend = false, shadow_no_receive = false;
     bool shadow_rollback = false;
+    bool skin_caster = false, morph_caster = false, opaque_caster = false, skin_rollback = false;
     SECTION("orthographic") {}
     SECTION("perspective") { projection = Perspective3D{60, 0.1f, 100}; }
     SECTION("opaque Model honors vertex color, factor, transformed UV and ignores alpha")
@@ -1777,6 +1779,24 @@ TEST_CASE("World Stage surfaces depth test indexed primitives and composite with
     SECTION("Masked Model casts with surviving alpha coverage")
     {
         authored_material = directional = shadow = shadow_model = true;
+    }
+    SECTION("Skinned masked Model casts at the deformed location")
+    {
+        authored_material = directional = shadow = shadow_model = skin_caster = true;
+    }
+    SECTION("Morphed opaque Model casts at the deformed location")
+    {
+        authored_material = directional = shadow = shadow_model = morph_caster = true;
+        opaque_caster = true;
+    }
+    SECTION("Combined skin and morph Model shares its deformed shadow across cameras")
+    {
+        authored_material = directional = shadow = shadow_model = skin_caster = morph_caster = true;
+    }
+    SECTION("Skin atlas exhaustion retains the previous complete camera sample")
+    {
+        authored_material = directional = shadow = shadow_model = skin_caster = skin_rollback =
+            true;
     }
     SECTION("Masked Model does not cast below alpha cutoff")
     {
@@ -1928,14 +1948,7 @@ TEST_CASE("World Stage surfaces depth test indexed primitives and composite with
         }
     } geometry;
     if (model || shadow_model) {
-        bgfx::VertexLayout layout;
-        layout.begin()
-            .add(bgfx::Attrib::Position, 3, bgfx::AttribType::Float)
-            .add(bgfx::Attrib::Normal, 3, bgfx::AttribType::Float)
-            .add(bgfx::Attrib::Tangent, 4, bgfx::AttribType::Float)
-            .add(bgfx::Attrib::TexCoord0, 2, bgfx::AttribType::Float)
-            .add(bgfx::Attrib::Color0, 4, bgfx::AttribType::Float)
-            .end();
+        const auto layout = engine_3d_vertex_layout();
         PreparedModelVertex vertices[3]{{{-1, -1, 0}}, {{1, -1, 0}}, {{0, 1, 0}}};
         for (auto& vertex : vertices) {
             vertex.normal = {0, 0, 1};
@@ -1968,12 +1981,30 @@ TEST_CASE("World Stage surfaces depth test indexed primitives and composite with
                                          {0.75f, 0.5f, 1, 1},
                                          0};
         if (shadow_model) {
-            command.model->alpha_mode = shadow_blend ? ModelAlphaMode::Blend : ModelAlphaMode::Mask;
+            command.model->alpha_mode = shadow_blend    ? ModelAlphaMode::Blend
+                                        : opaque_caster ? ModelAlphaMode::Opaque
+                                                        : ModelAlphaMode::Mask;
             command.model->alpha_cutoff = shadow_masked_out ? .6f : .3f;
             command.model->double_sided = true;
             command.model->pbr = ModelPbrDraw{};
             command.model->pbr->textures[0] = command.texture;
             command.transparent = shadow_blend;
+            if (skin_caster) {
+                command.world[12] -= 1.f;
+                auto joint = identity_matrix;
+                joint[12] = 1.f;
+                command.model->skin = 0;
+                command.model->skin_matrices =
+                    std::make_shared<const std::vector<Mat4>>(std::vector<Mat4>{joint});
+            }
+            if (morph_caster) {
+                command.world[12] -= 1.f;
+                auto primitive = std::make_shared<PreparedModelPrimitive>();
+                primitive->vertices.assign(std::begin(vertices), std::end(vertices));
+                primitive->morph_deltas = {{{0, {1, 0, 0}}, {1, {1, 0, 0}}, {2, {1, 0, 0}}}};
+                command.model->morph_source = primitive;
+                command.model->morph_weights = {{0, 1.f}};
+            }
         }
         if (model_pbr) {
             command.model->pbr = ModelPbrDraw{.emissive = {0.25f, 0.0f, 0.0f}};
@@ -2006,6 +2037,8 @@ TEST_CASE("World Stage surfaces depth test indexed primitives and composite with
     bgfx::setViewClear(ViewWorldTargetContent, BGFX_CLEAR_COLOR, 0x000000ff);
     const auto depth_before = fixture.renderer.spatial_render_counters().depth_target_allocations;
     REQUIRE(fixture.renderer.draw_stage_surface_passes(passes));
+    CHECK(fixture.renderer.spatial_render_counters().dynamic_morph_vertex_buffer_allocations ==
+          (morph_caster ? 1 : 0));
     if (shadow) {
         // Two camera scratch targets plus one shared directional depth map.
         CHECK(fixture.renderer.spatial_render_counters().depth_target_allocations - depth_before ==
@@ -2021,10 +2054,36 @@ TEST_CASE("World Stage surfaces depth test indexed primitives and composite with
         bgfx::setViewFrameBuffer(ViewWorldTargetContent, fixture.framebuffer);
         bgfx::setViewClear(ViewWorldTargetContent, BGFX_CLEAR_COLOR, 0x000000ff);
         const auto before = fixture.renderer.spatial_render_counters().depth_target_allocations;
+        if (morph_caster) {
+            for (auto& camera_pass : passes) {
+                auto& caster = std::get<WorldMeshBatch>(camera_pass.content).commands.back();
+                caster.world[12] -= 1.f;
+                caster.model->morph_weights[0] = 2.f;
+            }
+        }
         REQUIRE(fixture.renderer.draw_stage_surface_passes(passes));
+        CHECK(fixture.renderer.spatial_render_counters().dynamic_morph_vertex_buffer_allocations ==
+              (morph_caster ? 1 : 0));
         // Scratch camera targets and the depth map are reused after the previous
         // GPU frame has completed submission, with no new pool allocations.
         CHECK(fixture.renderer.spatial_render_counters().depth_target_allocations == before);
+        fixture.renderer.draw_stage_canvas(composite, viewport, WorldCompositionPass::Ordinary);
+        fixture.renderer.end_frame();
+    }
+    if (skin_rollback) {
+        auto candidate = pass;
+        auto& commands = std::get<WorldMeshBatch>(candidate.content).commands;
+        const auto caster = commands.back();
+        for (std::uint64_t i = 1; i <= 256; ++i) {
+            auto duplicate = caster;
+            duplicate.model->occurrence = i;
+            commands.push_back(std::move(duplicate));
+        }
+        fixture.renderer.begin_frame();
+        bgfx::setViewFrameBuffer(ViewWorldTargetContent, fixture.framebuffer);
+        bgfx::setViewClear(ViewWorldTargetContent, BGFX_CLEAR_COLOR, 0x000000ff);
+        REQUIRE(fixture.renderer.draw_stage_surface_passes(std::span(&candidate, 1)));
+        CHECK(fixture.renderer.retained_stage_sample());
         fixture.renderer.draw_stage_canvas(composite, viewport, WorldCompositionPass::Ordinary);
         fixture.renderer.end_frame();
     }

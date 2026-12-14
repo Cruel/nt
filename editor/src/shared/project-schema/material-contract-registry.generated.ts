@@ -61,9 +61,9 @@ export const materialContractFingerprints = {
   'transition-rule-mask': 'sha256:9f6ccb492b65e20ee1b4c2f6984107dc646a83e2592eec239eea7d4ac8793887',
   'transition-wipe': 'sha256:28a35dbc894fafd0154d87d3de3de452e873ed0d1b3e0a93ee9dabe824c1ec8b',
   'transition-iris': 'sha256:6928a859c7238b476279106fcafa8f289ffbb29661da9eabe81a89ea9af370d1',
-  'engine-3d-unlit': 'sha256:eec40fece99531c79ab62bb9bd607ab38248d047e60b3bf6a26bf949e73b6dc2',
-  'engine-3d-pbr': 'sha256:6b90ee7e277f12e5a50d4c1c805d05222bfabd59557da57500c6cf7d86cc391e',
-  'engine-3d-toon': 'sha256:24b3b065b4abae24cd91baf664cfb19f7dd7215dde9bda350dee95d0567408a9',
+  'engine-3d-unlit': 'sha256:3407e05c4575e71dc8da3593897d76dc1ef42f680273bdbb23a0a72fb4706d2c',
+  'engine-3d-pbr': 'sha256:25759f77998d13e2da10d7b9e77eb0544dc1e1477291297a445a98b4de86d419',
+  'engine-3d-toon': 'sha256:5113c17577d9511136120303f66549bf3ffc5ab3cf5911f728eccf38eaf4a66d',
 } as const;
 
 export const materialContractRegistry = {

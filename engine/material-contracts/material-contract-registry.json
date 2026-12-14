@@ -380,6 +380,16 @@
             "name": "a_color0",
             "physicalType": "vec4",
             "semantic": "COLOR0"
+          },
+          {
+            "name": "a_indices",
+            "physicalType": "vec4",
+            "semantic": "BLENDINDICES"
+          },
+          {
+            "name": "a_weight",
+            "physicalType": "vec4",
+            "semantic": "BLENDWEIGHT"
           }
         ],
         "varyings": [
@@ -428,6 +438,13 @@
             "name": "u_normalMatrix",
             "physicalType": "mat4",
             "semantic": "engine.world3d.normalMatrix",
+            "arraySize": 1,
+            "stage": "vertex"
+          },
+          {
+            "name": "u_skinParams",
+            "physicalType": "vec4",
+            "semantic": "engine.world3d.skinParams",
             "arraySize": 1,
             "stage": "vertex"
           },
@@ -638,6 +655,20 @@
               "nearest"
             ],
             "observation": "depth"
+          },
+          {
+            "name": "s_skinMatrices",
+            "semantic": "engine.skinMatrices",
+            "physicalType": "texture2d",
+            "stage": 15,
+            "sourceOwnership": "renderer",
+            "addressPolicy": [
+              "clamp"
+            ],
+            "filterPolicy": [
+              "nearest"
+            ],
+            "observation": "color"
           }
         ]
       },
@@ -1193,6 +1224,7 @@
         "uniforms": {
           "u_worldTransform": "optional",
           "u_normalMatrix": "optional",
+          "u_skinParams": "optional",
           "u_uvTransform": "optional",
           "u_uvRotation": "optional",
           "u_alphaParams": "optional",
@@ -1214,7 +1246,8 @@
           "s_emissive": "optional",
           "s_shadowMap0": "disabled",
           "s_shadowMap1": "disabled",
-          "s_shadowMap2": "disabled"
+          "s_shadowMap2": "disabled",
+          "s_skinMatrices": "optional"
         }
       },
       "defaultParameters": {
@@ -1259,6 +1292,7 @@
         "uniforms": {
           "u_worldTransform": "optional",
           "u_normalMatrix": "optional",
+          "u_skinParams": "optional",
           "u_uvTransform": "optional",
           "u_uvRotation": "optional",
           "u_alphaParams": "optional",
@@ -1280,7 +1314,8 @@
           "s_emissive": "optional",
           "s_shadowMap0": "optional",
           "s_shadowMap1": "optional",
-          "s_shadowMap2": "optional"
+          "s_shadowMap2": "optional",
+          "s_skinMatrices": "optional"
         }
       },
       "defaultParameters": {
@@ -1334,6 +1369,7 @@
         "uniforms": {
           "u_worldTransform": "optional",
           "u_normalMatrix": "optional",
+          "u_skinParams": "optional",
           "u_uvTransform": "optional",
           "u_uvRotation": "optional",
           "u_alphaParams": "optional",
@@ -1355,7 +1391,8 @@
           "s_emissive": "optional",
           "s_shadowMap0": "optional",
           "s_shadowMap1": "optional",
-          "s_shadowMap2": "optional"
+          "s_shadowMap2": "optional",
+          "s_skinMatrices": "optional"
         }
       },
       "defaultParameters": {

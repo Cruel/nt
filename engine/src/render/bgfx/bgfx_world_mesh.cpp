@@ -4,15 +4,19 @@
 #include "bgfx_material_binder.hpp"
 
 #include <cmath>
+#include <algorithm>
 
 namespace noveltea::bgfx_backend {
 namespace {
 struct MeshVertex {
     float x, y, z, nx, ny, nz, tx, ty, tz, tw, u, v, r, g, b, a;
+    std::array<std::uint8_t, 4> joints{};
+    std::array<float, 4> weights{1, 0, 0, 0};
 };
-static_assert(sizeof(MeshVertex) == 64);
+static_assert(sizeof(MeshVertex) == sizeof(core::PreparedModelVertex));
+} // namespace
 
-bgfx::VertexLayout mesh_vertex_layout()
+bgfx::VertexLayout engine_3d_vertex_layout()
 {
     bgfx::VertexLayout layout;
     layout.begin()
@@ -21,11 +25,80 @@ bgfx::VertexLayout mesh_vertex_layout()
         .add(bgfx::Attrib::Tangent, 4, bgfx::AttribType::Float)
         .add(bgfx::Attrib::TexCoord0, 2, bgfx::AttribType::Float)
         .add(bgfx::Attrib::Color0, 4, bgfx::AttribType::Float)
+        .add(bgfx::Attrib::Indices, 4, bgfx::AttribType::Uint8, false)
+        .add(bgfx::Attrib::Weight, 4, bgfx::AttribType::Float)
         .end();
     return layout;
 }
 
-} // namespace
+std::optional<std::vector<core::PreparedModelVertex>>
+morph_model_vertices(const core::PreparedModelPrimitive& primitive,
+                     const std::map<std::uint32_t, float>& weights)
+{
+    auto vertices = primitive.vertices;
+    std::vector<bool> changed_frame(vertices.size());
+    for (const auto& [target, weight] : weights) {
+        if (!std::isfinite(weight) || target >= primitive.morph_deltas.size())
+            return std::nullopt;
+        if (weight == 0)
+            continue;
+        for (const auto& delta : primitive.morph_deltas[target]) {
+            if (delta.vertex >= vertices.size())
+                return std::nullopt;
+            auto& vertex = vertices[delta.vertex];
+            for (std::size_t axis = 0; axis < 3; ++axis) {
+                vertex.position[axis] += weight * delta.position[axis];
+                if (delta.normal)
+                    vertex.normal[axis] += weight * (*delta.normal)[axis];
+                if (delta.tangent)
+                    vertex.tangent[axis] += weight * (*delta.tangent)[axis];
+            }
+            if (delta.normal || delta.tangent)
+                changed_frame[delta.vertex] = true;
+        }
+    }
+    using Direction = std::array<float, 3>;
+    const auto dot = [](const Direction& a, const Direction& b) {
+        return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+    };
+    const auto normalize = [&](Direction& value) {
+        const auto length = dot(value, value);
+        if (!std::isfinite(length) || length <= 1e-12f)
+            return false;
+        for (auto& axis : value)
+            axis /= std::sqrt(length);
+        return true;
+    };
+    const auto finite = [](const auto& value) {
+        return std::ranges::all_of(value, [](float v) { return std::isfinite(v); });
+    };
+    for (std::size_t index = 0; index < vertices.size(); ++index) {
+        auto& vertex = vertices[index];
+        if (!finite(vertex.position) || !finite(vertex.normal) || !finite(vertex.tangent))
+            return std::nullopt;
+        if (!changed_frame[index])
+            continue;
+        if (!normalize(vertex.normal)) {
+            vertex.normal = primitive.vertices[index].normal;
+            if (!normalize(vertex.normal))
+                vertex.normal = {0, 0, 1};
+        }
+        Direction tangent{vertex.tangent[0], vertex.tangent[1], vertex.tangent[2]};
+        const auto orthogonalize = [&] {
+            const auto projection = dot(vertex.normal, tangent);
+            for (std::size_t axis = 0; axis < 3; ++axis)
+                tangent[axis] -= projection * vertex.normal[axis];
+            return normalize(tangent);
+        };
+        if (!orthogonalize()) {
+            tangent = std::abs(vertex.normal[0]) < 0.9f ? Direction{1, 0, 0} : Direction{0, 1, 0};
+            if (!orthogonalize())
+                return std::nullopt;
+        }
+        std::ranges::copy(tangent, vertex.tangent.begin());
+    }
+    return vertices;
+}
 
 bool submit_indexed_world_mesh(RenderHost& host, bgfx::ViewId view, const WorldMeshCommand& command,
                                std::uint16_t mesh_program, std::uint16_t surface_program,
@@ -50,8 +123,8 @@ bool submit_indexed_world_mesh(RenderHost& host, bgfx::ViewId view, const WorldM
     const bool box = std::holds_alternative<core::InputBox>(command.shape);
     bgfx::TransientVertexBuffer tvb;
     bgfx::TransientIndexBuffer tib;
-    if (!RenderPassContext::allocate_transient(mesh_vertex_layout(), box ? 24 : 4, box ? 36 : 6,
-                                               tvb, tib))
+    if (!RenderPassContext::allocate_transient(engine_3d_vertex_layout(), box ? 24 : 4,
+                                               box ? 36 : 6, tvb, tib))
         return false;
     auto* vertices = reinterpret_cast<MeshVertex*>(tvb.data);
     auto* indices = reinterpret_cast<std::uint16_t*>(tib.data);
@@ -130,7 +203,7 @@ bool world_transient_capacity(std::uint64_t vertices, std::uint64_t indices)
 {
     return vertices <= UINT32_MAX && indices <= UINT32_MAX &&
            bgfx::getAvailTransientVertexBuffer(static_cast<std::uint32_t>(vertices),
-                                               mesh_vertex_layout()) >= vertices &&
+                                               engine_3d_vertex_layout()) >= vertices &&
            bgfx::getAvailTransientIndexBuffer(static_cast<std::uint32_t>(indices)) >= indices;
 }
 } // namespace noveltea::bgfx_backend

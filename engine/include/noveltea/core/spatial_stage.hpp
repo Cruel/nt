@@ -978,6 +978,8 @@ struct WorldModelPrimitive {
     // Visual-only, per mesh target. The deformation renderer consumes these
     // independently of the rigid transform and authoritative picking bounds.
     std::map<std::uint32_t, float> morph_weights = {};
+    std::optional<std::uint32_t> skin = std::nullopt;
+    std::shared_ptr<const std::vector<Mat4>> skin_matrices = {};
 };
 
 struct WorldShadowParticipation {

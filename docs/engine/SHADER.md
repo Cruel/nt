@@ -134,9 +134,14 @@ Only this role accepts inherited `alphaMode` (opaque, mask, or blend), `alphaCut
 and `doubleSided` (default false). Opaque and mask write depth and force alpha to one;
 blend uses premultiplied blending without depth writes. Mirrored world transforms reverse culling.
 
-The five vertex attributes are position, normal, tangent with handedness, UV, and color.
+The seven vertex attributes are position, normal, tangent with handedness, UV, color,
+`a_indices` (four unnormalized unsigned-byte joint indices), and `a_weight` (four float weights).
+Rigid geometry supplies indices zero and weights (1, 0, 0, 0).
 Custom vertex sources can include `world/noveltea_3d_lighting.sc` and call
-`noveltea_3d_world_vertex` to obtain world position, normal and tangent.
+`noveltea_3d_world_vertex(a_position, a_normal, a_tangent, a_indices, a_weight)` to obtain
+the deformed local position (use `localPosition` with `u_modelViewProj`), world position,
+normal and tangent. Sparse morphs modify the input stream before skinning.
+Mirrored bone transforms that must remain front-visible require `doubleSided: true`.
 The renderer owns the world and normal matrices in the vertex stage, and UV, alpha, light,
 camera and shadow uniforms in the fragment stage. `u_alphaParams.xy` packs alpha mode
 (opaque 0, mask 1, blend 2) and cutoff. The fragment helper applies the cutoff and
@@ -151,6 +156,9 @@ Shadow matrices map world positions into normalized texture coordinates; the sha
 pack bias, normal bias, inverse resolution and active mask. Three separate point/clamp shadow
 samplers at stages 12–14 avoid dynamic sampler indexing. Texture stages 0–4 are the fixed
 base-color, metallic-roughness, normal, occlusion and emissive slots; custom samplers use 5–11.
+Stage 15 is renderer-owned for the vertex-stage `s_skinMatrices` RGBA32F point/clamp atlas.
+`u_skinParams.xyz` specifies the texel-centered palette row, inverse atlas width (1/768),
+and whether skinning is active. This reservation is independent of 2D video alpha.
 The registry certifies which reserved uniforms and samplers are optional or disabled for each preset.
 The renderer must supply linear color samples and a neutral normal texture for absent normal maps.
 

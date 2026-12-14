@@ -122,6 +122,18 @@ void rebuild_world(RealizedStageOutput& output, const Sprites& sprites, const St
                                  {slot.offset[0], slot.offset[1], slot.scale[0], slot.scale[1]},
                                  slot.rotation,
                                  part->morph_weights};
+            command.model->revision = batch.shadow_revision ? batch.shadow_revision->number() : 0;
+            command.model->occurrence = draw.node.number();
+            command.model->node = part->node;
+            command.model->skin = part->skin;
+            command.model->skin_matrices = part->skin_matrices;
+            const auto& primitive = asset.model.meshes[part->mesh].primitives[part->primitive];
+            if (!primitive.morph_deltas.empty()) {
+                auto pin =
+                    std::make_shared<assets::AssetLease<assets::ModelAsset>>(resource.geometry);
+                command.model->morph_source =
+                    std::shared_ptr<const core::PreparedModelPrimitive>(std::move(pin), &primitive);
+            }
             if (index) {
                 const auto texture = resource.textures.find(*index);
                 if (texture != resource.textures.end())

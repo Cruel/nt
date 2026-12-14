@@ -417,16 +417,17 @@ TEST_CASE("Engine3D custom vertex and fixed sampler ABI certify across shader pr
         noveltea::shader_compile_variants_from_names({"glsl-330", "essl-300", "metal"});
     const auto* preset = noveltea::material_preset_contract("engine-3d-pbr");
     REQUIRE(preset != nullptr);
-    write_text(options.project_root / "shaders/custom.vs.sc",
-               R"sc($input a_position, a_normal, a_tangent, a_texcoord0, a_color0
+    write_text(
+        options.project_root / "shaders/custom.vs.sc",
+        R"sc($input a_position, a_normal, a_tangent, a_texcoord0, a_color0, a_indices, a_weight
 $output v_texcoord0, v_color0, v_worldPos, v_worldNormal, v_worldTangent
 #include "bgfx_shader.sh"
 #include "world/noveltea_3d_lighting.sc"
 void main()
 {
     vec3 pos = a_position + vec3(0.0, 0.1, 0.0);
-    NtWorldVertex vertex = noveltea_3d_world_vertex(pos, a_normal, a_tangent);
-    gl_Position = mul(u_modelViewProj, vec4(pos, 1.0));
+    NtWorldVertex vertex = noveltea_3d_world_vertex(pos, a_normal, a_tangent, a_indices, a_weight);
+    gl_Position = mul(u_modelViewProj, vec4(vertex.localPosition, 1.0));
     v_texcoord0 = a_texcoord0;
     v_color0 = a_color0;
     v_worldPos = vertex.position;
@@ -445,7 +446,16 @@ void main()
     const auto result = compiler.compile_source_program(request, options);
     for (const auto& diagnostic : result.diagnostics)
         INFO(diagnostic.message);
-    CHECK(result.success());
+    REQUIRE(result.success());
+    for (const auto& output : result.outputs) {
+        if (output.stage != noveltea::ShaderStage::Vertex)
+            continue;
+        CHECK(std::ranges::any_of(output.reflected_inputs, [](const auto& input) {
+            return input.name == "s_skinMatrices" && input.register_index == 15;
+        }));
+        CHECK(std::ranges::any_of(output.reflected_inputs,
+                                  [](const auto& input) { return input.name == "u_skinParams"; }));
+    }
 
     request.fragment_source = "project:/shaders/custom.fs.sc";
     options.variants = noveltea::shader_compile_variants_from_names({"glsl-330"});

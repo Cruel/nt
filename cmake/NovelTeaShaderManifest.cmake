@@ -3,7 +3,7 @@ set(NOVELTEA_SHADER_PROGRAMS
     triangle vs_triangle.sc fs_triangle.sc
     quad     vs_quad.sc     fs_quad.sc
     world_mesh world/vs_mesh.sc fs_quad.sc
-    model_unlit world/vs_mesh.sc world/fs_model.sc
+    model_unlit world/vs_shadow_depth.sc world/fs_model.sc
     engine_3d_unlit world/vs_engine_3d.sc world/fs_engine_3d_unlit.sc
     engine_3d_pbr world/vs_engine_3d.sc world/fs_engine_3d_pbr.sc
     engine_3d_toon world/vs_engine_3d.sc world/fs_engine_3d_toon.sc

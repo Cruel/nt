@@ -3608,6 +3608,9 @@ evaluate_world_output(const MountedStage& stage, const StageOutputSnapshot& outp
             } else if (const auto* model = std::get_if<Model>(&attachment)) {
                 const auto parts = samples.models.find(node.occurrence);
                 std::map<std::uint32_t, Mat4> local_poses;
+                std::map<std::uint32_t, PreparedModelBounds> visual_bounds;
+                const PreparedModel* prepared_model = nullptr;
+                std::map<std::uint32_t, std::shared_ptr<const std::vector<Mat4>>> skin_palettes;
                 std::set<std::uint32_t> hidden_model_nodes;
                 ModelMorphPose visual_morphs;
                 if (const auto input = samples.model_pose_inputs.find(node.occurrence);
@@ -3616,6 +3619,7 @@ evaluate_world_output(const MountedStage& stage, const StageOutputSnapshot& outp
                         return fail<WorldStageOutputFrame>("model.pose_invalid",
                                                            "Missing Model pose inputs.");
                     const auto& source = *input->second;
+                    prepared_model = source.model.get();
                     auto morphs =
                         evaluate_sampled_model_morphs(*model, node.occurrence, samples, true);
                     if (!morphs)
@@ -3710,8 +3714,11 @@ evaluate_world_output(const MountedStage& stage, const StageOutputSnapshot& outp
                             return Result::failure({evaluated.error()});
                         visual_pose = std::move(evaluated).value();
                     }
-                    for (const auto& local : (visual_pose ? *visual_pose : pose.value()).nodes)
+                    for (const auto& local : (visual_pose ? *visual_pose : pose.value()).nodes) {
                         local_poses.emplace(local.node, local.world);
+                        if (local.world_bounds)
+                            visual_bounds.emplace(local.node, *local.world_bounds);
+                    }
                     PreparedModelStaticPose world_pose;
                     for (const auto& local : pose.value().nodes) {
                         auto& sample = world_pose.nodes.emplace_back(
@@ -3764,6 +3771,35 @@ evaluate_world_output(const MountedStage& stage, const StageOutputSnapshot& outp
                         continue;
                     if (const auto pose = local_poses.find(part.node); pose != local_poses.end())
                         part.local = pose->second;
+                    if (prepared_model) {
+                        const auto& prepared_node = prepared_model->nodes[part.node];
+                        const auto& primitives = prepared_model->meshes[part.mesh].primitives;
+                        if (prepared_node.skin && part.primitive < primitives.size() &&
+                            primitives[part.primitive].has_skin_weights) {
+                            part.skin = prepared_node.skin;
+                            auto& palette = skin_palettes[*part.skin];
+                            if (!palette) {
+                                auto matrices = std::make_shared<std::vector<Mat4>>();
+                                for (const auto& joint : prepared_model->skins[*part.skin].joints) {
+                                    const auto joint_pose = local_poses.find(joint.node);
+                                    // Joints with no influencing vertices may be outside the
+                                    // selection.
+                                    matrices->push_back(
+                                        joint_pose == local_poses.end()
+                                            ? identity_matrix
+                                            : multiply(joint_pose->second, joint.inverse_bind));
+                                }
+                                palette = std::move(matrices);
+                            }
+                            part.skin_matrices = palette;
+                            // A glTF skin's joint matrices already place vertices in Model-root
+                            // space.
+                            part.local = identity_matrix;
+                            if (const auto bounds = visual_bounds.find(part.node);
+                                bounds != visual_bounds.end())
+                                part.bounds = bounds->second;
+                        }
+                    }
                     for (const auto& [channel, weight] : visual_morphs)
                         if (channel.mesh == part.mesh)
                             part.morph_weights.insert_or_assign(channel.target, weight);

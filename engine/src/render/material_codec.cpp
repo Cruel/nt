@@ -1033,7 +1033,7 @@ void parse_shader_definition(std::string_view id, const nlohmann::json& shader_j
             add_diagnostic(diagnostics, MaterialDiagnosticCode::IncompatibleShaderRole, shader_path,
                            "Engine3D shader requires an Engine3D preset contract");
         } else {
-            std::array<bool, 15> used_stages{};
+            std::array<bool, 16> used_stages{};
             for (const auto& sampler : shader.samplers) {
                 const auto slot = std::ranges::find_if(
                     role->samplers, [&](const auto& entry) { return entry.name == sampler.name; });
@@ -1043,7 +1043,7 @@ void parse_shader_definition(std::string_view id, const nlohmann::json& shader_j
                     std::ranges::any_of(preset->sampler_capabilities, [&](const auto& capability) {
                         return capability.slot == sampler.name && capability.state != "disabled";
                     });
-                if (sampler.stage > 14 || used_stages[sampler.stage] || sampler.binding ||
+                if (sampler.stage > 15 || used_stages[sampler.stage] || sampler.binding ||
                     !permitted ||
                     (reserved ? sampler.stage != slot->stage
                               : sampler.stage < 5 || sampler.stage > 11)) {

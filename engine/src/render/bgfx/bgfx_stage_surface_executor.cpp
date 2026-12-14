@@ -480,40 +480,54 @@ core::Result<void, core::Diagnostics> StageSurfaceExecutor::draw_stage_surface_p
     if (!planned)
         return Result::failure(std::move(planned).error());
     std::vector<StageSurfacePass> expanded;
+    const auto retain_or_fail = [&](core::Diagnostics errors) {
+        if (!preflight && std::ranges::all_of(passes, [&](const auto& pass) {
+                return std::holds_alternative<LayoutSurfaceBatch>(pass.content) ||
+                       std::ranges::find(m_initialized_stage_surfaces, pass.target->surface) !=
+                           m_initialized_stage_surfaces.end();
+            })) {
+            std::vector<RenderPassDeclaration> retained;
+            for (auto declaration : planned.value()) {
+                if (m_render_host->pass_declared(declaration))
+                    continue;
+                declaration.inputs.clear();
+                declaration.first_view = declaration.final_view = layout_surface_view_end;
+                retained.push_back(std::move(declaration));
+            }
+            auto declared = m_render_host->declare_passes(retained);
+            if (!declared)
+                return Result::failure({declared.error()});
+            m_retained_stage_sample = true;
+            for (const auto& error : errors)
+                SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION, "[stage] %s: %s", error.code.c_str(),
+                            error.message.c_str());
+            return Result::success();
+        }
+        return Result::failure(std::move(errors));
+    };
+    if (std::ranges::any_of(passes, [](const auto& pass) {
+            const auto* world = std::get_if<WorldMeshBatch>(&pass.content);
+            return world && std::ranges::any_of(world->commands, [](const auto& command) {
+                       return command.model && (command.model->skin || command.model->morph_source);
+                   });
+        })) {
+        expanded.assign(passes.begin(), passes.end());
+        auto deformed = m_render_host->prepare_model_deformation(expanded);
+        if (!deformed)
+            return retain_or_fail(std::move(deformed).error());
+        passes = expanded;
+    }
     if (std::ranges::any_of(passes, [](const auto& pass) {
             const auto* world = std::get_if<WorldMeshBatch>(&pass.content);
             return world && std::ranges::any_of(world->lighting.direct, [](const auto& entry) {
                        return entry.light.cast_shadows;
                    });
         })) {
-        expanded.assign(passes.begin(), passes.end());
+        if (expanded.empty())
+            expanded.assign(passes.begin(), passes.end());
         auto shadows = append_shadow_passes(expanded, preflight);
         if (!shadows) {
-            // A rejected publication has not written any shadow target. For a
-            // previously admitted frame, keep its camera pixels consumable.
-            if (!preflight && std::ranges::all_of(passes, [&](const auto& pass) {
-                    return std::holds_alternative<LayoutSurfaceBatch>(pass.content) ||
-                           std::ranges::find(m_initialized_stage_surfaces, pass.target->surface) !=
-                               m_initialized_stage_surfaces.end();
-                })) {
-                std::vector<RenderPassDeclaration> retained;
-                for (auto declaration : planned.value()) {
-                    if (m_render_host->pass_declared(declaration))
-                        continue;
-                    declaration.inputs.clear();
-                    declaration.first_view = declaration.final_view = layout_surface_view_end;
-                    retained.push_back(std::move(declaration));
-                }
-                auto declared = m_render_host->declare_passes(retained);
-                if (!declared)
-                    return Result::failure({declared.error()});
-                m_retained_stage_sample = true;
-                for (const auto& error : shadows.error())
-                    SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION, "[stage] %s: %s", error.code.c_str(),
-                                error.message.c_str());
-                return Result::success();
-            }
-            return shadows;
+            return retain_or_fail(std::move(shadows).error());
         }
         passes = expanded;
         planned = stage_surface_declarations(*m_render_host, passes, 0);

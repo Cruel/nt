@@ -10,6 +10,7 @@
 #include <bgfx/bgfx.h>
 #include <bitset>
 #include <functional>
+#include <tuple>
 
 namespace noveltea::bgfx_backend {
 
@@ -78,6 +79,15 @@ public:
         bgfx::setIndexBuffer(indices);
         submit(program);
     }
+    void submit_model(bgfx::ProgramHandle program, const ModelDrawBuffers& buffers) const
+    {
+        if (buffers.vertex_kind == ModelDrawBuffers::VertexKind::Dynamic)
+            bgfx::setVertexBuffer(0, bgfx::DynamicVertexBufferHandle{buffers.vertices});
+        else
+            bgfx::setVertexBuffer(0, bgfx::VertexBufferHandle{buffers.vertices});
+        bgfx::setIndexBuffer(bgfx::IndexBufferHandle{buffers.indices});
+        submit(program);
+    }
     static bool allocate_transient(const bgfx::VertexLayout& layout, std::uint32_t vertices,
                                    std::uint32_t indices,
                                    bgfx::TransientVertexBuffer& vertex_buffer,
@@ -131,6 +141,9 @@ public:
     bool rebind_android_surface(void* window, bool vsync, IntegerSize size);
 #endif
     std::uint32_t frame();
+    [[nodiscard]] core::Result<void, core::Diagnostics>
+    prepare_model_deformation(std::span<StageSurfacePass> passes);
+    [[nodiscard]] bool bind_model_skin(const ModelDrawBuffers* model, bgfx::TextureHandle fallback);
     [[nodiscard]] std::uint32_t last_submitted_bgfx_frame() const noexcept { return m_bgfx_frame; }
     using ScreenshotCopy = std::function<void(const QuadCommand&, bgfx::ViewId)>;
     bool request_screenshot_capture(RendererScreenshotRequest request);
@@ -281,6 +294,22 @@ private:
     std::vector<std::uint8_t> m_screenshot_readback_pixels;
     std::uint32_t m_screenshot_readback_ready_frame = 0;
     std::uint32_t m_bgfx_frame = 0;
+    struct SkinRow {
+        std::tuple<std::uint64_t, std::uint64_t, std::uint32_t> key;
+        std::shared_ptr<const std::vector<core::Mat4>> matrices;
+    };
+    std::vector<bgfx::TextureHandle> m_skin_atlases;
+    std::vector<SkinRow> m_skin_rows;
+    std::uint32_t m_skin_frame = UINT32_MAX;
+    bgfx::UniformHandle m_skin_params = BGFX_INVALID_HANDLE;
+    bgfx::UniformHandle m_skin_sampler = BGFX_INVALID_HANDLE;
+    struct MorphBuffer {
+        std::tuple<std::uint64_t, std::uint64_t, std::uint32_t, std::uint16_t, std::uint16_t> key;
+        bgfx::DynamicVertexBufferHandle handle;
+        std::map<std::uint32_t, float> weights;
+        std::uint32_t last_frame;
+    };
+    std::vector<MorphBuffer> m_morph_buffers;
 #if defined(NOVELTEA_PLATFORM_ANDROID)
     void* m_android_native_window = nullptr;
 #endif

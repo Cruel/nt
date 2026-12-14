@@ -203,6 +203,10 @@ Engine3DMaterialInputs pack_world_material_inputs(const WorldMeshBatch& batch,
 {
     Engine3DMaterialInputs result;
     result.world_transform = command.world;
+    if (command.model) {
+        result.skin_params = command.model->skin_params;
+        result.skin_texture = {command.model->skin_texture.handle};
+    }
     if (const auto camera = core::inverse_affine(batch.camera.view)) {
         result.camera_world_pos = {(*camera)[12], (*camera)[13], (*camera)[14],
                                    static_cast<float>(batch.tone_mapping)};
@@ -642,10 +646,10 @@ BgfxMaterialBindResult BgfxMaterialBinder::bind_resolved_material(
         const auto* role = material_role_contract("engine-3d");
         if (!role)
             return {};
-        std::array<bool, 15> used_stages{};
+        std::array<bool, 16> used_stages{};
         for (const auto& sampler : resolution.samplers) {
             const auto* slot = find_contract_sampler(inputs.role, sampler.name);
-            if (sampler.stage > 14 || used_stages[sampler.stage] || sampler.binding ||
+            if (sampler.stage > 15 || used_stages[sampler.stage] || sampler.binding ||
                 (slot ? sampler.stage != slot->stage : sampler.stage < 5 || sampler.stage > 11))
                 return reject("invalid Engine3D sampler '" + sampler.name + "'");
             used_stages[sampler.stage] = true;
@@ -708,6 +712,7 @@ BgfxMaterialBindResult BgfxMaterialBinder::bind_resolved_material(
             0.0f};
         if (!bind_renderer("u_worldTransform", world.world_transform) ||
             !bind_renderer("u_normalMatrix", normal) ||
+            !bind_renderer("u_skinParams", world.skin_params) ||
             !bind_renderer("u_uvTransform", world.uv_transform) ||
             !bind_renderer("u_uvRotation", world.uv_rotation) ||
             !bind_renderer("u_alphaParams", alpha) ||
@@ -775,6 +780,16 @@ BgfxMaterialBindResult BgfxMaterialBinder::bind_resolved_material(
         if (engine_3d) {
             const auto* slot = find_contract_sampler(inputs.role, sampler.name);
             if (slot && slot->source_ownership == "renderer") {
+                if (slot->name == "s_skinMatrices") {
+                    const auto& world = *inputs.engine_3d;
+                    const auto texture = bgfx::isValid(world.skin_texture) ? world.skin_texture
+                                                                           : m_neutral_draw_texture;
+                    if ((world.skin_params[2] > 0.5f && !bgfx::isValid(world.skin_texture)) ||
+                        !bind_texture(slot->stage, sampler.name, texture,
+                                      bgfx_sampler_flags(MaterialTextureSampler::ClampNearest)))
+                        return {};
+                    continue;
+                }
                 const auto shadow_index = static_cast<std::size_t>(slot->stage - 12);
                 const auto& world = *inputs.engine_3d;
                 const bool active = static_cast<float>(shadow_index) < world.hemi_ground[3] &&

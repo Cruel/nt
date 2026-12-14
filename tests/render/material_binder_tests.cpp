@@ -6,6 +6,36 @@
 #include "render/bgfx/bgfx_shader_loader.hpp"
 #include "render/bgfx/bgfx_shader_program_cache.hpp"
 #include "render/bgfx/bgfx_typed_asset_loader.hpp"
+#include "render/bgfx/bgfx_world_mesh.hpp"
+
+TEST_CASE("Sparse morphs preserve immutable geometry and skin influences", "[model][morph]")
+{
+    using namespace noveltea::core;
+    using noveltea::bgfx_backend::morph_model_vertices;
+    PreparedModelPrimitive primitive{};
+    PreparedModelVertex vertex{};
+    vertex.normal = {0, 0, 1};
+    vertex.tangent = {1, 0, 0, -1};
+    vertex.joints = {2, 7, 0, 0};
+    vertex.weights = {0.25f, 0.75f, 0, 0};
+    primitive.vertices = {vertex, vertex};
+    primitive.morph_deltas = {
+        {{0, {2, 0, 0}, std::array<float, 3>{0, 0, -1}, std::array<float, 3>{-1, 0, 1}}},
+        {{0, {0, 4, 0}}}};
+    const auto unchanged = morph_model_vertices(primitive, {{0, 0}});
+    REQUIRE(unchanged);
+    CHECK(*unchanged == primitive.vertices);
+    const auto result = morph_model_vertices(primitive, {{0, 1}, {1, -0.5f}});
+    REQUIRE(result);
+    CHECK((*result)[0].position == std::array<float, 3>{2, -2, 0});
+    CHECK((*result)[0].normal == vertex.normal);
+    CHECK((*result)[0].tangent == vertex.tangent);
+    CHECK((*result)[0].joints == vertex.joints);
+    CHECK((*result)[0].weights == vertex.weights);
+    CHECK((*result)[1] == vertex);
+    CHECK(primitive.vertices[0] == vertex);
+    CHECK_FALSE(morph_model_vertices(primitive, {{2, 1}}));
+}
 
 namespace {
 

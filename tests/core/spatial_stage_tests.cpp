@@ -1257,6 +1257,8 @@ TEST_CASE("Mounted Model publishes deformed bounds instead of rigid mesh bounds"
     prepared->nodes[0].joint_envelopes = {{0, rest, {{0, delta}}}};
     prepared->meshes.resize(1);
     prepared->meshes[0].morph_targets = {{"blink", 0, delta}};
+    prepared->meshes[0].primitives.resize(1);
+    prepared->meshes[0].primitives[0].has_skin_weights = true;
     auto mesh_bounds = std::make_shared<std::vector<std::optional<PreparedModelBounds>>>(1, rest);
     StageEvaluationSamples samples;
     samples.models[key] = std::make_shared<std::vector<WorldModelPrimitive>>(
@@ -1269,6 +1271,25 @@ TEST_CASE("Mounted Model publishes deformed bounds instead of rigid mesh bounds"
     REQUIRE(frame);
     CHECK(frame.value().model_poses.at(key).world_bounds ==
           PreparedModelBounds{{3, 0, -6}, {6, 1, -6}});
+    REQUIRE(frame.value().draws.size() == 1);
+    const auto& draw = frame.value().draws.front();
+    const auto& part = std::get<WorldModelPrimitive>(draw.attachment);
+    REQUIRE(part.skin == 0);
+    REQUIRE(part.skin_matrices);
+    REQUIRE(part.skin_matrices->size() == 1);
+    CHECK(part.skin_matrices->front()[12] == 2.f);
+    CHECK(draw.world[12] == 1.f);
+    CHECK(part.morph_weights.at(0) == 1.f);
+    inputs->node_visibility[1] = false;
+    const auto hidden_joint = evaluate_world_output(
+        snapshot.stages.front(), snapshot.outputs.front(), {0, 0, 100, 100}, {}, samples);
+    REQUIRE(hidden_joint);
+    REQUIRE(hidden_joint.value().draws.size() == 1);
+    const auto& hidden_part =
+        std::get<WorldModelPrimitive>(hidden_joint.value().draws.front().attachment);
+    REQUIRE(hidden_part.skin_matrices);
+    CHECK(*hidden_part.skin_matrices == *part.skin_matrices);
+    inputs->node_visibility.clear();
     inputs->visual_clip_morphs = ModelMorphPose{{{0, 0}, 4}};
     samples.controllers[key].model_morph_weights["blink"] = -2;
     auto visual = evaluate_world_output(snapshot.stages.front(), snapshot.outputs.front(),

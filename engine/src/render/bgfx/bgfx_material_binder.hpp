@@ -101,6 +101,8 @@ struct Engine3DMaterialInputs {
     std::array<float, 32> light_spot_shadow{};
     std::array<float, 48> shadow_matrices{};
     std::array<float, 12> shadow_params{};
+    std::array<float, 4> skin_params{0.5f, 1.f / 768.f, 0, 0};
+    bgfx::TextureHandle skin_texture = BGFX_INVALID_HANDLE;
     // Texture fallback for a missing normal map (linear RGB: 0.5, 0.5, 1).
     bgfx::TextureHandle neutral_normal = BGFX_INVALID_HANDLE;
 };

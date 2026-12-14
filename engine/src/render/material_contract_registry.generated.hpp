@@ -294,12 +294,14 @@ inline constexpr std::array<MaterialContractStandardSemantic, 4> role_transition
     {.semantic = "engine.viewport_pixel_dimensions", .logical_type = "vec2"},
 }};
 
-inline constexpr std::array<MaterialContractInterfaceSlot, 5> role_engine_3d_attributes{{
+inline constexpr std::array<MaterialContractInterfaceSlot, 7> role_engine_3d_attributes{{
     {.name = "a_position", .physical_type = "vec3", .semantic = "POSITION"},
     {.name = "a_normal", .physical_type = "vec3", .semantic = "NORMAL"},
     {.name = "a_tangent", .physical_type = "vec4", .semantic = "TANGENT"},
     {.name = "a_texcoord0", .physical_type = "vec2", .semantic = "TEXCOORD0"},
     {.name = "a_color0", .physical_type = "vec4", .semantic = "COLOR0"},
+    {.name = "a_indices", .physical_type = "vec4", .semantic = "BLENDINDICES"},
+    {.name = "a_weight", .physical_type = "vec4", .semantic = "BLENDWEIGHT"},
 }};
 
 inline constexpr std::array<MaterialContractInterfaceSlot, 5> role_engine_3d_varyings{{
@@ -314,9 +316,10 @@ inline constexpr std::array<MaterialContractInterfaceSlot, 1> role_engine_3d_pre
     {.name = "u_modelViewProj", .physical_type = "mat4", .semantic = "bgfx.model_view_projection"},
 }};
 
-inline constexpr std::array<MaterialContractInterfaceSlot, 14> role_engine_3d_renderer_uniforms{{
+inline constexpr std::array<MaterialContractInterfaceSlot, 15> role_engine_3d_renderer_uniforms{{
     {.name = "u_worldTransform", .physical_type = "mat4", .semantic = "engine.world3d.worldTransform", .array_size = 1, .stage = "vertex"},
     {.name = "u_normalMatrix", .physical_type = "mat4", .semantic = "engine.world3d.normalMatrix", .array_size = 1, .stage = "vertex"},
+    {.name = "u_skinParams", .physical_type = "vec4", .semantic = "engine.world3d.skinParams", .array_size = 1, .stage = "vertex"},
     {.name = "u_uvTransform", .physical_type = "vec4", .semantic = "engine.world3d.uvTransform", .array_size = 1, .stage = "fragment"},
     {.name = "u_uvRotation", .physical_type = "vec4", .semantic = "engine.world3d.uvRotation", .array_size = 1, .stage = "fragment"},
     {.name = "u_alphaParams", .physical_type = "vec4", .semantic = "engine.world3d.alphaParams", .array_size = 1, .stage = "fragment"},
@@ -331,7 +334,7 @@ inline constexpr std::array<MaterialContractInterfaceSlot, 14> role_engine_3d_re
     {.name = "u_shadowParams", .physical_type = "vec4", .semantic = "engine.world3d.shadowParams", .array_size = 3, .stage = "fragment"},
 }};
 
-inline constexpr std::array<MaterialContractSamplerSlot, 8> role_engine_3d_samplers{{
+inline constexpr std::array<MaterialContractSamplerSlot, 9> role_engine_3d_samplers{{
     {
         .name = "s_baseColor",
         .semantic = "material.baseColor",
@@ -411,6 +414,16 @@ inline constexpr std::array<MaterialContractSamplerSlot, 8> role_engine_3d_sampl
         .address_policy = MaterialContractPolicyValues{.values = {"clamp", "", ""}, .count = 1},
         .filter_policy = MaterialContractPolicyValues{.values = {"nearest", "", ""}, .count = 1},
         .observation = "depth",
+    },
+    {
+        .name = "s_skinMatrices",
+        .semantic = "engine.skinMatrices",
+        .physical_type = "texture2d",
+        .stage = 15,
+        .source_ownership = "renderer",
+        .address_policy = MaterialContractPolicyValues{.values = {"clamp", "", ""}, .count = 1},
+        .filter_policy = MaterialContractPolicyValues{.values = {"nearest", "", ""}, .count = 1},
+        .observation = "color",
     },
 }};
 
@@ -601,7 +614,7 @@ inline constexpr std::array<MaterialContractCapability, 3> preset_transition_iri
     {.slot = "s_rule", .state = "disabled"},
 }};
 
-inline constexpr std::array<MaterialContractCapability, 8> preset_engine_3d_unlit_sampler_capabilities{{
+inline constexpr std::array<MaterialContractCapability, 9> preset_engine_3d_unlit_sampler_capabilities{{
     {.slot = "s_baseColor", .state = "optional"},
     {.slot = "s_metallicRoughness", .state = "disabled"},
     {.slot = "s_normal", .state = "disabled"},
@@ -610,11 +623,13 @@ inline constexpr std::array<MaterialContractCapability, 8> preset_engine_3d_unli
     {.slot = "s_shadowMap0", .state = "disabled"},
     {.slot = "s_shadowMap1", .state = "disabled"},
     {.slot = "s_shadowMap2", .state = "disabled"},
+    {.slot = "s_skinMatrices", .state = "optional"},
 }};
 
-inline constexpr std::array<MaterialContractCapability, 14> preset_engine_3d_unlit_uniform_capabilities{{
+inline constexpr std::array<MaterialContractCapability, 15> preset_engine_3d_unlit_uniform_capabilities{{
     {.slot = "u_worldTransform", .state = "optional"},
     {.slot = "u_normalMatrix", .state = "optional"},
+    {.slot = "u_skinParams", .state = "optional"},
     {.slot = "u_uvTransform", .state = "optional"},
     {.slot = "u_uvRotation", .state = "optional"},
     {.slot = "u_alphaParams", .state = "optional"},
@@ -629,7 +644,7 @@ inline constexpr std::array<MaterialContractCapability, 14> preset_engine_3d_unl
     {.slot = "u_shadowParams", .state = "disabled"},
 }};
 
-inline constexpr std::array<MaterialContractCapability, 8> preset_engine_3d_pbr_sampler_capabilities{{
+inline constexpr std::array<MaterialContractCapability, 9> preset_engine_3d_pbr_sampler_capabilities{{
     {.slot = "s_baseColor", .state = "optional"},
     {.slot = "s_metallicRoughness", .state = "optional"},
     {.slot = "s_normal", .state = "optional"},
@@ -638,11 +653,13 @@ inline constexpr std::array<MaterialContractCapability, 8> preset_engine_3d_pbr_
     {.slot = "s_shadowMap0", .state = "optional"},
     {.slot = "s_shadowMap1", .state = "optional"},
     {.slot = "s_shadowMap2", .state = "optional"},
+    {.slot = "s_skinMatrices", .state = "optional"},
 }};
 
-inline constexpr std::array<MaterialContractCapability, 14> preset_engine_3d_pbr_uniform_capabilities{{
+inline constexpr std::array<MaterialContractCapability, 15> preset_engine_3d_pbr_uniform_capabilities{{
     {.slot = "u_worldTransform", .state = "optional"},
     {.slot = "u_normalMatrix", .state = "optional"},
+    {.slot = "u_skinParams", .state = "optional"},
     {.slot = "u_uvTransform", .state = "optional"},
     {.slot = "u_uvRotation", .state = "optional"},
     {.slot = "u_alphaParams", .state = "optional"},
@@ -657,7 +674,7 @@ inline constexpr std::array<MaterialContractCapability, 14> preset_engine_3d_pbr
     {.slot = "u_shadowParams", .state = "optional"},
 }};
 
-inline constexpr std::array<MaterialContractCapability, 8> preset_engine_3d_toon_sampler_capabilities{{
+inline constexpr std::array<MaterialContractCapability, 9> preset_engine_3d_toon_sampler_capabilities{{
     {.slot = "s_baseColor", .state = "optional"},
     {.slot = "s_metallicRoughness", .state = "disabled"},
     {.slot = "s_normal", .state = "disabled"},
@@ -666,11 +683,13 @@ inline constexpr std::array<MaterialContractCapability, 8> preset_engine_3d_toon
     {.slot = "s_shadowMap0", .state = "optional"},
     {.slot = "s_shadowMap1", .state = "optional"},
     {.slot = "s_shadowMap2", .state = "optional"},
+    {.slot = "s_skinMatrices", .state = "optional"},
 }};
 
-inline constexpr std::array<MaterialContractCapability, 14> preset_engine_3d_toon_uniform_capabilities{{
+inline constexpr std::array<MaterialContractCapability, 15> preset_engine_3d_toon_uniform_capabilities{{
     {.slot = "u_worldTransform", .state = "optional"},
     {.slot = "u_normalMatrix", .state = "optional"},
+    {.slot = "u_skinParams", .state = "optional"},
     {.slot = "u_uvTransform", .state = "optional"},
     {.slot = "u_uvRotation", .state = "optional"},
     {.slot = "u_alphaParams", .state = "optional"},
@@ -1051,7 +1070,7 @@ inline constexpr std::array<MaterialPresetContract, 23> presets{{
         .label = "Engine 3D Unlit",
         .role = "engine-3d",
         .contract_identity = "noveltea.material-preset:engine-3d-unlit:1",
-        .contract_fingerprint = "sha256:eec40fece99531c79ab62bb9bd607ab38248d047e60b3bf6a26bf949e73b6dc2",
+        .contract_fingerprint = "sha256:3407e05c4575e71dc8da3593897d76dc1ef42f680273bdbb23a0a72fb4706d2c",
         .vertex_source = "engine:/world/vs_engine_3d.sc",
         .fragment_source = "engine:/world/fs_engine_3d_unlit.sc",
         .varying_definition = "engine:/world/varying.def.sc",
@@ -1070,7 +1089,7 @@ inline constexpr std::array<MaterialPresetContract, 23> presets{{
         .label = "Engine 3D PBR",
         .role = "engine-3d",
         .contract_identity = "noveltea.material-preset:engine-3d-pbr:1",
-        .contract_fingerprint = "sha256:6b90ee7e277f12e5a50d4c1c805d05222bfabd59557da57500c6cf7d86cc391e",
+        .contract_fingerprint = "sha256:25759f77998d13e2da10d7b9e77eb0544dc1e1477291297a445a98b4de86d419",
         .vertex_source = "engine:/world/vs_engine_3d.sc",
         .fragment_source = "engine:/world/fs_engine_3d_pbr.sc",
         .varying_definition = "engine:/world/varying.def.sc",
@@ -1089,7 +1108,7 @@ inline constexpr std::array<MaterialPresetContract, 23> presets{{
         .label = "Engine 3D Toon",
         .role = "engine-3d",
         .contract_identity = "noveltea.material-preset:engine-3d-toon:1",
-        .contract_fingerprint = "sha256:24b3b065b4abae24cd91baf664cfb19f7dd7215dde9bda350dee95d0567408a9",
+        .contract_fingerprint = "sha256:5113c17577d9511136120303f66549bf3ffc5ab3cf5911f728eccf38eaf4a66d",
         .vertex_source = "engine:/world/vs_engine_3d.sc",
         .fragment_source = "engine:/world/fs_engine_3d_toon.sc",
         .varying_definition = "engine:/world/varying.def.sc",

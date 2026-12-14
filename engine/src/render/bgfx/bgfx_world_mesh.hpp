@@ -7,6 +7,12 @@ namespace noveltea::bgfx_backend {
 
 class RenderHost;
 
+// Shared by immutable Models, dynamic morphs and transient primitive Meshes.
+[[nodiscard]] bgfx::VertexLayout engine_3d_vertex_layout();
+[[nodiscard]] std::optional<std::vector<core::PreparedModelVertex>>
+morph_model_vertices(const core::PreparedModelPrimitive&,
+                     const std::map<std::uint32_t, float>& weights);
+
 // Indexed World geometry owns its vertex format, index generation and depth/blend state.
 bool submit_indexed_world_mesh(RenderHost&, bgfx::ViewId, const WorldMeshCommand&,
                                std::uint16_t mesh_program, std::uint16_t surface_program,

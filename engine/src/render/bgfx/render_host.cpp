@@ -1,5 +1,8 @@
 #include "render/bgfx/render_host.hpp"
 #include "render/bgfx/bgfx_renderer_internal.hpp"
+#include "render/bgfx/bgfx_world_mesh.hpp"
+#include <algorithm>
+#include <cmath>
 #include <cstring>
 #include <cstdio>
 #include <cstdlib>
@@ -320,6 +323,8 @@ bool RenderHost::initialize(const RendererConfig& config, IntegerSize backbuffer
         return false;
     }
     m_initialized = true;
+    m_skin_atlases.assign(std::max<std::size_t>(init.swapChain.maxFrameLatency, 2) + 2,
+                          bgfx::TextureHandle{UINT16_MAX});
     m_windowless = config.windowless;
     if (m_windowless && bgfx::getRendererType() != init.type) {
         shutdown();
@@ -928,7 +933,179 @@ std::uint32_t RenderHost::frame()
 {
     direct_canvas.reset();
     direct_stage_text.reset();
-    return m_bgfx_frame = bgfx::frame();
+    m_bgfx_frame = bgfx::frame();
+    std::erase_if(m_morph_buffers, [&](const auto& entry) {
+        if (m_bgfx_frame - entry.last_frame <= 8)
+            return false;
+        bgfx::destroy(entry.handle);
+        return true;
+    });
+    return m_bgfx_frame;
+}
+
+core::Result<void, core::Diagnostics>
+RenderHost::prepare_model_deformation(std::span<StageSurfacePass> passes)
+{
+    using Result = core::Result<void, core::Diagnostics>;
+    const auto fail = [](const char* code, const char* message) {
+        return Result::failure({{.code = code, .message = message}});
+    };
+    std::vector<ModelDrawBuffers*> models;
+    for (auto& pass : passes) {
+        auto collect = [&](auto& batch) {
+            for (auto& command : batch.commands)
+                if (command.model)
+                    models.push_back(&*command.model);
+        };
+        if (auto* world = std::get_if<WorldMeshBatch>(&pass.content))
+            collect(*world);
+        else if (auto* shadow = std::get_if<ShadowDepthBatch>(&pass.content))
+            collect(*shadow);
+    }
+    if (std::ranges::any_of(models, [](const auto* model) { return model->skin.has_value(); })) {
+        constexpr std::uint16_t width = 768;
+        constexpr std::size_t row_floats = width * 4;
+        const auto* caps = bgfx::getCaps();
+        // The pinned bgfx GL backend doesn't populate TEXTURE_VERTEX. The
+        // supported GL 3.3 / GLES 3.0 profiles guarantee vertex texture access
+        // to supported RGBA32F textures with nearest filtering.
+        const auto format = caps ? caps->formats[bgfx::TextureFormat::RGBA32F] : 0;
+        const bool gl_profile = caps && (caps->rendererType == bgfx::RendererType::OpenGL ||
+                                         caps->rendererType == bgfx::RendererType::OpenGLES);
+        if (!caps || caps->limits.maxTextureSize < width || caps->limits.maxTextureSamplers < 16 ||
+            !(format & BGFX_CAPS_FORMAT_TEXTURE_2D) ||
+            (!gl_profile && !(format & BGFX_CAPS_FORMAT_TEXTURE_VERTEX))
+#ifdef BGFX_CAPS_VERTEX_TEXTURE
+            || !(caps->supported & BGFX_CAPS_VERTEX_TEXTURE)
+#endif
+        )
+            return fail("stage.skin_capability", "RGBA32F vertex skin texture is unavailable.");
+        if (m_skin_frame != m_bgfx_frame) {
+            m_skin_frame = m_bgfx_frame;
+            m_skin_rows.clear();
+        }
+        const auto height =
+            static_cast<std::uint16_t>(std::min<std::uint32_t>(256, caps->limits.maxTextureSize));
+        auto& atlas = m_skin_atlases[m_bgfx_frame % m_skin_atlases.size()];
+        if (!bgfx::isValid(atlas)) {
+            atlas = bgfx::createTexture2D(width, height, false, 1, bgfx::TextureFormat::RGBA32F,
+                                          BGFX_SAMPLER_POINT | BGFX_SAMPLER_U_CLAMP |
+                                              BGFX_SAMPLER_V_CLAMP);
+            if (!bgfx::isValid(atlas))
+                return fail("stage.skin_texture", "Could not allocate skin matrix atlas.");
+        }
+        // Never rewrite a row referenced by a draw already queued this bgfx frame.
+        const auto first_new = m_skin_rows.size();
+        auto rows = m_skin_rows;
+        for (auto* model : models) {
+            if (!model->skin)
+                continue;
+            if (!model->skin_matrices || model->skin_matrices->empty() ||
+                model->skin_matrices->size() > core::model_limits::skin_joints)
+                return fail("stage.skin_palette", "Invalid Model skin matrix palette.");
+            const auto key = std::tuple{model->revision, model->occurrence, *model->skin};
+            const auto found = std::ranges::find_if(rows, [&](const auto& row) {
+                return row.key == key && *row.matrices == *model->skin_matrices;
+            });
+            const auto index = static_cast<std::size_t>(found - rows.begin());
+            if (found == rows.end()) {
+                if (rows.size() + 1 >= height)
+                    return fail("stage.skin_capacity", "Skin matrix atlas scanlines exhausted.");
+                rows.push_back({key, model->skin_matrices});
+            }
+            model->skin_texture = Texture{atlas.idx};
+            model->skin_params = {(static_cast<float>(index + 1) + 0.5f) / height, 1.f / width, 1,
+                                  0};
+        }
+        if (rows.size() != first_new) {
+            const auto start = first_new == 0 ? 0 : first_new + 1;
+            const auto count = rows.size() + 1 - start;
+            std::vector<float> texels(count * row_floats, 0.f);
+            const auto pack = [&](std::size_t row, std::size_t joint, const core::Mat4& matrix) {
+                for (std::size_t r = 0; r < 3; ++r)
+                    for (std::size_t c = 0; c < 4; ++c)
+                        texels[(row - start) * row_floats + joint * 12 + r * 4 + c] =
+                            matrix[c * 4 + r];
+            };
+            if (start == 0)
+                for (std::size_t joint = 0; joint < core::model_limits::skin_joints; ++joint)
+                    pack(0, joint, core::identity_matrix);
+            for (std::size_t index = first_new; index < rows.size(); ++index)
+                for (std::size_t joint = 0; joint < rows[index].matrices->size(); ++joint)
+                    pack(index + 1, joint, (*rows[index].matrices)[joint]);
+            bgfx::updateTexture2D(atlas, 0, 0, 0, static_cast<std::uint16_t>(start), width,
+                                  static_cast<std::uint16_t>(count),
+                                  bgfx::copy(texels.data(), static_cast<std::uint32_t>(
+                                                                texels.size() * sizeof(float))));
+            m_skin_rows = std::move(rows);
+        }
+        for (auto* model : models)
+            if (!model->skin) {
+                model->skin_texture = Texture{atlas.idx};
+                model->skin_params[0] = 0.5f / height;
+            }
+    }
+    for (auto* model : models) {
+        auto weights = model->morph_weights;
+        std::erase_if(weights, [](const auto& entry) { return entry.second == 0; });
+        if (weights.empty())
+            continue;
+        if (!model->morph_source)
+            return fail("stage.morph_source", "Missing immutable Model morph geometry.");
+        const auto key = std::tuple{model->revision, model->occurrence, model->node,
+                                    model->vertices, model->indices};
+        auto found = std::ranges::find_if(m_morph_buffers, [&](const auto& entry) {
+            return entry.key == key && entry.weights == weights;
+        });
+        if (found == m_morph_buffers.end()) {
+            const auto deformed = morph_model_vertices(*model->morph_source, weights);
+            if (!deformed)
+                return fail("stage.morph_invalid", "Invalid sparse Model morph deformation.");
+            const auto bytes = bgfx::copy(
+                deformed->data(),
+                static_cast<std::uint32_t>(deformed->size() * sizeof(core::PreparedModelVertex)));
+            found = std::ranges::find_if(m_morph_buffers, [&](const auto& entry) {
+                return entry.key == key && entry.last_frame != m_bgfx_frame;
+            });
+            if (found == m_morph_buffers.end()) {
+                const auto handle =
+                    bgfx::createDynamicVertexBuffer(bytes, engine_3d_vertex_layout());
+                if (!bgfx::isValid(handle))
+                    return fail("stage.morph_buffer", "Could not allocate dynamic morph geometry.");
+                ++m_spatial_counters.dynamic_morph_vertex_buffer_allocations;
+                m_morph_buffers.push_back({key, handle, std::move(weights), m_bgfx_frame});
+                found = std::prev(m_morph_buffers.end());
+            } else {
+                bgfx::update(found->handle, 0, bytes);
+                found->weights = std::move(weights);
+            }
+        }
+        found->last_frame = m_bgfx_frame;
+        model->vertex_kind = ModelDrawBuffers::VertexKind::Dynamic;
+        model->vertices = found->handle.idx;
+    }
+    return Result::success();
+}
+
+bool RenderHost::bind_model_skin(const ModelDrawBuffers* model, bgfx::TextureHandle fallback)
+{
+    if (!bgfx::isValid(m_skin_params))
+        m_skin_params = bgfx::createUniform("u_skinParams", bgfx::UniformType::Vec4);
+    if (!bgfx::isValid(m_skin_sampler))
+        m_skin_sampler = bgfx::createUniform("s_skinMatrices", bgfx::UniformType::Sampler);
+    if (!bgfx::isValid(m_skin_params) || !bgfx::isValid(m_skin_sampler) ||
+        bgfx::getCaps()->limits.maxTextureSamplers < 16)
+        return false;
+    const std::array<float, 4> identity{0.5f, 1.f / 768.f, 0, 0};
+    const auto texture = model && model->skin_texture.valid()
+                             ? bgfx::TextureHandle{model->skin_texture.handle}
+                             : fallback;
+    if (!bgfx::isValid(texture) || (model && model->skin && !model->skin_texture.valid()))
+        return false;
+    bgfx::setUniform(m_skin_params, model ? model->skin_params.data() : identity.data());
+    bgfx::setTexture(15, m_skin_sampler, texture,
+                     BGFX_SAMPLER_POINT | BGFX_SAMPLER_U_CLAMP | BGFX_SAMPLER_V_CLAMP);
+    return true;
 }
 
 void RenderHost::shutdown()
@@ -938,6 +1115,20 @@ void RenderHost::shutdown()
     material_binder.reset();
     typed_asset_loader.reset();
     shader_program_cache.reset();
+    for (auto& entry : m_morph_buffers)
+        bgfx::destroy(entry.handle);
+    m_morph_buffers.clear();
+    for (const auto atlas : m_skin_atlases)
+        if (bgfx::isValid(atlas))
+            bgfx::destroy(atlas);
+    m_skin_atlases.clear();
+    m_skin_rows.clear();
+    m_skin_frame = UINT32_MAX;
+    if (bgfx::isValid(m_skin_params))
+        bgfx::destroy(m_skin_params);
+    if (bgfx::isValid(m_skin_sampler))
+        bgfx::destroy(m_skin_sampler);
+    m_skin_params = m_skin_sampler = BGFX_INVALID_HANDLE;
     // Retain the CPU destination until bgfx has finished an outstanding read.
     if (m_outstanding_screenshot_capture) {
         while (m_bgfx_frame < m_screenshot_readback_ready_frame)
