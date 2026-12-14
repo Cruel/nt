@@ -82,12 +82,27 @@ struct EditorWorldOverlayOutput {
 };
 #endif
 
+struct WorldShadowMap {
+    std::size_t light_index;
+    RenderSurface surface;
+    core::Mat4 sampling_matrix;
+    std::array<float, 4> parameters;
+};
+
 // Commands arrive in the evaluated Stage's draw order, not device sort order.
 struct WorldMeshBatch {
     core::CameraMatrices camera;
     std::vector<WorldMeshCommand> commands;
     core::StageLighting lighting{};
     core::ToneMapping tone_mapping = core::ToneMapping::Aces;
+    std::optional<core::StageMountKey> shadow_stage = std::nullopt;
+    std::optional<core::PresentationSnapshotRevision> shadow_revision = std::nullopt;
+    std::vector<WorldShadowMap> shadow_maps = {};
+};
+
+struct ShadowDepthBatch {
+    core::CameraMatrices camera;
+    std::vector<WorldMeshCommand> commands;
 };
 
 // Typed producer identity. The document host realizes this occurrence in an
@@ -107,7 +122,9 @@ struct LayoutSurfaceMaterialBatch {
 struct StageSurfacePass {
     RenderSurfaceLease target;
     Rect viewport;
-    std::variant<QuadBatch, WorldMeshBatch, LayoutSurfaceBatch, LayoutSurfaceMaterialBatch> content;
+    std::variant<QuadBatch, WorldMeshBatch, LayoutSurfaceBatch, LayoutSurfaceMaterialBatch,
+                 ShadowDepthBatch>
+        content;
 };
 
 } // namespace noveltea

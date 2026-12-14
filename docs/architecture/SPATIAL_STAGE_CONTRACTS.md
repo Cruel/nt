@@ -636,8 +636,11 @@ Material retains the display-space raster texture and tint behavior of the unlit
 without tone mapping. A Mesh Material application requires the Engine3D role and owns its
 alpha mode instead of the legacy transparent flag. Its resolved parameter and texture bindings
 are sampled with the owning Stage. Each World output supplies only its Stage's evaluated
-hemisphere and direct lights, tone mapping and camera position. Until shadow surfaces are
-available, unused shadow sampler slots bind a neutral white texture. Visual Material
+hemisphere and direct lights, tone mapping and camera position. Shadow-enabled directional
+and spot lights use readable depth-only surfaces, produced before all camera consumers
+and shared by cameras of the same mounted Stage sample. ReactiveDriver poses are evaluated
+before light-space matrices and caster commands are constructed. Unused shadow sampler
+slots bind a neutral white texture. Visual Material
 applications are still rejected in effective World3D space (including nested Compositions).
 Space-independent Visual Material applications remain valid in Compositions used by Canvas
 Stages. LayoutSurface Materials on World planes remain supported, independently of Engine3D

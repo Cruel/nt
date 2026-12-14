@@ -710,6 +710,7 @@ struct EvaluatedDirectLight {
     Vec3 linear_rgb;
     Vec3 position;
     Vec3 direction;
+    std::optional<Mat4> world = std::nullopt;
 };
 
 struct StageLighting {

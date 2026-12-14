@@ -1738,6 +1738,7 @@ TEST_CASE("World Stage surfaces depth test indexed primitives and composite with
     CameraProjection projection = Orthographic3D{4, 0.1f, 100};
     bool model = false, mirrored = false, double_sided = false, mask = false, blend = false;
     bool authored_material = false, dark = false, directional = false, model_pbr = false;
+    bool shadow = false;
     SECTION("orthographic") {}
     SECTION("perspective") { projection = Perspective3D{60, 0.1f, 100}; }
     SECTION("opaque Model honors vertex color, factor, transformed UV and ignores alpha")
@@ -1760,6 +1761,10 @@ TEST_CASE("World Stage surfaces depth test indexed primitives and composite with
     SECTION("Engine3D Box lights its outward front face")
     {
         authored_material = directional = true;
+    }
+    SECTION("Directional depth map darkens an otherwise lit receiver")
+    {
+        authored_material = directional = shadow = true;
     }
     SECTION("Engine3D mirrored primitive preserves outward lighting")
     {
@@ -1794,6 +1799,7 @@ TEST_CASE("World Stage surfaces depth test indexed primitives and composite with
         shader.roles = {ShaderRole::Engine3D};
         ShaderStageDefinition vertex;
         vertex.stage = noveltea::ShaderStage::Vertex;
+        vertex.source.path = "engine:/world/vs_engine_3d.sc";
         vertex.compiled = {ShaderCompiledBinaryRef::trusted_system(variant, base + ".vs.bin")};
         ShaderStageDefinition fragment;
         fragment.stage = noveltea::ShaderStage::Fragment;
@@ -1853,6 +1859,27 @@ TEST_CASE("World Stage surfaces depth test indexed primitives and composite with
                                             {0, 0, -1}});
         else if (!dark)
             mesh.lighting.sky = mesh.lighting.ground = {0.25f, 0.25f, 0.25f};
+        if (shadow) {
+            command.shape = Rect{-2, -2, 4, 4};
+            command.world = at(-5);
+            command.shadows.receive = true;
+            mesh.shadow_stage =
+                StageMountKey{SessionPresentationOwner{PresentationSessionId::from_number(1)},
+                              StageMountSlotId::create("shadow-stage").value()};
+            mesh.shadow_revision = PresentationSnapshotRevision::from_number(1);
+            auto& light = mesh.lighting.direct.front();
+            light.direction = {.6f, 0, -.8f};
+            light.position = {-3.75f, 0, 0};
+            light.light.cast_shadows = true;
+            light.light.shadow_resolution = 256;
+            light.light.shadow_extent = 8;
+            auto caster_world = at(-3);
+            caster_world[12] = -1.5f;
+            mesh.commands.push_back({.shape = Rect{-.4f, -.4f, .8f, .8f},
+                                     .world = caster_world,
+                                     .primitive_mesh = true,
+                                     .shadows = {.cast = true}});
+        }
     }
     struct StaticGeometry {
         bgfx::VertexBufferHandle vertices = BGFX_INVALID_HANDLE;
@@ -1921,10 +1948,20 @@ TEST_CASE("World Stage surfaces depth test indexed primitives and composite with
     REQUIRE(depth);
     pass.target = depth.value();
     REQUIRE(fixture.renderer.validate_stage_surface_passes(std::span(&pass, 1)));
+    std::vector<StageSurfacePass> passes{pass};
+    if (shadow) {
+        const auto second = fixture.renderer.allocate_stage_surface(viewport, true);
+        REQUIRE(second);
+        passes.push_back({second.value(), viewport, mesh});
+    }
     fixture.renderer.begin_frame();
     bgfx::setViewFrameBuffer(ViewWorldTargetContent, fixture.framebuffer);
     bgfx::setViewClear(ViewWorldTargetContent, BGFX_CLEAR_COLOR, 0x000000ff);
-    REQUIRE(fixture.renderer.draw_stage_surface_passes(std::span(&pass, 1)));
+    REQUIRE(fixture.renderer.draw_stage_surface_passes(passes));
+    if (shadow) {
+        // Two camera scratch targets plus one shared directional depth map.
+        CHECK(fixture.renderer.spatial_render_counters().depth_target_allocations == 3);
+    }
     QuadBatch composite;
     composite.draw({.rect = viewport, .surface_source = pass.target->surface});
     composite.draw_colored_quad({0, 0, 8, size}, {1, 1, 1, 1});
@@ -1957,7 +1994,15 @@ TEST_CASE("World Stage surfaces depth test indexed primitives and composite with
     }
     if (authored_material) {
         // A quarter linear irradiance encodes to approximately 137/255.
-        if (directional) {
+        if (shadow) {
+            CHECK(center[0] < 20);
+            CHECK(center[1] < 20);
+            CHECK(center[2] < 20);
+            const auto lit = pixel(96, size / 2);
+            CHECK(lit[0] > 100);
+            CHECK(lit[1] > 100);
+            CHECK(lit[2] > 100);
+        } else if (directional) {
             for (std::size_t channel = 0; channel < 3; ++channel)
                 CHECK(center[channel] > 100);
         } else {

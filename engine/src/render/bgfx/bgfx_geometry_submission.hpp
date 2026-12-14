@@ -2,6 +2,7 @@
 
 #include "noveltea/renderer.hpp"
 #include <bgfx/bgfx.h>
+#include <set>
 
 namespace noveltea::bgfx_backend {
 
@@ -64,6 +65,8 @@ public:
                                 RenderSurface target, float progress);
     void submit_fullscreen_color(const QuadCommand&, std::uint16_t view);
     bool submit_world_mesh(std::uint16_t view, const WorldMeshCommand&, const WorldMeshBatch&);
+    bool shadow_ready() const noexcept;
+    bool submit_shadow_caster(std::uint16_t view, const WorldMeshCommand&);
 #if NOVELTEA_ENABLE_EDITOR_VIEWPORT
     [[nodiscard]] bool editor_outline_ready() const noexcept;
     bool submit_editor_outline_depth(std::uint16_t view, const WorldMeshCommand&);
@@ -134,6 +137,11 @@ private:
     uint16_t m_model_uniform = UINT16_MAX;
     uint16_t m_world_mesh_program = UINT16_MAX;
     uint16_t m_engine_3d_unlit_program = UINT16_MAX;
+    uint16_t m_shadow_opaque_program = UINT16_MAX;
+    uint16_t m_shadow_mask_program = UINT16_MAX;
+    std::array<uint16_t, 5> m_shadow_uniforms{UINT16_MAX, UINT16_MAX, UINT16_MAX, UINT16_MAX,
+                                              UINT16_MAX};
+    std::set<std::string> m_warned_shadow_vertices;
     uint16_t m_neutral_normal_texture = UINT16_MAX;
     uint16_t m_world_surface_program = UINT16_MAX;
 #if NOVELTEA_ENABLE_EDITOR_VIEWPORT

@@ -1142,6 +1142,9 @@ StagePresentationBackend::prepare(std::shared_ptr<const core::StageSnapshot> sna
             auto prepared = prepare_world(realized, std::move(*world), output, m_depth_surfaces);
             if (!prepared)
                 return Result::failure(std::move(prepared).error());
+            auto& batch = std::get<WorldMeshBatch>(realized.world->pass.content);
+            batch.shadow_stage = output.stage;
+            batch.shadow_revision = revision;
         } else {
             auto prepared =
                 prepare_canvas(realized, *stage, output,
@@ -2286,6 +2289,21 @@ std::optional<RealizedStageFrame> StagePresentationBackend::sample_reactive(
                 return std::nullopt;
             world.camera_world = camera_world;
             world.matrices = batch.camera = *matrices;
+            // Sample the light pose from the same reactive transform tree as
+            // the caster geometry, before the renderer constructs shadow views.
+            for (auto& light : world.lighting.direct) {
+                const auto found = post.find(light.occurrence);
+                if (found == post.end())
+                    continue;
+                light.world = found->second;
+                light.position = core::transform_point(found->second, {});
+                const auto direction = core::transform_vector(found->second, {0, 0, -1});
+                const auto length = std::hypot(direction.x, direction.y, direction.z);
+                if (length > 0 && std::isfinite(length))
+                    light.direction = {direction.x / length, direction.y / length,
+                                       direction.z / length};
+            }
+            batch.lighting = world.lighting;
             std::vector<core::StageDrawItem> ordering;
             for (std::size_t i = 0; i < world.draws.size(); ++i) {
                 auto& draw = world.draws[i];

@@ -365,6 +365,20 @@ bool GeometrySubmission::submit_batch(const QuadBatch& batch, std::uint16_t view
 bool GeometrySubmission::submit_world_mesh(std::uint16_t view, const WorldMeshCommand& command,
                                            const WorldMeshBatch& batch)
 {
+    std::vector<RenderSurfaceSamplerBinding> shadow_surfaces;
+    std::vector<bgfx::TextureHandle> shadow_textures;
+    constexpr std::array<std::string_view, 3> shadow_names{"s_shadowMap0", "s_shadowMap1",
+                                                           "s_shadowMap2"};
+    if (command.shadows.receive) {
+        for (std::size_t i = 0; i < std::min(batch.shadow_maps.size(), shadow_names.size()); ++i) {
+            const auto surface = batch.shadow_maps[i].surface;
+            auto texture = m_render_host->sampler_texture(surface, view);
+            if (!texture)
+                return false;
+            shadow_surfaces.push_back({shadow_names[i], surface});
+            shadow_textures.push_back(texture.value());
+        }
+    }
     if (command.model) {
 #if NOVELTEA_ENABLE_MODEL_3D
         const auto& part = *command.model;
@@ -392,7 +406,7 @@ bool GeometrySubmission::submit_world_mesh(std::uint16_t view, const WorldMeshCo
                  .prepared = &prepared,
                  .engine_3d = &world,
                  .model_slot = &part},
-                {}, std::nullopt, &diagnostics);
+                shadow_surfaces, std::nullopt, &diagnostics);
             for (const auto& diagnostic : diagnostics)
                 SDL_Log("[renderer] Model material diagnostic: %s: %s", diagnostic.context.c_str(),
                         diagnostic.message.c_str());
@@ -404,8 +418,8 @@ bool GeometrySubmission::submit_world_mesh(std::uint16_t view, const WorldMeshCo
             if (!bgfx::isValid(program))
                 return false;
             if (!m_render_host->material_binder ||
-                !m_render_host->material_binder->bind_model_pbr(command, batch, {m_white_texture},
-                                                                {m_neutral_normal_texture}))
+                !m_render_host->material_binder->bind_model_pbr(
+                    command, batch, {m_white_texture}, {m_neutral_normal_texture}, shadow_textures))
                 return false;
         } else {
             if (!bgfx::isValid(program) || !bgfx::isValid(uniform) || !bgfx::isValid(texture))
@@ -475,7 +489,7 @@ bool GeometrySubmission::submit_world_mesh(std::uint16_t view, const WorldMeshCo
              .occurrence_texture_overrides = binding.material_texture_overrides,
              .prepared = &prepared,
              .engine_3d = &world},
-            {}, std::nullopt, &diagnostics);
+            shadow_surfaces, std::nullopt, &diagnostics);
         for (const auto& diagnostic : diagnostics)
             SDL_Log("[renderer] material diagnostic: %s: %s", diagnostic.context.c_str(),
                     diagnostic.message.c_str());
@@ -498,6 +512,125 @@ bool GeometrySubmission::submit_world_mesh(std::uint16_t view, const WorldMeshCo
     }
     return submit_indexed_world_mesh(*m_render_host, view, command, m_world_mesh_program,
                                      m_world_surface_program, m_white_texture, m_sampler);
+}
+
+bool GeometrySubmission::shadow_ready() const noexcept
+{
+    return bgfx::isValid(bgfx::ProgramHandle{m_shadow_opaque_program}) &&
+           bgfx::isValid(bgfx::ProgramHandle{m_shadow_mask_program}) &&
+           std::ranges::all_of(m_shadow_uniforms, [](auto handle) {
+               return bgfx::isValid(bgfx::UniformHandle{handle});
+           });
+}
+
+bool GeometrySubmission::submit_shadow_caster(std::uint16_t view, const WorldMeshCommand& command)
+{
+    if (!command.shadows.cast || command.transparent || command.text || command.hotspot_overlay ||
+        command.surface_source)
+        return true;
+    bool mask = false;
+    bool double_sided = true;
+    float cutoff = .5f;
+    std::array<float, 4> uv{0, 0, 1, 1}, rotation{1, 0, 0, 0}, base{1, 1, 1, 1};
+    auto texture = bgfx::TextureHandle{m_white_texture};
+    if (command.model) {
+        const auto& part = *command.model;
+        if (part.alpha_mode == core::ModelAlphaMode::Blend)
+            return true;
+        mask = part.alpha_mode == core::ModelAlphaMode::Mask;
+        cutoff = part.alpha_cutoff;
+        double_sided = part.double_sided;
+        uv = part.uv_transform;
+        rotation = {std::cos(part.rotation), std::sin(part.rotation), 0, 0};
+        base = {command.color.r, command.color.g, command.color.b, command.color.a};
+        if (command.texture.valid())
+            texture = {command.texture.handle};
+        if (part.pbr && part.pbr->textures[0].valid())
+            texture = {part.pbr->textures[0].handle};
+    }
+    PreparedMaterialBindings prepared;
+    if (command.material_binding) {
+        if (!m_shader_materials || !m_render_host->material_binder ||
+            !m_render_host->shader_program_cache)
+            return false;
+        const auto& binding = *command.material_binding;
+        const auto* material = find_material(*m_shader_materials, binding.material);
+        if (!material)
+            return false;
+        const auto resolved =
+            resolve_material_shader_program(*m_shader_materials, binding.material,
+                                            m_render_host->shader_program_cache->active_variant());
+        if (!resolved.program)
+            return false;
+        const auto* vertex = find_shader(*m_shader_materials, resolved.program->key.vertex_shader);
+        if (vertex && std::ranges::any_of(vertex->stages, [](const auto& stage) {
+                return stage.stage == noveltea::ShaderStage::Vertex &&
+                       stage.source.path != "engine:/world/vs_engine_3d.sc";
+            })) {
+            if (m_warned_shadow_vertices.insert(binding.material.string()).second)
+                SDL_LogWarn(
+                    SDL_LOG_CATEGORY_APPLICATION,
+                    "[stage.shadow_custom_vertex] Custom vertex material cannot cast shadows");
+            return true;
+        }
+        if (!command.model) {
+            if (material->alpha_mode == MaterialAlphaMode::Blend)
+                return true;
+            mask = material->alpha_mode == MaterialAlphaMode::Mask;
+            cutoff = material->alpha_cutoff;
+            double_sided = material->double_sided;
+        }
+        if (mask) {
+            Engine3DMaterialInputs world;
+            world.world_transform = command.world;
+            world.uv_transform = uv;
+            world.uv_rotation = rotation;
+            world.neutral_normal = {m_neutral_normal_texture};
+            const auto bound = m_render_host->pass(view).bind_material(
+                *m_shader_materials, binding.material,
+                {.role = ShaderRole::Engine3D,
+                 .occurrence_uniform_overrides = binding.material_uniform_overrides,
+                 .occurrence_texture_overrides = binding.material_texture_overrides,
+                 .prepared = &prepared,
+                 .engine_3d = &world,
+                 .model_slot = command.model ? &*command.model : nullptr},
+                {}, std::nullopt);
+            if (!bound || !bound.value().ok)
+                return false;
+        }
+    }
+    if (!shadow_ready())
+        return false;
+    const auto program = mask ? m_shadow_mask_program : m_shadow_opaque_program;
+    if (mask) {
+        const std::array<float, 4> alpha{1, cutoff, 0, 0};
+        bgfx::setUniform(bgfx::UniformHandle{m_shadow_uniforms[0]}, uv.data());
+        bgfx::setUniform(bgfx::UniformHandle{m_shadow_uniforms[1]}, rotation.data());
+        bgfx::setUniform(bgfx::UniformHandle{m_shadow_uniforms[2]}, base.data());
+        bgfx::setUniform(bgfx::UniformHandle{m_shadow_uniforms[3]}, alpha.data());
+        bgfx::setTexture(0, bgfx::UniformHandle{m_shadow_uniforms[4]}, texture);
+        prepared.bind();
+    }
+    auto state = BGFX_STATE_WRITE_Z | BGFX_STATE_DEPTH_TEST_LEQUAL;
+    if (!double_sided)
+        state |=
+            engine_3d_transform_mirrored(command.world) ? BGFX_STATE_CULL_CCW : BGFX_STATE_CULL_CW;
+    if (command.model) {
+#if NOVELTEA_ENABLE_MODEL_3D
+        const auto& part = *command.model;
+        if (part.vertices == UINT16_MAX || part.indices == UINT16_MAX)
+            return false;
+        bgfx::setTransform(command.world.data());
+        bgfx::setState(state);
+        bgfx::setScissor(UINT16_MAX);
+        m_render_host->pass(view).submit_static({program}, {part.vertices}, {part.indices});
+        return true;
+#else
+        return false;
+#endif
+    }
+    return submit_indexed_world_mesh(*m_render_host, view, command, program, program,
+                                     m_white_texture, m_sampler, state, true);
 }
 
 #if NOVELTEA_ENABLE_EDITOR_VIEWPORT
@@ -985,6 +1118,13 @@ void GeometrySubmission::initialize(const assets::AssetManager* assets,
 #endif
     m_world_mesh_program = shader_loader.load_program(SystemShader::WorldMesh).idx;
     m_engine_3d_unlit_program = shader_loader.load_program(SystemShader::Engine3DUnlit).idx;
+    m_shadow_opaque_program = shader_loader.load_program(SystemShader::ShadowOpaque).idx;
+    m_shadow_mask_program = shader_loader.load_program(SystemShader::ShadowMask).idx;
+    m_shadow_uniforms = {bgfx::createUniform("u_uvTransform", bgfx::UniformType::Vec4).idx,
+                         bgfx::createUniform("u_uvRotation", bgfx::UniformType::Vec4).idx,
+                         bgfx::createUniform("u_baseColorFactor", bgfx::UniformType::Vec4).idx,
+                         bgfx::createUniform("u_alphaParams", bgfx::UniformType::Vec4).idx,
+                         bgfx::createUniform("s_baseColor", bgfx::UniformType::Sampler).idx};
     m_world_surface_program = shader_loader.load_program(SystemShader::WorldSurface).idx;
 #if NOVELTEA_ENABLE_EDITOR_VIEWPORT
     const std::string editor_base =
@@ -1098,6 +1238,15 @@ void GeometrySubmission::shutdown(const assets::AssetManager* assets)
     if (bgfx::isValid(bgfx::ProgramHandle{m_engine_3d_unlit_program}))
         bgfx::destroy(bgfx::ProgramHandle{m_engine_3d_unlit_program});
     m_engine_3d_unlit_program = UINT16_MAX;
+    for (auto program : {m_shadow_opaque_program, m_shadow_mask_program})
+        if (bgfx::isValid(bgfx::ProgramHandle{program}))
+            bgfx::destroy(bgfx::ProgramHandle{program});
+    for (auto uniform : m_shadow_uniforms)
+        if (bgfx::isValid(bgfx::UniformHandle{uniform}))
+            bgfx::destroy(bgfx::UniformHandle{uniform});
+    m_shadow_opaque_program = m_shadow_mask_program = UINT16_MAX;
+    m_shadow_uniforms.fill(UINT16_MAX);
+    m_warned_shadow_vertices.clear();
     if (bgfx::isValid(bgfx::ProgramHandle{m_world_surface_program}))
         bgfx::destroy(bgfx::ProgramHandle{m_world_surface_program});
 #if NOVELTEA_ENABLE_EDITOR_VIEWPORT

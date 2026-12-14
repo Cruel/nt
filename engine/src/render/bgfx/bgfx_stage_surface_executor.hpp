@@ -1,6 +1,7 @@
 #pragma once
 
 #include "noveltea/renderer.hpp"
+#include <set>
 #if NOVELTEA_ENABLE_EDITOR_VIEWPORT
 #include <array>
 #include <bgfx/bgfx.h>
@@ -66,12 +67,17 @@ public:
 
 private:
     void touch_spatial_view(std::uint16_t view);
+    core::Result<void, core::Diagnostics>
+    append_shadow_passes(std::vector<StageSurfacePass>& passes, bool preflight);
     RenderHost* m_render_host;
     GeometrySubmission& m_geometry;
     const bool& m_initialized;
     const PresentationMetrics& m_presentation;
     const ShaderMaterialProject* const& m_shader_materials;
     std::uint16_t m_stage_producer_count = 0;
+    std::uint16_t m_shadow_producer_count = 0;
+    std::vector<RenderSurfaceLease> m_shadow_submissions;
+    std::set<std::string> m_shadow_warnings;
     struct StageSurfaceSubmission {
         RenderSurfaceLease target;
         std::uint16_t view;

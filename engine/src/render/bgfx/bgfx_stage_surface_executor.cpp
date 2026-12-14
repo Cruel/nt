@@ -49,15 +49,79 @@ StageSurfaceExecutor::allocate_stage_surface(Rect viewport, bool with_depth)
 }
 
 namespace {
+bool is_shadow(const StageSurfacePass& pass)
+{
+    return std::holds_alternative<ShadowDepthBatch>(pass.content);
+}
+
+std::optional<core::CameraMatrices> shadow_camera(const core::EvaluatedDirectLight& entry,
+                                                  float near_clip)
+{
+    const auto& light = entry.light;
+    auto world = entry.world.value_or(core::identity_matrix);
+    if (!entry.world) {
+        const auto z = Vec3{-entry.direction.x, -entry.direction.y, -entry.direction.z};
+        const auto up = std::abs(z.y) > .99f ? Vec3{1, 0, 0} : Vec3{0, 1, 0};
+        auto x = Vec3{up.y * z.z - up.z * z.y, up.z * z.x - up.x * z.z, up.x * z.y - up.y * z.x};
+        const auto length = std::hypot(x.x, x.y, x.z);
+        if (length <= 0 || !std::isfinite(length))
+            return std::nullopt;
+        x = {x.x / length, x.y / length, x.z / length};
+        const auto y = Vec3{z.y * x.z - z.z * x.y, z.z * x.x - z.x * x.z, z.x * x.y - z.y * x.x};
+        world = {x.x,
+                 x.y,
+                 x.z,
+                 0,
+                 y.x,
+                 y.y,
+                 y.z,
+                 0,
+                 z.x,
+                 z.y,
+                 z.z,
+                 0,
+                 entry.position.x,
+                 entry.position.y,
+                 entry.position.z,
+                 1};
+    }
+    const core::CameraProjection projection =
+        light.kind == core::LightKind::Directional
+            ? core::CameraProjection{core::Orthographic3D{light.shadow_extent, near_clip,
+                                                          light.shadow_far}}
+            : core::CameraProjection{
+                  core::Perspective3D{2 * light.outer_cone_angle_deg, near_clip, light.range}};
+    return core::camera_matrices(projection, world, {0, 0, 1, 1});
+}
+
+core::Mat4 shadow_sampling_matrix(const core::CameraMatrices& camera, const bgfx::Caps& caps)
+{
+    auto bias = core::identity_matrix;
+    bias[0] = .5f;
+    bias[5] = caps.originBottomLeft ? .5f : -.5f;
+    bias[12] = bias[13] = .5f;
+    if (caps.homogeneousDepth)
+        bias[10] = bias[14] = .5f;
+    const auto projection = core::projection_for_clip_depth(
+        camera.projection, caps.homogeneousDepth ? core::ClipDepthRange::NegativeOneToOne
+                                                 : core::ClipDepthRange::ZeroToOne);
+    return core::multiply(bias, core::multiply(projection, camera.view));
+}
+
 core::Result<std::vector<RenderPassDeclaration>, core::Diagnostics>
 stage_surface_declarations(const RenderHost& host, std::span<const StageSurfacePass> passes,
                            std::uint16_t offset)
 {
     using Result = core::Result<std::vector<RenderPassDeclaration>, core::Diagnostics>;
     const auto geometry_count = std::ranges::count_if(passes, [](const auto& pass) {
-        return !std::holds_alternative<LayoutSurfaceBatch>(pass.content);
+        return !std::holds_alternative<LayoutSurfaceBatch>(pass.content) && !is_shadow(pass);
     });
-    const auto panel_count = passes.size() - static_cast<std::size_t>(geometry_count);
+    const auto shadow_count = std::ranges::count_if(passes, is_shadow);
+    const auto panel_count =
+        passes.size() - static_cast<std::size_t>(geometry_count + shadow_count);
+    if (shadow_count > shadow_producer_capacity)
+        return Result::failure({{.code = "stage.shadow_pass_capacity",
+                                 .message = "Shadow producer view budget exhausted"}});
     if (panel_count > layout_surface_producer_capacity)
         return Result::failure({{.code = "stage.layout_surface_pass_capacity",
                                  .message = "LayoutSurface producer reservations are exhausted"}});
@@ -67,6 +131,7 @@ stage_surface_declarations(const RenderHost& host, std::span<const StageSurfaceP
     std::vector<RenderPassDeclaration> declarations;
     declarations.reserve(passes.size());
     std::uint16_t next = stage_producer_begin + 2 * offset;
+    std::uint16_t next_shadow = shadow_producer_begin;
     for (const auto& pass : passes) {
         if (!pass.target || !host.live(pass.target->surface) || !std::isfinite(pass.viewport.x) ||
             !std::isfinite(pass.viewport.y) || !std::isfinite(pass.viewport.width) ||
@@ -75,8 +140,9 @@ stage_surface_declarations(const RenderHost& host, std::span<const StageSurfaceP
             return Result::failure({{.code = "stage.surface_stale",
                                      .message = "Stage surface generation is unavailable"}});
         const bool layout = std::holds_alternative<LayoutSurfaceBatch>(pass.content);
-        const auto view = layout ? layout_surface_view_begin : next;
-        if (!layout)
+        const bool shadow = is_shadow(pass);
+        const auto view = layout ? layout_surface_view_begin : shadow ? next_shadow++ : next;
+        if (!layout && !shadow)
             next += 2;
         const auto* caps = bgfx::getCaps();
         if (!caps || (layout ? layout_surface_view_end : view) >= caps->limits.maxViews)
@@ -86,8 +152,9 @@ stage_surface_declarations(const RenderHost& host, std::span<const StageSurfaceP
         RenderPassDeclaration declaration{pass.target->surface,
                                           {},
                                           view,
-                                          layout ? layout_surface_view_end
-                                                 : static_cast<std::uint16_t>(view + 1)};
+                                          layout   ? layout_surface_view_end
+                                          : shadow ? view
+                                                   : static_cast<std::uint16_t>(view + 1)};
         const auto collect = [&](const auto& commands) {
             for (const auto& command : commands)
                 if (command.surface_source &&
@@ -99,11 +166,19 @@ stage_surface_declarations(const RenderHost& host, std::span<const StageSurfaceP
             collect(batch->commands());
         else if (const auto* material = std::get_if<LayoutSurfaceMaterialBatch>(&pass.content))
             collect(material->batch.commands());
-        else if (!layout) {
+        else if (shadow) {
+            if (!host.has_depth(pass.target->surface) ||
+                host.texture_index(pass.target->surface) != UINT16_MAX)
+                return Result::failure({{.code = "stage.shadow_depth_required",
+                                         .message = "Shadow pass requires a depth-only target"}});
+        } else if (!layout) {
             if (!host.has_depth(pass.target->surface))
                 return Result::failure({{.code = "stage.world_depth_required",
                                          .message = "World Stage pass requires a depth target"}});
-            collect(std::get<WorldMeshBatch>(pass.content).commands);
+            const auto& world = std::get<WorldMeshBatch>(pass.content);
+            collect(world.commands);
+            for (const auto& map : world.shadow_maps)
+                declaration.inputs.push_back(map.surface);
         }
         declarations.push_back(std::move(declaration));
     }
@@ -111,6 +186,114 @@ stage_surface_declarations(const RenderHost& host, std::span<const StageSurfaceP
 }
 
 } // namespace
+
+core::Result<void, core::Diagnostics>
+StageSurfaceExecutor::append_shadow_passes(std::vector<StageSurfacePass>& passes, bool preflight)
+{
+    using Result = core::Result<void, core::Diagnostics>;
+    const auto* caps = bgfx::getCaps();
+    const auto warn = [&](std::string code, const char* message) {
+        if (m_shadow_warnings.insert(code).second)
+            SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION, "[%s] %s", code.c_str(), message);
+    };
+    std::vector<StageSurfacePass> producers;
+    const auto count = passes.size();
+    for (std::size_t index = 0; index < count; ++index) {
+        auto& pass = passes[index];
+        auto* world = std::get_if<WorldMeshBatch>(&pass.content);
+        if (!world || !world->shadow_maps.empty() ||
+            std::ranges::none_of(world->lighting.direct,
+                                 [](const auto& entry) { return entry.light.cast_shadows; }))
+            continue;
+        if (std::ranges::any_of(m_stage_surface_submissions,
+                                [&](const auto& submitted) {
+                                    return submitted.target->surface == pass.target->surface;
+                                }) ||
+            (preflight && std::ranges::find(m_initialized_stage_surfaces, pass.target->surface) !=
+                              m_initialized_stage_surfaces.end()))
+            continue;
+        // A mount and publication revision distinguish stacked Stages and
+        // transition endpoints. Cameras in the admitted sample share maps.
+        if (world->shadow_stage) {
+            const auto prior =
+                std::find_if(passes.begin(), passes.begin() + index, [&](const auto& other) {
+                    const auto* batch = std::get_if<WorldMeshBatch>(&other.content);
+                    return batch && batch->shadow_stage == world->shadow_stage &&
+                           batch->shadow_revision == world->shadow_revision &&
+                           !batch->shadow_maps.empty();
+                });
+            if (prior != passes.begin() + index) {
+                world->shadow_maps = std::get<WorldMeshBatch>(prior->content).shadow_maps;
+                continue;
+            }
+        }
+        if (!caps || caps->limits.maxTextureSamplers < 15 || !m_geometry.shadow_ready()) {
+            warn("stage.shadow_unavailable", "Shadow rendering is unavailable on this device");
+            continue;
+        }
+        for (std::size_t light_index = 0;
+             light_index < world->lighting.direct.size() && world->shadow_maps.size() < 3;
+             ++light_index) {
+            const auto& entry = world->lighting.direct[light_index];
+            const auto& light = entry.light;
+            if (!light.cast_shadows ||
+                (light.kind != core::LightKind::Directional && light.kind != core::LightKind::Spot))
+                continue;
+            if (m_shadow_producer_count + producers.size() >= shadow_producer_capacity)
+                return Result::failure({{.code = "stage.shadow_pass_capacity",
+                                         .message = "Shadow producer views are queued"}});
+            if (light.shadow_resolution == 0 || light.shadow_resolution > UINT16_MAX) {
+                warn("stage.shadow_unavailable", "Invalid shadow map resolution");
+                continue;
+            }
+            const auto resolution = static_cast<std::uint16_t>(light.shadow_resolution);
+            const RenderSurfaceExtent extent{resolution, resolution};
+            auto allocated = m_render_host->create_shadow_surface(extent);
+            if (!allocated) {
+                if (allocated.error().code == "render_surface.pool_exhausted")
+                    return Result::failure({allocated.error()});
+                warn("stage.shadow_unavailable", "Readable depth-only shadow target unavailable");
+                continue;
+            }
+            if (!m_surface_lifetime)
+                m_surface_lifetime = std::make_shared<int>(0);
+            const std::weak_ptr<int> lifetime = m_surface_lifetime;
+            RenderSurfaceLease lease(
+                new RetainedRenderSurface{allocated.value(), extent},
+                [host = m_render_host, lifetime](const RetainedRenderSurface* resource) {
+                    if (!lifetime.expired())
+                        (void)host->release_surface(resource->surface);
+                    delete resource;
+                });
+            auto near_clip = light.shadow_near;
+            if (light.kind == core::LightKind::Spot && near_clip < .5f &&
+                m_render_host->shadow_depth16(lease->surface)) {
+                near_clip = .5f;
+                warn("stage.shadow_d16_near", "D16 spot shadow near plane clamped to 0.5m");
+            }
+            const auto camera = shadow_camera(entry, near_clip);
+            if (!camera) {
+                warn("stage.shadow_frustum_invalid", "Shadow light frustum is invalid");
+                continue;
+            }
+            world->shadow_maps.push_back(
+                {light_index,
+                 lease->surface,
+                 shadow_sampling_matrix(*camera, *caps),
+                 {light.shadow_bias, light.shadow_normal_bias, 1.f / resolution, 1.f}});
+            ShadowDepthBatch batch{*camera, {}};
+            for (const auto& command : world->commands)
+                if (command.shadows.cast && !command.transparent && !command.text &&
+                    !command.hotspot_overlay && !command.surface_source)
+                    batch.commands.push_back(command);
+            producers.push_back(
+                {std::move(lease), {0, 0, float(resolution), float(resolution)}, std::move(batch)});
+        }
+    }
+    passes.insert(passes.end(), std::make_move_iterator(producers.begin()),
+                  std::make_move_iterator(producers.end()));
+    return Result::success();
+}
 
 core::Result<void, core::Diagnostics>
 StageSurfaceExecutor::validate_stage_surface_passes(std::span<const StageSurfacePass> passes) const
@@ -245,12 +428,13 @@ core::Result<void, core::Diagnostics> StageSurfaceExecutor::render_layout_surfac
 }
 
 core::Result<void, core::Diagnostics> StageSurfaceExecutor::draw_stage_surface_passes(
-    std::span<const StageSurfacePass> passes,
+    std::span<const StageSurfacePass> requested,
     const std::function<core::Result<void, core::Diagnostics>(
         const LayoutSurfaceBatch&, RenderSurfaceExtent, std::uint16_t)>& render_layout,
     bool preflight)
 {
     using Result = core::Result<void, core::Diagnostics>;
+    auto passes = requested;
     m_retained_stage_sample = false;
     if (passes.empty())
         return Result::success();
@@ -269,6 +453,47 @@ core::Result<void, core::Diagnostics> StageSurfaceExecutor::draw_stage_surface_p
     auto planned = stage_surface_declarations(*m_render_host, passes, 0);
     if (!planned)
         return Result::failure(std::move(planned).error());
+    std::vector<StageSurfacePass> expanded;
+    if (std::ranges::any_of(passes, [](const auto& pass) {
+            const auto* world = std::get_if<WorldMeshBatch>(&pass.content);
+            return world && std::ranges::any_of(world->lighting.direct, [](const auto& entry) {
+                       return entry.light.cast_shadows;
+                   });
+        })) {
+        expanded.assign(passes.begin(), passes.end());
+        auto shadows = append_shadow_passes(expanded, preflight);
+        if (!shadows) {
+            // A rejected publication has not written any shadow target. For a
+            // previously admitted frame, keep its camera pixels consumable.
+            if (!preflight && std::ranges::all_of(passes, [&](const auto& pass) {
+                    return std::holds_alternative<LayoutSurfaceBatch>(pass.content) ||
+                           std::ranges::find(m_initialized_stage_surfaces, pass.target->surface) !=
+                               m_initialized_stage_surfaces.end();
+                })) {
+                std::vector<RenderPassDeclaration> retained;
+                for (auto declaration : planned.value()) {
+                    if (m_render_host->pass_declared(declaration))
+                        continue;
+                    declaration.inputs.clear();
+                    declaration.first_view = declaration.final_view = layout_surface_view_end;
+                    retained.push_back(std::move(declaration));
+                }
+                auto declared = m_render_host->declare_passes(retained);
+                if (!declared)
+                    return Result::failure({declared.error()});
+                m_retained_stage_sample = true;
+                for (const auto& error : shadows.error())
+                    SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION, "[stage] %s: %s", error.code.c_str(),
+                                error.message.c_str());
+                return Result::success();
+            }
+            return shadows;
+        }
+        passes = expanded;
+        planned = stage_surface_declarations(*m_render_host, passes, 0);
+        if (!planned)
+            return Result::failure(std::move(planned).error());
+    }
     auto& declarations = planned.value();
     const auto initialized = [&](RenderSurface surface) {
         return std::ranges::find(m_initialized_stage_surfaces, surface) !=
@@ -278,7 +503,7 @@ core::Result<void, core::Diagnostics> StageSurfaceExecutor::draw_stage_surface_p
         bgfx::discard();
         if (!preflight && std::ranges::all_of(passes, [&](const auto& pass) {
                 return std::holds_alternative<LayoutSurfaceBatch>(pass.content) ||
-                       initialized(pass.target->surface);
+                       is_shadow(pass) || initialized(pass.target->surface);
             })) {
             m_retained_stage_sample = true;
             for (const auto& error : errors)
@@ -305,6 +530,16 @@ core::Result<void, core::Diagnostics> StageSurfaceExecutor::draw_stage_surface_p
     };
     std::uint16_t needed_slots = 0;
     for (const auto& pass : passes) {
+        if (const auto* shadow = std::get_if<ShadowDepthBatch>(&pass.content)) {
+            for (const auto& command : shadow->commands) {
+                if (command.model)
+                    continue;
+                const bool box = std::holds_alternative<core::InputBox>(command.shape);
+                vertices += box ? 25 : 5;
+                indices += box ? 36 : 6;
+            }
+            continue;
+        }
         if (std::holds_alternative<LayoutSurfaceBatch>(pass.content))
             continue;
         if (std::ranges::any_of(m_stage_surface_submissions,
@@ -357,7 +592,10 @@ core::Result<void, core::Diagnostics> StageSurfaceExecutor::draw_stage_surface_p
         // Publish retained surface roots for ordinary consumers. Nothing has
         // been cleared, so the previous sample is still complete.
         std::vector<RenderPassDeclaration> retained;
-        for (auto declaration : declarations) {
+        for (std::size_t index = 0; index < declarations.size(); ++index) {
+            if (is_shadow(passes[index]))
+                continue;
+            auto declaration = declarations[index];
             if (!m_render_host->pass_declared(declaration)) {
                 declaration.inputs.clear();
                 declaration.first_view = declaration.final_view = layout_surface_view_end;
@@ -383,7 +621,14 @@ core::Result<void, core::Diagnostics> StageSurfaceExecutor::draw_stage_surface_p
     for (std::size_t index = 0; index < passes.size(); ++index) {
         const auto& pass = passes[index];
         auto& declaration = declarations[index];
-        if (!std::holds_alternative<LayoutSurfaceBatch>(pass.content)) {
+        if (is_shadow(pass)) {
+            if (m_shadow_producer_count >= shadow_producer_capacity)
+                return Result::failure({{.code = "stage.shadow_pass_capacity",
+                                         .message = "Shadow producer views are queued"}});
+            declaration.first_view = declaration.final_view =
+                shadow_producer_begin + m_shadow_producer_count++;
+            m_shadow_submissions.push_back(pass.target);
+        } else if (!std::holds_alternative<LayoutSurfaceBatch>(pass.content)) {
             const auto found =
                 std::ranges::find_if(m_stage_surface_submissions, [&](const auto& s) {
                     return s.target->surface == pass.target->surface;
@@ -419,6 +664,8 @@ core::Result<void, core::Diagnostics> StageSurfaceExecutor::draw_stage_surface_p
         const auto& pass = passes[index];
         const auto view = declarations[index].first_view;
         const auto& extent = pass.target->extent;
+        if (is_shadow(pass))
+            continue;
         if (const auto* layout = std::get_if<LayoutSurfaceBatch>(&pass.content)) {
             auto rendered = render_layout(*layout, extent,
                                           m_render_host->framebuffer_index(pass.target->surface));
@@ -525,6 +772,29 @@ core::Result<void, core::Diagnostics> StageSurfaceExecutor::draw_stage_surface_p
         if (!complete)
             return recover({{.code = "stage.canvas_submission_failed",
                              .message = "Canvas surface quad submission failed"}});
+    }
+    // Queue shadow writes only after all camera scratch submissions succeed.
+    // Earlier view IDs execute before the camera draws.
+    for (std::size_t index = 0; index < passes.size(); ++index) {
+        const auto& pass = passes[index];
+        const auto* shadow = std::get_if<ShadowDepthBatch>(&pass.content);
+        if (!shadow)
+            continue;
+        const auto view = declarations[index].first_view;
+        const auto& extent = pass.target->extent;
+        auto context = m_render_host->pass(view);
+        auto target = context.set_target(pass.target->surface);
+        if (!target)
+            return recover({target.error()});
+        bgfx::setViewRect(view, 0, 0, extent.width, extent.height);
+        bgfx::setViewMode(view, bgfx::ViewMode::Sequential);
+        bgfx::setViewClear(view, BGFX_CLEAR_DEPTH, 0, 1.f);
+        context.set_camera(shadow->camera);
+        touch_spatial_view(view);
+        for (const auto& command : shadow->commands)
+            if (!m_geometry.submit_shadow_caster(view, command))
+                return recover({{.code = "stage.shadow_submission_failed",
+                                 .message = "Shadow caster submission failed"}});
     }
     // No public surface is touched until every fallible critical submission
     // has completed. Interleaved view pairs make dependency sampling ordered
@@ -901,6 +1171,8 @@ void StageSurfaceExecutor::end_frame()
     release_editor_masks();
 #endif
     m_stage_producer_count = 0;
+    m_shadow_producer_count = 0;
+    m_shadow_submissions.clear();
     m_stage_surface_submissions.clear();
     std::erase_if(m_initialized_stage_surfaces,
                   [this](RenderSurface surface) { return !m_render_host->live(surface); });
@@ -916,6 +1188,9 @@ void StageSurfaceExecutor::shutdown()
     release_editor_masks();
 #endif
     m_stage_producer_count = 0;
+    m_shadow_producer_count = 0;
+    m_shadow_submissions.clear();
+    m_shadow_warnings.clear();
     m_stage_surface_submissions.clear();
     m_initialized_stage_surfaces.clear();
     m_layout_surface_submissions.clear();

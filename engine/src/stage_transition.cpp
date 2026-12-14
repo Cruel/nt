@@ -320,6 +320,8 @@ sample_world_camera(const RealizedStageFrame& frame, const core::MountedStage& s
     }
     WorldMeshBatch sampled{
         geometry.value().matrices, {}, geometry.value().lighting, geometry.value().tone_mapping};
+    sampled.shadow_stage = batch.shadow_stage;
+    sampled.shadow_revision = batch.shadow_revision;
     for (const auto& draw : geometry.value().draws) {
         const auto previous = previous_order.find(key(draw));
         if (previous == previous_order.end() || previous->second >= batch.commands.size())
