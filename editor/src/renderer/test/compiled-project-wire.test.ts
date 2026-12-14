@@ -621,6 +621,85 @@ it('retains model Character profile targets and normalizes sparse automatic defa
   expect(() => wire({ ...blink, clip: 'Blink' }, speaking)).toThrow();
 });
 
+it('normalizes default Model Character semantic-axis policies in sc2', () => {
+  const document = structuredClone(sceneGolden);
+  const character = document.definitions.characters[0]!;
+  const makeWire = (explicit: boolean, nondefault = false) =>
+    parseCompiledProjectWire({
+      ...document,
+      definitions: {
+        ...document.definitions,
+        characters: [
+          {
+            ...character,
+            profiles: [
+              ...character.profiles,
+              {
+                id: 'world',
+                kind: 'model-3d',
+                asset: { kind: 'asset', id: 'hero-model' },
+                defaultPoseId: 'idle',
+                poses: [
+                  {
+                    id: 'idle',
+                    nodeOverrides: {
+                      Head: { position: [0, 1, 0], ...(explicit ? { mode: 'replace' } : {}) },
+                    },
+                  },
+                ],
+              },
+            ],
+            expressions: [
+              {
+                ...character.expressions[0]!,
+                profiles: [
+                  ...character.expressions[0]!.profiles,
+                  {
+                    profileId: 'world',
+                    clip: 'Smile',
+                    ...(explicit ? { fadeMs: nondefault ? 100 : 0 } : {}),
+                  },
+                ],
+              },
+            ],
+            gestures: [
+              {
+                id: 'wave',
+                profiles: [
+                  {
+                    profileId: 'world',
+                    clip: 'Wave',
+                    cues: [],
+                    ...(explicit ? { fadeInMs: 0, fadeOutMs: 0 } : {}),
+                  },
+                ],
+              },
+            ],
+            idles: [
+              {
+                id: 'idle',
+                kind: 'bob',
+                amplitude: 0,
+                periodMs: 1000,
+                clock: 'gameplay',
+                profiles: [
+                  {
+                    profileId: 'world',
+                    clip: 'Idle',
+                    ...(explicit ? { mode: 'override', weight: 1 } : {}),
+                  },
+                ],
+              },
+            ],
+          },
+        ],
+      },
+    });
+  const hash = computeCompiledProjectSaveContract(makeWire(false));
+  expect(computeCompiledProjectSaveContract(makeWire(true))).toBe(hash);
+  expect(computeCompiledProjectSaveContract(makeWire(true, true))).not.toBe(hash);
+});
+
 it('normalizes automatic speaking defaults but retains authored nondefaults in sc2', () => {
   const fixture = sceneGolden;
   const profile = fixture.definitions.characters[0]!.profiles[0]!;

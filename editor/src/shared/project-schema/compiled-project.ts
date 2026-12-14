@@ -4193,12 +4193,55 @@ export function computeCompiledProjectSaveContract(
     type.type === 'text-style' && type.allowedStyles
       ? { ...type, allowedStyles: [...type.allowedStyles].sort() }
       : type;
-  const normalizeSpeaking = <
-    T extends { profiles: z.infer<typeof characterPresentationProfileSchema>[] },
+  const normalizeCharacterPresentation = <
+    T extends Pick<
+      z.infer<typeof characterDefinitionSchema>,
+      'profiles' | 'expressions' | 'gestures' | 'idles'
+    >,
   >(
     character: T,
   ) => ({
     ...character,
+    expressions: character.expressions.map((expression) => ({
+      ...expression,
+      profiles: expression.profiles.map((mapping) => {
+        if ('layers' in mapping) return mapping;
+        const { fadeMs, ...rest } = mapping;
+        return { ...rest, ...(fadeMs ? { fadeMs } : {}) };
+      }),
+    })),
+    ...(character.gestures === undefined
+      ? {}
+      : {
+          gestures: character.gestures.map((gesture) => ({
+            ...gesture,
+            profiles: gesture.profiles.map((mapping) => {
+              if ('clipId' in mapping) return mapping;
+              const { fadeInMs, fadeOutMs, ...rest } = mapping;
+              return {
+                ...rest,
+                ...(fadeInMs ? { fadeInMs } : {}),
+                ...(fadeOutMs ? { fadeOutMs } : {}),
+              };
+            }),
+          })),
+        }),
+    ...(character.idles === undefined
+      ? {}
+      : {
+          idles: character.idles.map((idle) => ({
+            ...idle,
+            ...(idle.profiles === undefined
+              ? {}
+              : {
+                  profiles: idle.profiles.map(({ mode, weight, ...rest }) => ({
+                    ...rest,
+                    ...(mode && mode !== 'override' ? { mode } : {}),
+                    ...(weight !== undefined && weight !== 1 ? { weight } : {}),
+                  })),
+                }),
+          })),
+        }),
     profiles: character.profiles.map((profile) => {
       if (profile.kind === 'model-3d') {
         const automatic = profile.automaticAnimations;
@@ -4207,11 +4250,21 @@ export function computeCompiledProjectSaveContract(
           ...rest,
           ...(castShadows === false ? { castShadows } : {}),
           ...(receiveShadows === false ? { receiveShadows } : {}),
-          poses: poses.map(({ loopMode, rate, fadeMs, ...pose }) => ({
+          poses: poses.map(({ loopMode, rate, fadeMs, nodeOverrides, ...pose }) => ({
             ...pose,
             ...(loopMode && loopMode !== 'loop' ? { loopMode } : {}),
             ...(rate !== undefined && rate !== 1 ? { rate } : {}),
             ...(fadeMs ? { fadeMs } : {}),
+            ...(nodeOverrides === undefined
+              ? {}
+              : {
+                  nodeOverrides: Object.fromEntries(
+                    Object.entries(nodeOverrides).map(([node, { mode, ...transform }]) => [
+                      node,
+                      { ...transform, ...(mode === 'additive' ? { mode } : {}) },
+                    ]),
+                  ),
+                }),
           })),
         };
         if (!automatic) return normalizedProfile;
@@ -4319,12 +4372,12 @@ export function computeCompiledProjectSaveContract(
     bootstrapModule: project.bootstrapModule as CanonicalJson,
     archetypes: project.archetypes.map((archetype) =>
       archetype.instanceKind === 'character'
-        ? { ...archetype, configuration: normalizeSpeaking(archetype.configuration) }
+        ? { ...archetype, configuration: normalizeCharacterPresentation(archetype.configuration) }
         : archetype,
     ) as CanonicalJson,
     definitions: {
       ...project.definitions,
-      characters: project.definitions.characters.map(normalizeSpeaking),
+      characters: project.definitions.characters.map(normalizeCharacterPresentation),
       scenes: project.definitions.scenes.map((scene) => ({
         ...scene,
         program: {

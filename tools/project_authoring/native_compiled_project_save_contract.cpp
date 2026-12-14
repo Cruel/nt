@@ -297,9 +297,33 @@ std::string compiled_project_save_contract(const nlohmann::json& compiled_projec
                                 canonicalize_styles(type);
                 }
             }
-    const auto normalize_speaking = [](Json& character) {
+    const auto normalize_character_presentation = [](Json& character) {
         if (!character.contains("profiles"))
             return;
+        if (character.contains("expressions"))
+            for (auto& expression : character.at("expressions"))
+                for (auto& mapping : expression.at("profiles"))
+                    if (!mapping.contains("layers") && mapping.value("fadeMs", 0u) == 0)
+                        mapping.erase("fadeMs");
+        if (character.contains("gestures"))
+            for (auto& gesture : character.at("gestures"))
+                for (auto& mapping : gesture.at("profiles")) {
+                    if (!mapping.contains("clip"))
+                        continue;
+                    if (mapping.value("fadeInMs", 0u) == 0)
+                        mapping.erase("fadeInMs");
+                    if (mapping.value("fadeOutMs", 0u) == 0)
+                        mapping.erase("fadeOutMs");
+                }
+        if (character.contains("idles"))
+            for (auto& idle : character.at("idles"))
+                if (idle.contains("profiles"))
+                    for (auto& mapping : idle.at("profiles")) {
+                        if (mapping.value("mode", "override") == "override")
+                            mapping.erase("mode");
+                        if (mapping.value("weight", 1.0) == 1.0)
+                            mapping.erase("weight");
+                    }
         for (auto& profile : character.at("profiles")) {
             const bool model = profile.value("kind", "layered-2d") == "model-3d";
             if (!model)
@@ -316,6 +340,10 @@ std::string compiled_project_save_contract(const nlohmann::json& compiled_projec
                         pose.erase("rate");
                     if (pose.value("fadeMs", 0u) == 0)
                         pose.erase("fadeMs");
+                    if (pose.contains("nodeOverrides"))
+                        for (auto& node : pose.at("nodeOverrides"))
+                            if (node.value("mode", "replace") == "replace")
+                                node.erase("mode");
                 }
             }
             if (!profile.contains("automaticAnimations"))
@@ -354,7 +382,7 @@ std::string compiled_project_save_contract(const nlohmann::json& compiled_projec
         }
     };
     for (auto& character : projection["definitions"]["characters"])
-        normalize_speaking(character);
+        normalize_character_presentation(character);
     // Default submission fields have no durable meaning. An explicit layer 0
     // on stop is different from stopping every layer; policy reset fields
     // likewise cannot be stripped from a command.
@@ -380,7 +408,7 @@ std::string compiled_project_save_contract(const nlohmann::json& compiled_projec
                             normalize_model_command(cue);
     for (auto& archetype : projection["archetypes"])
         if (archetype.value("instanceKind", "") == "character")
-            normalize_speaking(archetype.at("configuration"));
+            normalize_character_presentation(archetype.at("configuration"));
     const auto serialized =
         canonical(std::move(projection)).dump(-1, ' ', false, Json::error_handler_t::strict);
     std::array<std::uint32_t, 4> hash{2166136261u, 2246822507u, 3266489909u, 668265263u};

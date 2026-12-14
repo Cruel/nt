@@ -127,6 +127,87 @@ TEST_CASE("World3D lighting defaults preserve the native and editor Save Contrac
     CHECK(noveltea::cli::compiled_project_save_contract(document) != baseline);
 }
 
+TEST_CASE("Character Profile kind and blink defaults preserve the native and editor Save Contract",
+          "[character][save-contract]")
+{
+    auto document = Json::parse(
+        read(std::filesystem::path(NOVELTEA_SOURCE_DIR) /
+             "editor/src/renderer/test/fixtures/compiled-project-golden/scene-program.json"));
+    auto& character = document["definitions"]["characters"][0];
+    auto& profile = character["profiles"][0];
+    profile["animationClips"] = Json::parse(R"([
+        {"id":"talk","clock":"gameplay","frames":[
+          {"durationMs":100,"layers":[{"layerId":"body","visible":true}]}
+        ]}
+    ])");
+    profile["automaticAnimations"] = Json::parse(R"({
+        "blink":null,"speaking":{"clipId":"talk","role":"body"}
+    })");
+    // Existing layered-2d hash from compiled-project-wire.test.ts.
+    CHECK(noveltea::cli::compiled_project_save_contract(document) ==
+          "sc2:45125e134c371ed112734043fdb402a5");
+    profile["automaticAnimations"] = Json::parse(R"({
+        "blink":{"clipId":"talk","role":"body","intervalMs":3000},"speaking":null
+    })");
+    const auto interval = noveltea::cli::compiled_project_save_contract(document);
+    profile["kind"] = "layered-2d";
+    profile["automaticAnimations"]["blink"]["mode"] = "interval";
+    CHECK(noveltea::cli::compiled_project_save_contract(document) == interval);
+    auto& blink = profile["automaticAnimations"]["blink"];
+    blink.erase("intervalMs");
+    blink["mode"] = "random-range";
+    blink["minIntervalMs"] = 1000;
+    blink["maxIntervalMs"] = 3000;
+    const auto random = noveltea::cli::compiled_project_save_contract(document);
+    CHECK(random != interval);
+    blink["doubleBlinkChance"] = 0;
+    CHECK(noveltea::cli::compiled_project_save_contract(document) == random);
+    blink["doubleBlinkChance"] = 0.25;
+    CHECK(noveltea::cli::compiled_project_save_contract(document) != random);
+
+    character["profiles"].push_back(Json::parse(R"({
+        "id":"world","kind":"model-3d","asset":{"kind":"asset","id":"hero-model"},
+        "defaultPoseId":"idle","poses":[{"id":"idle","clip":"Idle","morphWeights":{"smile":0.4}}],
+        "layerMasks":{"face":["Head"]},
+        "automaticAnimations":{"blink":{"intervalMs":3000,"morphWeights":{"eye":1}},
+                               "speaking":{"morphWeights":{"jaw":1}}}
+    })"));
+    auto& model = character["profiles"].back();
+    model["poses"][0]["nodeOverrides"]["Head"]["position"] = {0, 1, 0};
+    character["expressions"][0]["profiles"].push_back({{"profileId", "world"}, {"clip", "Smile"}});
+    character["gestures"] = Json::parse(R"([
+        {"id":"wave","profiles":[{"profileId":"world","clip":"Wave","cues":[]}]}
+    ])");
+    character["idles"] = Json::parse(R"([
+        {"id":"idle","kind":"bob","amplitude":0,"periodMs":1000,"clock":"gameplay",
+         "profiles":[{"profileId":"world","clip":"Idle"}]}
+    ])");
+    const auto model_hash = noveltea::cli::compiled_project_save_contract(document);
+    model["castShadows"] = true;
+    model["receiveShadows"] = true;
+    model["poses"][0]["loopMode"] = "loop";
+    model["poses"][0]["rate"] = 1;
+    model["poses"][0]["fadeMs"] = 0;
+    model["poses"][0]["nodeOverrides"]["Head"]["mode"] = "replace";
+    character["expressions"][0]["profiles"].back()["fadeMs"] = 0;
+    character["gestures"][0]["profiles"][0]["fadeInMs"] = 0;
+    character["gestures"][0]["profiles"][0]["fadeOutMs"] = 0;
+    character["idles"][0]["profiles"][0]["mode"] = "override";
+    character["idles"][0]["profiles"][0]["weight"] = 1;
+    model["automaticAnimations"]["blink"]["mode"] = "interval";
+    model["automaticAnimations"]["blink"]["closeMs"] = 70;
+    model["automaticAnimations"]["blink"]["holdMs"] = 50;
+    model["automaticAnimations"]["blink"]["openMs"] = 90;
+    model["automaticAnimations"]["speaking"]["syncMode"] = "auto";
+    model["automaticAnimations"]["speaking"]["voiceThreshold"] = 0.04;
+    model["automaticAnimations"]["speaking"]["attackMs"] = 35;
+    model["automaticAnimations"]["speaking"]["releaseMs"] = 120;
+    model["automaticAnimations"]["speaking"]["gain"] = 1;
+    CHECK(noveltea::cli::compiled_project_save_contract(document) == model_hash);
+    model["automaticAnimations"]["speaking"]["gain"] = 2;
+    CHECK(noveltea::cli::compiled_project_save_contract(document) != model_hash);
+}
+
 TEST_CASE("Voice ducking timing bounds are strict in native authoring and compiled decoding")
 {
     auto document =
