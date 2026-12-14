@@ -990,7 +990,7 @@ Json material_interfaces(const Json& project, Json* reactive_defaults = nullptr)
             names.insert(name);
         for (const auto& [name, value] : object(preset->at("shader"), "standardUniforms").items())
             names.insert(name);
-        if (preset->at("role") == "active-text")
+        if (preset->at("role") == "active-text" || preset->at("role") == "engine-3d")
             for (const auto& [name, value] : effective.items())
                 names.insert(name);
         if (const auto found = driven.find(id); found != driven.end())
@@ -1008,7 +1008,16 @@ Json material_interfaces(const Json& project, Json* reactive_defaults = nullptr)
                                                                                  : Json(0.0);
             }
         Json interface{{"id", id}, {"role", preset->at("role")}, {"parameters", parameters}};
-        if (preset->at("role") == "transition") {
+        if (preset->at("role") == "engine-3d") {
+            interface["modelTextureChannels"] = Json::array();
+            const auto& samplers = preset->at("capabilities").at("samplers");
+            for (const auto channel : core::model_texture_channels) {
+                const auto name = std::string(core::model_texture_channel_name(channel));
+                if (samplers.value("s_" + name, "disabled") != "disabled")
+                    interface["modelTextureChannels"].push_back(name);
+            }
+        }
+        if (preset->at("role") == "transition" || preset->at("role") == "engine-3d") {
             Json textures = Json::object();
             for (auto it = chain.rbegin(); it != chain.rend(); ++it)
                 for (const auto& [name, override] : object(**it, "textures").items()) {
@@ -1946,6 +1955,7 @@ pinned_model_attachment_lowerer(const Json& project, const std::filesystem::path
         std::vector<ModelBinding> bindings;
         std::map<ModelTextureKey, Json> images;
         std::string structure_hash;
+        std::map<std::uint32_t, Json> materials = {};
     };
     return [&project, root, &revisions, preview_scene,
             cache = std::map<std::string, PreparedAsset>{}](
@@ -1981,11 +1991,18 @@ pinned_model_attachment_lowerer(const Json& project, const std::filesystem::path
                     const auto diagnostic = model_binding_diagnostic(resolved.error());
                     fail(diagnostic.code, diagnostic.message);
                 }
+                if (raw.contains("material")) {
+                    const auto material = reference(raw.at("material"), "material");
+                    if (resolved.value().kind != ModelBindingKind::Material ||
+                        !record.materials.emplace(resolved.value().index, material).second)
+                        fail("model.material_binding_conflict",
+                             "Duplicate Model material binding.");
+                }
                 for (const auto& [name, image] : object(raw, "textureOverrides").items()) {
                     const auto channel = parse_model_texture_channel(name);
                     if (!channel || resolved.value().kind != ModelBindingKind::Material ||
                         (record.prepared.model.materials[resolved.value().index].unlit &&
-                         *channel != ModelTextureChannel::BaseColor))
+                         !raw.contains("material") && *channel != ModelTextureChannel::BaseColor))
                         fail("model.texture_channel_invalid",
                              "Incompatible Model texture channel: " + name);
                     if (!record.images
@@ -2032,9 +2049,14 @@ pinned_model_attachment_lowerer(const Json& project, const std::filesystem::path
                     transform.scale = vec(value.at("scale"));
                 overrides.push_back({key, transform, value.value("mode", "replace") == "additive"});
             }
-            for (const auto& [key, value] : object(authored, "textureOverrides").items()) {
+            for (const auto& [key, value] : object(authored, "materialOverrides").items()) {
                 (void)value;
                 selectors.texture_overrides.push_back(key);
+            }
+            for (const auto& [key, value] : object(authored, "textureOverrides").items()) {
+                (void)value;
+                if (!object(authored, "materialOverrides").contains(key))
+                    selectors.texture_overrides.push_back(key);
             }
             if (forced_scene)
                 selectors.preview_scene = forced_scene;
@@ -2044,25 +2066,6 @@ pinned_model_attachment_lowerer(const Json& project, const std::filesystem::path
                 resolve_model_occurrence(record.prepared, record.bindings, selectors);
             if (!resolved)
                 fail(resolved.error().code, resolved.error().message);
-            // The selected subtree, not the entire source Asset, determines
-            // whether an attachment consists exclusively of blend geometry.
-            if (authored.value("castShadows", false)) {
-                bool has_surface = false;
-                bool all_blend = true;
-                for (const auto node : resolved.value().subtrees.nodes)
-                    if (const auto mesh = record.prepared.model.nodes[node].mesh)
-                        for (const auto& primitive :
-                             record.prepared.model.meshes[*mesh].primitives) {
-                            has_surface = true;
-                            all_blend &=
-                                primitive.material &&
-                                record.prepared.model.materials[*primitive.material].alpha_mode ==
-                                    ModelAlphaMode::Blend;
-                        }
-                if (has_surface && all_blend)
-                    fail("spatial.blend_model_shadow_ignored",
-                         "Explicit castShadows requires at least one non-blend Model surface.");
-            }
             const auto lowered = lower_static_model_occurrence(record.prepared, record.bindings,
                                                                selectors, overrides);
             if (!lowered)
@@ -2106,17 +2109,87 @@ pinned_model_attachment_lowerer(const Json& project, const std::filesystem::path
             for (const auto& [key, image] : record.images)
                 if (selected_materials.contains(key.material))
                     images.emplace(key, image);
+            std::map<std::uint32_t, Json> slots;
+            for (const auto& [slot, material] : record.materials)
+                if (selected_materials.contains(slot))
+                    slots[slot] = {{"slot", slot},
+                                   {"materialApplication",
+                                    {{"material", material},
+                                     {"parameters", Json::array()},
+                                     {"textures", Json::array()}}}};
             for (std::size_t i = 0; i < selectors.texture_overrides.size(); ++i) {
                 const auto slot = resolved.value().texture_overrides[i];
-                for (const auto& [name, image] :
-                     authored.at("textureOverrides").at(selectors.texture_overrides[i]).items()) {
+                const auto& key = selectors.texture_overrides[i];
+                const auto source =
+                    object(authored, "materialOverrides").value(key, Json::object());
+                auto entry = slots.contains(slot) ? slots.at(slot) : Json{{"slot", slot}};
+                const auto effective_material =
+                    source.contains("material")       ? reference(source.at("material"), "material")
+                    : record.materials.contains(slot) ? record.materials.at(slot)
+                                                      : Json(nullptr);
+                if (!effective_material.is_null()) {
+                    auto overrides = material_overrides(source);
+                    // Standard Engine3D samplers use the same typed texture requests as
+                    // glTF channels. Occurrence channel shorthand is applied afterward.
+                    auto named_textures = overrides.value("materialTextures", Json::array());
+                    auto custom_textures = Json::array();
+                    for (const auto& texture : named_textures) {
+                        const auto name = texture.at("name").get<std::string>();
+                        const auto channel =
+                            name.starts_with("s_")
+                                ? parse_model_texture_channel(std::string_view(name).substr(2))
+                                : std::nullopt;
+                        if (channel)
+                            images.insert_or_assign(ModelTextureKey{slot, *channel},
+                                                    texture.at("source"));
+                        else
+                            custom_textures.push_back(texture);
+                    }
+                    overrides["materialTextures"] = std::move(custom_textures);
+                    entry["materialApplication"] = {
+                        {"material", effective_material},
+                        {"parameters", overrides.value("materialParameters", Json::array())},
+                        {"textures", overrides.value("materialTextures", Json::array())}};
+                } else if (!object(source, "parameters").empty() ||
+                           !object(source, "textures").empty()) {
+                    fail("model.material_application_missing",
+                         "Model Material parameters and named samplers require a Material.");
+                }
+                for (const auto* field : {"alphaMode", "alphaCutoff", "doubleSided"})
+                    if (source.contains(field))
+                        entry[field] = source.at(field);
+                if (entry.size() > 1)
+                    slots.insert_or_assign(slot, std::move(entry));
+                auto channels = object(source, "textureOverrides");
+                channels.update(object(authored, "textureOverrides").value(key, Json::object()));
+                for (const auto& [name, image] : channels.items()) {
                     const auto channel = parse_model_texture_channel(name);
                     if (!channel || (record.prepared.model.materials[slot].unlit &&
-                                     *channel != ModelTextureChannel::BaseColor))
+                                     *channel != ModelTextureChannel::BaseColor &&
+                                     (!slots.contains(slot) ||
+                                      !slots.at(slot).contains("materialApplication"))))
                         fail("model.texture_channel_invalid",
                              "Incompatible Model texture channel: " + name);
                     images.insert_or_assign(ModelTextureKey{slot, *channel}, require_image(image));
                 }
+            }
+            if (slots.size() > model_limits::texture_slots)
+                fail("model.budget_exceeded", "Model material override budget exceeded.");
+            // Check the effective pipeline after sparse alpha overrides, not the original glTF
+            // modes.
+            if (authored.value("castShadows", false) && !selected_materials.empty() &&
+                std::ranges::all_of(selected_materials, [&](const auto slot) {
+                    const auto entry = slots.find(slot);
+                    return entry != slots.end() && entry->second.contains("alphaMode")
+                               ? entry->second.at("alphaMode") == "blend"
+                               : record.prepared.model.materials[slot].alpha_mode ==
+                                     ModelAlphaMode::Blend;
+                }))
+                fail("spatial.blend_model_shadow_ignored",
+                     "Explicit castShadows requires at least one non-blend Model surface.");
+            for (auto& [slot, entry] : slots) {
+                (void)slot;
+                result["materialOverrides"].push_back(std::move(entry));
             }
             if (images.size() > model_limits::texture_slots)
                 fail("model.budget_exceeded", "Model texture override budget exceeded.");

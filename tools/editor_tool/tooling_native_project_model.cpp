@@ -279,7 +279,7 @@ Json native_project_model_inspection(const fs::path& root, const Json& record)
                     const auto channel = parse_model_texture_channel(name);
                     const auto texture_path = path + "/textureOverrides/" + name;
                     if (!channel || result.value().kind != ModelBindingKind::Material ||
-                        (model.model.materials[result.value().index].unlit &&
+                        (model.model.materials[result.value().index].unlit && !authored[i].contains("material") &&
                          *channel != ModelTextureChannel::BaseColor))
                         diagnostic(diagnostics, "model.texture_channel_invalid", texture_path,
                                    "Incompatible Model texture channel.");

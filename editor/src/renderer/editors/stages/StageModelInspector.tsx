@@ -392,8 +392,12 @@ export function StageModelInspector({
                   .filter(
                     ({ key, index }) =>
                       model.textureOverrides?.[key] ||
+                      model.materialOverrides?.[key] ||
                       !options.textures.some(
-                        (other) => other.index === index && model.textureOverrides?.[other.key],
+                        (other) =>
+                          other.index === index &&
+                          (model.textureOverrides?.[other.key] ||
+                            model.materialOverrides?.[other.key]),
                       ),
                   )
                   .flatMap(({ key, label, index }) =>
@@ -405,7 +409,11 @@ export function StageModelInspector({
                         <Selector
                           key={`${key}:${channel}`}
                           label={`${label} · ${channel}`}
-                          value={model.textureOverrides?.[key]?.[channel]?.$ref.id ?? ''}
+                          value={
+                            model.textureOverrides?.[key]?.[channel]?.$ref.id ??
+                            model.materialOverrides?.[key]?.textureOverrides?.[channel]?.$ref.id ??
+                            ''
+                          }
                           disabled={!writable}
                           options={Object.values(project.assets)
                             .filter((item) => item.data.kind === 'image')

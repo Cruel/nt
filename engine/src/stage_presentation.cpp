@@ -492,6 +492,21 @@ StagePresentationBackend::prepare(std::shared_ptr<const core::StageSnapshot> sna
                     auto resource = m_resources.resolve_model(*model);
                     if (!resource)
                         return Result::failure(std::move(resource).error());
+                    for (auto& [slot, material] : resource.value().materials) {
+                        material.started_at =
+                            m_clock ? std::optional{m_clock->gameplay_time} : std::nullopt;
+                        if (previous) {
+                            const auto old_model = previous->models.find(node.occurrence);
+                            if (old_model != previous->models.end() &&
+                                old_model->second.geometry.asset().path ==
+                                    resource.value().geometry.asset().path) {
+                                const auto old = old_model->second.materials.find(slot);
+                                if (old != old_model->second.materials.end() &&
+                                    old->second.application == material.application)
+                                    material.started_at = old->second.started_at;
+                            }
+                        }
+                    }
                     const auto& asset = resource.value().geometry.asset();
                     auto pin = std::make_shared<assets::AssetLease<assets::ModelAsset>>(
                         resource.value().geometry);
@@ -580,11 +595,20 @@ StagePresentationBackend::prepare(std::shared_ptr<const core::StageSnapshot> sna
                         }
                         for (std::size_t j = 0; j < primitives.size(); ++j) {
                             const auto material = primitives[j].material;
-                            const bool blend =
-                                material && asset.model.materials[*material].alpha_mode ==
-                                                core::ModelAlphaMode::Blend;
+                            const auto override = material
+                                                      ? model->material_overrides.find(*material)
+                                                      : model->material_overrides.end();
+                            const auto mode = material ? asset.model.materials[*material].alpha_mode
+                                                       : core::ModelAlphaMode::Opaque;
+                            const bool blend = (override == model->material_overrides.end()
+                                                    ? mode
+                                                    : override->second.alpha_mode.value_or(mode)) ==
+                                               core::ModelAlphaMode::Blend;
+                            const bool unlit = material && asset.model.materials[*material].unlit &&
+                                               (override == model->material_overrides.end() ||
+                                                !override->second.application);
                             parts->push_back(
-                                {sample.node, *mesh, j, sample.world, bounds[j], blend});
+                                {sample.node, *mesh, j, sample.world, bounds[j], blend, unlit});
                         }
                     }
                     candidate->ambient_samples.eval.models.emplace(node.occurrence,

@@ -351,6 +351,22 @@ export const modelAttachmentSchema = z
     rootTransformMode: z.enum(['model-owned', 'stage-owned']).optional(),
     excludedClips: z.array(modelSelector).max(128).optional(),
     textureOverrides: z.record(modelSelector, modelTextureChannelsSchema).optional(),
+    materialOverrides: z
+      .record(
+        modelSelector,
+        z
+          .object({
+            material: materialRefSchema.optional(),
+            parameters: materialApplicationSchema.shape.parameters.removeDefault().optional(),
+            textures: materialApplicationSchema.shape.textures.removeDefault().optional(),
+            textureOverrides: modelTextureChannelsSchema.optional(),
+            alphaMode: z.enum(['opaque', 'mask', 'blend']).optional(),
+            alphaCutoff: z.number().finite().min(0).max(1).optional(),
+            doubleSided: z.boolean().optional(),
+          })
+          .strict(),
+      )
+      .optional(),
     nodeOverrides: z.record(modelSelector, modelNodeOverride).optional(),
     morphWeights: z.record(modelSelector, z.number().finite().min(-4).max(4)).optional(),
     nodeVisibility: nativeOperation(

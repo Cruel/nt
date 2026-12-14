@@ -129,6 +129,7 @@ struct BgfxMaterialBindInputs {
     std::array<std::array<float, 4>, 4> text_style_uniforms{};
     const StageTextMaterialResources::Binding* retained_text_binding = nullptr;
     const Engine3DMaterialInputs* engine_3d = nullptr;
+    const ModelDrawBuffers* model_slot = nullptr;
 };
 
 struct BgfxMaterialBindResult {

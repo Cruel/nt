@@ -678,6 +678,7 @@ function BindingEditor({
             try {
               const next = bindingForTarget(target, key, sourceRevision, imageId ?? undefined);
               if (next.kind === 'material' && existing?.kind === 'material') {
+                next.material = existing.material;
                 const channels = { ...existing.textureOverrides, ...next.textureOverrides };
                 if (!imageId) delete channels.baseColor;
                 next.textureOverrides = Object.keys(channels).length ? channels : undefined;

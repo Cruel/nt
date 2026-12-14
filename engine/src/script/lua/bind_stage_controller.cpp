@@ -649,13 +649,15 @@ int write_text(lua_State* state)
 using MaterialValue = core::compiled::MaterialParameterValue;
 using MaterialType = core::compiled::MaterialParameterType;
 
-template<std::size_t N> std::optional<std::array<double, N>> material_vector(lua_State* state)
+template<std::size_t N>
+std::optional<std::array<double, N>> material_vector(lua_State* state, int table)
 {
-    if (!lua_istable(state, 3) || lua_rawlen(state, 3) != N)
+    table = lua_absindex(state, table);
+    if (!lua_istable(state, table) || lua_rawlen(state, table) != N)
         return std::nullopt;
     std::array<double, N> values{};
     for (std::size_t index = 0; index < N; ++index) {
-        lua_rawgeti(state, 3, static_cast<lua_Integer>(index + 1));
+        lua_rawgeti(state, table, static_cast<lua_Integer>(index + 1));
         const auto component = number(state, -1);
         lua_pop(state, 1);
         if (!component)
@@ -665,37 +667,38 @@ template<std::size_t N> std::optional<std::array<double, N>> material_vector(lua
     return values;
 }
 
-std::optional<MaterialValue> material_arg(lua_State* state, MaterialType type)
+std::optional<MaterialValue> material_arg(lua_State* state, MaterialType type, int index = 3)
 {
     switch (type) {
     case MaterialType::Float:
-        if (const auto value = number(state, 3))
+        if (const auto value = number(state, index))
             return MaterialValue{static_cast<double>(*value)};
         break;
     case MaterialType::Vec2:
-        if (const auto value = material_vector<2>(state))
+        if (const auto value = material_vector<2>(state, index))
             return MaterialValue{*value};
         break;
     case MaterialType::Vec3:
-        if (const auto value = material_vector<3>(state))
+        if (const auto value = material_vector<3>(state, index))
             return MaterialValue{*value};
         break;
     case MaterialType::Vec4:
-        if (const auto value = material_vector<4>(state))
+        if (const auto value = material_vector<4>(state, index))
             return MaterialValue{*value};
         break;
     case MaterialType::Color:
-        if (const auto value = material_vector<4>(state))
+        if (const auto value = material_vector<4>(state, index))
             return MaterialValue{core::compiled::MaterialColorValue{(*value)[0], (*value)[1],
                                                                     (*value)[2], (*value)[3]}};
         break;
     case MaterialType::Int:
-        if (lua_isinteger(state, 3))
-            return MaterialValue{static_cast<std::int64_t>(lua_tointeger(state, 3))};
+        if (lua_isinteger(state, index) &&
+            core::compiled::material_int_is_exact(lua_tointeger(state, index)))
+            return MaterialValue{static_cast<std::int64_t>(lua_tointeger(state, index))};
         break;
     case MaterialType::Bool:
-        if (lua_isboolean(state, 3))
-            return MaterialValue{lua_toboolean(state, 3) != 0};
+        if (lua_isboolean(state, index))
+            return MaterialValue{lua_toboolean(state, index) != 0};
         break;
     }
     return std::nullopt;
@@ -952,6 +955,156 @@ bool spawn_vector(lua_State* state, const char* key, Vec3& vector, int options =
     return true;
 }
 
+// Iterate raw tables without invoking script metamethods and restore the stack
+// on every rejection, including failures nested inside slot applications.
+template<class F> bool model_spawn_table(lua_State* state, int index, F&& field)
+{
+    if (!lua_istable(state, index))
+        return false;
+    const auto table = lua_absindex(state, index);
+    const auto top = lua_gettop(state);
+    std::size_t count = 0;
+    lua_pushnil(state);
+    while (lua_next(state, table) != 0) {
+        const auto key = signal_string(state, -2);
+        if (!key || key->empty() || ++count > core::model_limits::texture_slots ||
+            !field(*key, lua_absindex(state, -1))) {
+            lua_settop(state, top);
+            return false;
+        }
+        lua_pop(state, 1);
+    }
+    return true;
+}
+
+bool model_spawn_channels(lua_State* state, int index,
+                          std::map<core::ModelTextureChannel, core::AssetId>& channels)
+{
+    return model_spawn_table(state, index, [&](const std::string& name, int value) {
+        const auto channel = core::parse_model_texture_channel(name);
+        const auto text = signal_string(state, value);
+        const auto image = core::AssetId::create(text.value_or(""));
+        return channel && image && channels.emplace(*channel, image.value()).second;
+    });
+}
+
+bool model_spawn_parameter(
+    lua_State* state, int index, const std::string& name,
+    std::vector<core::compiled::MaterialApplicationParameterOverride>& parameters)
+{
+    if (!lua_istable(state, index))
+        return false;
+    std::string type_name;
+    if (!spawn_string(state, "type", type_name, index))
+        return false;
+    const std::map<std::string, MaterialType> types{
+        {"float", MaterialType::Float}, {"vec2", MaterialType::Vec2},
+        {"vec3", MaterialType::Vec3},   {"vec4", MaterialType::Vec4},
+        {"color", MaterialType::Color}, {"int", MaterialType::Int},
+        {"bool", MaterialType::Bool}};
+    const auto type = types.find(type_name);
+    if (type == types.end() || !model_spawn_table(state, index, [](const std::string& field, int) {
+            return field == "type" || field == "source";
+        }))
+        return false;
+    lua_pushliteral(state, "source");
+    lua_rawget(state, index);
+    const auto source = lua_absindex(state, -1);
+    std::string kind;
+    bool valid = lua_istable(state, source) && spawn_string(state, "kind", kind, source);
+    if (valid && kind == "literal") {
+        valid = model_spawn_table(state, source, [](const std::string& field, int) {
+            return field == "kind" || field == "value";
+        });
+        lua_pushliteral(state, "value");
+        lua_rawget(state, source);
+        auto value = material_arg(state, type->second, -1);
+        lua_pop(state, 1);
+        valid &= value.has_value();
+        if (valid)
+            parameters.push_back(
+                {name, type->second,
+                 core::compiled::MaterialApplicationLiteralSource{std::move(*value)}});
+    } else if (valid && kind == "standard-facet") {
+        using Facet = core::compiled::MaterialApplicationStandardFacet;
+        const std::map<std::string, Facet> facets{
+            {"occurrence-time", Facet::OccurrenceTime}, {"paint-width", Facet::PaintWidth},
+            {"paint-height", Facet::PaintHeight},       {"viewport-width", Facet::ViewportWidth},
+            {"viewport-height", Facet::ViewportHeight}, {"camera-zoom", Facet::CameraZoom}};
+        std::string facet_name;
+        valid = type->second == MaterialType::Float &&
+                spawn_string(state, "facet", facet_name, source) &&
+                model_spawn_table(state, source, [](const std::string& field, int) {
+                    return field == "kind" || field == "facet";
+                });
+        const auto facet = facets.find(facet_name);
+        valid &= facet != facets.end();
+        if (valid)
+            parameters.push_back(
+                {name, type->second,
+                 core::compiled::MaterialApplicationStandardFacetSource{facet->second}});
+    } else
+        valid = false;
+    lua_pop(state, 1);
+    return valid;
+}
+
+bool model_spawn_materials(lua_State* state, int index, core::NamedModelMaterials& materials,
+                           core::NamedModelTextures& textures)
+{
+    return model_spawn_table(state, index, [&](const std::string& key, int value) {
+        auto& slot = materials[key];
+        return model_spawn_table(state, value, [&](const std::string& field, int member) {
+            if (field == "material")
+                return spawn_id(state, "material", slot.material, value);
+            if (field == "alphaMode") {
+                const auto mode = signal_string(state, member);
+                if (mode == "opaque")
+                    slot.alpha_mode = core::ModelAlphaMode::Opaque;
+                else if (mode == "mask")
+                    slot.alpha_mode = core::ModelAlphaMode::Mask;
+                else if (mode == "blend")
+                    slot.alpha_mode = core::ModelAlphaMode::Blend;
+                else
+                    return false;
+                return true;
+            }
+            if (field == "alphaCutoff") {
+                const auto cutoff = number(state, member);
+                if (!cutoff || *cutoff < 0 || *cutoff > 1)
+                    return false;
+                slot.alpha_cutoff = *cutoff;
+                return true;
+            }
+            if (field == "doubleSided") {
+                if (!lua_isboolean(state, member))
+                    return false;
+                slot.double_sided = lua_toboolean(state, member) != 0;
+                return true;
+            }
+            if (field == "textureOverrides")
+                return model_spawn_channels(state, member, textures[key]);
+            if (field == "parameters")
+                return model_spawn_table(
+                    state, member, [&](const std::string& name, int parameter) {
+                        return model_spawn_parameter(state, parameter, name, slot.parameters);
+                    });
+            if (field == "textures")
+                return model_spawn_table(state, member, [&](const std::string& name, int texture) {
+                    std::optional<core::AssetId> image;
+                    if (!model_spawn_table(
+                            state, texture,
+                            [](const std::string& field, int) { return field == "source"; }) ||
+                        !spawn_id(state, "source", image, texture) || !image)
+                        return false;
+                    slot.textures.push_back({name, *image});
+                    return true;
+                });
+            return false;
+        });
+    });
+}
+
 template<SpawnKind Kind> int spawn(lua_State* state)
 {
     const auto* handle = static_cast<ContextHandle*>(luaL_testudata(state, 1, context_type));
@@ -1035,6 +1188,8 @@ template<SpawnKind Kind> int spawn(lua_State* state)
         std::optional<core::ModelSceneOrdinal> ordinal;
         std::optional<std::vector<std::string>> roots;
         core::NamedModelTextures textures;
+        core::NamedModelTextures material_textures;
+        core::NamedModelMaterials materials;
         lua_pushnil(state);
         while (lua_next(state, 2) != 0) {
             const auto key = signal_string(state, -2);
@@ -1092,6 +1247,8 @@ template<SpawnKind Kind> int spawn(lua_State* state)
                             roots->push_back(std::move(*name));
                     }
                 }
+            } else if (key == "materialOverrides") {
+                valid = model_spawn_materials(state, -1, materials, material_textures);
             } else if (key == "textureOverrides") {
                 valid = lua_istable(state, -1);
                 if (valid) {
@@ -1141,9 +1298,13 @@ template<SpawnKind Kind> int spawn(lua_State* state)
             }
             lua_pop(state, 1);
         }
+        for (const auto& [key, channels] : textures)
+            for (const auto& [channel, image] : channels)
+                material_textures[key].insert_or_assign(channel, image);
+        textures = std::move(material_textures);
         auto model = handle->context->prepare_spawn_model(
             *asset, scene ? std::optional<std::string_view>{*scene} : std::nullopt, roots, textures,
-            ordinal);
+            ordinal, materials);
         if (!model) {
             auto diagnostics = std::move(model).error();
             const auto code = diagnostics.empty() ? std::string("model.spawn_rejected")
@@ -1160,6 +1321,13 @@ template<SpawnKind Kind> int spawn(lua_State* state)
             }
         }
         auto selected = std::move(model).value();
+        for (const auto& [slot, override] : materials) {
+            (void)slot;
+            if (override.material)
+                resources.emplace_back(*override.material);
+            for (const auto& texture : override.textures)
+                resources.emplace_back(texture.source);
+        }
         // Explicit region geometry is part of the same atomic spawn. Model
         // meshes/AABBs never implicitly become gameplay hit shapes.
         lua_pushliteral(state, "inputRegions");
@@ -1979,7 +2147,7 @@ core::Result<core::Model, core::Diagnostics> StageControllerContext::prepare_spa
     const core::AssetId& asset, std::optional<std::string_view> scene,
     const std::optional<std::vector<std::string>>& roots,
     const core::NamedModelTextures& textures,
-    const std::optional<core::ModelSceneOrdinal>& ordinal) const
+    const std::optional<core::ModelSceneOrdinal>& ordinal, const core::NamedModelMaterials& materials) const
 {
     using Result = core::Result<core::Model, core::Diagnostics>;
     if (!resolve(m_owner) || !m_project.feature_contract())
@@ -2010,7 +2178,35 @@ core::Result<core::Model, core::Diagnostics> StageControllerContext::prepare_spa
                                                       "Expected an Image texture override.");
         }
     }
-    return core::select_spawn_model(*record->model_spawn, scene, roots, textures, ordinal);
+    for (const auto& [key, override] : materials) {
+        (void)key;
+        if (override.material && !allowed.value().admitted.contains(*override.material))
+            return transient_failure<core::Model>("spatial.resource_not_admitted",
+                                                  "Model Material is not admitted.");
+        for (const auto& texture : override.textures) {
+            if (!allowed.value().admitted.contains(texture.source))
+                return transient_failure<core::Model>("spatial.resource_not_admitted",
+                                                      "Model Material texture is not admitted.");
+            const auto* image = m_project.find_asset(texture.source);
+            if (!image || image->kind != core::compiled::AssetKind::Image)
+                return transient_failure<core::Model>("spatial.resource_kind",
+                                                      "Expected a Model Material Image.");
+        }
+    }
+    auto selected =
+        core::select_spawn_model(*record->model_spawn, scene, roots, textures, ordinal, materials);
+    if (!selected)
+        return selected;
+    for (const auto& [slot, override] : selected.value().material_overrides) {
+        if (!override.application)
+            continue;
+        const auto& app = *override.application;
+        auto valid = core::validate_model_slot_application(
+            selected.value(), slot, m_project.find_material_interface(app.material));
+        if (!valid)
+            return Result::failure(std::move(valid).error());
+    }
+    return selected;
 }
 
 core::Result<void, core::Diagnostics> StageControllerContext::destroy(core::StageOccurrenceId id)

@@ -1202,6 +1202,20 @@ private:
                     (void)slot;
                     image(texture, path + "/textures");
                 }
+                for (const auto& [slot, override] : scene.model.material_overrides) {
+                    (void)slot;
+                    if (!override.application)
+                        continue;
+                    const auto& app = *override.application;
+                    const auto* interface = material_interface(app.material);
+                    if (const auto valid =
+                            validate_model_slot_application(scene.model, slot, interface);
+                        !valid)
+                        for (const auto& diagnostic : valid.error())
+                            error(diagnostic.code, diagnostic.message, path + "/materialOverrides");
+                    for (const auto& texture : app.textures)
+                        image(texture.source, path + "/materialOverrides/textures");
+                }
             }
         }
         const auto material = [&](const std::optional<MaterialApplication>& application,
@@ -1296,6 +1310,20 @@ private:
                         for (const auto& [slot, texture] : model->textures) {
                             (void)slot;
                             image(texture, location + "/model/textures");
+                        }
+                        for (const auto& [slot, override] : model->material_overrides) {
+                            (void)slot;
+                            material(override.application, location + "/model/materialOverrides");
+                            if (override.application) {
+                                const auto* interface =
+                                    material_interface(override.application->material);
+                                if (const auto valid =
+                                        validate_model_slot_application(*model, slot, interface);
+                                    !valid)
+                                    for (const auto& diagnostic : valid.error())
+                                        error(diagnostic.code, diagnostic.message,
+                                              location + "/model/materialOverrides");
+                            }
                         }
                     } else if (const auto* region = std::get_if<InputRegion>(&attachment)) {
                         if (region->cursor && region->cursor->kind == CursorTargetKind::Named &&

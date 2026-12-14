@@ -159,6 +159,10 @@ const compiledMaterialInterfaceSchema = strict({
   role: compiledMaterialRoleSchema,
   parameters: z.array(compiledMaterialParameterSchema),
   textureAssets: z.array(assetReferenceSchema).optional(),
+  modelTextureChannels: z
+    .array(z.enum(['baseColor', 'metallicRoughness', 'normal', 'occlusion', 'emissive']))
+    .max(5)
+    .optional(),
 });
 const materialApplicationParameterSourceSchema = z.discriminatedUnion('kind', [
   strict({ kind: z.literal('literal'), value: compiledMaterialParameterValueSchema }),
@@ -3092,6 +3096,18 @@ const modelWireSchema = strict({
   activeNodeCount: modelIndex.max(512).optional(),
   structureHash: z.string().regex(/^[a-f0-9]{64}$/u),
   asset: assetReferenceSchema,
+  materialOverrides: z
+    .array(
+      strict({
+        slot: modelIndex,
+        materialApplication: spatialMaterialApplicationSchema.optional(),
+        alphaMode: z.enum(['opaque', 'mask', 'blend']).optional(),
+        alphaCutoff: finiteNumber.min(0).max(1).optional(),
+        doubleSided: z.boolean().optional(),
+      }),
+    )
+    .max(64)
+    .optional(),
   scene: modelIndex,
   roots: z.array(modelIndex).min(1).max(512).optional(),
   rootTransformMode: z.enum(['model-owned', 'stage-owned']).optional(),
@@ -3137,7 +3153,14 @@ const modelWireSchema = strict({
     nodeKeys,
     nodeVisibility = [],
     morphWeights = {},
+    materialOverrides = [],
+    textures = [],
   }) => {
+    if (
+      new Set(materialOverrides.map((entry) => entry.slot)).size !== materialOverrides.length ||
+      new Set(textures.map((entry) => `${entry.slot}:${entry.channel}`)).size !== textures.length
+    )
+      return false;
     const excluded = new Set(excludedClips);
     if (
       excluded.size !== excludedClips.length ||
@@ -4011,7 +4034,7 @@ export function computeCompiledProjectSaveContract(
   const normalizeNode = (node: StageNodeWire): CanonicalJson => {
     const { light, mesh, model, children, ...rest } = node;
     const normalizeModel = (attachment: NonNullable<StageNodeWire['model']>) => {
-      const { clips, morphWeights, nodeVisibility, playbackCatalog, ...base } =
+      const { clips, morphWeights, nodeVisibility, playbackCatalog, materialOverrides, ...base } =
         normalizeShadowFlags(attachment);
       const layerPolicies = new Set<number>();
       const normalizedClips = clips?.map(({ layer, mode, weight, mask, ...clip }) => {
@@ -4048,6 +4071,7 @@ export function computeCompiledProjectSaveContract(
         })();
       return {
         ...base,
+        ...(materialOverrides?.length ? { materialOverrides } : {}),
         ...(normalizedClips?.length
           ? { clips: normalizedClips }
           : clips !== undefined

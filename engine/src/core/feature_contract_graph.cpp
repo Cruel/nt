@@ -151,6 +151,10 @@ void collect_node(Entry& entry, const StageNodeType& node, const Transform& tran
                         (void)slot;
                         entry.edges.insert(image);
                     }
+                    for (const auto& [slot, override] : feature.material_overrides) {
+                        (void)slot;
+                        material_edges(override.application);
+                    }
                 } else if constexpr (std::is_same_v<T, Camera>) {
                     if (!std::holds_alternative<Canvas2D>(feature.projection))
                         entry.requires_spatial_3d = true;
@@ -325,12 +329,25 @@ compiled_feature_resources(std::span<const compiled::AssetResource> assets,
     for (const auto& asset : assets) {
         auto& edges = result[asset.id];
         if (asset.model_spawn)
-            for (const auto& scene : asset.model_spawn->scenes)
+            for (const auto& scene : asset.model_spawn->scenes) {
                 for (const auto& [slot, image] : scene.model.textures) {
                     (void)slot;
                     if (std::ranges::find(edges, FeatureResource{image}) == edges.end())
                         edges.emplace_back(image);
                 }
+                const auto add = [&](FeatureResource resource) {
+                    if (std::ranges::find(edges, resource) == edges.end())
+                        edges.push_back(std::move(resource));
+                };
+                for (const auto& [slot, override] : scene.model.material_overrides) {
+                    (void)slot;
+                    if (override.application) {
+                        add(override.application->material);
+                        for (const auto& texture : override.application->textures)
+                            add(texture.source);
+                    }
+                }
+            }
     }
     for (const auto& material : materials) {
         auto& edges = result[material.id];

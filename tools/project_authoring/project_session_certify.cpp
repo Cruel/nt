@@ -2125,6 +2125,8 @@ ctx:spawn_model({asset = "door", textureOverrides = {albedo = {baseColor = "door
     ["metal-surface"] = {metallicRoughness = "metal-image"}, ignored = choose("not-a-literal"),
     nested = {asset = "not-a-texture"}}})
 ctx:spawn_model({asset = dynamic_model, textureOverrides = overrides})
+ctx:spawn_model({asset = "door", materialOverrides = {paint = {material = "toon",
+    textureOverrides = {baseColor = "toon-paint"}, textures = {s_detail = {source = "detail-image"}}}}})
 ctx:play_sfx("sound", {})
 ctx:play_sfx({asset = "voice"})
 ctx.cursor:set_image("cursor")
@@ -2152,6 +2154,9 @@ local ignored = 'ctx:spawn_sprite({asset = "string"})'
                                                                   {"models", "door"},
                                                                   {"images", "door-image"},
                                                                   {"images", "metal-image"},
+                                                                  {"materials", "toon"},
+                                                                  {"images", "toon-paint"},
+                                                                  {"images", "detail-image"},
                                                                   {"audio", "sound"},
                                                                   {"audio", "voice"},
                                                                   {"images", "cursor"},

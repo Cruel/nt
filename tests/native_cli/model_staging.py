@@ -326,9 +326,9 @@ data:
         imported = invoke([*base, "asset", "import", localized_pattern])
         localized_id = next(item["assetId"] for item in imported["assets"] if item["kind"] == "image")
         stage.write_text(stage.read_text().replace(
-            "scene: First}", "scene: First, textureOverrides: {Paint: {baseColor: blue}}}"
+            "scene: First}", "scene: First, materialOverrides: {Paint: {textureOverrides: {baseColor: blue}}}}"
         ).replace(
-            "scene: Second}", "scene: Second, textureOverrides: {Trim: {baseColor: blue}}}"
+            "scene: Second}", "scene: Second, materialOverrides: {Trim: {textureOverrides: {baseColor: blue}}}}"
         ), encoding="utf-8")
         locale_config = project / "i18n/project.yaml"
         with locale_config.open("a", encoding="utf-8") as file:

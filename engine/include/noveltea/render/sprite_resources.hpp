@@ -134,9 +134,20 @@ struct PreparedRegionHighlight {
     std::vector<assets::AssetLease<assets::TextureAsset>> texture_leases;
 };
 
+struct PreparedModelSlotMaterial {
+    core::compiled::MaterialApplication application;
+    assets::AssetLease<assets::MaterialAsset> material;
+    std::vector<MaterialTextureOverride> texture_bindings;
+    std::vector<assets::AssetLease<assets::TextureAsset>> texture_leases;
+    std::optional<std::chrono::microseconds> started_at = std::nullopt;
+};
+
 struct PreparedStageModel {
     assets::AssetLease<assets::ModelAsset> geometry;
     std::map<core::ModelTextureKey, assets::AssetLease<assets::TextureAsset>> textures;
+    std::map<std::uint32_t, core::ModelMaterialOverride> overrides = {};
+    std::map<std::uint32_t, PreparedModelSlotMaterial> materials = {};
+    std::set<core::ModelTextureKey> linked_textures = {};
 };
 
 class SpriteResourceResolver {

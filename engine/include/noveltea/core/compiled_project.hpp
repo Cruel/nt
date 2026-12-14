@@ -41,6 +41,7 @@ struct RoomSpatialConfiguration;
 class FeatureContractGraph;
 enum class PresentationPlane : std::uint8_t;
 enum class ModelLayerMode : std::uint8_t;
+enum class ModelTextureChannel : std::uint8_t;
 enum class LayoutClockDomain : std::uint8_t;
 enum class SpeechSyncMode {
     Auto,
@@ -402,6 +403,7 @@ struct MaterialInterfaceResource {
     MaterialRole role = MaterialRole::Engine2D;
     std::vector<MaterialParameterDeclaration> parameters;
     std::vector<AssetId> texture_assets{};
+    std::optional<std::vector<ModelTextureChannel>> model_texture_channels = std::nullopt;
     bool operator==(const MaterialInterfaceResource&) const = default;
 };
 

@@ -177,7 +177,12 @@ export function resolveModelOccurrenceEditor(
     [...included].flatMap((index) => model.nodes[index]!.textureMaterials),
   );
   const textures = selectors.textures.filter(({ index }) => includedSlots.has(index));
-  unique(textures, Object.keys(attachment.textureOverrides ?? {}));
+  unique(textures, [
+    ...new Set([
+      ...Object.keys(attachment.materialOverrides ?? {}),
+      ...Object.keys(attachment.textureOverrides ?? {}),
+    ]),
+  ]);
   return {
     ...selectors,
     textures,

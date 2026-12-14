@@ -214,7 +214,7 @@ std::string compiled_project_save_contract(const nlohmann::json& compiled_projec
                             node.at(kind).erase(key);
             if (node.contains("model")) {
                 auto& model = node.at("model");
-                for (const auto* key : {"morphWeights", "nodeVisibility"})
+                for (const auto* key : {"morphWeights", "nodeVisibility", "materialOverrides"})
                     if (model.contains(key) && model.at(key).empty())
                         model.erase(key);
                 if (model.contains("nodeVisibility"))

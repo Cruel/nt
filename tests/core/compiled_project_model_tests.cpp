@@ -16,6 +16,37 @@ using namespace noveltea::core;
 namespace compiled = noveltea::core::compiled;
 using Catch::Approx;
 
+TEST_CASE("Model slot applications enforce Engine3D channel and parameter compatibility",
+          "[model][material]")
+{
+    const auto material = MaterialId::create("toon").value();
+    const auto image = AssetId::create("paint").value();
+    Model model{AssetId::create("prop").value(), {0, std::nullopt, false, {}}, {}, {}};
+    model.material_overrides[1].application = compiled::MaterialApplication{material, {}, {}};
+    model.textures.emplace(ModelTextureKey{1, ModelTextureChannel::BaseColor}, image);
+    compiled::MaterialInterfaceResource interface{
+        material,
+        compiled::MaterialRole::Engine3D,
+        {{"u_factor", compiled::MaterialParameterType::Float, std::nullopt}},
+        {},
+        std::vector{ModelTextureChannel::BaseColor, ModelTextureChannel::Emissive}};
+    REQUIRE(validate_model_slot_application(model, 1, &interface));
+    model.textures.emplace(ModelTextureKey{0, ModelTextureChannel::Normal}, image);
+    REQUIRE(validate_model_slot_application(model, 1, &interface));
+    model.textures.emplace(ModelTextureKey{1, ModelTextureChannel::Normal}, image);
+    CHECK_FALSE(validate_model_slot_application(model, 1, &interface));
+    model.textures.erase(ModelTextureKey{1, ModelTextureChannel::Normal});
+    auto& parameters = model.material_overrides.at(1).application->parameters;
+    parameters.push_back({"u_factor", compiled::MaterialParameterType::Float,
+                          compiled::MaterialApplicationLiteralSource{2.0}});
+    REQUIRE(validate_model_slot_application(model, 1, &interface));
+    parameters.push_back(parameters.front());
+    CHECK_FALSE(validate_model_slot_application(model, 1, &interface));
+    parameters.pop_back();
+    interface.role = compiled::MaterialRole::Engine2D;
+    CHECK_FALSE(validate_model_slot_application(model, 1, &interface));
+}
+
 TEST_CASE("Light patches preserve kind, validate combined bounds and filter shadows", "[lighting]")
 {
     const Light spot{.kind = LightKind::Spot, .cast_shadows = true};

@@ -665,8 +665,34 @@ AssetWorldPresentationResourceResolver::resolve_model(const core::Model& model)
             {{"model.geometry_missing", "Missing mandatory Model geometry: " + path}});
     lease->mark_used_on_owner();
     PreparedStageModel resource{*lease, {}};
+    resource.overrides = model.material_overrides;
+    for (const auto& [slot, override] : model.material_overrides) {
+        if (!override.application)
+            continue;
+        const auto& app = *override.application;
+        auto resolved = resolve_world_mesh(std::nullopt, app.material, "Model material slot");
+        if (!resolved)
+            return Result::failure(std::move(resolved).error());
+        if (!resolved.value().material_lease)
+            return Result::failure(
+                {{"model.material_missing", "Model slot Material lease missing."}});
+        PreparedModelSlotMaterial prepared{app, *resolved.value().material_lease, {}, {}};
+        for (const auto& texture : app.textures) {
+            auto image = resolve(texture.source, std::nullopt, "Model material texture");
+            if (!image)
+                return Result::failure(std::move(image).error());
+            if (!image.value().texture || !image.value().texture_lease)
+                return Result::failure(
+                    {{"model.texture_missing", "Model Material texture lease missing."}});
+            prepared.texture_bindings.push_back(
+                {texture.name, image.value().texture->path, image.value().texture->sampler});
+            prepared.texture_leases.push_back(*image.value().texture_lease);
+        }
+        resource.materials.emplace(slot, std::move(prepared));
+    }
     assets::ModelTextureDemand demand{model.occurrence, {}};
     for (const auto& [slot, id] : model.textures) {
+        resource.linked_textures.insert(slot);
         const auto found = m_images.find(id.text());
         if (found == m_images.end())
             return Result::failure(

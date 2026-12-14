@@ -17,6 +17,7 @@ struct ModelPbrDraw {
     std::array<float, 4> factors{1, 1, 1, 1};
     std::array<float, 3> emissive{};
     std::array<Texture, 5> textures{};
+    std::array<bool, 5> linked{};
 };
 
 struct ModelDrawBuffers {

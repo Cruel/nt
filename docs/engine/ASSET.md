@@ -270,6 +270,7 @@ Optional `modelBindings` entries carry a unique `bindingKey`, a `kind` of
 source bytes cause a stale-binding diagnostic rather than silently retargeting them.
 Material bindings may carry ordinary Image Asset references in a sparse `textureOverrides`
 mapping keyed by `baseColor`, `metallicRoughness`, `normal`, `occlusion`, and `emissive`.
+An optional `material` reference selects an Engine3D Material for that slot.
 These bindings can address texture-free materials as well. Model Assets
 themselves are not localizable.
 
@@ -292,6 +293,8 @@ node. The following Stage excerpt selects an authored scene and a subtree.
     roots: [Desk]
     textureOverrides:
       Wood: {baseColor: oak, normal: oak-normal}
+    materialOverrides:
+      Wood: {material: wood-toon, alphaMode: opaque, doubleSided: false}
     nodeOverrides:
       Drawer: {position: [0, 0, 0.1]}
   inputRegion:
@@ -303,6 +306,13 @@ node. The following Stage excerpt selects an authored scene and a subtree.
 
 Selectors use unique names or Model Binding keys. Omit `scene` for the default or
 only scene. Omit `roots` for the entire scene. Selected subtrees must be disjoint.
+Slot shading starts with the imported glTF material and its textures. An Asset binding
+may select a default Engine3D Material and linked Images; occurrence `materialOverrides`
+may replace that Material and override its parameters and named samplers. Per-channel
+occurrence `textureOverrides` take precedence over Asset-linked Images and standard
+sampler assignments. They may also be nested inside an occurrence material override;
+the top-level channel map wins if both are supplied for the same slot and channel.
+Absent alpha mode, cutoff, and double-sided settings inherit the glTF slot.
 The default `rootTransformMode` is `model-owned`. Use `stage-owned` only after
 lifting a single decomposable root's rest transform onto the Stage Node. The
 occurrence then evaluates that root at identity and rejects local overrides or

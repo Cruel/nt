@@ -683,8 +683,11 @@ BgfxMaterialBindResult BgfxMaterialBinder::bind_resolved_material(
             return true;
         };
         const auto normal = engine_3d_normal_matrix(world.world_transform);
-        const std::array<float, 4> alpha{static_cast<float>(material.alpha_mode),
-                                         material.alpha_cutoff, 0.0f, 0.0f};
+        const std::array<float, 4> alpha{
+            inputs.model_slot ? static_cast<float>(inputs.model_slot->alpha_mode)
+                              : static_cast<float>(material.alpha_mode),
+            inputs.model_slot ? inputs.model_slot->alpha_cutoff : material.alpha_cutoff, 0.0f,
+            0.0f};
         if (!bind_renderer("u_worldTransform", world.world_transform) ||
             !bind_renderer("u_normalMatrix", normal) ||
             !bind_renderer("u_uvTransform", world.uv_transform) ||
@@ -916,6 +919,24 @@ BgfxMaterialBindResult BgfxMaterialBinder::bind_resolved_material(
                 occurrence_texture_override = &*found;
         }
         const auto* assignment = find_texture_assignment(material, sampler.name);
+        if (engine_3d && inputs.model_slot && inputs.model_slot->pbr &&
+            !occurrence_texture_override) {
+            constexpr std::array<std::string_view, 5> names{
+                "s_baseColor", "s_metallicRoughness", "s_normal", "s_occlusion", "s_emissive"};
+            const auto match = std::ranges::find(names, sampler.name);
+            if (match != names.end()) {
+                const auto channel = static_cast<std::size_t>(match - names.begin());
+                const auto& pbr = *inputs.model_slot->pbr;
+                const auto& texture = pbr.textures[channel];
+                if (texture.valid() &&
+                    (pbr.linked[channel] || !assignment || assignment->source.empty())) {
+                    if (!bind_texture(sampler.stage, sampler.name,
+                                      bgfx::TextureHandle{texture.handle}, UINT32_MAX))
+                        return {};
+                    continue;
+                }
+            }
+        }
         if (assignment == nullptr && occurrence_texture_override == nullptr) {
             if (engine_3d && find_contract_sampler(inputs.role, sampler.name)) {
                 const auto texture = sampler.name == "s_normal" ? inputs.engine_3d->neutral_normal

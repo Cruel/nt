@@ -1,5 +1,6 @@
 #include "stage_realizers.hpp"
 #include "noveltea/render/material.hpp"
+#include "noveltea/render/material_parameter_value.hpp"
 
 namespace noveltea::stage_detail {
 
@@ -96,6 +97,9 @@ void rebuild_world(RealizedStageOutput& output, const Sprites& sprites, const St
             const auto index = asset.model.meshes[part->mesh].primitives[part->primitive].material;
             static const core::PreparedModelMaterial fallback{};
             const auto& material = index ? asset.model.materials[*index] : fallback;
+            const auto override =
+                index ? resource.overrides.find(*index) : resource.overrides.end();
+            const auto custom = index ? resource.materials.find(*index) : resource.materials.end();
             const auto& factor = material.base_color;
             WorldMeshCommand command{.shape = draw.shape,
                                      .world = draw.world,
@@ -103,8 +107,12 @@ void rebuild_world(RealizedStageOutput& output, const Sprites& sprites, const St
                                      .transparent = draw.transparent,
                                      .surface_source = std::nullopt};
             command.shadows = draw.shadows;
-            const auto slot =
-                material.base_color_texture.value_or(core::PreparedModelTextureSlot{});
+            core::PreparedModelTextureSlot slot{};
+            for (const auto channel : core::model_texture_channels)
+                if (const auto& texture = material.texture(channel)) {
+                    slot = *texture;
+                    break;
+                }
             command.model =
                 ModelDrawBuffers{buffers.vertices,
                                  buffers.indices,
@@ -121,7 +129,15 @@ void rebuild_world(RealizedStageOutput& output, const Sprites& sprites, const St
                 else if (material.base_color_texture)
                     continue;
             }
-            if (!material.unlit) {
+            if (override != resource.overrides.end()) {
+                command.model->alpha_mode =
+                    override->second.alpha_mode.value_or(material.alpha_mode);
+                command.model->alpha_cutoff =
+                    override->second.alpha_cutoff.value_or(material.alpha_cutoff);
+                command.model->double_sided =
+                    override->second.double_sided.value_or(material.double_sided);
+            }
+            if (!material.unlit || custom != resource.materials.end()) {
                 ModelPbrDraw pbr;
                 pbr.factors = {material.metallic_factor, material.roughness_factor,
                                material.normal_scale, material.occlusion_strength};
@@ -132,9 +148,58 @@ void rebuild_world(RealizedStageOutput& output, const Sprites& sprites, const St
                         if (texture != resource.textures.end())
                             pbr.textures[static_cast<std::size_t>(channel)] =
                                 Texture{texture->second.asset().handle};
+                        pbr.linked[static_cast<std::size_t>(channel)] =
+                            resource.linked_textures.contains({*index, channel});
                     }
                 }
                 command.model->pbr = std::move(pbr);
+            }
+            if (custom != resource.materials.end()) {
+                auto& binding = command.material_binding.emplace();
+                const auto& app = custom->second.application;
+                binding.material = MaterialId(app.material.text());
+                binding.material_texture_overrides = custom->second.texture_bindings;
+                for (const auto& parameter : app.parameters) {
+                    std::optional<ShaderUniformValue> value;
+                    if (const auto* literal =
+                            std::get_if<core::compiled::MaterialApplicationLiteralSource>(
+                                &parameter.source))
+                        value = render_material_parameter_value(literal->value);
+                    else if (const auto* standard = std::get_if<
+                                 core::compiled::MaterialApplicationStandardFacetSource>(
+                                 &parameter.source)) {
+                        using Facet = core::compiled::MaterialApplicationStandardFacet;
+                        float scalar = 0;
+                        switch (standard->facet) {
+                        case Facet::OccurrenceTime:
+                            if (clock && custom->second.started_at)
+                                scalar =
+                                    std::chrono::duration<float>(
+                                        std::max(std::chrono::microseconds{0},
+                                                 clock->gameplay_time - *custom->second.started_at))
+                                        .count();
+                            break;
+                        case Facet::PaintWidth:
+                            scalar = part->bounds.max[0] - part->bounds.min[0];
+                            break;
+                        case Facet::PaintHeight:
+                            scalar = part->bounds.max[1] - part->bounds.min[1];
+                            break;
+                        case Facet::ViewportWidth:
+                            scalar = world.geometry.viewport.width;
+                            break;
+                        case Facet::ViewportHeight:
+                            scalar = world.geometry.viewport.height;
+                            break;
+                        case Facet::CameraZoom:
+                            scalar = 1;
+                            break;
+                        }
+                        value = ShaderUniformValue{scalar};
+                    }
+                    if (value)
+                        binding.material_uniform_overrides.push_back({parameter.name, *value});
+                }
             }
 #if NOVELTEA_ENABLE_EDITOR_VIEWPORT
             command.editor_occurrence = draw.node;

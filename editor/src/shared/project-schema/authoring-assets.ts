@@ -3,6 +3,7 @@ import { nativeOperation } from './native-schema-operations';
 import type { AuthoringRecordBase } from './authoring-project';
 import { withSchemaDocumentation } from './schema-documentation';
 import { entityIdSchema } from './authoring-common';
+import { materialRefSchema } from './authoring-flow';
 
 export const assetKindValues = [
   'image',
@@ -172,6 +173,7 @@ export const modelBindingSchema = z.discriminatedUnion('kind', [
       ...modelBindingFields,
       kind: z.literal('material'),
       sourceMaterial: modelNameSelectorSchema,
+      material: materialRefSchema.optional(),
       textureOverrides: modelTextureChannelsSchema.optional(),
     })
     .strict(),

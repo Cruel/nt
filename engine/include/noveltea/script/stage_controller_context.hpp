@@ -145,7 +145,8 @@ public:
     prepare_spawn_model(const core::AssetId& asset, std::optional<std::string_view> scene,
                         const std::optional<std::vector<std::string>>& roots,
                         const core::NamedModelTextures& textures,
-                        const std::optional<core::ModelSceneOrdinal>& ordinal = {}) const;
+                        const std::optional<core::ModelSceneOrdinal>& ordinal = {},
+                        const core::NamedModelMaterials& materials = {}) const;
     [[nodiscard]] core::Result<void, core::Diagnostics> destroy(core::StageOccurrenceId id);
     [[nodiscard]] core::Result<void, core::Diagnostics>
     play_sfx(const core::AssetId& asset, std::optional<core::LayoutClockDomain> clock, double gain,

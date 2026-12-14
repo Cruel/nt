@@ -1274,9 +1274,10 @@ model_texture_requests(const ModelAsset& asset, const ModelTextureDemand& demand
             const auto index = *primitive.material;
             const auto& material = asset.model.materials[index];
             for (const auto channel : core::model_texture_channels) {
-                if (material.unlit && channel != core::ModelTextureChannel::BaseColor)
-                    continue;
                 const core::ModelTextureKey key{index, channel};
+                if (material.unlit && channel != core::ModelTextureChannel::BaseColor &&
+                    !demand.images.contains(key))
+                    continue;
                 const auto& slot = material.texture(channel);
                 const auto image = demand.images.find(key);
                 if (!slot && image == demand.images.end())
@@ -1341,8 +1342,6 @@ std::vector<TextureAssetRequest> model_override_texture_requests(
                 continue;
             const auto& material = asset.model.materials[*primitive.material];
             for (const auto channel : core::model_texture_channels) {
-                if (material.unlit && channel != core::ModelTextureChannel::BaseColor)
-                    continue;
                 const auto slot =
                     material.texture(channel).value_or(core::PreparedModelTextureSlot{});
                 const auto color = channel == core::ModelTextureChannel::BaseColor ||
