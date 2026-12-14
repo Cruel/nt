@@ -701,6 +701,12 @@ private:
         if (!validate_native_downstream(cache_, source, options, result, counts, physical))
             throw authoring::WorkingValidationSourceGenerationUnproved(
                 "Working source generation could not be validated.");
+#if NOVELTEA_ENABLE_VALIDATION_COUNTERS
+        // Keep the existing numeric work-counter response contract; expose
+        // stage timing separately from work counts for opt-in benchmarks.
+        for (const auto& [name, stage] : physical.items())
+            result["work"][name + "Micros"] = stage.at("elapsedMicros");
+#endif
     }
 
     fs::path root_;

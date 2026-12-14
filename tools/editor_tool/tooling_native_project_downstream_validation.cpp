@@ -1703,6 +1703,8 @@ bool validate_native_downstream(NativeDownstreamValidationCache& state,
         } else if (failed_reuse)
             state.spatial_diagnostics = state.failed_semantic_diagnostics;
         if (!reuse) {
+            ScopedPhysicalValidationStage physical(work_counts, physical_stages,
+                                                   "semanticCompilation");
             if (semantic_identity || !state.complete_project ||
                 state.complete_project_compiler_sources != sources) {
                 state.complete_project = source.prepare_complete_project(result);
@@ -1831,6 +1833,7 @@ bool validate_native_downstream(NativeDownstreamValidationCache& state,
     }
     check();
     if (external_stages || state.complete_project) {
+        ScopedPhysicalValidationStage physical(work_counts, physical_stages, "maskAndModel");
         const auto mask_sources = compiled_semantic_source_revisions(&revisions);
         if (!state.spatial_mask_inputs || state.spatial_mask_sources != mask_sources) {
             if (!state.complete_project ||
@@ -1911,6 +1914,7 @@ bool validate_native_downstream(NativeDownstreamValidationCache& state,
     check();
     const bool source_current = source.revisions() != nullptr;
     if (promote_semantic_candidate && source_current && result.value("valid", false)) {
+        ScopedPhysicalValidationStage physical(work_counts, physical_stages, "saveContractFinalize");
         // Validation lowers with shape-only mask evidence so independent
         // physical diagnostics remain attributable. Once those stages pass,
         // finalize the very same native wire with the CLI's pinned Save

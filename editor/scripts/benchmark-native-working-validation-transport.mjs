@@ -6,7 +6,7 @@ import { spawn, execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { once } from 'node:events';
 import { createReadStream, readFileSync } from 'node:fs';
-import { cp, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
+import { cp, mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { tmpdir, hostname, cpus, totalmem, release } from 'node:os';
 import path from 'node:path';
@@ -21,10 +21,10 @@ const [cliArg, addonArg, fixtureArg, selected = 'all', mode = 'transport', repea
   process.argv.slice(2);
 assert.ok(
   cliArg && addonArg && fixtureArg,
-  'Expected <cli> <addon> <Feature Lab> [workload] [transport|delta|admission|prediction] [paragraph repeats]',
+  'Expected <cli> <addon> <Feature Lab> [workload] [transport|delta|admission|prediction|startup|startup-cold] [paragraph repeats]',
 );
 assert.ok(
-  ['transport', 'delta', 'admission', 'prediction'].includes(mode),
+  ['transport', 'delta', 'admission', 'prediction', 'startup', 'startup-cold'].includes(mode),
   'Unknown measurement mode',
 );
 const paragraphRepeats = Number(repeatArg);
@@ -162,6 +162,48 @@ async function measure(workload) {
     const dataset = await prepare(root, workload);
     const { editedPassage, ...description } = dataset;
     log({ workload: workload.name, ...description });
+    if (mode === 'startup') {
+      // A disposable private daemon endpoint isolates normal CLI warm calls
+      // from the maintainer's resident daemon and its existing Project state.
+      assert.equal(
+        process.platform,
+        'linux',
+        'Startup comparison needs a private Linux daemon endpoint',
+      );
+      const runtime = path.join(temp, 'r');
+      assert.ok(
+        Buffer.byteLength(path.join(runtime, 'noveltea', `daemon-${'0'.repeat(32)}.sock`)) < 108,
+        'Private runtime path must fit the Unix socket address',
+      );
+      await mkdir(runtime, { mode: 0o700 });
+      const env = {
+        ...process.env,
+        XDG_RUNTIME_DIR: runtime,
+        NOVELTEA_VALIDATION_WORK_PROFILE: '1',
+      };
+      delete env.NOVELTEA_NO_DAEMON;
+      const runCli = (state, flags = []) => {
+        const start = performance.now();
+        const output = JSON.parse(
+          execFileSync(cli, ['--json', ...flags, '--project', root, 'validate'], {
+            encoding: 'utf8',
+            maxBuffer: 16 * 1024 * 1024,
+            env,
+          }),
+        );
+        assert.equal(output.success, true, JSON.stringify(output).slice(0, 2000));
+        log({ state, totalMs: ms(start), work: output.validationWork });
+      };
+      for (const state of ['cli-disk-cold', 'cli-process-cold', 'cli-process-cold-repeat']) {
+        runCli(state, ['--no-daemon']);
+      }
+      try {
+        for (const state of ['cli-daemon-first', 'cli-daemon-warm', 'cli-daemon-warm-repeat'])
+          runCli(state);
+      } finally {
+        execFileSync(cli, ['--json', 'daemon', 'stop'], { env, encoding: 'utf8', timeout: 20_000 });
+      }
+    }
     const started = performance.now();
     handle = native.open(root);
     let revision = JSON.parse(native.snapshot(handle)).workingRevision;
@@ -214,11 +256,13 @@ async function measure(workload) {
       assert.equal(next.done, false, 'Worker closed before acknowledgment');
       return { ...next.value.value, sentBytes, frames, receivedBytes: next.value.bytes };
     };
+    const initStarted = performance.now();
     assert.equal(
       (await send({ protocolVersion: 1, type: 'init', projectRoot: root, sessionId: 'generation' }))
         .status,
       'ok',
     );
+    log({ state: 'worker-init', ms: ms(initStarted) });
     const observe = async (state, includePrediction = false) => {
       const start = performance.now();
       const validated = JSON.parse(native.validateWorking(handle, revision));
@@ -311,6 +355,10 @@ async function measure(workload) {
     const first = await observe('cold-saved');
     assert.equal(first, 'ok', 'Initial generation was not acknowledged');
     if (mode !== 'delta') assert.equal(await observe('warm-saved'), 'ok');
+    if (mode === 'startup' || mode === 'startup-cold') {
+      assert.equal(await observe('prediction-warm-saved', true), 'ok');
+      return;
+    }
     if (mode === 'prediction') assert.equal(await observe('prediction-warm-saved', true), 'ok');
     const prefix = `/dialogues/${dataset.id}`;
     // Replace the actual line rather than edit only its label.
