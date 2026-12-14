@@ -45,6 +45,8 @@ struct FocusedStageOptions {
     std::optional<std::uint32_t> model_scene;
     std::optional<std::string> model_source_revision;
     std::optional<std::uint32_t> model_clip;
+    // Private authoring-shaped overrides for the synthetic Model occurrence.
+    nlohmann::json model_preview_inputs = nullptr;
     nlohmann::json model_audition = nullptr;
     std::optional<std::string> character_profile;
     std::optional<std::string> character_pose;

@@ -43,6 +43,8 @@ struct ModelLayerSettings {
     bool operator==(const ModelLayerSettings&) const = default;
 };
 inline constexpr std::uint8_t model_layer_count = 8;
+// Preview-only fade requests, keyed by resolved layer and clip. Never saved.
+using ModelPreviewFadePolicy = std::map<std::pair<std::uint8_t, std::uint32_t>, std::uint32_t>;
 
 struct ModelClipDefinition {
     double duration;

@@ -111,6 +111,30 @@ export const modelPreviewInputsSchema = strict({
   sceneIndex: z.number().int().min(0).max(0xffffffff),
   sourceRevision: z.string().regex(/^sha256:[0-9a-f]{64}$/u),
   clipIndex: z.number().int().min(0).max(127).nullable().optional(),
+  morphWeights: z
+    .record(z.string().min(1).max(1024), z.number().finite().min(-4).max(4))
+    .refine((values) => Object.keys(values).length <= 8192)
+    .optional(),
+  nodeVisibility: z
+    .record(z.string().min(1).max(1024), z.boolean())
+    .refine((values) => Object.keys(values).length <= 512)
+    .optional(),
+  layers: z
+    .array(
+      strict({
+        layer: z.number().int().min(0).max(7),
+        clip: z.string().min(1).max(1024),
+        mode: z.enum(['override', 'additive']).optional(),
+        weight: z.number().finite().min(0).max(1).optional(),
+        mask: z.array(z.string().min(1).max(1024)).max(512).optional(),
+        fadeMs: z.number().int().min(0).max(10000).optional(),
+        loopMode: z.enum(['once', 'loop', 'ping-pong']).optional(),
+        rate: z.number().finite().positive().max(64).optional(),
+        paused: z.boolean().optional(),
+      }),
+    )
+    .max(128)
+    .optional(),
 });
 export const materialPreviewInputsSchema = spatialPreviewInputsSchema.extend({
   shape: z.enum(['cube', 'plane']).default('cube'),

@@ -302,8 +302,12 @@ int main(int argc, char** argv)
                 options.space = "world-3d";
             if (options.subject == "model") {
                 options.model_scene = request.at("sceneIndex").get<std::uint32_t>();
-                options.model_clip = request.at("clipIndex").get<std::uint32_t>();
+                if (request.contains("clipIndex") && !request.at("clipIndex").is_null())
+                    options.model_clip = request.at("clipIndex").get<std::uint32_t>();
                 options.model_source_revision = request.at("sourceRevision").get<std::string>();
+                for (const auto* key : {"morphWeights", "nodeVisibility", "layers"})
+                    if (request.contains(key))
+                        options.model_preview_inputs[key] = request.at(key);
             } else {
                 options.model_audition = request;
             }

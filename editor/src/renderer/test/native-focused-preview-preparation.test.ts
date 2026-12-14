@@ -170,6 +170,43 @@ describe('focused main-owned preparation', () => {
 });
 
 describe('native focused working transport admission', () => {
+  it('validates declarative Model audition inputs and their bounds', () => {
+    const request = {
+      ...stageRequest,
+      subject: 'model',
+      previewInputs: {
+        sceneIndex: 0,
+        sourceRevision: 'sha256:' + 'a'.repeat(64),
+        sampleTimeMs: null,
+        morphWeights: { smile: -0.25 },
+        nodeVisibility: { hat: false },
+        layers: [{ layer: 1, clip: 'idle', mode: 'additive', weight: 0.5, fadeMs: 250 }],
+      },
+    };
+    expect(nativeFocusedWorkingRequestSchema.safeParse(request).success).toBe(true);
+    expect(
+      nativeFocusedWorkingRequestSchema.safeParse({
+        ...request,
+        previewInputs: { ...request.previewInputs, morphWeights: { smile: 5 } },
+      }).success,
+    ).toBe(false);
+    expect(
+      nativeFocusedWorkingRequestSchema.safeParse({
+        ...request,
+        previewInputs: { ...request.previewInputs, layers: [{ layer: 8, clip: 'idle' }] },
+      }).success,
+    ).toBe(false);
+    expect(
+      nativeFocusedWorkingRequestSchema.safeParse({
+        ...request,
+        previewInputs: {
+          ...request.previewInputs,
+          layers: [{ layer: 0, clip: 'idle', fadeMs: 10001 }],
+        },
+      }).success,
+    ).toBe(false);
+  });
+
   it('rejects foreign resource families and preview inputs on the wrong subject', () => {
     expect(nativeFocusedWorkingRequestSchema.safeParse(stageRequest).success).toBe(true);
     expect(

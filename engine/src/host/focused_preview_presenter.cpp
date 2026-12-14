@@ -2792,6 +2792,7 @@ FocusedPreviewPresenter::prepare_stage_state(
         .accessibility = document.environment.accessibility};
     state.materials = document.shader_materials;
     state.sample_time_ms = document.sample_time_ms;
+    state.model_preview_fades = document.model_preview_fades;
     state.hotspot_focus = document.hotspot_focus;
     state.static_only = request.static_only;
     if (!request.static_only && document.controllers)
@@ -3674,6 +3675,37 @@ bool FocusedPreviewPresenter::apply(core::editor::FocusedEditorDocumentRequest r
                 return core::Result<FocusedState, core::Diagnostics>::failure(
                     {error("editor_preview.invalid_text_playback",
                            "Interactive text playback is restricted to Text Style previews.")});
+            if (const auto& fades = decoded.value().model_preview_fades) {
+                const auto& data = decoded.value();
+                const auto stage_id = core::StageId::create(request.record_id);
+                const auto asset_id = core::AssetId::create(request.record_id);
+                if (!request.model_adapter || request.static_only || !stage_id || !asset_id ||
+                    data.definitions->stages.size() != 1 ||
+                    !data.definitions->stages.contains(stage_id.value()) ||
+                    data.mounts.size() != 1 || data.mounts.front().stage != stage_id.value())
+                    return core::Result<FocusedState, core::Diagnostics>::failure(
+                        {error("editor_preview.invalid_model_audition",
+                               "Model audition requires its standalone Asset preview.")});
+                const auto& stage = data.definitions->stages.begin()->second;
+                const core::Model* model = nullptr;
+                for (const auto& node : stage.nodes)
+                    for (const auto& attachment : node.attachments)
+                        if (const auto* candidate = std::get_if<core::Model>(&attachment)) {
+                            if (model || candidate->asset != asset_id.value())
+                                return core::Result<FocusedState, core::Diagnostics>::failure(
+                                    {error("editor_preview.invalid_model_audition",
+                                           "Unexpected Model audition target.")});
+                            model = candidate;
+                        }
+                if (!model || std::ranges::any_of(*fades, [&](const auto& fade) {
+                        return std::ranges::none_of(model->initial_clips, [&](const auto& clip) {
+                            return fade.first == std::pair{clip.layer, clip.clip};
+                        });
+                    }))
+                    return core::Result<FocusedState, core::Diagnostics>::failure(
+                        {error("editor_preview.invalid_model_audition",
+                               "Model audition fade has no admitted clip.")});
+            }
             if (request.text_style_adapter) {
                 const auto& data = decoded.value();
                 const auto stage_id = core::StageId::create(request.record_id);
@@ -4168,7 +4200,7 @@ void FocusedPreviewPresenter::commit_candidate(assets::StructuredAssetLeaseSet l
         *candidate.prepared_world_resources, *candidate.state.snapshot,
         {static_cast<float>(candidate.state.environment->reference_resolution.width),
          static_cast<float>(candidate.state.environment->reference_resolution.height)},
-        {}, candidate.state.sample_time_ms);
+        {}, candidate.state.sample_time_ms, candidate.state.model_preview_fades);
     if (world_result && m_dependencies.admit_stage) {
         auto admitted = m_dependencies.admit_stage(*world_result.value(), candidate.request);
         if (!admitted)

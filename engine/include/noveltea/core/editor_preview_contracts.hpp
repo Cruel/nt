@@ -616,6 +616,9 @@ struct TypedEditorStagePreviewDocument {
     std::vector<TypedEditorLayoutPreviewDocument> layouts;
     ShaderMaterialProject shader_materials;
     std::optional<std::uint64_t> sample_time_ms;
+    // Presence identifies declarative Model audition. All settled channels
+    // are in the privately lowered Model attachment; only fades are transient.
+    std::optional<ModelPreviewFadePolicy> model_preview_fades;
     bool text_style_playback = false;
     // Optional pinned locale and typography projection for Stage Text.
     // Non-text interactive documents may omit both fields.

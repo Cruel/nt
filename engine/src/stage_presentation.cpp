@@ -227,7 +227,8 @@ evaluate_frame_ambient_samples(RealizedStageFrame& frame,
         }
         auto sampled = std::make_shared<core::ModelPoseInputs>(*input->second);
         if (frame.focused_model_sample_clips) {
-            if (!core::sample_model_playback_inputs(*sampled, playback, !focused))
+            if (!core::sample_model_playback_inputs(
+                    *sampled, playback, !focused || preview.audition_initial.has_value()))
                 return Result::failure(
                     {{"model.pose_invalid", "Model preview pose could not be evaluated."}});
         } else {
@@ -669,7 +670,7 @@ StagePresentationBackend::prepare(std::shared_ptr<const core::StageSnapshot> sna
                                 "model.pose_invalid",
                                 "Model playback pose could not be evaluated.");
                     } else if (m_focused_replacement && !node.transient &&
-                               !model->initial_clips.empty()) {
+                               (!model->initial_clips.empty() || m_model_preview_fades)) {
                         core::ModelPlayback initial;
                         const auto catalog = model->effective_playback_catalog();
                         for (const auto& request : model->initial_clips) {
@@ -682,6 +683,10 @@ StagePresentationBackend::prepare(std::shared_ptr<const core::StageSnapshot> sna
                                 "model.pose_invalid", "Initial preview Model pose is unavailable.");
                         RealizedStageFrame::FocusedModelPlayback preview{
                             node.key, std::move(initial), std::nullopt, std::nullopt};
+                        if (m_model_preview_fades) {
+                            preview.audition_initial = preview.base;
+                            preview.audition_selection = model->occurrence;
+                        }
                         if (previous) {
                             const auto old =
                                 previous->focused_model_playbacks.find(node.occurrence);
@@ -689,13 +694,82 @@ StagePresentationBackend::prepare(std::shared_ptr<const core::StageSnapshot> sna
                                 previous->ambient_samples.eval.model_pose_inputs.find(
                                     node.occurrence);
                             if (old != previous->focused_model_playbacks.end() &&
-                                old->second.owner == node.key && old->second.base == preview.base &&
+                                old->second.owner == node.key &&
                                 old_input !=
                                     previous->ambient_samples.eval.model_pose_inputs.end() &&
                                 old_input->second &&
                                 old_input->second->model.get() == &asset.model) {
-                                preview.gameplay_start = old->second.gameplay_start;
-                                preview.ambient_start = old->second.ambient_start;
+                                if (preview.audition_initial && old->second.audition_initial &&
+                                    preview.audition_selection == old->second.audition_selection &&
+                                    old->second.base.validate(catalog)) {
+                                    auto playback = old->second.base;
+                                    const auto elapsed = [](auto now, auto start) {
+                                        return start ? std::max(0.0, std::chrono::duration<double>(
+                                                                         now - *start)
+                                                                         .count())
+                                                     : 0.0;
+                                    };
+                                    if (m_clock && !playback.advance(
+                                                       elapsed(m_clock->gameplay_time,
+                                                               old->second.gameplay_start),
+                                                       elapsed(m_clock->unscaled_presentation_time,
+                                                               old->second.ambient_start)))
+                                        return failure<std::shared_ptr<RealizedStageFrame>>(
+                                            "model.pose_invalid", "Invalid Model audition clock.");
+                                    const core::ModelPlaybackSampleSource source{
+                                        asset.model, inputs->evaluator, asset.morph_tracks,
+                                        inputs->morph_defaults};
+                                    std::set<core::ModelEntryId> retained;
+                                    for (const auto& [_, desired] : preview.base.entries()) {
+                                        auto request = desired.request;
+                                        const auto settings =
+                                            preview.base.layers().find(request.layer);
+                                        request.layer_settings =
+                                            settings == preview.base.layers().end()
+                                                ? core::ModelLayerSettings{}
+                                                : settings->second;
+                                        const auto existing =
+                                            playback.find_clip(request.clip, request.layer);
+                                        const auto existing_entry =
+                                            existing ? playback.entries().find(*existing)
+                                                     : playback.entries().end();
+                                        if (existing_entry != playback.entries().end() &&
+                                            existing_entry->second.request == desired.request) {
+                                            if (!playback.set_layer(catalog, request.layer,
+                                                                    *request.layer_settings))
+                                                return failure<std::shared_ptr<RealizedStageFrame>>(
+                                                    "model.invalid_layer",
+                                                    "Invalid Model audition layer policy.");
+                                            retained.insert(existing_entry->first);
+                                            continue;
+                                        }
+                                        const auto fade = m_model_preview_fades->find(
+                                            {request.layer, request.clip});
+                                        auto started = playback.play(
+                                            catalog, request, true,
+                                            fade == m_model_preview_fades->end() ? 0 : fade->second,
+                                            &source);
+                                        if (!started)
+                                            return Result::failure({started.error()});
+                                        retained.insert(started.value());
+                                    }
+                                    std::vector<core::ModelEntryId> removed;
+                                    for (const auto& [id, _] : playback.entries())
+                                        if (!retained.contains(id))
+                                            removed.push_back(id);
+                                    for (const auto id : removed)
+                                        (void)playback.stop(id);
+                                    preview.base = std::move(playback);
+                                    if (m_clock) {
+                                        preview.gameplay_start = m_clock->gameplay_time;
+                                        preview.ambient_start = m_clock->unscaled_presentation_time;
+                                    }
+                                } else if (!preview.audition_initial &&
+                                           !old->second.audition_initial &&
+                                           old->second.base == preview.base) {
+                                    preview.gameplay_start = old->second.gameplay_start;
+                                    preview.ambient_start = old->second.ambient_start;
+                                }
                             }
                         }
                         candidate->focused_model_playbacks.emplace(node.occurrence,
@@ -1730,15 +1804,17 @@ StagePresentationBackend::snapshot(core::PresentationSnapshotRevision revision) 
 }
 
 core::Result<std::unique_ptr<StagePresentationBackend>, core::Diagnostics>
-StagePresentationBackend::prepare_replacement(SpriteResourceResolver& resources,
-                                              const core::RuntimePresentationSnapshot& snapshot,
-                                              Size viewport, const Admission& admit,
-                                              std::optional<std::uint64_t> sample_time_ms)
+StagePresentationBackend::prepare_replacement(
+    SpriteResourceResolver& resources, const core::RuntimePresentationSnapshot& snapshot,
+    Size viewport, const Admission& admit, std::optional<std::uint64_t> sample_time_ms,
+    std::optional<core::ModelPreviewFadePolicy> model_preview_fades)
 {
     using Result = core::Result<std::unique_ptr<StagePresentationBackend>, core::Diagnostics>;
     auto candidate =
         std::make_unique<StagePresentationBackend>(resources, m_surfaces, m_depth_surfaces);
     candidate->m_focused_replacement = true;
+    candidate->m_model_preview_fades = std::move(model_preview_fades);
+    candidate->m_focused_model_live = candidate->m_model_preview_fades.has_value();
     candidate->m_clock = sample_time_ms ? std::optional{core::RuntimeClockUpdate{}}
                                         : (m_fixed_sample ? std::nullopt : m_clock);
     auto prepared =
@@ -1825,8 +1901,11 @@ bool StagePresentationBackend::set_focused_preview_sample_time(std::optional<std
     }
     for (auto& [_, motion] : frame.ambient_motions)
         motion.started_at = epoch;
-    for (auto& [_, playback] : frame.focused_model_playbacks)
+    for (auto& [_, playback] : frame.focused_model_playbacks) {
+        if (playback.audition_initial)
+            playback.base = *playback.audition_initial;
         playback.gameplay_start = playback.ambient_start = epoch;
+    }
     for (auto& [_, playback] : frame.character_model_playbacks) {
         playback.playback = playback.initial;
         playback.reset = false;
@@ -1907,6 +1986,7 @@ void StagePresentationBackend::adopt_replacement(StagePresentationBackend& prepa
     m_revision = revision;
     m_fixed_sample = prepared.m_fixed_sample;
     m_focused_model_live = prepared.m_focused_model_live;
+    m_model_preview_fades = std::move(prepared.m_model_preview_fades);
     m_focused_replacement = true;
     m_clock = prepared.m_clock;
     m_resources_dirty = false;
@@ -2049,6 +2129,7 @@ void StagePresentationBackend::reset() noexcept
     m_fixed_sample = false;
     m_focused_replacement = false;
     m_focused_model_live = false;
+    m_model_preview_fades.reset();
     m_diagnostics.clear();
     m_light_cap_reports.clear();
     m_blend_shadow_checked.clear();

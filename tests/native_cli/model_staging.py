@@ -144,6 +144,22 @@ data:
                          "sourceRevision": inspected["sourceRevision"]}
         assert invoke(asset_args, request=asset_request)["ok"]
         assert not invoke(asset_args, request={**asset_request, "sceneIndex": 1})["ok"]
+        layered = {**asset_request, "clipIndex": None, "layers": [
+            {"layer": 1, "clip": "Slide", "mode": "additive", "weight": 0.5,
+             "fadeMs": 250, "loopMode": "loop", "rate": 2, "paused": True}]}
+        admitted = invoke(asset_args, request=layered)
+        assert admitted["ok"], admitted
+        doc = admitted["document"]["data"]
+        assert doc["previewInputs"]["modelLayers"] == [{"layer": 1, "clip": 0, "fadeMs": 250}]
+        model = next(node["model"] for stage_doc in doc["stages"]
+                     for node in stage_doc["nodes"] if "model" in node)
+        assert model["clips"] == [{"clip": 0, "layer": 1, "mode": "additive", "weight": 0.5,
+                                   "loopMode": "loop", "rate": 2, "paused": True}]
+        assert not invoke(asset_args, request={**layered, "nodeVisibility": {"unknown": False}})["ok"]
+        assert not invoke(asset_args, request={**layered, "morphWeights": {"unknown": 1}})["ok"]
+        assert not invoke(asset_args, request={**layered, "clipIndex": 0})["ok"]
+        assert not invoke(asset_args, request={**layered, "layers": [
+            {**layered["layers"][0], "fadeMs": 10001}]})["ok"]
         web = os.environ.get("NOVELTEA_MODEL_WASM_ROOT")
         if web:
             stage.write_text(original, encoding="utf-8")

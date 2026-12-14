@@ -148,6 +148,7 @@ public:
 class FakeWorldResources final : public WorldPresentationResourceResolver {
 public:
     std::optional<assets::ModelAsset> model;
+    std::shared_ptr<TestLeaseControl<assets::ModelAsset>> shared_model;
     std::optional<MaterialDefinition> mesh_material;
     Result<PreparedSpriteVisual, Diagnostics>
     resolve_world_mesh(std::optional<AssetId> asset, std::optional<core::MaterialId> material,
@@ -168,7 +169,9 @@ public:
         if (!model)
             return Result<PreparedStageModel, Diagnostics>::failure(
                 {{"model.test_missing", "Model lease unavailable"}});
-        auto control = std::make_shared<TestLeaseControl<assets::ModelAsset>>(*model);
+        auto control = shared_model
+                           ? shared_model
+                           : std::make_shared<TestLeaseControl<assets::ModelAsset>>(*model);
         control->retain_pin_on_owner();
         return Result<PreparedStageModel, Diagnostics>::success(
             {assets::AssetLease<assets::ModelAsset>::adopt_existing_pin_on_owner(control), {}});
@@ -1378,6 +1381,89 @@ TEST_CASE("Model Character automatic morphs and clips remain sparse and visual-o
     CHECK(inputs.blink_morphs.empty());
     CHECK(inputs.automatic_morphs.empty());
     CHECK(morphs(true) == morphs(false));
+}
+
+TEST_CASE("Focused Model auditions crossfade across publications and scrub without history",
+          "[model][focused-preview][stage-backend]")
+{
+    using namespace std::chrono_literals;
+    FakeWorldResources resources;
+    auto& asset = resources.model.emplace();
+    asset.path = "project:/assets/.prepared-models/hero/model.ntpm";
+    asset.model.scenes.push_back({"Scene", {0}});
+    asset.model.nodes.push_back({"Face", identity_matrix, 0, {}, Transform{}});
+    PreparedModelPrimitive primitive{.material = std::nullopt};
+    primitive.vertices = {{{-1, -1, 0}}, {{1, -1, 0}}, {{0, 1, 0}}};
+    primitive.indices = {0, 1, 2};
+    primitive.morph_deltas = {{{2, {0, .5f, 0}}}};
+    asset.model.meshes.push_back({{primitive}, {{"mouth", 0}}});
+    asset.model.clips = {{std::byte{0}}, {std::byte{0}}};
+    asset.morph_tracks = {{{0, 0, ModelMorphInterpolation::Linear, {{0, 0}, {1, 0}}}},
+                          {{0, 0, ModelMorphInterpolation::Linear, {{0, 1}, {1, 1}}}}};
+    asset.mesh_bounds = prepared_model_geometry_bounds(asset.model);
+    asset.buffers = {{{10, 12}}};
+    resources.shared_model = std::make_shared<TestLeaseControl<assets::ModelAsset>>(asset);
+    Model model{id<AssetId>("hero"), {0, std::nullopt, false, {}}, {}, {}};
+    model.active_node_count = 1;
+    model.ozz_clip_count = 2;
+    model.playback_catalog =
+        ModelPlaybackCatalog{{{1, {}, {{0, 0}}}, {1, {}, {{0, 0}}}}, {}, {true}};
+    model.playback_catalog->morph_channels = {{0, 0}};
+    StageNode camera{.id = id<StageNodeId>("camera")};
+    camera.attachments.emplace_back(Camera{Perspective3D{60, 1, 20}});
+    StageNode face{.id = id<StageNodeId>("face")};
+    face.transform.position = {0, 0, -4};
+    const auto stage = id<StageId>("world");
+    const PresentationOwner owner =
+        ShellPresentationOwner{ShellPresentationScopeId::from_number(1)};
+    StageOccurrences occurrences;
+    StagePresentationBackend backend(resources, {}, [](Rect) {
+        return Result<RenderSurfaceLease, Diagnostics>::success(
+            std::make_shared<RetainedRenderSurface>(RetainedRenderSurface{{1, 1}, {100, 100}}));
+    });
+    const auto publish = [&](std::uint32_t clip, std::uint32_t fade, std::uint64_t revision) {
+        model.initial_clips = {{.clip = clip, .loop = MotionTrackLoop::Loop, .layer = 1}};
+        face.attachments = {model};
+        SpatialDefinitions definitions;
+        definitions.stages.emplace(stage, Stage{stage,
+                                                StageSpace::World3D,
+                                                {camera, face},
+                                                {{{{}, {camera.id}}, ViewportOutput{}}}});
+        REQUIRE(
+            occurrences.recompose(definitions, {{{owner, id<StageMountSlotId>("world")}, stage}}));
+        RuntimePresentationSnapshot snapshot;
+        snapshot.revision = PresentationSnapshotRevision::from_number(revision);
+        snapshot.stages = std::make_shared<const StageSnapshot>(occurrences.snapshot());
+        auto prepared =
+            backend.prepare_replacement(resources, snapshot, {100, 100}, {}, std::nullopt,
+                                        ModelPreviewFadePolicy{{{1, clip}, fade}});
+        REQUIRE(prepared);
+        backend.adopt_replacement(*prepared.value());
+    };
+    const auto weight = [&]() {
+        const auto& command =
+            std::get<WorldMeshBatch>(backend.frame()->outputs.front().world->pass.content)
+                .commands.front();
+        REQUIRE(command.model);
+        const auto found = command.model->morph_weights.find(0);
+        return found == command.model->morph_weights.end() ? 0.0f : found->second;
+    };
+    const auto tick = [&](auto time) {
+        backend.realize(
+            RuntimeClockUpdate{.unscaled_presentation_time = time, .gameplay_time = time});
+    };
+    publish(0, 0, 1);
+    tick(0ms);
+    tick(100ms);
+    CHECK(weight() == Catch::Approx(0));
+    publish(1, 200, 2);
+    CHECK(weight() == Catch::Approx(0));
+    tick(200ms);
+    CHECK(weight() == Catch::Approx(.5));
+    tick(300ms);
+    CHECK(weight() == Catch::Approx(1));
+    REQUIRE(backend.set_focused_preview_sample_time(0));
+    CHECK(weight() == Catch::Approx(1));
 }
 
 TEST_CASE("Model Character Gesture is finite, faded, cue-crossed and never persisted",

@@ -3405,7 +3405,7 @@ decode_editor_stage_preview_document_json(const nlohmann::json& document,
                      {"schema", "environment", "stages", "compositions", "mounts", "animations",
                       "layouts", "shaderMaterials", "sampleTimeMs", "motionTracks", "localization",
                       "typography", "textStylePlayback", "hotspotFocus", "inlineStageRoom",
-                      "roomStageMounts", "controllerResources"},
+                      "roomStageMounts", "controllerResources", "previewInputs"},
                      diagnostics, "/");
     if (!room_stack && document.contains("roomStageMounts"))
         diagnostics.push_back(error("editor_preview.invalid_room_stack",
@@ -3418,6 +3418,38 @@ decode_editor_stage_preview_document_json(const nlohmann::json& document,
     const EditorRuntimeProtocolLimits nested_limits{.max_document_bytes = limits.max_request_bytes,
                                                     .max_string_bytes = limits.max_string_bytes};
     TypedEditorStagePreviewDocument result;
+    if (const auto* inputs = json_access::member(document, "previewInputs")) {
+        const std::string path = "/previewInputs";
+        if (composition_preview || room_stack ||
+            !exact_fields(*inputs, {"modelLayers"}, diagnostics, path)) {
+            diagnostics.push_back(error("editor_preview.invalid_model_audition",
+                                        "Invalid Model audition context.", path));
+        } else if (const auto* layers = json_access::member(*inputs, "modelLayers");
+                   !layers || !layers->is_array() || layers->size() > model_limits::clips) {
+            diagnostics.push_back(error("editor_preview.invalid_model_audition",
+                                        "Invalid Model audition layers.", path));
+        } else {
+            auto& fades = result.model_preview_fades.emplace();
+            for (const auto& layer : *layers) {
+                const auto read = [&](std::string_view key) -> std::optional<std::uint64_t> {
+                    const auto* value = json_access::member(layer, key);
+                    return value ? nonnegative_integer(*value) : std::nullopt;
+                };
+                const auto index = read("layer"), clip = read("clip"), fade = read("fadeMs");
+                if (!exact_fields(layer, {"layer", "clip", "fadeMs"}, diagnostics, path) ||
+                    !index || *index >= model_layer_count || !clip ||
+                    *clip >= model_limits::clips || !fade || *fade > 10000 ||
+                    !fades
+                         .emplace(std::pair{static_cast<std::uint8_t>(*index),
+                                            static_cast<std::uint32_t>(*clip)},
+                                  static_cast<std::uint32_t>(*fade))
+                         .second)
+                    diagnostics.push_back(error("editor_preview.invalid_model_audition",
+                                                "Invalid or duplicate Model audition layer.",
+                                                path));
+            }
+        }
+    }
     if (const auto* playback = json_access::member(document, "textStylePlayback")) {
         if (!playback->is_boolean() || room_stack || composition_preview)
             diagnostics.push_back(error("editor_preview.invalid_text_playback",

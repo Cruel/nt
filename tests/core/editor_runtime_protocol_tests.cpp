@@ -1084,6 +1084,25 @@ TEST_CASE("focused Layout Shader and Stage envelopes preserve kind-specific nati
     auto stage = decode_editor_stage_preview_document_text(stage_request.value().data_json);
     REQUIRE(stage);
     CHECK(stage.value().sample_time_ms == 75);
+    auto audition = stage_data;
+    audition["previewInputs"] = {
+        {"modelLayers", nlohmann::json::array({{{"layer", 1}, {"clip", 0}, {"fadeMs", 250}}})}};
+    auto audition_request =
+        decode_focused_editor_document_request_text(envelope("model-preview", audition).dump());
+    REQUIRE(audition_request);
+    CHECK(audition_request.value().model_adapter);
+    const auto audition_data = decode_editor_stage_preview_document_text(audition.dump());
+    REQUIRE(audition_data);
+    REQUIRE(audition_data.value().model_preview_fades);
+    CHECK(audition_data.value().model_preview_fades->at({1, 0}) == 250);
+    auto invalid_audition = audition;
+    invalid_audition["previewInputs"]["modelLayers"][0]["fadeMs"] = 10001;
+    CHECK_FALSE(decode_editor_stage_preview_document_text(invalid_audition.dump()));
+    invalid_audition = audition;
+    invalid_audition["previewInputs"]["modelLayers"].push_back(
+        invalid_audition["previewInputs"]["modelLayers"][0]);
+    CHECK_FALSE(decode_editor_stage_preview_document_text(invalid_audition.dump()));
+    CHECK_FALSE(decode_editor_stage_preview_document_text(audition.dump(), {}, false, true));
     auto inline_stage = stage_data;
     inline_stage["mounts"][0]["slotId"] = "fixture-record";
     inline_stage["inlineStageRoom"] = "hall";

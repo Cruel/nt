@@ -1836,6 +1836,22 @@ render documents never receive this execution catalog. Its presence alone does
 not mount or tick a Controller.
 
 
+### Declarative Model Asset audition
+
+The source-pinned Model Asset preview accepts optional logical `morphWeights`,
+`nodeVisibility`, and named `layers` in addition to its scene selection. Layers
+declare clip, layer, blend policy, mask, rate, loop mode, pause and optional
+`fadeMs` (0–10000); named layers and the legacy single clip ordinal cannot be
+combined. Native preparation resolves selectors against the same prepared asset
+and scene as the synthetic Model attachment. Only the resolved fade policy
+travels separately in the focused Stage document's `previewInputs.modelLayers`.
+No audition state is written to Project records or Save data.
+
+Live audition publications retain compatible clip phases and use ModelPlayback's
+disposable layer crossfades. A changed asset or scene starts fresh. Fixed-time
+samples instead use the declared clips without transition history, so scrubbing
+is independent of the order of earlier preview requests.
+
 ### Focused Controller playback
 
 Stage, Composition and Room Preview expose an independent Controller toolbar. Edit,

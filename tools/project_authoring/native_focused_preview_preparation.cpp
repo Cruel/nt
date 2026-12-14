@@ -734,8 +734,84 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
                                 {"fovDeg", 50},
                                 {"near", distance / 100},
                                 {"far", distance * 3}}}};
-            const Json object_node{{"id", "object"},
-                                   {"model", {{"asset", {{"$ref", {{"id", options.id}}}}}}}};
+            Json object_node{{"id", "object"},
+                             {"model", {{"asset", {{"$ref", {{"id", options.id}}}}}}}};
+            if (!options.model_preview_inputs.is_null()) {
+                if (!interactive || !options.model_scene ||
+                    !options.model_preview_inputs.is_object())
+                    throw Failure(4, "Model audition requires an interactive source-pinned scene.");
+                auto& attachment = object_node["model"];
+                const auto& inputs = options.model_preview_inputs;
+                for (const auto& [key, value] : inputs.items()) {
+                    if (key == "morphWeights" || key == "nodeVisibility") {
+                        if (!value.is_object() ||
+                            value.size() > (key == "morphWeights" ? 8192u : 512u))
+                            throw Failure(4, "Invalid Model audition override map.");
+                        for (const auto& [selector, sample] : value.items())
+                            if (selector.empty() || selector.size() > 1024 ||
+                                (key == "nodeVisibility"
+                                     ? !sample.is_boolean()
+                                     : !sample.is_number() ||
+                                           !std::isfinite(sample.get<double>()) ||
+                                           sample.get<double>() < -4 || sample.get<double>() > 4))
+                                throw Failure(4, "Invalid Model audition override.");
+                        attachment[key] = value;
+                    } else if (key == "layers") {
+                        if (model_clip || !value.is_array() ||
+                            value.size() > core::model_limits::clips)
+                            throw Failure(
+                                4, "Invalid Model audition layers or conflicting clip ordinal.");
+                        auto clips = Json::array();
+                        for (auto layer : value) {
+                            if (!layer.is_object() || !layer.contains("clip") ||
+                                !layer.at("clip").is_string() ||
+                                layer.at("clip").get_ref<const std::string&>().empty() ||
+                                layer.at("clip").get_ref<const std::string&>().size() > 1024 ||
+                                !layer.contains("layer") ||
+                                !layer.at("layer").is_number_integer() ||
+                                layer.at("layer").get<double>() < 0 ||
+                                layer.at("layer").get<double>() >= core::model_layer_count)
+                                throw Failure(4, "Invalid Model audition layer.");
+                            for (const auto& [field, sample] : layer.items()) {
+                                if (field == "clip" || field == "layer")
+                                    continue;
+                                if (field == "mode" &&
+                                    (sample == "override" || sample == "additive"))
+                                    continue;
+                                if (field == "loopMode" &&
+                                    (sample == "once" || sample == "loop" || sample == "ping-pong"))
+                                    continue;
+                                if (field == "weight" && sample.is_number() &&
+                                    sample.get<double>() >= 0 && sample.get<double>() <= 1)
+                                    continue;
+                                if (field == "rate" && sample.is_number() &&
+                                    sample.get<double>() > 0 && sample.get<double>() <= 64)
+                                    continue;
+                                if (field == "paused" && sample.is_boolean())
+                                    continue;
+                                if (field == "mask" && sample.is_array() &&
+                                    sample.size() <= core::model_limits::scene_nodes &&
+                                    std::ranges::all_of(sample, [](const auto& node) {
+                                        return node.is_string() &&
+                                               !node.template get_ref<const std::string&>()
+                                                    .empty() &&
+                                               node.template get_ref<const std::string&>().size() <=
+                                                   1024;
+                                    }))
+                                    continue;
+                                if (field == "fadeMs" && sample.is_number_integer() &&
+                                    sample.get<double>() >= 0 && sample.get<double>() <= 10000)
+                                    continue;
+                                throw Failure(4, "Invalid Model audition layer field: " + field);
+                            }
+                            layer.erase("fadeMs");
+                            clips.push_back(std::move(layer));
+                        }
+                        attachment["clips"] = std::move(clips);
+                    } else
+                        throw Failure(4, "Unexpected Model audition input: " + key);
+                }
+            }
             project["stages"][local_id] = {
                 {"id", local_id},
                 {"data", {{"space", "world-3d"}, {"nodes", Json::array({camera, object_node})}}}};
@@ -811,6 +887,7 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
                 audition.at("sourceRevision").get<std::string>())
                 throw Failure(4, "Model audition source revision changed.");
         }
+        Json model_preview_fades = Json::array();
         const ModelAttachmentLowerer model_lowerer = [&](const Json& attachment,
                                                          const std::string& path) {
             auto authored = attachment;
@@ -830,6 +907,17 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
             if (standalone_model && model_clip &&
                 path == "/stages/" + local_id + "/data/nodes/@object/model")
                 lowered["clips"] = Json::array({{{"clip", *model_clip}, {"loopMode", "once"}}});
+            if (standalone_model && options.model_preview_inputs.contains("layers") &&
+                path == "/stages/" + local_id + "/data/nodes/@object/model") {
+                const auto& layers = options.model_preview_inputs.at("layers");
+                const auto clips = lowered.value("clips", Json::array());
+                if (clips.size() != layers.size())
+                    throw Failure(4, "Model audition layers were not fully resolved.");
+                for (std::size_t i = 0; i < layers.size(); ++i)
+                    model_preview_fades.push_back({{"layer", layers[i].at("layer")},
+                                                   {"clip", clips[i].at("clip")},
+                                                   {"fadeMs", layers[i].value("fadeMs", 0u)}});
+            }
             return lowered;
         };
         auto spatial = lower_spatial_authoring_project(project, messages, false, model_lowerer);
@@ -1247,6 +1335,8 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
                   {"localization", std::move(compiled_localization)}};
         if (snapshot.inline_stage_origin)
             data["inlineStageRoom"] = snapshot.inline_stage_origin->room;
+        if (standalone_model && !options.model_preview_inputs.is_null())
+            data["previewInputs"] = {{"modelLayers", std::move(model_preview_fades)}};
         if (project.contains("typography"))
             data["typography"] = lower_typography(project.at("typography"));
         if (text_style && interactive && options.text_playback)
@@ -1944,6 +2034,9 @@ nlohmann::json prepare_editor_focused_working(std::string_view request_text)
                     throw Failure(4, "Invalid Model preview clip.");
                 options.model_clip = static_cast<std::uint32_t>(clip);
             }
+            for (const auto* key : {"morphWeights", "nodeVisibility", "layers"})
+                if (inputs.contains(key))
+                    options.model_preview_inputs[key] = inputs.at(key);
         }
         if (inputs.contains("hotspotFocus")) {
             if (options.subject != "stage")

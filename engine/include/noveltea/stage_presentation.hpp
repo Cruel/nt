@@ -181,6 +181,10 @@ struct RealizedStageFrame {
         core::ModelPlayback base;
         std::optional<std::chrono::microseconds> gameplay_start;
         std::optional<std::chrono::microseconds> ambient_start;
+        // Initial settled sample for deterministic scrubbing. Live audition
+        // may carry a previous phase and disposable crossfades in base.
+        std::optional<core::ModelPlayback> audition_initial = std::nullopt;
+        std::optional<core::PreparedModelStaticOccurrence> audition_selection = std::nullopt;
     };
     std::map<core::StageOccurrenceId, FocusedModelPlayback> focused_model_playbacks = {};
     struct CharacterModelPlayback {
@@ -306,10 +310,11 @@ public:
     // currently published catalog. Prepare independently, preserving only
     // compatible playback epochs; publish after the asset transaction commits.
     [[nodiscard]] core::Result<std::unique_ptr<StagePresentationBackend>, core::Diagnostics>
-    prepare_replacement(SpriteResourceResolver& resources,
-                        const core::RuntimePresentationSnapshot& snapshot, Size viewport,
-                        const Admission& admit = {},
-                        std::optional<std::uint64_t> sample_time_ms = std::nullopt);
+    prepare_replacement(
+        SpriteResourceResolver& resources, const core::RuntimePresentationSnapshot& snapshot,
+        Size viewport, const Admission& admit = {},
+        std::optional<std::uint64_t> sample_time_ms = std::nullopt,
+        std::optional<core::ModelPreviewFadePolicy> model_preview_fades = std::nullopt);
     void adopt_replacement(StagePresentationBackend& prepared);
     // Focused-only publication: evaluate new authored transforms using the
     // current frame's leases, without changing its resource generation.
@@ -457,6 +462,7 @@ private:
     bool m_fixed_sample = false;
     bool m_focused_replacement = false;
     bool m_focused_model_live = false;
+    std::optional<core::ModelPreviewFadePolicy> m_model_preview_fades;
     struct ReactiveEpoch {
         core::ReactiveDriver driver;
         core::ReactiveFilterState filter;
