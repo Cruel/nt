@@ -209,7 +209,7 @@ describe('Model occurrence authoring admission', () => {
     expect(() =>
       resolveModelOccurrenceEditor(metadata, bindings, {
         ...placement,
-        textureOverrides: { wood: occurrence.asset },
+        textureOverrides: { wood: { baseColor: occurrence.asset } },
       }),
     ).toThrow(/selector/i);
   });

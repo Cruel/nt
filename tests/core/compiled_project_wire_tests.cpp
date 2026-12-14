@@ -905,7 +905,7 @@ TEST_CASE("Compiled Model attachments validate references and declare only reach
           "roots":[2],"rootTransformMode":"stage-owned","ozzClipCount":0,
           "structureHash":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
           "nodeOverrides":[{"node":3,"position":[4,5,6]}],
-          "textures":[{"slot":0,"image":{"kind":"asset","id":"model-image"}}]},
+          "textures":[{"slot":0,"channel":"baseColor","image":{"kind":"asset","id":"model-image"}}]},
          "inputRegion":{"shape":"box","minimum":[0,0,0],"maximum":[1,1,1]}},
         {"id":"cam","camera":{"projection":"perspective-3d"}}
       ]}

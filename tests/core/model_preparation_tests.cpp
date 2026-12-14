@@ -117,6 +117,9 @@ TEST_CASE("Stage import preserves Model-owned animation and exact nested rest fr
     auto plan = plan_model_stage_import(prepared.value(), request);
     REQUIRE(plan);
     REQUIRE(plan.value().objects.size() == 2);
+    REQUIRE(plan.value().lights.size() == 2);
+    CHECK(plan.value().lights[0].ground_color == "#38322e");
+    CHECK(plan.value().lights[1].rotation_deg == std::array<float, 3>{-35, -45, 0});
     const auto& coupled = plan.value().objects[0];
     CHECK(coupled.roots == std::vector<std::uint32_t>{0, 1});
     CHECK(coupled.mode == ModelRootTransformMode::ModelOwned);
@@ -131,9 +134,11 @@ TEST_CASE("Stage import preserves Model-owned animation and exact nested rest fr
     CHECK(evaluated.value().nodes[0].world[12] == Catch::Approx(12));
     request.mode = ModelStageImportMode::Selected;
     request.selected_nodes = {3};
+    request.seed_default_lights = false;
     plan = plan_model_stage_import(prepared.value(), request);
     REQUIRE(plan);
     REQUIRE(plan.value().objects.size() == 1);
+    CHECK(plan.value().lights.empty());
     const auto& nested = plan.value().objects.front();
     CHECK(nested.mode == ModelRootTransformMode::StageOwned);
     CHECK(*local_matrix(nested.transform) ==
@@ -295,6 +300,38 @@ TEST_CASE("Host model preparation rejects over-budget and unsupported geometry",
     source["accessors"][0]["count"] = 3;
     source["meshes"][0]["primitives"][0]["mode"] = 1;
     CHECK_FALSE(fixture.prepare(source));
+}
+
+TEST_CASE("Host model preparation splits flat normal seams and supplies fallback tangents",
+          "[model]")
+{
+    Fixture fixture;
+    auto source = basic();
+    source["nodes"][0]["mesh"] = 0;
+    source["buffers"] = Json::parse(R"([{"uri":"data.bin","byteLength":48}])");
+    source["bufferViews"] = Json::parse(R"([{"buffer":0,"byteLength":48}])");
+    source["accessors"] = Json::parse(R"([{"bufferView":0,"componentType":5126,
+        "count":4,"type":"VEC3","min":[0,0,0],"max":[1,1,1]}])");
+    source["meshes"] = Json::parse(R"([{"primitives":[{"attributes":{"POSITION":0},"mode":6}]}])");
+    fixture.write("data.bin", float_bytes({0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1}));
+    const auto prepared = fixture.prepare(source);
+    REQUIRE(prepared);
+    const auto& primitive = prepared.value().model.meshes[0].primitives[0];
+    REQUIRE(primitive.vertices.size() == 6);
+    REQUIRE(primitive.indices.size() == 6);
+    for (std::size_t i = 0; i < 3; ++i)
+        CHECK(primitive.vertices[primitive.indices[i]].normal == std::array<float, 3>{0, 0, 1});
+    for (std::size_t i = 3; i < 6; ++i)
+        CHECK(primitive.vertices[primitive.indices[i]].normal == std::array<float, 3>{1, 0, 0});
+    for (const auto& vertex : primitive.vertices) {
+        const auto& n = vertex.normal;
+        const auto& t = vertex.tangent;
+        CHECK(n[0] * t[0] + n[1] * t[1] + n[2] * t[2] == Catch::Approx(0));
+        CHECK(t[0] * t[0] + t[1] * t[1] + t[2] * t[2] == Catch::Approx(1));
+        CHECK(t[3] == 1);
+    }
+    REQUIRE(primitive.material);
+    CHECK(prepared.value().model.materials[*primitive.material].name == "default-material");
 }
 
 TEST_CASE("Sparse position accessors and triangle fans normalize to indexed triangles", "[model]")
@@ -532,4 +569,45 @@ TEST_CASE("Model texture slot and source byte budgets fail closed", "[model]")
     const auto oversized = prepare_model_source(fixture.root / "oversize.gltf", fixture.root);
     REQUIRE_FALSE(oversized);
     CHECK(oversized.error().code == "model.budget_exceeded");
+}
+
+TEST_CASE("Host model preparation preserves PBR channels and emissive strength", "[model]")
+{
+    Fixture fixture;
+    auto source = basic();
+    source["images"] = Json::array(
+        {{{"uri",
+           "data:image/"
+           "png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/"
+           "iZk9HQAAAABJRU5ErkJggg=="}}});
+    source["textures"] = Json::array({{{"source", 0}}});
+    source["extensionsUsed"] = {"KHR_materials_emissive_strength", "KHR_texture_transform"};
+    source["extensionsRequired"] = {"KHR_materials_emissive_strength"};
+    source["materials"] = Json::parse(R"([{
+      "name":"Metal", "pbrMetallicRoughness":{
+        "metallicFactor":0.25,"roughnessFactor":0.75,
+        "baseColorTexture":{"index":0,"extensions":{"KHR_texture_transform":{"offset":[0.1,0.2]}}},
+        "metallicRoughnessTexture":{"index":0}},
+      "normalTexture":{"index":0,"scale":2},
+      "occlusionTexture":{"index":0,"strength":0.5},
+      "emissiveTexture":{"index":0},"emissiveFactor":[0.5,0.25,0],
+      "extensions":{"KHR_materials_emissive_strength":{"emissiveStrength":4}}}])");
+    const auto result = fixture.prepare(source);
+    REQUIRE(result);
+    const auto& material = result.value().model.materials[0];
+    CHECK_FALSE(material.unlit);
+    CHECK(material.metallic_factor == 0.25f);
+    CHECK(material.roughness_factor == 0.75f);
+    CHECK(material.normal_scale == 2);
+    CHECK(material.occlusion_strength == 0.5f);
+    CHECK(material.emissive_factor == std::array<float, 3>{2, 1, 0});
+    for (const auto channel : model_texture_channels) {
+        REQUIRE(material.texture(channel));
+        CHECK(material.texture(channel)->image == 0);
+    }
+    CHECK(material.base_color_texture->offset == std::array<float, 2>{0.1f, 0.2f});
+    source["materials"][0]["normalTexture"]["texCoord"] = 1;
+    const auto invalid = fixture.prepare(source);
+    REQUIRE_FALSE(invalid);
+    CHECK(invalid.error().code == "model.texture_texcoord");
 }

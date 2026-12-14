@@ -2487,6 +2487,10 @@ int gltf_stage_import(const Arguments& args)
             request[flag == "--dry-run" ? "dryRun" : "importCameras"] = flag == "--dry-run";
             continue;
         }
+        if (flag == "--no-default-lights") {
+            request["seedDefaultLights"] = false;
+            continue;
+        }
         if (flag != "--mode" && flag != "--scene" && flag != "--node" && flag != "--exclude-clip" &&
             flag != "--source-revision" && flag != "--camera" && flag != "--scene-index")
             throw std::invalid_argument("Unknown Stage import option: " + flag);

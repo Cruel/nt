@@ -6043,7 +6043,10 @@ bool EngineTooling::observe_smoke_models(const Engine& engine, std::uint32_t tic
             }
             for (const auto& [slot, texture] : resource->second.textures) {
                 const auto& paint = texture.asset();
-                Json item = {{"slot", slot}, {"path", paint.path}, {"handle", paint.handle}};
+                Json item = {{"slot", slot.material},
+                             {"channel", core::model_texture_channel_name(slot.channel)},
+                             {"path", paint.path},
+                             {"handle", paint.handle}};
                 if (paint.model_sampling) {
                     item["wrapU"] = static_cast<unsigned>(paint.model_sampling->wrap_u);
                     item["colorSpace"] = static_cast<unsigned>(paint.model_sampling->color_space);

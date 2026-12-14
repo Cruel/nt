@@ -641,10 +641,33 @@ void analyze_controller_calls(SourceAnalysis& output, const std::vector<Token>& 
         } else if (method == "spawn_model") {
             extract("asset", "models");
             output.controller_requires_spatial_3d = true;
+            const auto channels = [&](Argument value) {
+                for (const auto& [channel, image] : controller_named_fields(tokens, value))
+                    if (channel == "baseColor" || channel == "metallicRoughness" ||
+                        channel == "normal" || channel == "occlusion" || channel == "emissive")
+                        if (const auto index = literal(image))
+                            add("images", *index);
+            };
             if (const auto found = fields.find("textureOverrides"); found != fields.end())
                 for (const auto& [_, value] : controller_named_fields(tokens, found->second))
-                    if (const auto index = literal(value))
-                        add("images", *index);
+                    channels(value);
+            if (const auto found = fields.find("materialOverrides"); found != fields.end())
+                for (const auto& [_, value] : controller_named_fields(tokens, found->second)) {
+                    const auto app = controller_named_fields(tokens, value);
+                    if (const auto material = app.find("material"); material != app.end())
+                        if (const auto index = literal(material->second))
+                            add("materials", *index);
+                    if (const auto textures = app.find("textureOverrides"); textures != app.end())
+                        channels(textures->second);
+                    if (const auto textures = app.find("textures"); textures != app.end())
+                        for (const auto& [_, texture] :
+                             controller_named_fields(tokens, textures->second)) {
+                            const auto fields = controller_named_fields(tokens, texture);
+                            if (const auto source = fields.find("source"); source != fields.end())
+                                if (const auto index = literal(source->second))
+                                    add("images", *index);
+                        }
+                }
         } else {
             extract("asset", "audio");
         }

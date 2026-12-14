@@ -16,7 +16,7 @@ type Selector = { name: string; occurrence?: number };
 type Target =
   | { kind: 'node'; scene: Selector; path: Selector[] }
   | { kind: 'clip'; clip: Selector }
-  | { kind: 'texture'; material: Selector };
+  | { kind: 'material'; sourceMaterial: Selector };
 
 export interface ModelBindingTarget {
   id: string;
@@ -65,13 +65,12 @@ export function modelBindingTargets(model: ModelInspectionMetadata): ModelBindin
       target: { kind: 'clip', clip },
     });
   }
-  for (const [index, material] of model.materials.entries()) {
-    if (!material.baseColorTexture) continue;
+  for (const [index] of model.materials.entries()) {
     const selected = selector(model.materials, index);
     targets.push({
-      id: `texture:${index}`,
+      id: `material:${index}`,
       label: selectorLabel(selected),
-      target: { kind: 'texture', material: selected },
+      target: { kind: 'material', sourceMaterial: selected },
     });
   }
   return targets;
@@ -89,14 +88,16 @@ export function bindingForTarget(
       ? [value.scene, ...value.path]
       : value.kind === 'clip'
         ? [value.clip]
-        : [value.material];
+        : [value.sourceMaterial];
   const pin = selectors.some((part) => part.occurrence !== undefined) ? { sourceRevision } : {};
   return {
     ...value,
     bindingKey,
     ...pin,
-    ...(value.kind === 'texture' && imageId
-      ? { image: { $ref: { collection: 'assets' as const, id: imageId } } }
+    ...(value.kind === 'material' && imageId
+      ? {
+          textureOverrides: { baseColor: { $ref: { collection: 'assets' as const, id: imageId } } },
+        }
       : {}),
   };
 }

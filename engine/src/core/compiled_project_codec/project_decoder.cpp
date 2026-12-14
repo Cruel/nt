@@ -992,7 +992,8 @@ std::optional<MaterialInterfaceResource>
 detail::decode_material_interface(Decoder& decoder, const nlohmann::json& item,
                                   const std::string& pointer)
 {
-    if (!decoder.object(item, pointer, {"id", "parameters", "role", "textureAssets"}))
+    if (!decoder.object(item, pointer,
+                        {"id", "parameters", "role", "textureAssets", "modelTextureChannels"}))
         return std::nullopt;
     const auto* id_value = decoder.member(item, "id", pointer);
     const auto* role_value = decoder.member(item, "role", pointer);
@@ -1074,9 +1075,30 @@ detail::decode_material_interface(Decoder& decoder, const nlohmann::json& item,
             return std::nullopt;
         textures = std::move(*decoded);
     }
+    std::optional<std::vector<ModelTextureChannel>> channels;
+    if (const auto it = item.find("modelTextureChannels"); it != item.end()) {
+        channels = decoder.array<ModelTextureChannel>(
+            *it, pointer_child(pointer, "modelTextureChannels"),
+            [&](const nlohmann::json& value, const std::string& path) {
+                return decoder.enumeration<ModelTextureChannel>(
+                    value, path,
+                    {{"baseColor", ModelTextureChannel::BaseColor},
+                     {"metallicRoughness", ModelTextureChannel::MetallicRoughness},
+                     {"normal", ModelTextureChannel::Normal},
+                     {"occlusion", ModelTextureChannel::Occlusion},
+                     {"emissive", ModelTextureChannel::Emissive}});
+            });
+        if (!channels || role != MaterialRole::Engine3D ||
+            std::set(channels->begin(), channels->end()).size() != channels->size()) {
+            decoder.error(k_code_type, "Invalid Engine3D Model texture channel contract.",
+                          pointer_child(pointer, "modelTextureChannels"));
+            return std::nullopt;
+        }
+    }
     return id && role && parameters
-               ? std::optional<MaterialInterfaceResource>(MaterialInterfaceResource{
-                     std::move(*id), *role, std::move(*parameters), std::move(textures)})
+               ? std::optional<MaterialInterfaceResource>(
+                     MaterialInterfaceResource{std::move(*id), *role, std::move(*parameters),
+                                               std::move(textures), std::move(channels)})
                : std::nullopt;
 }
 

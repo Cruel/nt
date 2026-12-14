@@ -169,11 +169,11 @@ data:
   imageMetadata: null
   modelBindings:
     - {bindingKey: door-node, kind: node, scene: {name: Main}, path: [{name: Door}]}
-    - {bindingKey: paint, kind: texture, material: {name: Paint}, image: binding-image}
+    - {bindingKey: paint, kind: material, sourceMaterial: {name: Paint}, textureOverrides: {baseColor: binding-image}}
 """, encoding="utf-8")
         helper.write_text('return function(ctx) ctx:spawn_model({asset="door", '
                           'scene="Main", roots={"door-node"}, '
-                          'textureOverrides={paint="controller-image"}}) end\n',
+                          'textureOverrides={paint={baseColor="controller-image"}}}) end\n',
                           encoding="utf-8")
         invoke("validate")
         if "--package" in sys.argv[3:]:
@@ -187,7 +187,7 @@ data:
             scene = asset["modelSpawn"]["scenes"][0]
             assert scene["model"]["activeNodeCount"] == 2
             assert scene["rootKeys"]["door-node"] == 0 and scene["textureKeys"]["paint"] == 0
-            assert scene["model"]["textures"] == [{"slot": 0, "image": {
+            assert scene["model"]["textures"] == [{"slot": 0, "channel": "baseColor", "image": {
                 "kind": "asset", "id": "binding-image"}}]
             assert {"assets/.prepared-models/door/model.ntpm",
                     "assets/images/binding-image.png", "assets/images/controller-image.png"} <= paths

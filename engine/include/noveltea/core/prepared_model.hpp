@@ -5,11 +5,13 @@
 
 #include <array>
 #include <cstddef>
+#include <compare>
 #include <cstdint>
 #include <map>
 #include <optional>
 #include <span>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace noveltea::core {
@@ -32,6 +34,7 @@ inline constexpr std::uint32_t texture_slots = 64;
 struct PreparedModelVertex {
     std::array<float, 3> position{};
     std::array<float, 3> normal{};
+    std::array<float, 4> tangent{1, 0, 0, 1};
     std::array<float, 2> uv{};
     std::array<float, 4> color{1, 1, 1, 1};
     bool operator==(const PreparedModelVertex&) const = default;
@@ -88,6 +91,55 @@ struct PreparedModelTextureSlot {
     bool operator==(const PreparedModelTextureSlot&) const = default;
 };
 
+enum class ModelTextureChannel : std::uint8_t {
+    BaseColor,
+    MetallicRoughness,
+    Normal,
+    Occlusion,
+    Emissive
+};
+
+inline constexpr std::array model_texture_channels{
+    ModelTextureChannel::BaseColor, ModelTextureChannel::MetallicRoughness,
+    ModelTextureChannel::Normal, ModelTextureChannel::Occlusion, ModelTextureChannel::Emissive};
+
+struct ModelTextureKey {
+    std::uint32_t material;
+    ModelTextureChannel channel = ModelTextureChannel::BaseColor;
+    constexpr ModelTextureKey(std::uint32_t slot,
+                              ModelTextureChannel semantic = ModelTextureChannel::BaseColor)
+        : material(slot), channel(semantic)
+    {
+    }
+    auto operator<=>(const ModelTextureKey&) const = default;
+};
+
+[[nodiscard]] constexpr std::string_view model_texture_channel_name(ModelTextureChannel channel)
+{
+    switch (channel) {
+    case ModelTextureChannel::BaseColor:
+        return "baseColor";
+    case ModelTextureChannel::MetallicRoughness:
+        return "metallicRoughness";
+    case ModelTextureChannel::Normal:
+        return "normal";
+    case ModelTextureChannel::Occlusion:
+        return "occlusion";
+    case ModelTextureChannel::Emissive:
+        return "emissive";
+    }
+    return {};
+}
+
+[[nodiscard]] constexpr std::optional<ModelTextureChannel>
+parse_model_texture_channel(std::string_view name)
+{
+    for (auto channel : model_texture_channels)
+        if (model_texture_channel_name(channel) == name)
+            return channel;
+    return std::nullopt;
+}
+
 struct PreparedModelMaterial {
     std::string name;
     std::array<float, 4> base_color{1, 1, 1, 1};
@@ -95,10 +147,33 @@ struct PreparedModelMaterial {
     float alpha_cutoff = 0.5f;
     bool double_sided = false;
     std::optional<PreparedModelTextureSlot> base_color_texture;
+    bool unlit = false;
+    float metallic_factor = 1;
+    float roughness_factor = 1;
+    float normal_scale = 1;
+    float occlusion_strength = 1;
+    std::array<float, 3> emissive_factor{};
+    std::optional<PreparedModelTextureSlot> metallic_roughness_texture = std::nullopt;
+    std::optional<PreparedModelTextureSlot> normal_texture = std::nullopt;
+    std::optional<PreparedModelTextureSlot> occlusion_texture = std::nullopt;
+    std::optional<PreparedModelTextureSlot> emissive_texture = std::nullopt;
+
+    static constexpr std::array texture_members{
+        &PreparedModelMaterial::base_color_texture,
+        &PreparedModelMaterial::metallic_roughness_texture, &PreparedModelMaterial::normal_texture,
+        &PreparedModelMaterial::occlusion_texture, &PreparedModelMaterial::emissive_texture};
+    [[nodiscard]] auto& texture(ModelTextureChannel channel)
+    {
+        return this->*texture_members[static_cast<std::size_t>(channel)];
+    }
+    [[nodiscard]] const auto& texture(ModelTextureChannel channel) const
+    {
+        return this->*texture_members[static_cast<std::size_t>(channel)];
+    }
     bool operator==(const PreparedModelMaterial&) const = default;
 };
 
-// Encoded image data is independent of vertex/index data. Base-color slots are sRGB.
+// Encoded image data is independent of vertex/index data and semantic color space.
 struct PreparedModelImage {
     std::string mime_type;
     std::uint32_t width, height;

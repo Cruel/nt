@@ -131,10 +131,18 @@ struct Mesh {
 // Host-resolved Model occurrence. Asset identity remains logical; all model
 // selectors are indices into the pinned Prepared Model, with optional host-resolved
 // binding/name maps and playback catalog metadata for headless runtime evaluation.
+struct ModelMaterialOverride {
+    std::optional<compiled::MaterialApplication> application;
+    std::optional<ModelAlphaMode> alpha_mode;
+    std::optional<float> alpha_cutoff;
+    std::optional<bool> double_sided;
+    bool operator==(const ModelMaterialOverride&) const = default;
+};
+
 struct Model {
     AssetId asset;
     PreparedModelStaticOccurrence occurrence;
-    std::map<std::uint32_t, AssetId> textures;
+    std::map<ModelTextureKey, AssetId> textures;
     std::vector<std::uint32_t> excluded_clips;
     std::uint32_t ozz_clip_count = 0;
     std::string structure_hash{};
@@ -152,6 +160,7 @@ struct Model {
     bool explicit_cast_shadows = false;
     std::map<std::uint32_t, bool> node_visibility = {};
     std::map<std::string, double> morph_weights = {};
+    std::map<std::uint32_t, ModelMaterialOverride> material_overrides = {};
 
     [[nodiscard]] ModelPlaybackCatalog effective_playback_catalog() const
     {
@@ -195,6 +204,7 @@ struct ModelSpawnScene {
     std::map<std::string, std::uint32_t> root_keys;
     std::map<std::uint32_t, std::string> node_names = {};
     std::map<std::string, std::uint32_t> node_bindings = {};
+    std::set<std::uint32_t> unlit_materials = {};
 };
 struct ModelSpawnCatalog {
     std::optional<std::uint32_t> default_scene;
@@ -202,11 +212,27 @@ struct ModelSpawnCatalog {
     std::string source_revision;
 };
 
+using NamedModelTextures = std::map<std::string, std::map<ModelTextureChannel, AssetId>>;
+struct ModelSpawnMaterialOverride {
+    std::optional<MaterialId> material;
+    std::vector<compiled::MaterialApplicationParameterOverride> parameters;
+    std::vector<compiled::MaterialApplicationTextureOverride> textures;
+    std::optional<ModelAlphaMode> alpha_mode;
+    std::optional<float> alpha_cutoff;
+    std::optional<bool> double_sided;
+};
+using NamedModelMaterials = std::map<std::string, ModelSpawnMaterialOverride>;
+
+[[nodiscard]] Result<void, Diagnostics>
+validate_model_slot_application(const Model& model, std::uint32_t slot,
+                                const compiled::MaterialInterfaceResource* interface);
+
 [[nodiscard]] Result<Model, Diagnostics>
 select_spawn_model(const ModelSpawnCatalog& catalog, std::optional<std::string_view> scene,
                    const std::optional<std::vector<std::string>>& roots,
-                   const std::map<std::string, AssetId>& textures,
-                   const std::optional<ModelSceneOrdinal>& ordinal = {});
+                   const NamedModelTextures& textures,
+                   const std::optional<ModelSceneOrdinal>& ordinal = {},
+                   const NamedModelMaterials& material_overrides = {});
 
 // All durable playback entrypoints share selector resolution and arbitration.
 struct ModelPoseInputs;

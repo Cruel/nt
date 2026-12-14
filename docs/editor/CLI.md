@@ -251,7 +251,7 @@ noveltea localization review <locale> <message-id>... [--dry-run]
 noveltea usages <collection> <id>
 noveltea asset audit
 noveltea asset import <path>... [--dry-run]
-noveltea stage import-gltf <asset-id> <stage-id> [--mode top-level|whole-scene|selected] [--scene <name> | --scene-index <index>] [--node <index>]... [--exclude-clip <index>]... [--source-revision <hash>] [--camera <node-index>] [--no-cameras] [--dry-run]
+noveltea stage import-gltf <asset-id> <stage-id> [--mode top-level|whole-scene|selected] [--scene <name> | --scene-index <index>] [--node <index>]... [--exclude-clip <index>]... [--source-revision <hash>] [--camera <node-index>] [--no-cameras] [--no-default-lights] [--dry-run]
 noveltea entity create <collection> <id> [--dry-run]
 noveltea entity rename <collection> <old-id> <new-id> [--dry-run] [--allow-possible-source-references]
 noveltea entity delete <collection> <id> [--dry-run] [--force] [--allow-possible-source-references]
@@ -315,7 +315,9 @@ cannot silently change the selected scene. If a selected subtree splits an anima
 accept the omission with `--exclude-clip`. Commit requests with node, clip, or
 camera indices require `--source-revision` from inspection. The first imported
 camera is primary unless `--camera` selects another; `--no-cameras` generates
-a framing camera. `--dry-run --json` returns the proposed Stage, bindings,
+a framing camera. All import modes seed the same editable hemisphere and
+directional lights as a new 3D World Stage; use `--no-default-lights` to leave
+the Stage unlit. `--dry-run --json` returns the proposed Stage, bindings,
 revision and warnings without writing records. The operation refuses existing
 Stage IDs and does not regenerate Stages on later Model re-exports.
 

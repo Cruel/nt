@@ -163,7 +163,8 @@ std::optional<Model> decode_model(Decoder& decoder, const Json& value, const std
                         {"asset", "scene", "roots", "rootTransformMode", "nodeOverrides",
                          "textures", "excludedClips", "ozzClipCount", "structureHash",
                          "playbackCatalog", "clips", "clipKeys", "nodeKeys", "activeNodeCount",
-                         "castShadows", "receiveShadows", "nodeVisibility", "morphWeights"}))
+                         "castShadows", "receiveShadows", "nodeVisibility", "morphWeights",
+                         "materialOverrides"}))
         return std::nullopt;
     auto asset = reference_field<AssetId>(decoder, value, path, "asset", "asset", true);
     const auto* scene_value = decoder.member(value, "scene", path);
@@ -269,15 +270,66 @@ std::optional<Model> decode_model(Decoder& decoder, const Json& value, const std
             for (std::size_t i = 0; i < textures->size(); ++i) {
                 const auto& item = (*textures)[i];
                 const auto entry = pointer_index(p, i);
-                if (!decoder.object(item, entry, {"slot", "image"}))
+                if (!decoder.object(item, entry, {"slot", "channel", "image"}))
                     continue;
                 const auto* slot = decoder.member(item, "slot", entry);
+                const auto* semantic = decoder.member(item, "channel", entry);
+                const auto name = semantic
+                                      ? decoder.string(*semantic, pointer_child(entry, "channel"))
+                                      : std::nullopt;
+                const auto channel = name ? parse_model_texture_channel(*name) : std::nullopt;
+                if (!channel)
+                    decoder.error(k_code_type, "Invalid Model texture channel.",
+                                  pointer_child(entry, "channel"));
                 auto image = reference_field<AssetId>(decoder, item, entry, "image", "asset", true);
                 const auto index = slot ? decoder.unsigned_integer<std::uint32_t>(
                                               *slot, pointer_child(entry, "slot"))
                                         : std::nullopt;
-                if (index && image && !result.textures.emplace(*index, *image).second)
+                if (index && image && channel &&
+                    !result.textures.emplace(ModelTextureKey{*index, *channel}, *image).second)
                     decoder.error(k_code_duplicate, "Duplicate resolved Model texture slot.",
+                                  entry);
+            }
+    }
+    if (const auto* overrides = field(value, "materialOverrides")) {
+        const auto p = pointer_child(path, "materialOverrides");
+        if (!overrides->is_array() || overrides->size() > model_limits::texture_slots)
+            decoder.error(k_code_type, "Invalid Model material override list size.", p);
+        else
+            for (std::size_t i = 0; i < overrides->size(); ++i) {
+                const auto& item = (*overrides)[i];
+                const auto entry = pointer_index(p, i);
+                if (!decoder.object(
+                        item, entry,
+                        {"slot", "materialApplication", "alphaMode", "alphaCutoff", "doubleSided"}))
+                    continue;
+                const auto* raw_slot = decoder.member(item, "slot", entry);
+                const auto slot = raw_slot ? decoder.unsigned_integer<std::uint32_t>(
+                                                 *raw_slot, pointer_child(entry, "slot"))
+                                           : std::nullopt;
+                ModelMaterialOverride override;
+                if (const auto* app = field(item, "materialApplication"))
+                    override.application = decode_material_application(
+                        decoder, *app, pointer_child(entry, "materialApplication"));
+                if (const auto* mode = field(item, "alphaMode"))
+                    override.alpha_mode = decoder.enumeration<ModelAlphaMode>(
+                        *mode, pointer_child(entry, "alphaMode"),
+                        {{"opaque", ModelAlphaMode::Opaque},
+                         {"mask", ModelAlphaMode::Mask},
+                         {"blend", ModelAlphaMode::Blend}});
+                if (const auto* cutoff = field(item, "alphaCutoff")) {
+                    const auto n = number(decoder, *cutoff, pointer_child(entry, "alphaCutoff"));
+                    if (n < 0 || n > 1)
+                        decoder.error(k_code_number, "Invalid Model alpha cutoff.",
+                                      pointer_child(entry, "alphaCutoff"));
+                    else
+                        override.alpha_cutoff = n;
+                }
+                if (field(item, "doubleSided"))
+                    override.double_sided =
+                        boolean_field(decoder, item, entry, "doubleSided", false);
+                if (slot && !result.material_overrides.emplace(*slot, std::move(override)).second)
+                    decoder.error(k_code_duplicate, "Duplicate resolved Model material slot.",
                                   entry);
             }
     }
@@ -2415,7 +2467,7 @@ std::shared_ptr<const ModelSpawnCatalog> decode_model_spawn_catalog(Decoder& dec
         const auto p = pointer_child(pointer_child(path, "scenes"), std::to_string(i));
         if (!decoder.object(wire, p,
                             {"name", "model", "roots", "nodeMaterials", "rootKeys", "textureKeys",
-                             "nodeBindings"}))
+                             "nodeBindings", "unlitMaterials"}))
             return invalid();
         const auto* name_wire = decoder.member(wire, "name", p);
         const auto* model_wire = decoder.member(wire, "model", p);
@@ -2487,6 +2539,27 @@ std::shared_ptr<const ModelSpawnCatalog> decode_model_spawn_catalog(Decoder& dec
             return invalid();
         if (wire.contains("nodeBindings") && !key_map("nodeBindings", scene.node_bindings, true))
             return invalid();
+        const auto* unlit = decoder.member(wire, "unlitMaterials", p);
+        if (!unlit || !unlit->is_array())
+            return invalid();
+        for (const auto& item : *unlit) {
+            const auto index =
+                decoder.unsigned_integer<std::uint32_t>(item, pointer_child(p, "unlitMaterials"));
+            if (!index || !scene.unlit_materials.insert(*index).second ||
+                std::ranges::none_of(scene.node_materials, [&](const auto& entry) {
+                    return std::ranges::find(entry.second, *index) != entry.second.end();
+                }))
+                return invalid();
+        }
+        for (const auto& [key, image] : scene.model.textures) {
+            (void)image;
+            const auto replacement = scene.model.material_overrides.find(key.material);
+            if (scene.unlit_materials.contains(key.material) &&
+                key.channel != ModelTextureChannel::BaseColor &&
+                (replacement == scene.model.material_overrides.end() ||
+                 !replacement->second.application))
+                return invalid();
+        }
         if (!scene.node_names.empty() && scene.node_names.size() != scene.node_materials.size())
             return invalid();
         if (!catalog.scenes.empty() &&
@@ -2497,7 +2570,8 @@ std::shared_ptr<const ModelSpawnCatalog> decode_model_spawn_catalog(Decoder& dec
         ModelSpawnCatalog probe{0, {scene}, catalog.source_revision};
         auto selection = select_spawn_model(probe, std::nullopt, std::nullopt, {});
         if (!selection || selection.value().active_node_count != scene.model.active_node_count ||
-            selection.value().textures != scene.model.textures)
+            selection.value().textures != scene.model.textures ||
+            selection.value().material_overrides != scene.model.material_overrides)
             return invalid();
         catalog.scenes.push_back(std::move(scene));
     }

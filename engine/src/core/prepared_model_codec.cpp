@@ -16,8 +16,8 @@
 
 namespace noveltea::core {
 namespace {
-constexpr std::uint32_t magic = 0x4d50544e;           // NTPM in little endian
-constexpr std::uint32_t rest_trs_layout = 0x5352544e; // NTRS in little endian
+constexpr std::uint32_t magic = 0x4d50544e;      // NTPM in little endian
+constexpr std::uint32_t pbr_layout = 0x5242504e; // NPBR in little endian
 constexpr auto absent = std::numeric_limits<std::uint32_t>::max();
 constexpr std::size_t max_artifact_bytes = prepared_model_max_artifact_bytes;
 
@@ -149,20 +149,34 @@ template<class E> bool valid_enum(E value, E last)
     return static_cast<unsigned>(value) <= static_cast<unsigned>(last);
 }
 
-bool valid_material(const PreparedModelMaterial& material, std::size_t image_count)
+bool valid_material(const PreparedModelMaterial& material, std::size_t image_count,
+                    std::size_t& slots)
 {
+    const auto unit = [](float value) { return value >= 0 && value <= 1; };
     if (!finite(material.base_color) || !std::isfinite(material.alpha_cutoff) ||
-        !valid_enum(material.alpha_mode, ModelAlphaMode::Blend))
+        !valid_enum(material.alpha_mode, ModelAlphaMode::Blend) || material.alpha_cutoff < 0 ||
+        !std::all_of(material.base_color.begin(), material.base_color.end(), unit) ||
+        !unit(material.metallic_factor) || !unit(material.roughness_factor) ||
+        !unit(material.occlusion_strength) || !std::isfinite(material.normal_scale) ||
+        !finite(material.emissive_factor) ||
+        std::any_of(material.emissive_factor.begin(), material.emissive_factor.end(),
+                    [](float value) { return value < 0; }))
         return false;
-    if (!material.base_color_texture)
-        return true;
-    const auto& slot = *material.base_color_texture;
-    return slot.image < image_count && valid_enum(slot.wrap_u, ModelWrap::MirroredRepeat) &&
-           valid_enum(slot.wrap_v, ModelWrap::MirroredRepeat) &&
-           valid_enum(slot.min_filter, ModelFilter::Linear) &&
-           valid_enum(slot.mag_filter, ModelFilter::Linear) &&
-           valid_enum(slot.mip_filter, ModelMipFilter::Linear) && finite(slot.offset) &&
-           finite(slot.scale) && std::isfinite(slot.rotation);
+    for (const auto channel : model_texture_channels) {
+        const auto& texture = material.texture(channel);
+        if (!texture)
+            continue;
+        const auto& slot = *texture;
+        if (++slots > model_limits::texture_slots || slot.image >= image_count ||
+            !valid_enum(slot.wrap_u, ModelWrap::MirroredRepeat) ||
+            !valid_enum(slot.wrap_v, ModelWrap::MirroredRepeat) ||
+            !valid_enum(slot.min_filter, ModelFilter::Linear) ||
+            !valid_enum(slot.mag_filter, ModelFilter::Linear) ||
+            !valid_enum(slot.mip_filter, ModelMipFilter::Linear) || !finite(slot.offset) ||
+            !finite(slot.scale) || !std::isfinite(slot.rotation))
+            return false;
+    }
+    return true;
 }
 
 // Check the tree without recursion, including nodes outside the selected scenes.
@@ -265,7 +279,8 @@ bool valid_model(const PreparedModel& model)
             vertices += primitive.vertices.size();
             indices += primitive.indices.size();
             for (const auto& vertex : primitive.vertices) {
-                if (!finite(vertex.position) || !finite(vertex.normal) || !finite(vertex.uv) ||
+                if (!finite(vertex.position) || !finite(vertex.normal) || !finite(vertex.tangent) ||
+                    (vertex.tangent[3] != 1 && vertex.tangent[3] != -1) || !finite(vertex.uv) ||
                     !finite(vertex.color))
                     return false;
             }
@@ -275,9 +290,7 @@ bool valid_model(const PreparedModel& model)
         }
     }
     for (const auto& material : model.materials) {
-        if (!valid_utf8(material.name) || !valid_material(material, model.images.size()))
-            return false;
-        if (material.base_color_texture && ++slots > model_limits::texture_slots)
+        if (!valid_utf8(material.name) || !valid_material(material, model.images.size(), slots))
             return false;
     }
     for (const auto& image : model.images) {
@@ -440,7 +453,7 @@ DiagnosticResult<std::vector<std::byte>> encode_prepared_model(const PreparedMod
     Writer writer;
     writer.word(magic);
     writer.word(prepared_model_version);
-    writer.word(rest_trs_layout);
+    writer.word(pbr_layout);
     writer.optional(model.default_scene);
     writer.size(model.scenes.size());
     for (const auto& scene : model.scenes) {
@@ -470,6 +483,7 @@ DiagnosticResult<std::vector<std::byte>> encode_prepared_model(const PreparedMod
             for (const auto& vertex : primitive.vertices) {
                 writer.numbers(vertex.position);
                 writer.numbers(vertex.normal);
+                writer.numbers(vertex.tangent);
                 writer.numbers(vertex.uv);
                 writer.numbers(vertex.color);
             }
@@ -483,9 +497,18 @@ DiagnosticResult<std::vector<std::byte>> encode_prepared_model(const PreparedMod
         writer.word(static_cast<std::uint32_t>(material.alpha_mode));
         writer.number(material.alpha_cutoff);
         writer.word(material.double_sided);
-        writer.word(material.base_color_texture.has_value());
-        if (material.base_color_texture) {
-            const auto& slot = *material.base_color_texture;
+        writer.word(material.unlit);
+        writer.number(material.metallic_factor);
+        writer.number(material.roughness_factor);
+        writer.number(material.normal_scale);
+        writer.number(material.occlusion_strength);
+        writer.numbers(material.emissive_factor);
+        for (const auto channel : model_texture_channels) {
+            const auto& texture = material.texture(channel);
+            writer.word(texture.has_value());
+            if (!texture)
+                continue;
+            const auto& slot = *texture;
             writer.word(slot.image);
             writer.word(static_cast<std::uint32_t>(slot.wrap_u));
             writer.word(static_cast<std::uint32_t>(slot.wrap_v));
@@ -518,7 +541,7 @@ DiagnosticResult<PreparedModel> decode_prepared_model(std::span<const std::byte>
         return Output::failure(malformed("Prepared model exceeds artifact byte budget."));
     Reader reader(bytes);
     if (reader.word() != magic || reader.word() != prepared_model_version ||
-        reader.word() != rest_trs_layout)
+        reader.word() != pbr_layout)
         return Output::failure(malformed("Invalid prepared model magic, version or layout."));
     PreparedModel model;
     model.default_scene = reader.optional();
@@ -553,20 +576,21 @@ DiagnosticResult<PreparedModel> decode_prepared_model(std::span<const std::byte>
     std::size_t remaining_vertices = model_limits::vertices;
     std::size_t remaining_indices = model_limits::indices;
     // Every mesh has at least one nonempty primitive.
-    const auto meshes = reader.count(4 + 12 + 48 + 12, model_limits::vertices);
+    const auto meshes = reader.count(4 + 12 + 64 + 12, model_limits::vertices);
     for (std::size_t i = 0; i < meshes && reader.ok; ++i) {
         auto& mesh = model.meshes.emplace_back();
-        const auto primitives = reader.count(12 + 48 + 12, remaining_vertices);
+        const auto primitives = reader.count(12 + 64 + 12, remaining_vertices);
         for (std::size_t j = 0; j < primitives && reader.ok; ++j) {
             auto& primitive = mesh.primitives.emplace_back();
             primitive.material = reader.optional();
             const auto vertices = reader.count(
-                48, std::min<std::size_t>(remaining_vertices, model_limits::primitive_vertices));
+                64, std::min<std::size_t>(remaining_vertices, model_limits::primitive_vertices));
             remaining_vertices -= vertices;
             primitive.vertices.resize(vertices);
             for (auto& vertex : primitive.vertices) {
                 reader.numbers(vertex.position);
                 reader.numbers(vertex.normal);
+                reader.numbers(vertex.tangent);
                 reader.numbers(vertex.uv);
                 reader.numbers(vertex.color);
             }
@@ -578,7 +602,7 @@ DiagnosticResult<PreparedModel> decode_prepared_model(std::span<const std::byte>
         if (!reader.ok)
             break;
     }
-    const auto materials = reader.count(36);
+    const auto materials = reader.count(84);
     std::size_t slots = 0;
     for (std::size_t i = 0; i < materials && reader.ok; ++i) {
         auto& material = model.materials.emplace_back();
@@ -587,7 +611,15 @@ DiagnosticResult<PreparedModel> decode_prepared_model(std::span<const std::byte>
         material.alpha_mode = reader.enumeration(ModelAlphaMode::Blend);
         material.alpha_cutoff = reader.number();
         material.double_sided = reader.boolean();
-        if (reader.boolean()) {
+        material.unlit = reader.boolean();
+        material.metallic_factor = reader.number();
+        material.roughness_factor = reader.number();
+        material.normal_scale = reader.number();
+        material.occlusion_strength = reader.number();
+        reader.numbers(material.emissive_factor);
+        for (const auto channel : model_texture_channels) {
+            if (!reader.boolean())
+                continue;
             if (++slots > model_limits::texture_slots) {
                 reader.ok = false;
                 break;
@@ -602,7 +634,7 @@ DiagnosticResult<PreparedModel> decode_prepared_model(std::span<const std::byte>
             reader.numbers(slot.offset);
             reader.numbers(slot.scale);
             slot.rotation = reader.number();
-            material.base_color_texture = slot;
+            material.texture(channel) = slot;
         }
         if (!reader.ok)
             break;

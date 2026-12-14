@@ -130,6 +130,7 @@ private:
     std::size_t m_direct_text_next_budget = 0;
     uint16_t m_quad_program = UINT16_MAX;
     uint16_t m_model_program = UINT16_MAX;
+    uint16_t m_model_pbr_program = UINT16_MAX;
     uint16_t m_model_uniform = UINT16_MAX;
     uint16_t m_world_mesh_program = UINT16_MAX;
     uint16_t m_engine_3d_unlit_program = UINT16_MAX;

@@ -49,7 +49,7 @@ bool ordinal(const ModelBindingSelector& selector)
                            [](const auto& part) { return part.occurrence.has_value(); });
     if (const auto* clip = std::get_if<ModelClipSelector>(&selector))
         return clip->clip.occurrence.has_value();
-    return std::get<ModelTextureSelector>(selector).material.occurrence.has_value();
+    return std::get<ModelMaterialSelector>(selector).material.occurrence.has_value();
 }
 
 ModelBindingResult finish(const IndexResult& index, ModelBindingKind kind,
@@ -119,13 +119,10 @@ ModelBindingResult resolve_model_binding(const ModelBindingSource& source,
         return finish(
             select_all(clip->clip, source.clips.size(), [&](auto i) { return source.clips[i]; }),
             ModelBindingKind::Clip);
-    const auto& texture = std::get<ModelTextureSelector>(binding.selector);
-    const auto index = select_all(texture.material, source.materials.size(),
+    const auto& material = std::get<ModelMaterialSelector>(binding.selector);
+    const auto index = select_all(material.material, source.materials.size(),
                                   [&](auto i) { return source.materials[i]; });
-    if (index && (index.value() >= source.material_has_texture.size() ||
-                  !source.material_has_texture[index.value()]))
-        return ModelBindingResult::failure(ModelBindingError::Missing);
-    return finish(index, ModelBindingKind::Texture);
+    return finish(index, ModelBindingKind::Material);
 }
 
 Result<void, ModelBindingError> validate_model_bindings(const ModelBindingSource& source,
@@ -164,9 +161,8 @@ ModelBindingResult resolve_model_name(const ModelBindingSource& source,
             (result.value().scene && *result.value().scene != scene))
             return ModelBindingResult::failure(ModelBindingError::WrongScene);
         if (kind != ModelBindingKind::Node) {
-            const auto& indices = kind == ModelBindingKind::Clip
-                                      ? source.scenes[scene].clips
-                                      : source.scenes[scene].texture_materials;
+            const auto& indices = kind == ModelBindingKind::Clip ? source.scenes[scene].clips
+                                                                 : source.scenes[scene].materials;
             if (std::find(indices.begin(), indices.end(), result.value().index) == indices.end())
                 return ModelBindingResult::failure(ModelBindingError::WrongScene);
         }
@@ -176,9 +172,8 @@ ModelBindingResult resolve_model_name(const ModelBindingSource& source,
         return ModelBindingResult::failure(ModelBindingError::WrongScene);
     const ModelNameSelector selector{std::string(key_or_name), {}};
     if (kind != ModelBindingKind::Node) {
-        const auto& indices = kind == ModelBindingKind::Clip
-                                  ? source.scenes[scene].clips
-                                  : source.scenes[scene].texture_materials;
+        const auto& indices = kind == ModelBindingKind::Clip ? source.scenes[scene].clips
+                                                             : source.scenes[scene].materials;
         const auto& names = kind == ModelBindingKind::Clip ? source.clips : source.materials;
         if (std::any_of(indices.begin(), indices.end(), [&](auto i) { return i >= names.size(); }))
             return ModelBindingResult::failure(ModelBindingError::Missing);

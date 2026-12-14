@@ -748,7 +748,7 @@ class Validator {
                     } else if (binding.at("kind") == "clip") {
                         ordinal = binding.at("clip").contains("occurrence");
                     } else {
-                        ordinal = binding.at("material").contains("occurrence");
+                        ordinal = binding.at("sourceMaterial").contains("occurrence");
                     }
                     if (ordinal && !binding.contains("sourceRevision"))
                         issue(errors, prefix + "/sourceRevision", "semantic." + id,

@@ -263,12 +263,15 @@ scene/node memberships, 1,048,576 scene/clip pairs and 4,194,304 clip/root
 memberships; aggregate sparse-index validation is limited to 64 MiB.
 
 Optional `modelBindings` entries carry a unique `bindingKey`, a `kind` of
-`node`, `clip`, or `texture`, and an explicit source selector. Node selectors use
-`scene` and `path`, clip selectors use `clip`, and texture selectors use
-`material`. Each name selector is an object with `name` and an optional zero-based
+`node`, `clip`, or `material`, and an explicit source selector. Node selectors use
+`scene` and `path`, clip selectors use `clip`, and material selectors use
+`sourceMaterial`. Each name selector is an object with `name` and an optional zero-based
 `occurrence`. Ordinal-dependent bindings also require `sourceRevision`; changed
 source bytes cause a stale-binding diagnostic rather than silently retargeting them.
-Texture bindings may carry an ordinary Image Asset reference in `image`. Model Assets
+Material bindings may carry ordinary Image Asset references in a sparse `textureOverrides`
+mapping keyed by `baseColor`, `metallicRoughness`, `normal`, `occlusion`, and `emissive`.
+An optional `material` reference selects an Engine3D Material for that slot.
+These bindings can address texture-free materials as well. Model Assets
 themselves are not localizable.
 
 The Editor Model inspector reads host-prepared metadata for the active working
@@ -289,7 +292,9 @@ node. The following Stage excerpt selects an authored scene and a subtree.
     scene: Main
     roots: [Desk]
     textureOverrides:
-      Wood: oak
+      Wood: {baseColor: oak, normal: oak-normal}
+    materialOverrides:
+      Wood: {material: wood-toon, alphaMode: opaque, doubleSided: false}
     nodeOverrides:
       Drawer: {position: [0, 0, 0.1]}
   inputRegion:
@@ -301,6 +306,13 @@ node. The following Stage excerpt selects an authored scene and a subtree.
 
 Selectors use unique names or Model Binding keys. Omit `scene` for the default or
 only scene. Omit `roots` for the entire scene. Selected subtrees must be disjoint.
+Slot shading starts with the imported glTF material and its textures. An Asset binding
+may select a default Engine3D Material and linked Images; occurrence `materialOverrides`
+may replace that Material and override its parameters and named samplers. Per-channel
+occurrence `textureOverrides` take precedence over Asset-linked Images and standard
+sampler assignments. They may also be nested inside an occurrence material override;
+the top-level channel map wins if both are supplied for the same slot and channel.
+Absent alpha mode, cutoff, and double-sided settings inherit the glTF slot.
 The default `rootTransformMode` is `model-owned`. Use `stage-owned` only after
 lifting a single decomposable root's rest transform onto the Stage Node. The
 occurrence then evaluates that root at identity and rejects local overrides or
@@ -326,7 +338,10 @@ scene, node, clip, camera, material, image, dependency and binding metadata. Use
 `asset import --extract-textures <path>` for explicit extraction; for an already
 imported self-contained model, pass its Project source path. Extraction preserves
 existing authored bindings and writes newly extracted image records and updated
-bindings together.
+bindings together. The import extracts all five applicable PBR channels, reusing a
+single Image Asset for channels that share the same source image. Base color and
+emissive channels use sRGB, while metallic/roughness, normal, and occlusion use linear
+sampling; the same physical image may therefore have distinct GPU realizations.
 
 ## Validation
 

@@ -243,7 +243,7 @@ export function ModelAssetInspector({ assetId, data, ownerTabId, graphRevision }
 
   async function extract(material: number, existingKey?: string) {
     if (!session || revision === null || !model || extracting) return;
-    const target = targets.find((item) => item.id === `texture:${material}`);
+    const target = targets.find((item) => item.id === `material:${material}`);
     if (!target) return;
     const base = `texture-${material + 1}`;
     let key = existingKey ?? base;
@@ -251,7 +251,8 @@ export function ModelAssetInspector({ assetId, data, ownerTabId, graphRevision }
       for (let suffix = 2; bindings.some((binding) => binding.bindingKey === key); suffix++)
         key = `${base}-${suffix}`;
     }
-    const binding = bindingForTarget(target, key, model.sourceRevision);
+    const previous = bindings.find((item) => item.bindingKey === key);
+    const binding = { ...previous, ...bindingForTarget(target, key, model.sourceRevision) };
     let stagedPath: string | undefined;
     setExtracting(true);
     setError(null);
@@ -434,8 +435,8 @@ export function ModelAssetInspector({ assetId, data, ownerTabId, graphRevision }
               const slot = material.baseColorTexture;
               const image = slot ? model.images[slot.image] : undefined;
               const slotBindings = bindings.filter(
-                (binding): binding is Extract<ModelBinding, { kind: 'texture' }> =>
-                  binding.kind === 'texture' &&
+                (binding): binding is Extract<ModelBinding, { kind: 'material' }> =>
+                  binding.kind === 'material' &&
                   model.bindings.some(
                     (resolved) =>
                       resolved.bindingKey === binding.bindingKey &&
@@ -444,7 +445,9 @@ export function ModelAssetInspector({ assetId, data, ownerTabId, graphRevision }
               );
               // Multiple public aliases can address a slot. Prefer its actual
               // Image binding so a per-slot edit never creates a second override.
-              const bound = slotBindings.find((binding) => binding.image) ?? slotBindings[0];
+              const bound =
+                slotBindings.find((binding) => binding.textureOverrides?.baseColor) ??
+                slotBindings[0];
               return (
                 <div key={index} className="space-y-1 py-2 text-xs">
                   <div>
@@ -455,11 +458,12 @@ export function ModelAssetInspector({ assetId, data, ownerTabId, graphRevision }
                       <span>
                         {t('modelInspector.baseColor')} ·{' '}
                         {image?.name || image?.mimeType || `#${slot.image}`}
-                        {bound?.image && (
+                        {bound?.textureOverrides?.baseColor && (
                           <span className="block text-muted-foreground">
                             {t('modelInspector.image')}:{' '}
-                            {imageAssets.find((asset) => asset.id === bound.image?.$ref.id)
-                              ?.label ?? bound.image.$ref.id}
+                            {imageAssets.find(
+                              (asset) => asset.id === bound.textureOverrides?.baseColor?.$ref.id,
+                            )?.label ?? bound.textureOverrides.baseColor.$ref.id}
                           </span>
                         )}
                       </span>
@@ -470,7 +474,7 @@ export function ModelAssetInspector({ assetId, data, ownerTabId, graphRevision }
                         onClick={() =>
                           setEditing({
                             key: bound?.bindingKey ?? null,
-                            targetId: `texture:${index}`,
+                            targetId: `material:${index}`,
                           })
                         }
                       >
@@ -550,7 +554,7 @@ export function ModelAssetInspector({ assetId, data, ownerTabId, graphRevision }
                         .join(' / ')
                     : binding.kind === 'clip'
                       ? binding.clip.name
-                      : binding.material.name}
+                      : binding.sourceMaterial.name}
                 </div>
                 {resolved?.resolvedIndex === undefined && (
                   <p className="text-destructive">{t('modelInspector.review')}</p>
@@ -608,7 +612,7 @@ function BindingEditor({
   const [key, setKey] = useState(existing?.bindingKey ?? '');
   const [targetId, setTargetId] = useState<string | null>(initialTarget ?? null);
   const [imageId, setImageId] = useState<string | null>(
-    existing?.kind === 'texture' ? (existing.image?.$ref.id ?? null) : null,
+    existing?.kind === 'material' ? (existing.textureOverrides?.baseColor?.$ref.id ?? null) : null,
   );
   const [busy, setBusy] = useState(false);
   const target = targets.find((item) => item.id === targetId);
@@ -645,7 +649,7 @@ function BindingEditor({
           ))}
         </SelectContent>
       </Select>
-      {target?.target.kind === 'texture' && (
+      {target?.target.kind === 'material' && (
         <>
           <Label>{t('modelInspector.image')}</Label>
           <Select
@@ -672,10 +676,14 @@ function BindingEditor({
             if (!target) return;
             setBusy(true);
             try {
-              await onCommit(
-                key,
-                bindingForTarget(target, key, sourceRevision, imageId ?? undefined),
-              );
+              const next = bindingForTarget(target, key, sourceRevision, imageId ?? undefined);
+              if (next.kind === 'material' && existing?.kind === 'material') {
+                if (existing.material) next.material = existing.material;
+                const channels = { ...existing.textureOverrides, ...next.textureOverrides };
+                if (!imageId) delete channels.baseColor;
+                next.textureOverrides = Object.keys(channels).length ? channels : undefined;
+              }
+              await onCommit(key, next);
             } finally {
               setBusy(false);
             }

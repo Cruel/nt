@@ -7,5 +7,5 @@ data:
   extension: .glb
   imageMetadata: null
   modelBindings:
-    - {bindingKey: repeat-paint, kind: texture, material: {name: Repeat}, image: paint}
-    - {bindingKey: clamp-paint, kind: texture, material: {name: Clamp}, image: paint}
+    - {bindingKey: repeat-paint, kind: material, sourceMaterial: {name: Repeat}, textureOverrides: {baseColor: paint}}
+    - {bindingKey: clamp-paint, kind: material, sourceMaterial: {name: Clamp}, textureOverrides: {baseColor: paint}}

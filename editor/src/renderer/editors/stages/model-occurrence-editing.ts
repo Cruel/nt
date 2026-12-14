@@ -101,7 +101,7 @@ export function modelOccurrenceSelectors(
   return {
     nodes: selectors('node', sceneNodes, model.nodes),
     clips: selectors('clip', sceneClips, model.clips),
-    textures: selectors('texture', slots, model.materials),
+    textures: selectors('material', slots, model.materials),
   };
 }
 
@@ -177,7 +177,12 @@ export function resolveModelOccurrenceEditor(
     [...included].flatMap((index) => model.nodes[index]!.textureMaterials),
   );
   const textures = selectors.textures.filter(({ index }) => includedSlots.has(index));
-  unique(textures, Object.keys(attachment.textureOverrides ?? {}));
+  unique(textures, [
+    ...new Set([
+      ...Object.keys(attachment.materialOverrides ?? {}),
+      ...Object.keys(attachment.textureOverrides ?? {}),
+    ]),
+  ]);
   return {
     ...selectors,
     textures,

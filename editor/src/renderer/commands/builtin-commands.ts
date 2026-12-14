@@ -1174,7 +1174,7 @@ export const assetImportFilesCommand: CommandHandler = ({ document, payload }) =
 
 export const assetExtractModelTextureCommand: CommandHandler = ({ document, payload }) =>
   parseEntityCommand(modelTextureImportSchema, payload, (parsed) =>
-    parsed.binding.kind === 'texture'
+    parsed.binding.kind === 'material'
       ? importModelTexturePatches(document, { ...parsed, binding: parsed.binding })
       : {
           patches: [],

@@ -1632,6 +1632,7 @@ Result<void, Diagnostics> validate_stage_node(const StageNode& node,
                 return fail<void>("model.roots_invalid", "Invalid resolved Model roots.");
             if (selection.local_overrides.size() > model_limits::scene_nodes ||
                 model->textures.size() > model_limits::texture_slots ||
+                model->material_overrides.size() > model_limits::texture_slots ||
                 model->ozz_clip_count > model_limits::clips ||
                 model->excluded_clips.size() > model->ozz_clip_count ||
                 model->initial_clips.size() > model_limits::clips ||
@@ -2735,11 +2736,60 @@ StageOccurrences::bind_desired_motion(const StageMotionState& desired_motion)
     return Result<std::vector<StageNodeKey>, Diagnostics>::success(std::move(missing));
 }
 
+Result<void, Diagnostics>
+validate_model_slot_application(const Model& model, std::uint32_t slot,
+                                const compiled::MaterialInterfaceResource* interface)
+{
+    const auto found = model.material_overrides.find(slot);
+    if (found == model.material_overrides.end() || !found->second.application)
+        return Result<void, Diagnostics>::success();
+    const auto& app = *found->second.application;
+    if (!interface || interface->role != compiled::MaterialRole::Engine3D ||
+        interface->id != app.material)
+        return fail<void>("model.material_role", "Model slot requires an Engine3D Material.");
+    const auto accepts = [&](ModelTextureChannel channel) {
+        return !interface->model_texture_channels ||
+               std::ranges::find(*interface->model_texture_channels, channel) !=
+                   interface->model_texture_channels->end();
+    };
+    for (const auto& [key, image] : model.textures) {
+        (void)image;
+        if (key.material == slot && !accepts(key.channel))
+            return fail<void>("model.texture_channel_invalid",
+                              "Model texture channel is incompatible with the selected Material.");
+    }
+    for (const auto& texture : app.textures)
+        if (texture.name.starts_with("s_")) {
+            const auto channel =
+                parse_model_texture_channel(std::string_view(texture.name).substr(2));
+            if (channel && !accepts(*channel))
+                return fail<void>(
+                    "model.texture_channel_invalid",
+                    "Model Material sampler is incompatible with the selected Material.");
+        }
+    std::set<std::string> parameters;
+    for (const auto& parameter : app.parameters) {
+        const auto declaration = std::ranges::find(interface->parameters, parameter.name,
+                                                   &compiled::MaterialParameterDeclaration::name);
+        if (!parameters.insert(parameter.name).second ||
+            declaration == interface->parameters.end() || declaration->type != parameter.type ||
+            declaration->renderer_binding ||
+            std::holds_alternative<compiled::MaterialApplicationPropertySource>(parameter.source) ||
+            (std::holds_alternative<compiled::MaterialApplicationStandardFacetSource>(
+                 parameter.source) &&
+             parameter.type != compiled::MaterialParameterType::Float))
+            return fail<void>("model.material_parameter_invalid",
+                              "Invalid Model Material parameter: " + parameter.name);
+    }
+    return Result<void, Diagnostics>::success();
+}
+
 Result<Model, Diagnostics> select_spawn_model(const ModelSpawnCatalog& catalog,
                                               std::optional<std::string_view> scene,
                                               const std::optional<std::vector<std::string>>& roots,
-                                              const std::map<std::string, AssetId>& textures,
-                                              const std::optional<ModelSceneOrdinal>& ordinal)
+                                              const NamedModelTextures& textures,
+                                              const std::optional<ModelSceneOrdinal>& ordinal,
+                                              const NamedModelMaterials& material_overrides)
 {
     using Output = Result<Model, Diagnostics>;
     std::optional<std::uint32_t> selected;
@@ -2766,8 +2816,8 @@ Result<Model, Diagnostics> select_spawn_model(const ModelSpawnCatalog& catalog,
     const auto& source = catalog.scenes[*selected];
     auto result = source.model;
     if (!result.playback_catalog || !result.playback_catalog->parents) {
-        if (result.active_node_count == 0 && !roots && textures.empty() && source.roots.empty() &&
-            source.node_materials.empty())
+        if (result.active_node_count == 0 && !roots && textures.empty() &&
+            material_overrides.empty() && source.roots.empty() && source.node_materials.empty())
             return Output::success(std::move(result));
         return fail<Model>("model.spawn_catalog", "Model spawn metadata is incomplete.");
     }
@@ -2814,16 +2864,75 @@ Result<Model, Diagnostics> select_spawn_model(const ModelSpawnCatalog& catalog,
     std::erase_if(result.node_keys,
                   [&](const auto& entry) { return !included.contains(entry.second); });
     std::erase_if(result.textures,
+                  [&](const auto& entry) { return !materials.contains(entry.first.material); });
+    std::erase_if(result.material_overrides,
                   [&](const auto& entry) { return !materials.contains(entry.first); });
-    std::set<std::uint32_t> overridden;
-    for (const auto& [key, image] : textures) {
+    std::set<std::uint32_t> applied;
+    for (const auto& [key, override] : material_overrides) {
         const auto found = source.texture_keys.find(key);
         if (found == source.texture_keys.end() || !materials.contains(found->second) ||
-            !overridden.insert(found->second).second)
+            !applied.insert(found->second).second)
+            return fail<Model>("model.material_slot_invalid",
+                               "Unknown, duplicate or unselected Model material slot.");
+        auto& slot = result.material_overrides[found->second];
+        if (override.material)
+            slot.application = compiled::MaterialApplication{*override.material, {}, {}};
+        if (slot.application) {
+            if (!override.parameters.empty())
+                slot.application->parameters = override.parameters;
+            if (!override.textures.empty()) {
+                slot.application->textures.clear();
+                for (const auto& texture : override.textures) {
+                    const auto channel =
+                        texture.name.starts_with("s_")
+                            ? parse_model_texture_channel(std::string_view(texture.name).substr(2))
+                            : std::nullopt;
+                    if (channel)
+                        result.textures.insert_or_assign(ModelTextureKey{found->second, *channel},
+                                                         texture.source);
+                    else
+                        slot.application->textures.push_back(texture);
+                }
+            }
+        } else if (!override.parameters.empty() || !override.textures.empty())
+            return fail<Model>("model.material_application_missing",
+                               "Model parameters and named samplers require a Material.");
+        if (override.alpha_mode)
+            slot.alpha_mode = override.alpha_mode;
+        if (override.alpha_cutoff) {
+            if (!std::isfinite(*override.alpha_cutoff) || *override.alpha_cutoff < 0 ||
+                *override.alpha_cutoff > 1)
+                return fail<Model>("model.material_alpha_invalid", "Invalid Model alpha cutoff.");
+            slot.alpha_cutoff = override.alpha_cutoff;
+        }
+        if (override.double_sided)
+            slot.double_sided = override.double_sided;
+        if (!slot.application && !slot.alpha_mode && !slot.alpha_cutoff && !slot.double_sided)
+            result.material_overrides.erase(found->second);
+    }
+    if (result.material_overrides.size() > model_limits::texture_slots)
+        return fail<Model>("model.budget_exceeded", "Model material override budget exceeded.");
+    std::set<std::uint32_t> overridden;
+    for (const auto& [key, channels] : textures) {
+        const auto found = source.texture_keys.find(key);
+        if (found == source.texture_keys.end() || !materials.contains(found->second) ||
+            !overridden.insert(found->second).second ||
+            (applied.contains(found->second) && !material_overrides.contains(key)))
             return fail<Model>("model.texture_slot_invalid",
                                "Unknown, duplicate or unselected Model texture slot.");
-        result.textures.insert_or_assign(found->second, image);
+        for (const auto& [channel, image] : channels) {
+            const auto replacement = result.material_overrides.find(found->second);
+            if (source.unlit_materials.contains(found->second) &&
+                channel != ModelTextureChannel::BaseColor &&
+                (replacement == result.material_overrides.end() ||
+                 !replacement->second.application))
+                return fail<Model>("model.texture_channel_invalid",
+                                   "Unlit Model material only accepts baseColor.");
+            result.textures.insert_or_assign(ModelTextureKey{found->second, channel}, image);
+        }
     }
+    if (result.textures.size() > model_limits::texture_slots)
+        return fail<Model>("model.budget_exceeded", "Model texture override budget exceeded.");
     result.active_node_count = static_cast<std::uint32_t>(included.size());
     return Output::success(std::move(result));
 }

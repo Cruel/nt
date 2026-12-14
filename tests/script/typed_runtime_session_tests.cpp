@@ -7912,7 +7912,7 @@ TEST_CASE("Stage Controller Model spawning selects pinned subtrees and charges w
             "asset":{"kind":"asset","id":"model-prop"},"scene":0,"activeNodeCount":3,
             "ozzClipCount":2,"structureHash":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
             "clipKeys":{"open":0,"excluded":1},"nodeKeys":{"door":0,"knob":1,"other":2},
-            "textures":[{"slot":0,"image":{"kind":"asset","id":"image-main"}}],
+            "textures":[{"slot":0,"channel":"baseColor","image":{"kind":"asset","id":"image-main"}}],
             "playbackCatalog":{"nodeCount":3,"writableNodes":[0,1,2],
                 "nodeParents":[null,0,null],"clips":[
                 {"duration":2,"channels":[{"node":0,"property":"translation"}]},
@@ -7929,6 +7929,7 @@ TEST_CASE("Stage Controller Model spawning selects pinned subtrees and charges w
                  {"node":0,"slots":[0]},{"node":1,"slots":[]},{"node":2,"slots":[]}
              ])")},
                                      {"rootKeys", {{"door", 0}, {"knob", 1}, {"other", 2}}},
+                                     {"unlitMaterials", nlohmann::json::array()},
                                      {"textureKeys", {{"paint", 0}}}}})}};
         auto second = asset["modelSpawn"]["scenes"][0];
         second["model"]["scene"] = 1;
@@ -8027,8 +8028,11 @@ TEST_CASE("Stage Controller Model spawning selects pinned subtrees and charges w
         assert(not ctx:spawn_model({asset="model-prop",sceneOrdinal={index=1}}))
         assert(not ctx:spawn_model({asset="model-prop",sceneOrdinal={index=1,sourceRevision=revision,extra=true}}))
         assert(not ctx:spawn_model({asset="model-prop", roots={"door","knob"}}))
-        assert(not ctx:spawn_model({asset="model-prop", textureOverrides={paint="image-main"}}))
+        assert(not ctx:spawn_model({asset="model-prop", textureOverrides={paint={baseColor="image-main"}}}))
+        assert(not ctx:spawn_model({asset="model-prop", materialOverrides={paint={material="not-admitted"}}}))
+        assert(not ctx:spawn_model({asset="model-prop", materialOverrides={paint={alphaCutoff=2}}}))
         first = assert(ctx:spawn_model({asset="model-prop",roots={"door"},
+            materialOverrides={paint={alphaMode="mask", alphaCutoff=0.25, doubleSided=true}},
             inputRegions={{id="grab",modelNode="knob",shape="box"}}}))
         local knob = assert(first:model_node("knob"))
         assert(knob:local_matrix()[13] == 3)
@@ -8041,6 +8045,20 @@ TEST_CASE("Stage Controller Model spawning selects pinned subtrees and charges w
         assert(not full and why == "spatial.node_limit")
     )");
     CHECK(admissions == 2);
+    bool found_override = false;
+    for (const auto& stage : published.stages)
+        for (const auto& node : stage.nodes)
+            if (node.transient)
+                for (const auto& attachment : node.attachments)
+                    if (const auto* model = std::get_if<core::Model>(&attachment);
+                        model && model->material_overrides.contains(0)) {
+                        const auto& slot = model->material_overrides.at(0);
+                        CHECK(slot.alpha_mode == core::ModelAlphaMode::Mask);
+                        CHECK(slot.alpha_cutoff == 0.25f);
+                        CHECK(slot.double_sided == true);
+                        found_override = true;
+                    }
+    CHECK(found_override);
     {
         auto other = std::make_shared<StageControllerContext>(right->occurrence, &fixture.project,
                                                               nullptr, forest);

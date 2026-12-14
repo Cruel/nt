@@ -187,7 +187,7 @@ cannot change authored tracked-region hit geometry. Durable commands are unavail
 preview Controllers and modal Stage Activities.
 
 `ctx:spawn_model({asset="door", scene="Main", roots={"door-node"},
-textureOverrides={paint="blue"}})` instantiates a pinned Model Asset in a World Stage.
+textureOverrides={paint={baseColor="blue"}}})` instantiates a pinned Model Asset in a World Stage.
 Omit `scene` and `sceneOrdinal` to use the default or sole scene; omit `roots` to include the whole scene.
 For unnamed or duplicate scenes, use `sceneOrdinal={index=1, sourceRevision="sha256:…"}`
 with the zero-based scene index and exact revision from Model inspection, instead of `scene`.
@@ -195,6 +195,11 @@ A stale revision rejects the spawn with `model.scene_stale`; inspect and explici
 the intended scene before changing the pin. Root selectors, Model Node queries and material
 slots resolve binding keys first, then unambiguous source names in the entire selected glTF
 scene. Selecting a subtree never makes an ambiguous or shadowed name available.
+Use `materialOverrides={paint={material="toon",alphaMode="mask",alphaCutoff=0.5}}`
+to replace a slot Material or adjust its inherited alpha/culling state. Sparse
+`parameters`, named `textures`, and the nested five-channel `textureOverrides` map
+follow the same slot precedence as authored Model occurrences. Material IDs and Images
+explicitly supplied at spawn time require direct Controller dependency admission.
 An optional `parent` is a live Stage Node handle. `position`, `scale` and `pivot` use the
 same vector tables as other transient spawns. To attach explicit transient hit geometry,
 pass `inputRegions={{id="grab", modelNode="door-node", shape="box",

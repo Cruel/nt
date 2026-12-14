@@ -27,12 +27,12 @@ struct ModelClipSelector {
     ModelNameSelector clip;
 };
 
-struct ModelTextureSelector {
+struct ModelMaterialSelector {
     ModelNameSelector material;
 };
 
 using ModelBindingSelector =
-    std::variant<ModelNodeSelector, ModelClipSelector, ModelTextureSelector>;
+    std::variant<ModelNodeSelector, ModelClipSelector, ModelMaterialSelector>;
 
 struct ModelBinding {
     std::string key;
@@ -50,7 +50,7 @@ struct ModelNamedScene {
     std::vector<std::uint32_t> roots;
     // Asset-wide clip and material indices reachable from this scene.
     std::vector<std::uint32_t> clips{};
-    std::vector<std::uint32_t> texture_materials{};
+    std::vector<std::uint32_t> materials{};
 };
 
 // Populated from structurally validated model metadata, independent of the source parser.
@@ -59,15 +59,14 @@ struct ModelBindingSource {
     std::vector<ModelNamedScene> scenes;
     std::vector<ModelNamedNode> nodes;
     std::vector<std::string> clips;
-    // One entry per material, including materials without a base-color texture.
+    // One entry per material, including texture-free and synthesized default slots.
     std::vector<std::string> materials;
-    std::vector<bool> material_has_texture{};
 };
 
 enum class ModelBindingKind {
     Node,
     Clip,
-    Texture
+    Material
 };
 enum class ModelBindingError {
     StaleRevision,
