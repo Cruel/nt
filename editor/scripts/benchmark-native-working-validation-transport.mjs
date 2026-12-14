@@ -21,9 +21,9 @@ const [cliArg, addonArg, fixtureArg, selected = 'all', mode = 'transport', repea
   process.argv.slice(2);
 assert.ok(
   cliArg && addonArg && fixtureArg,
-  'Expected <cli> <addon> <Feature Lab> [workload] [transport|admission] [paragraph repeats]',
+  'Expected <cli> <addon> <Feature Lab> [workload] [transport|delta|admission] [paragraph repeats]',
 );
-assert.ok(mode === 'transport' || mode === 'admission', 'Unknown measurement mode');
+assert.ok(['transport', 'delta', 'admission'].includes(mode), 'Unknown measurement mode');
 const paragraphRepeats = Number(repeatArg);
 assert.ok(Number.isSafeInteger(paragraphRepeats) && paragraphRepeats > 0);
 const [cli, addon, fixture] = [cliArg, addonArg, fixtureArg].map((file) => path.resolve(file));
@@ -36,6 +36,14 @@ const workloads = [
   { name: '5000-10m', records: 5000, bytes: 10_000_000 },
   { name: '5000-50m', records: 5000, bytes: 50_000_000 },
   { name: '500-50m-long', records: 500, bytes: 50_000_000, fixedRepeats: 2000 },
+  { name: '500-10m-sparse-markup', records: 500, bytes: 10_000_000, sparseMarkup: true },
+  {
+    name: '500-50m-sparse-markup',
+    records: 500,
+    bytes: 50_000_000,
+    sparseMarkup: true,
+    singleLocale: true,
+  },
 ];
 const log = (value) => console.log(JSON.stringify(value));
 const ms = (start) => Math.round((performance.now() - start) * 100) / 100;
@@ -58,10 +66,21 @@ function memory(pid) {
 async function prepare(root, workload) {
   await cp(fixture, root, { recursive: true });
   await rm(path.join(root, '.noveltea'), { recursive: true, force: true });
+  if (workload.singleLocale) {
+    // Single-locale transport stress variant, not the multilingual baseline.
+    // Keep named/structured Messages and all runtime dependencies.
+    await writeFile(
+      path.join(root, 'i18n/project.yaml'),
+      'defaultLocale: en\nlocales:\n  en:\n    fontStack: null\n    parentLocale: null\n    supported: true\nsourceLocale: en\n',
+    );
+    await rm(path.join(root, 'i18n/locales'), { recursive: true, force: true });
+    await rm(path.join(root, 'i18n/assets'), { recursive: true, force: true });
+  }
   const files = await readdir(path.join(root, 'records'), { recursive: true });
   const existing = files.filter((file) => file.endsWith('.yaml')).length;
   const added = Math.max(0, workload.records - existing);
   let textBytes = 0;
+  let editedPassage;
   for (let index = 0; index < added; index++) {
     const id = `transport-dialogue-${index}`;
     // Actual authored lines, formatted text, existing Character dependency and
@@ -70,13 +89,24 @@ async function prepare(root, workload) {
     let lines = '';
     let current = 0;
     for (let line = 0; current < target; line++) {
-      const paragraph = (
-        `Chapter ${index + 1}, exchange ${line + 1}. [b]The letter[/b] arrived before dawn. ` +
-        'The guide waits by the window, considering the reply. [i]Read it carefully.[/i] '
-      ).repeat(
-        workload.fixedRepeats ?? Math.min(paragraphRepeats, Math.ceil((target - current) / 140)),
-      );
+      // The original workloads repeat formatting tags inside each passage.
+      // Sparse-markup variants keep authored prose and localized messages,
+      // but avoid a pathological number of independent typography runs.
+      const paragraph = workload.sparseMarkup
+        ? `Chapter ${index + 1}, exchange ${line + 1}. [b]The letter[/b] arrived before dawn. ` +
+          'The guide waits by the window, considering the reply. Read it carefully. '.repeat(
+            Math.ceil((target - current) / 73),
+          )
+        : (
+            `Chapter ${index + 1}, exchange ${line + 1}. [b]The letter[/b] arrived before dawn. ` +
+            'The guide waits by the window, considering the reply. [i]Read it carefully.[/i] '
+          ).repeat(
+            workload.fixedRepeats ??
+              Math.min(paragraphRepeats, Math.ceil((target - current) / 140)),
+          );
       const bytes = Buffer.byteLength(paragraph);
+      if (index === 0 && line === 0)
+        editedPassage = paragraph.replace('arrived before dawn', 'arrived after sunset');
       textBytes += bytes;
       current += bytes;
       lines +=
@@ -98,6 +128,9 @@ async function prepare(root, workload) {
     records: existing + added,
     textBytes,
     fixedParagraphRepeats: workload.fixedRepeats,
+    sparseMarkup: workload.sparseMarkup,
+    singleLocale: workload.singleLocale,
+    editedPassage,
     id: added ? 'transport-dialogue-0' : 'interview-hidden',
   };
 }
@@ -124,7 +157,8 @@ async function measure(workload) {
   let exited;
   try {
     const dataset = await prepare(root, workload);
-    log({ workload: workload.name, ...dataset });
+    const { editedPassage, ...description } = dataset;
+    log({ workload: workload.name, ...description });
     const started = performance.now();
     handle = native.open(root);
     let revision = JSON.parse(native.snapshot(handle)).workingRevision;
@@ -214,6 +248,18 @@ async function measure(workload) {
         assert.equal(ack.acknowledgedProjectionId, target.projectionId);
         acknowledged = target.projectionId;
         knownDiagnosticsId = ack.diagnosticsId ?? null;
+        if (
+          state === 'dirty-edit' ||
+          state === 'warm-dirty' ||
+          state === 'repair' ||
+          state === 'saved-after-edit' ||
+          state === 'warm-saved'
+        )
+          assert.notEqual(
+            target.baseProjectionId,
+            null,
+            'Ordinary synchronization must be incremental',
+          );
       }
       log({
         state,
@@ -249,16 +295,21 @@ async function measure(workload) {
       log({ state: 'patch', pointer, ms: ms(start), addonPeakRss: memory(process.pid) });
     };
     const first = await observe('cold-saved');
-    if (first !== 'ok') return;
-    assert.equal(await observe('warm-saved'), 'ok');
+    assert.equal(first, 'ok', 'Initial generation was not acknowledged');
+    if (mode !== 'delta') assert.equal(await observe('warm-saved'), 'ok');
     const prefix = `/dialogues/${dataset.id}`;
     // Replace the actual line rather than edit only its label.
-    const text =
-      dataset.id === 'interview-hidden'
-        ? 'Continue to the completion tour.'
-        : 'A revised [b]letter[/b].';
-    patch('replace', `${prefix}/data/blocks/0/segments/0/text`, text);
+    if (mode === 'delta' && editedPassage) {
+      patch('replace', `${prefix}/data/blocks/0/segments/0/text/source/text`, editedPassage);
+    } else {
+      const text =
+        dataset.id === 'interview-hidden'
+          ? 'Continue to the completion tour.'
+          : 'A revised [b]letter[/b].';
+      patch('replace', `${prefix}/data/blocks/0/segments/0/text`, text);
+    }
     assert.equal(await observe('dirty-edit'), 'ok');
+    if (mode === 'delta') return;
     assert.equal(await observe('warm-dirty'), 'ok');
     patch('replace', `${prefix}/data/defaultSpeaker`, 'transport-missing-character');
     assert.equal(await observe('invalid'), 'invalid');

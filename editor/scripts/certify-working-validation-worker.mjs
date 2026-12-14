@@ -746,9 +746,13 @@ if (spatialFixture) {
       assert.equal(retained.work.fontCoverageRuns, 0);
       assert.equal(fixed.work.spatialCompilerReuses, 0);
       assert.equal(missing.work.shaderCompileRuns, 1);
-      assert.equal(missing.work.spatialCompilerReuses, 1);
+      // #795 includes shader sources in compiled semantic identity, since
+      // reflection can alter model channel compatibility. A changed shader
+      // must not inherit the previous spatial compilation proof.
+      assert.equal(missing.work.spatialCompilerReuses, 0);
       assert.equal(missing.work.fontCoverageRuns, 0);
       assert.equal(retainedMissing.work.shaderCompileRuns, 0);
+      assert.equal(retainedMissing.work.spatialCompilerReuses, 1);
       assert.equal(badFont.work.fontCoverageRuns, 1);
       assert.equal(badFont.work.fontCoverageReusedLocales, 1);
       assert.equal(badFont.work.shaderCompileRuns, 0);
@@ -760,11 +764,12 @@ if (spatialFixture) {
       assert.equal(retainedMask.work.dropMaskInspections, 0);
       assert.equal(fixedMask.work.dropMaskInspections, 1);
       assert.equal(shadowed.work.shaderCompileRuns, 1);
-      assert.equal(shadowed.work.spatialCompilerReuses, 1);
+      assert.equal(shadowed.work.spatialCompilerReuses, 0);
       assert.equal(shadowed.work.fontCoverageRuns, 0);
       assert.equal(shadowed.work.dropMaskInspections, 0);
       assert.equal(retainedShadow.work.shaderCompileRuns, 0);
-      assert.equal(fixedShadow.work.spatialCompilerReuses, 1);
+      assert.equal(retainedShadow.work.spatialCompilerReuses, 1);
+      assert.equal(fixedShadow.work.spatialCompilerReuses, 0);
     }
     const includeFinding = missing.diagnostics.find(
       ({ code }) => code === 'native.shader.missing_source',

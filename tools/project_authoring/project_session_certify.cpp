@@ -240,10 +240,35 @@ void working_generation_roundtrip(const std::filesystem::path& fixture, bool fea
             "Unsaved creation contributes a native record");
     base = apply(created);
     oracle();
-    patch({{RoomPatch::Operation::Remove, "/rooms/generation-added", ""}});
+    // A rename is one authored transaction containing a record addition
+    // and removal. Inverse/forward replay must synchronize against the
+    // acknowledged generation rather than an obsolete mutation history.
+    auto renamed = added;
+    renamed["id"] = "generation-renamed";
+    const auto rename = [&] {
+        patch({{RoomPatch::Operation::Add, "/rooms/generation-renamed", renamed.to_string()},
+               {RoomPatch::Operation::Remove, "/rooms/generation-added", ""}});
+        const auto changed = capture(base);
+        require(changed.at("replacements").contains("/project/rooms/generation-renamed"),
+                "Rename contributes the replacement native record");
+        base = apply(changed);
+        oracle();
+        require(!state.at("project").at("rooms").contains("generation-added"),
+                "Rename removes the old record identity");
+    };
+    rename();
+    patch({{RoomPatch::Operation::Add, "/rooms/generation-added", added.to_string()},
+           {RoomPatch::Operation::Remove, "/rooms/generation-renamed", ""}});
     base = apply(capture(base));
     oracle();
-    require(!state.at("project").at("rooms").contains("generation-added"),
+    require(state.at("project").at("rooms").contains("generation-added") &&
+                !state.at("project").at("rooms").contains("generation-renamed"),
+            "Inverse rename restores the old acknowledged identity");
+    rename();
+    patch({{RoomPatch::Operation::Remove, "/rooms/generation-renamed", ""}});
+    base = apply(capture(base));
+    oracle();
+    require(!state.at("project").at("rooms").contains("generation-renamed"),
             "Unsaved deletion removes the corresponding fragment");
 
     const auto saved = project->save_owners(project->working_revision(),
