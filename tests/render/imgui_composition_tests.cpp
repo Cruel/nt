@@ -1875,8 +1875,10 @@ TEST_CASE("World Stage surfaces depth test indexed primitives and composite with
             .add(bgfx::Attrib::Color0, 4, bgfx::AttribType::Float)
             .end();
         PreparedModelVertex vertices[3]{{{-1, -1, 0}}, {{1, -1, 0}}, {{0, 1, 0}}};
-        for (auto& vertex : vertices)
+        for (auto& vertex : vertices) {
+            vertex.normal = {0, 0, 1};
             vertex.color = {0, 1, 1, 0.5f};
+        }
         std::uint16_t indices[]{0, 1, 2};
         if (double_sided)
             std::swap(indices[0], indices[1]);
