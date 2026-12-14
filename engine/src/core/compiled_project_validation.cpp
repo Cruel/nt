@@ -1316,6 +1316,16 @@ private:
                                           "External Model Clip must reference a Model Asset.",
                                           location + "/model/clips/clipAsset");
                             }
+                        if (model->playback_catalog)
+                            for (const auto& [id, clips] :
+                                 model->playback_catalog->external_clips) {
+                                const auto* external = asset(id);
+                                if (!external || external->kind != AssetKind::Model)
+                                    error("model.asset_kind",
+                                          "External clip catalog must reference a Model Asset.",
+                                          location + "/model/playbackCatalog/externalClips/" +
+                                              id.text());
+                            }
                         for (const auto& [slot, texture] : model->textures) {
                             (void)slot;
                             image(texture, location + "/model/textures");

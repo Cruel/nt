@@ -2498,10 +2498,38 @@ pinned_model_attachment_lowerer(const Json& project, const std::filesystem::path
                              "Unknown or invalid Model morph override '" + key + "'.");
                     result["morphWeights"][key] = value;
                 }
+                // Humanoid intent is backend-neutral. Resolve explicit Model
+                // Node selectors here; the compiled decoder checks bounds,
+                // uniqueness and ancestry before the occurrence is admitted.
+                ModelPlayback expression_probe;
+                for (const auto& [key, weight] : object(authored, "expressionWeights").items()) {
+                    const auto value = weight.get<double>();
+                    if (!expression_probe.set_expression_weight(key, value))
+                        fail("model.invalid_expression", "Invalid Model expression weight.");
+                    result["expressionWeights"][key] = value;
+                }
+                if (authored.contains("gaze"))
+                    result["gaze"] = authored.at("gaze");
+                for (auto chain : array(authored, "ik")) {
+                    auto& binding = chain.at("binding");
+                    if (!binding.contains("limb"))
+                        for (const auto* field : {"start", "mid", "end"})
+                            binding[field] =
+                                resolve_writable_node(binding.at(field).get<std::string>());
+                    if (!result.contains("ik"))
+                        result["ik"] = Json::array();
+                    result["ik"].push_back(std::move(chain));
+                }
                 if (authored.contains("clips")) {
                     ModelPlayback probe;
                     Json lowered_clips = Json::array();
                     for (const auto& raw_clip : array(authored, "clips")) {
+                        // #823 owns VRMA preparation/retargeting into the
+                        // occurrence-specific external clip catalog. Never
+                        // reinterpret its selector as an embedded clip.
+                        if (raw_clip.contains("clipAsset"))
+                            fail("model.clip_unavailable",
+                                 "External Model Clip realization is unavailable.");
                         const auto selector = raw_clip.at("clip").get<std::string>();
                         const auto resolved_clip =
                             resolve_model_name(record.prepared.binding_source, record.bindings,

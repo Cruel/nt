@@ -1896,10 +1896,14 @@ StagePresentationBackend::prepare_replacement(
         seed_fixed_sprite_epochs(frame.sprites);
         for (auto& [_, motion] : frame.ambient_motions)
             motion.started_at = std::chrono::microseconds{0};
-        for (auto& [_, playback] : frame.focused_model_playbacks)
+        for (auto& [_, playback] : frame.focused_model_playbacks) {
+            playback.base.snap_humanoid_disposable();
             playback.gameplay_start = playback.ambient_start = std::chrono::microseconds{0};
-        for (auto& [_, playback] : frame.character_model_playbacks)
+        }
+        for (auto& [_, playback] : frame.character_model_playbacks) {
+            playback.playback.snap_humanoid_disposable();
             playback.sampled_at = std::chrono::microseconds{0};
+        }
         for (auto& output : frame.outputs)
             for (auto& group : output.groups)
                 group.started_at = std::chrono::microseconds{0};
@@ -1957,10 +1961,12 @@ bool StagePresentationBackend::set_focused_preview_sample_time(std::optional<std
     for (auto& [_, playback] : frame.focused_model_playbacks) {
         if (playback.audition_initial)
             playback.base = *playback.audition_initial;
+        playback.base.snap_humanoid_disposable();
         playback.gameplay_start = playback.ambient_start = epoch;
     }
     for (auto& [_, playback] : frame.character_model_playbacks) {
         playback.playback = playback.initial;
+        playback.playback.snap_humanoid_disposable();
         playback.reset = false;
         playback.sampled_at = epoch;
         playback.blink = {};

@@ -324,6 +324,7 @@ const modelNodeOverride = z
 const modelInitialClipSchema = z
   .object({
     clip: modelSelector,
+    clipAsset: assetRefSchema.optional(),
     loopMode: z.enum(['once', 'loop', 'ping-pong']).optional(),
     rate: positive.max(64).optional(),
     paused: z.boolean().optional(),
@@ -332,6 +333,52 @@ const modelInitialClipSchema = z
     mode: z.enum(['override', 'additive']).optional(),
     weight: z.number().finite().min(0).max(1).optional(),
     mask: z.array(modelSelector).max(512).optional(),
+  })
+  .strict();
+const modelWorldPointTargetSchema = z
+  .object({ kind: z.literal('worldPoint'), position: vec3 })
+  .strict();
+const modelStageNodeTargetSchema = z
+  .object({
+    kind: z.literal('stageNode'),
+    address: z
+      .object({
+        compositionInstances: z.array(z.array(entityIdSchema).min(1).max(128)).max(16),
+        terminal: z.array(entityIdSchema).min(1).max(128),
+      })
+      .strict(),
+    offset: vec3.optional(),
+  })
+  .strict();
+const modelAnchorTargetSchema = z
+  .object({ kind: z.literal('anchor'), anchor: entityIdSchema, offset: vec3.optional() })
+  .strict();
+const modelSmoothMs = z.number().int().min(0).max(4294967295).optional();
+export const modelAuthoritativeGazeSchema = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('none'), smoothMs: modelSmoothMs }).strict(),
+  z.object({ kind: z.literal('activeCamera'), smoothMs: modelSmoothMs }).strict(),
+  modelWorldPointTargetSchema.extend({ smoothMs: modelSmoothMs }),
+  modelStageNodeTargetSchema.extend({ smoothMs: modelSmoothMs }),
+  modelAnchorTargetSchema.extend({ smoothMs: modelSmoothMs }),
+]);
+export const modelIkIntentSchema = z
+  .object({
+    binding: z.union([
+      z.object({ limb: z.enum(['leftArm', 'rightArm', 'leftLeg', 'rightLeg']) }).strict(),
+      z.object({ start: modelSelector, mid: modelSelector, end: modelSelector }).strict(),
+    ]),
+    target: z.discriminatedUnion('kind', [
+      modelWorldPointTargetSchema,
+      modelStageNodeTargetSchema,
+      modelAnchorTargetSchema,
+    ]),
+    // The native occurrence compiler validates the unit pole and resolves
+    // named bindings against the selected Model's writable ancestry.
+    poleVector: vec3.optional(),
+    weight: finite.min(0).max(1).optional(),
+    twistAngleDeg: finite.optional(),
+    soften: finite.min(0).max(1).optional(),
+    smoothMs: modelSmoothMs,
   })
   .strict();
 export const modelAttachmentSchema = z
@@ -369,6 +416,9 @@ export const modelAttachmentSchema = z
       .optional(),
     nodeOverrides: z.record(modelSelector, modelNodeOverride).optional(),
     morphWeights: z.record(modelSelector, z.number().finite().min(-4).max(4)).optional(),
+    expressionWeights: z.record(modelSelector, finite.min(0).max(1)).optional(),
+    gaze: modelAuthoritativeGazeSchema.optional(),
+    ik: z.array(modelIkIntentSchema).max(4).optional(),
     nodeVisibility: nativeOperation(
       'spatial.model-node-visibility-count',
       z.record(modelSelector, z.boolean()).refine((value) => Object.keys(value).length <= 512, {

@@ -524,7 +524,6 @@ bool ModelPlayback::set_gaze(std::optional<ModelGazeIntent> intent)
     if (!intent) {
         m_gaze.reset();
         m_gaze_smooth_ms.reset();
-        m_pointer_gaze.reset();
         return true;
     }
     if (!valid_target(intent->target))

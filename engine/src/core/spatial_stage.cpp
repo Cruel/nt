@@ -1666,22 +1666,32 @@ Result<void, Diagnostics> validate_stage_node(const StageNode& node,
                     }))
                     return fail<void>("model.selection_invalid",
                                       "Invalid Model playback catalog dimensions.");
-                for (const auto& clip : catalog.clips) {
+                const auto valid_clip = [&](const ModelClipDefinition& clip) {
                     if (!std::isfinite(clip.duration) || clip.duration <= 0.0 ||
                         clip.duration > std::numeric_limits<float>::max() ||
-                        (clip.channels.empty() && clip.morph_channels.empty()))
-                        return fail<void>("model.selection_invalid",
-                                          "Invalid Model playback catalog clip definition.");
+                        (clip.channels.empty() && clip.morph_channels.empty()) ||
+                        clip.channels.size() > catalog.writable.size() * 3u ||
+                        clip.morph_channels.size() >
+                            model_limits::asset_nodes * model_limits::morph_targets)
+                        return false;
                     for (const auto channel : clip.channels)
                         if (channel.node >= catalog.writable.size() ||
                             channel.property > ModelProperty::Scale)
-                            return fail<void>("model.selection_invalid",
-                                              "Invalid Model playback catalog channel.");
+                            return false;
                     for (const auto channel : clip.morph_channels)
                         if (channel.mesh >= model_limits::vertices ||
                             channel.target >= model_limits::morph_targets)
-                            return fail<void>("model.selection_invalid",
-                                              "Invalid Model playback morph channel.");
+                            return false;
+                    return true;
+                };
+                if (!std::ranges::all_of(catalog.clips, valid_clip))
+                    return fail<void>("model.selection_invalid",
+                                      "Invalid Model playback catalog clip definition.");
+                for (const auto& [asset, clips] : catalog.external_clips) {
+                    if (clips.empty() || clips.size() > model_limits::clips ||
+                        !std::ranges::all_of(clips, valid_clip))
+                        return fail<void>("model.selection_invalid",
+                                          "Invalid external Model Clip catalog definition.");
                 }
                 for (const auto channel : catalog.morph_channels)
                     if (channel.mesh >= model_limits::vertices ||
@@ -1717,6 +1727,9 @@ Result<void, Diagnostics> validate_stage_node(const StageNode& node,
                                           "Invalid Model morph override.");
             }
             if (!model->expression_weights.empty() || model->gaze || !model->ik.empty()) {
+                if (!model->playback_catalog)
+                    return fail<void>("model.selection_invalid",
+                                      "Model humanoid intents require a playback catalog.");
                 ModelPlayback probe;
                 for (const auto& [key, weight] : model->expression_weights)
                     if (!probe.set_expression_weight(key, weight))

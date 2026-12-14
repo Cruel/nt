@@ -22,6 +22,7 @@ import {
   defaultStageData,
   seedDefaultStageLights,
   spatialLightSchema,
+  modelAttachmentSchema,
 } from '../../shared/project-schema/authoring-spatial';
 import { defaultMaterialData } from '../../shared/project-schema/authoring-materials';
 import {
@@ -37,6 +38,37 @@ import {
   decodeSparseRecordYaml,
   encodeSparseRecordYaml,
 } from '../../shared/project-workspace/sparse-record-yaml-source';
+
+it('admits authored humanoid Model intents and named explicit chains', () => {
+  const ref = (id: string) => ({ $ref: { collection: 'assets', id } });
+  const chain = {
+    binding: { start: 'upper', mid: 'forearm', end: 'hand' },
+    target: { kind: 'stageNode', address: { compositionInstances: [], terminal: ['target'] } },
+    poleVector: [0, 1, 0],
+    weight: 0.5,
+    smoothMs: 100,
+  };
+  const model = {
+    asset: ref('actor'),
+    clips: [{ clip: 'Walk', clipAsset: ref('motion') }],
+    expressionWeights: { happy: 0.75 },
+    gaze: { kind: 'activeCamera', smoothMs: 60 },
+    ik: [chain, { ...chain, binding: { limb: 'rightArm' } }],
+  };
+  expect(modelAttachmentSchema.parse(model)).toEqual(model);
+  expect(modelAttachmentSchema.safeParse({ ...model, gaze: { kind: 'pointer' } }).success).toBe(
+    false,
+  );
+  expect(modelAttachmentSchema.safeParse({ ...model, ik: Array(5).fill(chain) }).success).toBe(
+    false,
+  );
+  expect(
+    modelAttachmentSchema.safeParse({ ...model, expressionWeights: { happy: 2 } }).success,
+  ).toBe(false);
+  expect(
+    modelAttachmentSchema.safeParse({ ...model, ik: [{ ...chain, weight: -1 }] }).success,
+  ).toBe(false);
+});
 
 it('admits only kind-specific World3D Light fields and valid shadow bounds', () => {
   expect(

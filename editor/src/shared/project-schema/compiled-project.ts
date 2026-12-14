@@ -3177,7 +3177,7 @@ const modelPlaybackCatalogSchema = strict({
     .record(z.string().min(1), z.array(modelMorphChannelSchema).min(1).max(32768))
     .optional(),
   clips: z.array(modelClipDefinitionSchema).max(128),
-  externalClips: z.record(id, z.array(modelClipDefinitionSchema).max(128)).optional(),
+  externalClips: z.record(id, z.array(modelClipDefinitionSchema).min(1).max(128)).optional(),
 });
 const modelInitialClipWireSchema = strict({
   clip: modelIndex.max(127),
@@ -3260,6 +3260,8 @@ const modelWireSchema = strict({
     morphWeights = {},
     materialOverrides = [],
     textures = [],
+    expressionWeights = {},
+    gaze,
     ik = [],
   }) => {
     if (
@@ -3393,6 +3395,9 @@ const modelWireSchema = strict({
     } else if (
       nodeVisibility.length ||
       Object.keys(morphWeights).length ||
+      Object.keys(expressionWeights).length ||
+      gaze !== undefined ||
+      ik.length ||
       clips.some((entry) => entry.clipAsset)
     ) {
       return false;

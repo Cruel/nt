@@ -376,6 +376,18 @@ TEST_CASE("Raw Model durable snapshot preserves external clip identity and spati
     CHECK_FALSE(restored.value().gaze_smooth_ms());
     CHECK_FALSE(restored.value().ik()[0].smooth_ms);
     CHECK(restored.value().validate(catalog));
+    auto& compiled_model = std::get<Model>(spatial->stages.at(world).nodes[0].attachments[0]);
+    compiled_model.initial_clips.clear();
+    const auto unused_external = CompiledProject::create(input);
+    REQUIRE(unused_external);
+    CHECK_FALSE(unused_external.value().required_features().contains("model-3d-vrm"));
+    auto& definitions = compiled_model.playback_catalog->external_clips.at(external);
+    const auto original_definition = definitions.front();
+    definitions.front().duration = -1;
+    CHECK_FALSE(CompiledProject::create(input));
+    definitions.clear();
+    CHECK_FALSE(CompiledProject::create(input));
+    definitions.push_back(original_definition);
     input.assets.back().kind = compiled::AssetKind::Data;
     CHECK_FALSE(CompiledProject::create(std::move(input)));
 }

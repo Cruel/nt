@@ -348,6 +348,17 @@ it('admits typed humanoid Model wire intents without admitting disposable pointe
     ).success,
   ).toBe(false);
   expect(compiledProjectWireSchema.safeParse(wire({ clips: [{ clip: 0 }] })).success).toBe(false);
+  expect(
+    compiledProjectWireSchema.safeParse(wire({ playbackCatalog: undefined, clips: [] })).success,
+  ).toBe(false);
+  expect(
+    compiledProjectWireSchema.safeParse(
+      wire({
+        clips: [],
+        playbackCatalog: { ...model.playbackCatalog, externalClips: { motion: [] } },
+      }),
+    ).success,
+  ).toBe(false);
 });
 
 it('normalizes default Model command timing without dropping layer policy resets', () => {

@@ -49,6 +49,16 @@ TEST_CASE("Humanoid intents preserve only authoritative state across reconstruct
     ModelPlayback pointer_only;
     REQUIRE(pointer_only.set_gaze(ModelGazeIntent{ModelGazePointer{}, 100}));
     CHECK(pointer_only.save_snapshot().empty());
+    REQUIRE(pointer_only.set_gaze(ModelGazeIntent{ModelGazeActiveCamera{}, 40}));
+    pointer_only.clear_pointer_gaze();
+    CHECK_FALSE(pointer_only.pointer_gaze());
+    REQUIRE(pointer_only.gaze());
+    CHECK(std::holds_alternative<ModelGazeActiveCamera>(*pointer_only.gaze()));
+    REQUIRE(pointer_only.set_gaze(ModelGazeIntent{ModelGazePointer{}, 30}));
+    REQUIRE(pointer_only.set_gaze(std::nullopt));
+    CHECK_FALSE(pointer_only.gaze());
+    CHECK(pointer_only.pointer_gaze());
+    CHECK(pointer_only.save_snapshot().empty());
 }
 
 TEST_CASE("Model scalar morph tracks sample glTF interpolation in random access", "[model-ozz]")

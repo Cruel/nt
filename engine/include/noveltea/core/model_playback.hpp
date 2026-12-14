@@ -247,7 +247,10 @@ public:
     [[nodiscard]] bool set_node_visibility(const ModelPlaybackCatalog& catalog, std::uint32_t node,
                                            std::optional<bool> visible);
     [[nodiscard]] bool set_expression_weight(std::string expression, std::optional<double> weight);
+    // A null intent clears only the authoritative target. Pointer gaze has its
+    // own lifetime and must never overwrite the authoritative desired state.
     [[nodiscard]] bool set_gaze(std::optional<ModelGazeIntent> intent);
+    void clear_pointer_gaze() noexcept { m_pointer_gaze.reset(); }
     [[nodiscard]] bool set_ik(std::vector<ModelIkIntent> intents);
     void snap_humanoid_disposable() noexcept;
     [[nodiscard]] bool pause(ModelEntryId id, bool paused);
