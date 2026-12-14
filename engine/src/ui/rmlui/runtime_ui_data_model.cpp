@@ -355,7 +355,10 @@ std::string static_text_body_rml(core::TextMarkup markup, const std::string& tex
     }
     close_paragraph();
     const auto rich = out.str();
-    return rich.empty() ? paragraph_rml(document.plain_text) : rich;
+    return rich.empty() && std::ranges::none_of(
+                               document.runs, [](const auto& run) { return run.icon.has_value(); })
+               ? paragraph_rml(document.plain_text)
+               : rich;
 }
 
 template<class Id>

@@ -613,3 +613,39 @@ TEST_CASE("Inline icon tint applies the current fill alpha exactly once")
     CHECK(layout.glyphs[2].icon->tint == Color::from_rgba8(170, 187, 204));
     CHECK(layout.glyphs[3].icon->tint == Color::from_rgba8(0, 17, 34));
 }
+
+TEST_CASE("Inline icons inherit effective text opacity for every tint mode")
+{
+    ActiveTextLayoutOptions options;
+    options.icon_dimensions = [](const AssetId&) { return Vec2{1, 1}; };
+    options.default_color = Color::from_rgba8(10, 20, 30, 64);
+    options.named_styles["muted"].color = Color::from_rgba8(40, 50, 60, 128);
+    options.alpha = 0.5f;
+    const auto document = parse_rich_text(
+        "[icon=flag][icon=flag tint=#aabbcc88][icon=flag tint=current]"
+        "[style=muted][icon=flag][icon=flag tint=#abcdef80][icon=flag tint=current][/style]"
+        "[color=#12345620][icon=flag][icon=flag tint=#abcdef80]"
+        "[icon=flag tint=current][/color]");
+    REQUIRE(document.diagnostics.empty());
+    const auto verify = [&](const ActiveTextLayout& layout) {
+        REQUIRE(layout.glyphs.size() == 9);
+        for (const auto& glyph : layout.glyphs)
+            REQUIRE(glyph.icon);
+        for (std::size_t i = 0; i < 9; i += 3) {
+            const float opacity = (i == 0 ? 64.0f : i == 3 ? 128.0f : 32.0f) / 255.0f;
+            CHECK(layout.glyphs[i].alpha == Catch::Approx(0.5f * opacity));
+            CHECK(layout.glyphs[i + 1].alpha == Catch::Approx(0.5f * opacity));
+            const auto& current = layout.glyphs[i + 2];
+            CHECK(current.alpha * current.icon->tint.a == Catch::Approx(0.5f * opacity));
+        }
+    };
+    verify(build_active_text_layout(document, options));
+
+    auto assets = make_assets();
+    text::TextEngine engine(assets);
+    REQUIRE(engine.register_font_family(
+        FontFamilyDesc{.alias = "body", .regular = FontDesc{std::string(kSystemFontAsset)}}));
+    options.default_font_alias = "body";
+    verify(build_active_text_layout(
+        document, options, [&](const StyledText& text) { return engine.layout_text(text); }));
+}

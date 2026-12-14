@@ -364,6 +364,11 @@ TEST_CASE("History icons use the active text locale and sanitized RmlUi image pr
                                      .origin = core::SystemTextLogOrigin{},
                                      .text = body,
                                      .markup = core::TextMarkup::ActiveText}};
+    const std::string missing = "[icon=absent][icon=absent]";
+    values.view.text_log.entries.push_back({.kind = core::TextLogEntryKind::Line,
+                                            .origin = core::SystemTextLogOrigin{},
+                                            .text = missing,
+                                            .markup = core::TextMarkup::ActiveText});
     const core::DialogueWindowEntry prior{.sequence = 1,
                                           .record_id = dialogue,
                                           .item_id = "first",
@@ -373,10 +378,17 @@ TEST_CASE("History icons use the active text locale and sanitized RmlUi image pr
         core::DialogueView{.frame = std::bit_cast<core::FlowFrameId>(std::uint64_t{1}),
                            .dialogue = dialogue,
                            .window_entries = {{prior, body, false}}};
+    auto absent = prior;
+    absent.sequence = 2;
+    absent.item_id = "second";
+    absent.raw_text = missing;
+    values.view.dialogue->window_entries.push_back({absent, missing, false});
     REQUIRE(ui.apply_gameplay_ui_values(values));
     constexpr auto document = R"RML(<rml><head></head><body data-model="noveltea">
         <div data-rml="gameplay.text_log.entries[0].body_rml"></div>
         <div data-rml="gameplay.dialogue.window_entries[0].body_rml"></div>
+        <div id="missing-log" data-rml="gameplay.text_log.entries[1].body_rml"></div>
+        <div id="missing-window" data-rml="gameplay.dialogue.window_entries[1].body_rml"></div>
         </body></rml>)RML";
     REQUIRE(ui.load_document_from_memory_for_layout(
         "icon-history", document, "preview://history.rml", true,
@@ -411,6 +423,11 @@ TEST_CASE("History icons use the active text locale and sanitized RmlUi image pr
         Rml::ElementList unsafe;
         doc->GetElementsByTagName(unsafe, "unsafe");
         CHECK(unsafe.empty());
+        for (const auto* id : {"missing-log", "missing-window"}) {
+            auto* element = doc->GetElementById(id);
+            REQUIRE(element);
+            CHECK(element->GetInnerRML().empty());
+        }
     }
 }
 

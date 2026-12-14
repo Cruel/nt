@@ -364,6 +364,8 @@ void set_icon(ActiveTextGlyphVisual& visual, const core::RichTextIcon& icon)
     // Current tint already includes the run's color alpha. Playback opacity is applied later.
     if (icon.tint == "current")
         visual.alpha = 1;
+    else
+        visual.alpha = std::clamp(visual.color.a, 0.0f, 1.0f);
     visual.scale = 1;
 }
 
