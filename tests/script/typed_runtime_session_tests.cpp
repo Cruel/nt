@@ -8142,7 +8142,9 @@ TEST_CASE("Stage Controller Model spawning selects pinned subtrees and charges w
         REQUIRE(frame);
         REQUIRE(frame.value().regions.size() == 1);
         CHECK(frame.value().regions.front().region.id.text() == "grab");
-        CHECK(frame.value().regions.front().world[12] == 5);
+        // The Controller's disposable joint transform is visual only, even
+        // on a transient Model. Explicit tracked geometry uses its rest pose.
+        CHECK(frame.value().regions.front().world[12] == 3);
     }
     reject = true;
     const auto before = published;
