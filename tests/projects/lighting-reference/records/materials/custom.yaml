@@ -1,0 +1,8 @@
+id: custom
+label: Custom Engine3D tint
+data:
+  base: {kind: preset, preset: engine-3d-unlit}
+  shader:
+    fragment: {kind: project, path: shaders/custom.fs.sc}
+  parameters:
+    u_strength: {type: float, value: 0.25}

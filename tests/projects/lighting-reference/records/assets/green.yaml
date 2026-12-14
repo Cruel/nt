@@ -1,0 +1,8 @@
+id: green
+label: Override green
+data:
+  kind: image
+  source: {type: project-file, path: assets/images/green.png}
+  mimeType: image/png
+  extension: .png
+  imageMetadata: {width: 4, height: 4, hasAlpha: false, orientation: 1}

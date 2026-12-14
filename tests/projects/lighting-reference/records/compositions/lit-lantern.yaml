@@ -1,0 +1,17 @@
+id: lit-lantern
+label: Parameterized lit lantern
+data:
+  inputs:
+    intensity: {type: number, default: 2}
+    color: {type: color, default: "#ffaa55"}
+    enabled: {type: boolean, default: true}
+  nodes:
+    - id: bulb
+      light: {kind: point, range: 4}
+      bindings:
+        light.intensity: intensity
+        light.color: color
+        light.enabled: enabled
+    - id: lantern
+      transform: {position: [0, 0, -0.3]}
+      mesh: {primitive: box, size: [0.3, 0.5, 0.3], materialApplication: {material: emissive}}

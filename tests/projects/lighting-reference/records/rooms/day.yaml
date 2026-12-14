@@ -1,0 +1,8 @@
+id: day
+label: Day
+data:
+  displayName: Day
+  stages:
+    - {slotId: witness, stage: runtime-lighting}
+  exits:
+    - {id: next, label: Night, direction: east, target: night}

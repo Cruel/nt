@@ -1,0 +1,7 @@
+id: emissive
+label: Red emissive PBR
+data:
+  base: {kind: preset, preset: engine-3d-pbr}
+  parameters:
+    u_pbrParams: {value: [0, 1, 1, 1]}
+    u_emissiveFactor: {value: [0.5, 0, 0, 2]}

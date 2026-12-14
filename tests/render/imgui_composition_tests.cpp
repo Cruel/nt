@@ -2048,6 +2048,10 @@ TEST_CASE("World Stage surfaces depth test indexed primitives and composite with
         // Two camera scratch targets plus one shared directional depth map.
         CHECK(fixture.renderer.spatial_render_counters().depth_target_allocations - depth_before ==
               3);
+    } else {
+        // Only the camera scratch target: no shadow map is allocated.
+        CHECK(fixture.renderer.spatial_render_counters().depth_target_allocations - depth_before ==
+              1);
     }
     QuadBatch composite;
     composite.draw({.rect = viewport, .surface_source = pass.target->surface});

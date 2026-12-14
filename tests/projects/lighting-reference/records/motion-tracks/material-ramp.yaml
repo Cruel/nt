@@ -1,0 +1,15 @@
+id: material-ramp
+label: Custom tint ramp
+data:
+  durationMs: 1500
+  loop: once
+  root:
+    type: keyframes
+    durationMs: 1500
+    target: self
+    property: materialParameter
+    parameter: u_strength
+    frames:
+      - {timeMs: 0, value: 0.25}
+      - {timeMs: 500, value: 0.5}
+      - {timeMs: 1500, value: 1}

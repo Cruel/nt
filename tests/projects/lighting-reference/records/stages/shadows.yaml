@@ -1,0 +1,42 @@
+id: shadows
+label: Directional and two spot shadow maps
+data:
+  space: world-3d
+  toneMapping: none
+  nodes:
+    - id: camera
+      transform: {position: [0, 0, 12]}
+      camera: {projection: orthographic-3d, verticalSize: 9, near: 0.1, far: 100}
+    - id: camera-detail
+      transform: {position: [4, 0, 12]}
+      camera: {projection: orthographic-3d, verticalSize: 4, near: 0.1, far: 100}
+    - id: fill
+      light: {kind: hemisphere, intensity: 0.1}
+    - id: sun
+      transform: {position: [4, 0, 10], rotationDeg: [0, 25, 0]}
+      light: {kind: directional, intensity: 1, castShadows: true, shadowExtent: 10, shadowNear: 0.1, shadowFar: 30, shadowResolution: 512}
+    - id: spot-left
+      transform: {position: [-4, 2, 6]}
+      light: {kind: spot, color: "#ff9090", intensity: 12, range: 12, innerConeAngleDeg: 15, outerConeAngleDeg: 35, castShadows: true, shadowResolution: 512}
+    - id: spot-right
+      transform: {position: [4, 2, 6]}
+      light: {kind: spot, color: "#9090ff", intensity: 12, range: 12, innerConeAngleDeg: 15, outerConeAngleDeg: 35, castShadows: true, shadowResolution: 512}
+    - id: point
+      transform: {position: [0, -3, 3]}
+      light: {kind: point, color: "#90ff90", intensity: 3, range: 5}
+    - id: receiver
+      mesh: {primitive: plane, size: [15, 8, 1], materialApplication: {material: pbr}, receiveShadows: true}
+    - id: opaque
+      transform: {position: [-4, 0, 2]}
+      mesh: {primitive: box, size: [1.5, 1.5, 1.5], castShadows: true}
+    - id: masked
+      transform: {position: [0, 0, 2]}
+      model: {asset: pbr-grid, scene: Mask, castShadows: true}
+    - id: blended
+      transform: {position: [4, 0, 2]}
+      model: {asset: pbr-grid, scene: Blend, castShadows: true}
+  outputs:
+    - camera: {compositionInstances: [], terminal: [camera]}
+      target: {kind: viewport}
+    - camera: {compositionInstances: [], terminal: [camera-detail]}
+      target: {kind: viewport, bounds: {x: 0.75, "y": 0.75, width: 0.25, height: 0.25}, admitsInput: false}

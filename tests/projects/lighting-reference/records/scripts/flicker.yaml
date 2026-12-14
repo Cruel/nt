@@ -1,0 +1,4 @@
+id: flicker
+label: Disposable flicker and durable commit
+data:
+  source: {kind: project-file, path: scripts/flicker.lua}

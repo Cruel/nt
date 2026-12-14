@@ -1,0 +1,4 @@
+id: resolve-lighting
+label: Lighting resolution
+data:
+  source: {kind: project-file, path: scripts/resolve-lighting.lua}

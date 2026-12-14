@@ -1,0 +1,8 @@
+id: night
+label: Night
+data:
+  displayName: Night
+  stages:
+    - {slotId: witness, stage: runtime-lighting}
+  exits:
+    - {id: next, label: Overflow witness, direction: east, target: overflow}

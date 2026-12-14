@@ -1,0 +1,21 @@
+id: six-axis
+label: Seekable light intensity and material clock
+data:
+  space: world-3d
+  toneMapping: none
+  nodes:
+    - id: camera
+      transform: {position: [0, 0, 10]}
+      camera: {projection: orthographic-3d, verticalSize: 9, near: 0.1, far: 100}
+    - id: lamp
+      light: {kind: hemisphere, intensity: 0}
+      motion: {track: light-ramp}
+    - id: receiver
+      mesh: {primitive: plane, size: [5, 5, 1], materialApplication: {material: pbr}}
+    - id: animated
+      transform: {position: [5, 0, 0]}
+      mesh: {primitive: plane, size: [2, 2, 1], materialApplication: {material: custom}}
+      motion: {track: material-ramp}
+  outputs:
+    - camera: {compositionInstances: [], terminal: [camera]}
+      target: {kind: viewport}

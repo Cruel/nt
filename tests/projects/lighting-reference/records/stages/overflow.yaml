@@ -1,0 +1,40 @@
+id: overflow
+label: Deterministic direct Light cap
+data:
+  space: world-3d
+  toneMapping: none
+  nodes:
+    - id: camera
+      transform: {position: [0, 0, 10]}
+      camera: {projection: orthographic-3d, verticalSize: 9, near: 0.1, far: 100}
+    - id: receiver
+      mesh: {primitive: plane, size: [12, 8, 1], materialApplication: {material: pbr}}
+    - id: first
+      light: {kind: directional, intensity: 0.5}
+    - id: second
+      transform: {position: [0, 0, 4]}
+      light: {kind: point, intensity: 1, range: 10}
+    - id: third
+      transform: {position: [0, 0, 4]}
+      light: {kind: point, intensity: 1, range: 10}
+    - id: fourth
+      transform: {position: [0, 0, 4]}
+      light: {kind: point, intensity: 1, range: 10}
+    - id: fifth
+      transform: {position: [0, 0, 4]}
+      light: {kind: point, intensity: 1, range: 10}
+    - id: sixth
+      transform: {position: [0, 0, 4]}
+      light: {kind: point, intensity: 1, range: 10}
+    - id: seventh
+      transform: {position: [0, 0, 4]}
+      light: {kind: point, intensity: 1, range: 10}
+    - id: eighth
+      transform: {position: [0, 0, 4]}
+      light: {kind: point, intensity: 1, range: 10}
+    - id: overflow-magenta
+      transform: {position: [0, 0, 4]}
+      light: {kind: point, color: "#ff00ff", intensity: 100, range: 10}
+  outputs:
+    - camera: {compositionInstances: [], terminal: [camera]}
+      target: {kind: viewport}

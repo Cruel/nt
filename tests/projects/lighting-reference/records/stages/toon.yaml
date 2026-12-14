@@ -1,0 +1,30 @@
+id: toon
+label: Toon rim and custom shader
+data:
+  space: world-3d
+  toneMapping: none
+  nodes:
+    - id: camera
+      transform: {position: [0, 0, 10]}
+      camera: {projection: orthographic-3d, verticalSize: 9, near: 0.1, far: 100}
+    - id: fill
+      light: {kind: hemisphere, intensity: 0.15}
+    - id: key
+      transform: {rotationDeg: [0, -40, 0]}
+      light: {kind: directional, intensity: 1}
+    - id: toon-cube
+      transform: {position: [-4, 0, 0], rotationDeg: [20, 35, 0]}
+      mesh: {primitive: box, size: [3, 3, 3], materialApplication: {material: toon}}
+    - id: animated-custom
+      transform: {position: [0, 0, 0]}
+      mesh: {primitive: plane, size: [3, 3, 1], materialApplication: {material: custom}}
+      motion: {track: material-ramp}
+    - id: custom-model
+      transform: {position: [4, 0, 0], scale: [1.5, 1.5, 1.5]}
+      model:
+        asset: pbr-grid
+        scene: Custom
+        materialOverrides: {white-slot: {material: custom, textureOverrides: {baseColor: green}}}
+  outputs:
+    - camera: {compositionInstances: [], terminal: [camera]}
+      target: {kind: viewport}

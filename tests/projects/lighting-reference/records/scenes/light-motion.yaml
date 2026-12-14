@@ -1,0 +1,38 @@
+id: light-motion
+label: Finite light cue
+data:
+  displayName: Finite light cue
+  stage: {kind: staged-room, room: night}
+  events:
+    - id: begin
+      label: Before cue
+      timeline: {trackId: main, startMs: 0, durationMs: 0}
+      type: show-text
+      text: "Before the finite Light cue"
+      speaker: null
+      wait: input
+    - id: light
+      label: Commit ramp
+      timeline: {trackId: main, startMs: 0, durationMs: 0}
+      completionDependencies: [begin]
+      type: stage-motion
+      owner: invocation
+      target:
+        slotId: witness
+        address: {compositionInstances: [], terminal: [finite]}
+      mode: once
+      track: {kind: record, track: light-ramp}
+      persistence: commit
+      await: true
+      skippable: true
+      clock: gameplay
+      playbackRate: 1
+    - id: end
+      label: After cue
+      timeline: {trackId: main, startMs: 0, durationMs: 0}
+      completionDependencies: [light]
+      type: show-text
+      text: "After the finite Light cue"
+      speaker: null
+      wait: input
+  terminal: {kind: complete-game}

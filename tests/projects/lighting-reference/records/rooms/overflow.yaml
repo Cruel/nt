@@ -1,0 +1,8 @@
+id: overflow
+label: Light overflow
+data:
+  displayName: Light overflow
+  stages:
+    - {slotId: witness, stage: overflow}
+  exits:
+    - {id: next, label: Next witness, direction: east, target: pbr}

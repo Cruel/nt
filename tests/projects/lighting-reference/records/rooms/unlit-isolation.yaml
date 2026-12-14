@@ -1,0 +1,9 @@
+id: unlit-isolation
+label: unlit-isolation
+data:
+  displayName: unlit-isolation
+  stages:
+    - {slotId: lit-background, stage: pbr}
+    - {slotId: witness, stage: unlit-isolation}
+  exits:
+    - {id: next, label: Next witness, direction: east, target: six-axis}

@@ -24,6 +24,7 @@ const stageTextParity = process.argv.includes('--stage-text-parity');
 const fixtureDParity = process.argv.includes('--fixture-d-parity');
 const fixtureGParity = process.argv.includes('--fixture-g-parity');
 const modelReferenceParity = process.argv.includes('--model-reference-parity');
+const lightingReferenceParity = process.argv.includes('--lighting-reference-parity');
 if (fixtureRoot || outlineMode)
   protocol.registerSchemesAsPrivileged([
     {
@@ -459,9 +460,11 @@ async function main() {
     await certifyHostHover();
     return;
   }
+  const parityResolution =
+    stageTextParity || fixtureDParity || fixtureGParity || modelReferenceParity || lightingReferenceParity;
   const win = new BrowserWindow({
-    width: stageTextParity || fixtureDParity || fixtureGParity || modelReferenceParity ? 1280 : 960,
-    height: stageTextParity || fixtureDParity || fixtureGParity || modelReferenceParity ? 720 : 540,
+    width: parityResolution ? 1280 : 960,
+    height: parityResolution ? 720 : 540,
     useContentSize: true,
     webPreferences: { backgroundThrottling: false },
   });
@@ -1301,16 +1304,26 @@ async function main() {
       win.destroy();
       return;
     }
-    if (fixtureDParity || fixtureGParity || modelReferenceParity) {
+    if (fixtureDParity || fixtureGParity || modelReferenceParity || lightingReferenceParity) {
       const gallery = document.recordId === 'gallery';
-      const times = modelReferenceParity
-        ? document.recordId === 'static-multimaterial'
-          ? [0, 0]
-          : [500, 1200, 500]
-        : gallery || fixtureGParity
-          ? [0, 1000, 500, 1000, 500]
-          : [1000, 0, 1000];
-      const fixtureName = modelReferenceParity ? 'Model Reference' : fixtureGParity ? 'G' : 'D';
+      const times = lightingReferenceParity
+        ? ['toon', 'six-axis'].includes(document.recordId)
+          ? [0, 500, 1500, 500, 0]
+          : [0, 0]
+        : modelReferenceParity
+          ? document.recordId === 'static-multimaterial'
+            ? [0, 0]
+            : [500, 1200, 500]
+          : gallery || fixtureGParity
+            ? [0, 1000, 500, 1000, 500]
+            : [1000, 0, 1000];
+      const fixtureName = lightingReferenceParity
+        ? 'Lighting Reference'
+        : modelReferenceParity
+          ? 'Model Reference'
+          : fixtureGParity
+            ? 'G'
+            : 'D';
       const samples = new Map();
       const generation = sequence;
       const foreground = (bitmap, full = false) => {
@@ -1324,7 +1337,12 @@ async function main() {
               const channel = document.recordId === 'canvas' ? r : g;
               const others = document.recordId === 'canvas' ? Math.max(g, b) : Math.max(r, b);
               if (channel > (full ? 200 : 20) && channel > others * 1.5) ++count;
-            } else if (gallery ? Math.min(r, g, b) > 180 : Math.max(r, g, b) > 180) ++count;
+            } else if (
+              gallery
+                ? Math.min(r, g, b) > 180
+                : Math.max(r, g, b) > (lightingReferenceParity ? 40 : 180)
+            )
+              ++count;
           }
         }
         return count;

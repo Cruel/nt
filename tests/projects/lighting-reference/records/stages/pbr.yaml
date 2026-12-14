@@ -1,0 +1,19 @@
+id: pbr
+label: Bounded glTF PBR
+data:
+  space: world-3d
+  toneMapping: none
+  nodes:
+    - id: camera
+      transform: {position: [0, 0, 10]}
+      camera: {projection: orthographic-3d, verticalSize: 9, near: 0.1, far: 100}
+    - id: fill
+      light: {kind: hemisphere, skyColor: "#ffffff", groundColor: "#ffffff", intensity: 0.4}
+    - id: key
+      transform: {rotationDeg: [0, -35, 0]}
+      light: {kind: directional, color: "#ffffff", intensity: 1.2}
+    - id: grid
+      model: {asset: pbr-grid, scene: PBR}
+  outputs:
+    - camera: {compositionInstances: [], terminal: [camera]}
+      target: {kind: viewport}

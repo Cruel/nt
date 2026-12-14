@@ -679,6 +679,9 @@ if(BUILD_TESTING)
                 --preparation "$<TARGET_FILE:noveltea-focused-preparation-certify>"
                 ${_gltf_stage_import_options} ${_model_reference_player_options})
         set_tests_properties(native_cli_model_reference PROPERTIES TIMEOUT 600)
+        add_test(NAME native_cli_lighting_reference_oracles
+            COMMAND "${Python3_EXECUTABLE}" -m unittest discover
+                -s "${CMAKE_SOURCE_DIR}/tests/native_cli" -p spatial_lighting_reference.py)
         unset(_model_reference_player_options)
     endif()
     unset(_gltf_stage_import_options)

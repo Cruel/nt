@@ -1,0 +1,10 @@
+id: pbr-grid
+label: PBR witness tiles
+data:
+  kind: model
+  source: {type: project-file, path: assets/models/pbr-grid.glb}
+  mimeType: model/gltf-binary
+  extension: .glb
+  imageMetadata: null
+  modelBindings:
+    - {bindingKey: white-slot, kind: material, sourceMaterial: {name: White}, textureOverrides: {baseColor: red}}

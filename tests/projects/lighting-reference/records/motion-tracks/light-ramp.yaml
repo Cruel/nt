@@ -1,0 +1,14 @@
+id: light-ramp
+label: Light intensity ramp
+data:
+  durationMs: 1500
+  loop: once
+  root:
+    type: keyframes
+    durationMs: 1500
+    target: self
+    property: lightIntensity
+    frames:
+      - {timeMs: 0, value: 0}
+      - {timeMs: 500, value: 0.3}
+      - {timeMs: 1500, value: 1}

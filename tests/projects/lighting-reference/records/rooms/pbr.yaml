@@ -1,0 +1,8 @@
+id: pbr
+label: pbr
+data:
+  displayName: pbr
+  stages:
+    - {slotId: witness, stage: pbr}
+  exits:
+    - {id: next, label: Next witness, direction: east, target: toon}

@@ -1,0 +1,8 @@
+id: toon
+label: toon
+data:
+  displayName: toon
+  stages:
+    - {slotId: witness, stage: toon}
+  exits:
+    - {id: next, label: Next witness, direction: east, target: shadows}

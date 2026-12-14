@@ -1,0 +1,27 @@
+id: runtime-lighting
+label: Room resolved lighting and disposable controller
+data:
+  space: world-3d
+  toneMapping: none
+  nodes:
+    - id: camera
+      transform: {position: [0, 0, 10]}
+      camera: {projection: orthographic-3d, verticalSize: 9, near: 0.1, far: 100}
+    - id: fill
+      light: {kind: hemisphere, intensity: 0.1}
+    - id: flicker
+      transform: {position: [4, 0, 2]}
+      light: {kind: point, intensity: 1, range: 5}
+      controller: {script: flicker, fixedStepMs: 20}
+    - id: finite
+      transform: {position: [0, 0, 2]}
+      light: {kind: point, intensity: 0, range: 5}
+    - id: lantern
+      transform: {position: [-4, 0, 2]}
+      composition: lit-lantern
+      inputs: {intensity: 4, color: "#ff6633", enabled: true}
+    - id: receiver
+      mesh: {primitive: plane, size: [15, 8, 1], materialApplication: {material: pbr}}
+  outputs:
+    - camera: {compositionInstances: [], terminal: [camera]}
+      target: {kind: viewport}

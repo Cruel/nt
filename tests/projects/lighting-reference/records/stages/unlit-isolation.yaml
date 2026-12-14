@@ -1,0 +1,20 @@
+id: unlit-isolation
+label: Zero-light emissive and unlit
+data:
+  space: world-3d
+  toneMapping: none
+  nodes:
+    - id: camera
+      transform: {position: [0, 0, 10]}
+      camera: {projection: orthographic-3d, verticalSize: 9, near: 0.1, far: 100}
+    - id: dark
+      transform: {position: [-4, 0, 0]}
+      mesh: {primitive: plane, size: [3, 3, 1], materialApplication: {material: pbr}}
+    - id: emissive
+      mesh: {primitive: plane, size: [3, 3, 1], materialApplication: {material: emissive}}
+    - id: unlit
+      transform: {position: [4, 0, 0]}
+      mesh: {primitive: plane, size: [3, 3, 1], texture: green}
+  outputs:
+    - camera: {compositionInstances: [], terminal: [camera]}
+      target: {kind: viewport}

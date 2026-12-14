@@ -1,0 +1,8 @@
+id: six-axis
+label: six-axis
+data:
+  displayName: six-axis
+  stages:
+    - {slotId: witness, stage: six-axis}
+  exits:
+    - {id: next, label: Next witness, direction: east, target: day}
