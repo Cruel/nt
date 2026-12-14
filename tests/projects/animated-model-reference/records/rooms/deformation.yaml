@@ -8,3 +8,4 @@ data:
     - {id: tracked-joint, label: Tracked joint, traits: [], localProperties: [], defaultProperties: [], inventories: []}
   exits:
     - {id: character, label: Characters, direction: east, target: character-3d}
+    - {id: six-axis, label: Six-axis, direction: west, target: six-axis}

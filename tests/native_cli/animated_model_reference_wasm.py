@@ -13,7 +13,8 @@ import tempfile
 
 from animated_model_reference import (
     ROOT, SOURCE, WIDTH, HEIGHT, call, character_bounds, expected_bounds, lit_regions, render,
-    shadow_regions, verify_character_room, verify_lit, verify_pixels, verify_shadows,
+    shadow_regions, six_axis_bounds, verify_character_room, verify_lit, verify_pixels,
+    verify_shadows, verify_six_axis,
 )
 from model_reference_wasm import digest, TOLERANCE, MATCH_FRACTION
 from spatial_lighting_reference import Capture, bgra_capture, compare
@@ -21,7 +22,7 @@ from spatial_lighting_reference_wasm import file_inventory
 
 # The existing Electron driver scrubs 500, 1200 and repeats 500 ms.
 SAMPLES = (500, 1200)
-STAGES = ("deformation", "layered-blend", "skinning-lit", "morph-shadows", "character-3d")
+STAGES = ("deformation", "layered-blend", "skinning-lit", "morph-shadows", "character-3d", "six-axis")
 
 
 def regions(stage, time):
@@ -32,7 +33,8 @@ def regions(stage, time):
         return shadow_regions(time)
     layers = 7 if stage == "layered-blend" else 1
     result = {}
-    bounds = character_bounds(time) if stage == "character-3d" else expected_bounds(time, layers=layers)
+    bounds = (character_bounds(time) if stage == "character-3d" else
+              six_axis_bounds(time) if stage == "six-axis" else expected_bounds(time, layers=layers))
     for name, (x, y, width, height) in bounds.items():
         result[name] = (math.ceil(x - width / 2 + 4), math.ceil(y - height / 2 + 4),
                         math.floor(x + width / 2 - 4), math.floor(y + height / 2 - 4))
@@ -46,6 +48,8 @@ def semantics(stage, time, pixels):
         return verify_shadows(pixels, time)
     if stage == "character-3d":
         return verify_character_room(pixels, time)
+    if stage == "six-axis":
+        return verify_six_axis(pixels, time)
     return verify_pixels(pixels, time, layers=7 if stage == "layered-blend" else 1)
 
 

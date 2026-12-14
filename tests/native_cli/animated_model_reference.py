@@ -260,6 +260,27 @@ def verify_character_room(pixels, time):
     return observed
 
 
+def six_axis_bounds(time):
+    bounds = {f"upper-{name}": (x, y - 160, width, height)
+              for name, (x, y, width, height) in expected_bounds(time).items()}
+    # The independent Composition input applies .75 to both meshes.
+    for name, x in (("left", 480), ("right", 800)):
+        bounds[f"lower-{name}"] = (x, 490, 80, 140)
+    return bounds
+
+
+def verify_six_axis(pixels, time):
+    observed = {}
+    for name, expected in six_axis_bounds(time).items():
+        band = (0, 360) if name.startswith("upper") else (360, HEIGHT)
+        actual = color_bounds(pixels, WIDTH, HEIGHT, COLORS[name.split("-")[1]], *band)
+        assert all(abs(a - b) <= 3 for a, b in zip(actual, expected)), (
+            name, time, actual, expected)
+        assert .92 * expected[2] * expected[3] <= actual[4] <= 1.03 * expected[2] * expected[3]
+        observed[name] = actual
+    return observed
+
+
 def verify_character_and_model(cli, project, root):
     def capture(subject, identifier, name, *args):
         output = root / f"{name}.png"
@@ -332,6 +353,8 @@ def main():
             for time in (500, 1200):
                 _, pixels = render(cli, project, "layered-blend", time, root / "layers.png")
                 verify_pixels(pixels, time, layers=7)
+                _, pixels = render(cli, project, "six-axis", time, root / f"axis-{time}.png")
+                verify_six_axis(pixels, time)
             stage = project / "records/stages/deformation.yaml"
             original = stage.read_text()
             for interpolation in ("Step", "Cubic"):

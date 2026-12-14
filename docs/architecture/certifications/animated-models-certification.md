@@ -23,7 +23,7 @@ These are development results, not a complete clean-revision V2 matrix.
 | Renderer lifetime/counters | Rest morph allocation and Transition Material dual-revision buffer isolation not yet certified. |
 | Runtime Model semantics | Crossfade interruption, Composition morph bindings, dynamic bounds and authoritative joint-tracked input interaction remain to be certified. |
 | Character semantics | Focused CLI pose/appearance and native plus interactive Web Room cast readbacks at 500 and 1200 ms passed independent position, Idle additive translation, Expression morph and Appearance visibility expectations. Scene/Dialogue cues, Gesture/SFX, shared blink PRNG, Voice and ActiveText speech require the integrated live witness. |
-| Six-axis and tooling | Static scrub tested; Save/Load, Rollback, Semantic Skip, Replay, Pause, feature gating, graphics-free link closure, release symbol exclusion and editor viewport raycasting remain to be certified. |
+| Six-axis and tooling | Permanent six-axis Stage with a two-mesh Composition morph binding passed targeted native/Web parity (eight exact region matches). The new Debug-player harness schedules Save/Load, Rollback, Semantic Skip, Replay and Pause and observes effective morphs, skin palette, bounds, picking and rest allocations. The player built successfully; live execution is pending a clean, identity-bound compiler build because dirty CLI package export correctly rejects unbound compiler identity. Feature gating, graphics-free link closure, release symbol exclusion and editor viewport raycasting remain to be certified. |
 | Feature Lab applicability | Dedicated animated Model certification belongs here. Feature Lab must pass all authored 2D regression tests with unchanged `sc2:` Save Contract hashes; not yet run. |
 | Matched #653 baseline | Two-leg matched `--check-phase4-gates` report not yet produced. |
 | Remaining build and policy matrix | Editor Preview build and Web C++ policy passed; full native CTest, Web Debug, release-player build, editor checks/tests and remaining repository policies remain open. Android debug build/policy is also open: no Java executable or configured ANDROID_HOME was found on this host. No waiver is assumed. |
@@ -57,6 +57,14 @@ tests passed (10/10), and the rebuilt Web editor passed the targeted
 (checkout `3ab8308cc`, dirty): all six regions matched exactly with independent
 geometry/visibility checks at 500 and 1200 ms and a repeat scrub. This resolves
 the observed interactive Room parity blocker, not the full V2 matrix.
+
+The initial six-axis development parity report is
+`build/linux-debug/reports/animated-model-reference/run-er9mdjii/report.json`
+(checkout `d6ec46050`, dirty). It records eight exact region matches at
+500 and 1200 ms and the repeated scrub; the Composition input fans out to
+both meshes. The subsequent Controller addition requires rerunning this
+fixture on the clean revision. The live harness is not acceptance evidence
+until its assertions execute successfully.
 
 ## Acceptance
 

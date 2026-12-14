@@ -26,6 +26,8 @@ transforms to produce a singular weighted basis and exercise shader fallback.
 | morph-shadows | Animated opaque and masked shadow casters |
 | animated-hero | 3D Character profile, pose, idle, expression, appearance, gesture, blink and speaking definitions |
 | character-3d | Semantic Room cast: independent Profile selections and ordered Pose/Idle/Expression/Appearance composition |
+| six-axis | Durable animated Model, joint-tracked Input Region and logical Composition morph fan-out |
+| rest | Independent zero-weight Composition occurrences for renderer allocation observation |
 
 With Model and Ozz enabled, build the native CLI, preparation helper and
 staged engine worker, then run:
@@ -38,11 +40,22 @@ The native test uses analytical geometry and exact clip curve expectations,
 not a golden image from another renderer. The Web test requires the matching
 `web-editor-preview` build and installed editor dependencies; an absent
 Web artifact results in a skip, not parity evidence. Its current scope includes
-deformation, layered-blend, skinning-lit, morph-shadows and character-3d (Room).
-The Character Room currently fails interactive preparation; six-axis coverage
-is still outstanding. It retains native captures, Web readbacks, renderer
+deformation, layered-blend, skinning-lit, morph-shadows, character-3d (Room),
+and six-axis. It retains native captures, Web readbacks, renderer
 information and artifact digests. The optional `--stage` development filter
 does not constitute a full certification run.
+
+The Debug-player harness requires an exactly bound native compiler and an
+actual Linux player, plus an X server. It is a separate live witness:
+
+```sh
+xvfb-run -a python3 tests/native_cli/animated_model_reference_player.py \
+  --cli build/linux-debug/tools/editor_tool/native-cli/noveltea \
+  --player build/linux-debug/apps/player/noveltea-player \
+  --output build/linux-debug/reports/animated-model-reference/player-witness
+```
+
+Use a new output directory for each run. The harness is not yet qualified.
 
 See [the certification ledger](../../../docs/architecture/certifications/animated-models-certification.md)
 for coverage and outstanding gates. The existence of a record is not proof
