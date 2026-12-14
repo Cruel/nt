@@ -2,6 +2,7 @@
 
 #include "noveltea/core/spatial_math.hpp"
 #include "noveltea/render/render_host_types.hpp"
+#include "render/bgfx/bgfx_renderer_internal.hpp"
 #include "render/bgfx/bgfx_material_binder.hpp"
 #include "render/bgfx/bgfx_typed_asset_loader.hpp"
 #include "render/bgfx/render_surface_pool.hpp"
@@ -184,6 +185,13 @@ public:
     create_color_surface(RenderSurfaceExtent extent);
     [[nodiscard]] core::DiagnosticResult<RenderSurface>
     create_color_depth_surface(RenderSurfaceExtent extent);
+    [[nodiscard]] core::DiagnosticResult<RenderSurface>
+    create_shadow_surface(RenderSurfaceExtent extent);
+    [[nodiscard]] bool shadow_depth16(RenderSurface surface) const
+    {
+        const auto resource = m_surfaces.resolve(surface);
+        return resource && resource.value().depth16;
+    }
 #if NOVELTEA_ENABLE_EDITOR_VIEWPORT
     [[nodiscard]] core::DiagnosticResult<RenderSurface>
     create_editor_mask_surface(RenderSurfaceExtent extent);
@@ -208,7 +216,7 @@ public:
     [[nodiscard]] bool has_depth(RenderSurface surface) const
     {
         const auto resource = m_surfaces.resolve(surface);
-        return resource && resource.value().depth_texture != UINT16_MAX;
+        return resource && resource.value().has_depth();
     }
     [[nodiscard]] std::uint16_t texture_index(RenderSurface surface) const;
     [[nodiscard]] std::uint16_t framebuffer_index(RenderSurface surface) const;
@@ -285,9 +293,9 @@ private:
         RenderSurfaceExtent extent{};
         bool used = false;
     };
-    std::array<LayoutSurfaceScratch, RenderSurfacePool::capacity> m_layout_surface_scratch{};
-    std::array<LayoutSurfaceScratch, RenderSurfacePool::capacity> m_stage_surface_scratch{};
-    std::array<bool, RenderSurfacePool::capacity> m_stage_surface_scratch_depth{};
+    std::array<LayoutSurfaceScratch, layout_surface_producer_capacity> m_layout_surface_scratch{};
+    std::array<LayoutSurfaceScratch, stage_producer_capacity> m_stage_surface_scratch{};
+    std::array<bool, stage_producer_capacity> m_stage_surface_scratch_depth{};
     FrameSurfaceProducers m_frame_producers;
 };
 

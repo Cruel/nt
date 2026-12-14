@@ -1384,6 +1384,9 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
             core::compiled_model_ozz_resources(typed_catalog.value().assets));
         if (!graph)
             throw Failure(4, diagnostic_message(graph.error()));
+        core::append_diagnostics(result.diagnostics,
+                                 graph.value().shadow_caster_diagnostics(
+                                     custom_shadow_vertex_materials(effective_materials)));
         if (!standalone_layout && !room) {
             const std::array<core::FeatureDependency, 1> roots{
                 composition ? core::FeatureDependency{checked_id<core::CompositionId>(options.id)}

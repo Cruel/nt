@@ -229,6 +229,18 @@ Engine3DMaterialInputs pack_world_material_inputs(const WorldMeshBatch& batch,
         std::ranges::copy(color, result.light_color_intensity.begin() + offset);
         std::ranges::copy(spot, result.light_spot_shadow.begin() + offset);
     }
+    if (command.shadows.receive) {
+        const auto shadows = std::min<std::size_t>(batch.shadow_maps.size(), 3);
+        result.hemi_ground[3] = static_cast<float>(shadows);
+        for (std::size_t i = 0; i < shadows; ++i) {
+            const auto& map = batch.shadow_maps[i];
+            if (map.light_index >= count)
+                continue;
+            result.light_spot_shadow[map.light_index * 4 + 2] = static_cast<float>(i);
+            std::ranges::copy(map.sampling_matrix, result.shadow_matrices.begin() + i * 16);
+            std::ranges::copy(map.parameters, result.shadow_params.begin() + i * 4);
+        }
+    }
     return result;
 }
 
@@ -469,7 +481,8 @@ bool BgfxMaterialBinder::bind_unmaterialed_world_mesh(const WorldMeshCommand& co
 
 bool BgfxMaterialBinder::bind_model_pbr(const WorldMeshCommand& command,
                                         const WorldMeshBatch& batch, bgfx::TextureHandle white,
-                                        bgfx::TextureHandle neutral_normal)
+                                        bgfx::TextureHandle neutral_normal,
+                                        std::span<const bgfx::TextureHandle> shadow_textures)
 {
     if (!command.model || !command.model->pbr || !bgfx::isValid(white) ||
         !bgfx::isValid(neutral_normal))
@@ -529,7 +542,12 @@ bool BgfxMaterialBinder::bind_model_pbr(const WorldMeshCommand& command,
         const auto sampler = sampler_handle(shadows[index]);
         if (!bgfx::isValid(sampler))
             return false;
-        bgfx::setTexture(static_cast<std::uint8_t>(12 + index), sampler, white,
+        const bool active =
+            index < world.hemi_ground[3] && world.shadow_params[index * 4 + 3] > .5f;
+        if (active && (index >= shadow_textures.size() || !bgfx::isValid(shadow_textures[index])))
+            return false;
+        bgfx::setTexture(static_cast<std::uint8_t>(12 + index), sampler,
+                         active ? shadow_textures[index] : white,
                          bgfx_sampler_flags(MaterialTextureSampler::ClampNearest));
     }
     return true;

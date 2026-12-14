@@ -7,6 +7,8 @@ set(NOVELTEA_SHADER_PROGRAMS
     engine_3d_unlit world/vs_engine_3d.sc world/fs_engine_3d_unlit.sc
     engine_3d_pbr world/vs_engine_3d.sc world/fs_engine_3d_pbr.sc
     engine_3d_toon world/vs_engine_3d.sc world/fs_engine_3d_toon.sc
+    shadow_opaque world/vs_shadow_depth.sc world/fs_shadow_opaque.sc
+    shadow_mask world/vs_shadow_depth.sc world/fs_shadow_mask.sc
     world_surface world/vs_mesh.sc fs_premultiplied_quad.sc
     video_alpha vs_quad.sc fs_video_alpha.sc
     video_yuv vs_video_yuv.sc fs_video_yuv.sc

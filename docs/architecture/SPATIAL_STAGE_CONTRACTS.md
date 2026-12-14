@@ -640,8 +640,16 @@ Material retains the display-space raster texture and tint behavior of the unlit
 without tone mapping. A Mesh Material application requires the Engine3D role and owns its
 alpha mode instead of the legacy transparent flag. Its resolved parameter and texture bindings
 are sampled with the owning Stage. Each World output supplies only its Stage's evaluated
-hemisphere and direct lights, tone mapping and camera position. Until shadow surfaces are
-available, unused shadow sampler slots bind a neutral white texture. Visual Material
+hemisphere and direct lights, tone mapping and camera position. Shadow-enabled directional
+and spot lights use readable depth-only surfaces, produced before all camera consumers
+and shared by cameras of the same mounted Stage sample. ReactiveDriver poses are evaluated
+before light-space matrices and caster commands are constructed. Unused shadow sampler
+slots bind a neutral white texture. Shadow targets referenced by queued camera draws stay
+leased through frame submission; compatible idle depth targets can be reused in the next
+frame, or evicted under surface-pool pressure. CPU admission failures retain the previous
+camera image without promoting partially rendered candidates. Custom vertex-stage Engine3D
+Materials on shadow-casting attachments are diagnosed by native validation and focused
+preview preparation and excluded from the built-in depth pass. Visual Material
 applications are still rejected in effective World3D space (including nested Compositions).
 Space-independent Visual Material applications remain valid in Compositions used by Canvas
 Stages. LayoutSurface Materials on World planes remain supported, independently of Engine3D
@@ -666,7 +674,8 @@ framebuffer bindings use the same operation. A transition can reuse its previous
 if allocation at the resized extent fails.
 The RenderHost reserves 24 pairs of Stage producer views ahead of the normal presentation views, including
 on Web. Each admitted LayoutSurface document owns a stable, independent 20-view reservation
-from the 24 pooled producer slots. Native video conversion retains its original 232-view budget.
+from 24 independent producer slots. The leased surface pool has 32 slots. Native video conversion
+uses views 0–215; views 216–231 are reserved for pre-Stage shadow producers.
 The reservation contains one scratch clear, eighteen private RmlUi views, and one final
 replace-copy view. Private scratch storage is reused by the RenderHost independently of
 the public leased surface pool. A slot cannot be reconfigured until its queued GPU frame

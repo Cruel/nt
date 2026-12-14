@@ -22,6 +22,8 @@ enum class SystemShader {
     Engine3DUnlit,
     Engine3DPbr,
     Engine3DToon,
+    ShadowOpaque,
+    ShadowMask,
     WorldSurface,
     VideoAlpha,
     PremultipliedQuad,

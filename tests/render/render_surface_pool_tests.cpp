@@ -38,6 +38,41 @@ TEST_CASE("Depth attachment ownership follows the same generational surface leas
     CHECK(pool.resolve(recycled).value().depth_texture == UINT16_MAX);
 }
 
+TEST_CASE("Shadow depth-only surface is shared by ordered camera consumers",
+          "[render][render-surface]")
+{
+    STATIC_REQUIRE(RenderSurfacePool::capacity == 32);
+    STATIC_REQUIRE(layout_surface_producer_capacity == 24);
+    STATIC_REQUIRE(shadow_producer_begin == 216);
+    STATIC_REQUIRE(shadow_producer_capacity == 16);
+    RenderSurfacePool pool;
+    FrameSurfaceProducers frame;
+    const auto shadow = pool.acquire({64, 64},
+                                     [](RenderSurfaceExtent) {
+                                         RenderSurfaceResource resource;
+                                         resource.framebuffer = 13;
+                                         resource.depth_texture = 42;
+                                         return std::optional{resource};
+                                     })
+                            .value();
+    const auto camera_a = pool.acquire({64, 64}, allocate_surface).value();
+    const auto camera_b = pool.acquire({64, 64}, allocate_surface).value();
+    const auto resource = pool.resolve(shadow).value();
+    CHECK(resource.texture == UINT16_MAX);
+    CHECK(resource.has_depth());
+    CHECK(resource.sampler_texture() == 42);
+    const std::array passes{
+        RenderPassDeclaration{camera_a, {shadow}, stage_producer_begin, stage_producer_begin},
+        RenderPassDeclaration{camera_b,
+                              {shadow},
+                              static_cast<std::uint16_t>(stage_producer_begin + 1),
+                              static_cast<std::uint16_t>(stage_producer_begin + 1)},
+        RenderPassDeclaration{shadow, {}, shadow_producer_begin, shadow_producer_begin}};
+    REQUIRE(frame.declare_passes(pool, passes));
+    CHECK(frame.sample(pool, shadow, stage_producer_begin).value().sampler_texture() == 42);
+    CHECK_FALSE(frame.sample(pool, shadow, shadow_producer_begin));
+}
+
 TEST_CASE("RenderHost allocates depth only for explicit color-depth targets",
           "[gpu][render][render-surface]")
 {
@@ -59,7 +94,20 @@ TEST_CASE("RenderHost allocates depth only for explicit color-depth targets",
     REQUIRE(depth);
     CHECK(host.spatial_render_counters().color_target_allocations == 2);
     CHECK(host.spatial_render_counters().depth_target_allocations == 1);
+    const auto shadow = host.create_shadow_surface({64, 64});
+    REQUIRE(shadow);
+    CHECK(host.spatial_render_counters().color_target_allocations == 2);
+    CHECK(host.spatial_render_counters().depth_target_allocations == 2);
+    CHECK(host.texture_index(shadow.value()) == UINT16_MAX);
+    CHECK(host.has_depth(shadow.value()));
     host.begin_frame();
+    REQUIRE(host.declare_producer(shadow.value(), shadow_producer_begin, shadow_producer_begin));
+    auto shadow_pass = host.pass(shadow_producer_begin);
+    REQUIRE(shadow_pass.set_target(shadow.value()));
+    bgfx::setViewRect(shadow_producer_begin, 0, 0, 64, 64);
+    bgfx::setViewClear(shadow_producer_begin, BGFX_CLEAR_DEPTH, 0, 1.f, 0);
+    shadow_pass.touch();
+    REQUIRE(host.sampler_texture(shadow.value(), layout_surface_view_begin));
     REQUIRE(host.declare_producer(depth.value(), 0, 0));
     auto pass = host.pass(0);
     REQUIRE(pass.set_target(depth.value()));
@@ -68,6 +116,7 @@ TEST_CASE("RenderHost allocates depth only for explicit color-depth targets",
     pass.touch();
     REQUIRE(host.sampler_texture(depth.value(), 1));
     host.frame();
+    CHECK(host.release_surface(shadow.value()));
     CHECK(host.release_surface(depth.value()));
     CHECK_FALSE(host.live(depth.value()));
     CHECK(host.live(color.value()));

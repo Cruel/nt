@@ -19,11 +19,18 @@ struct RenderSurfaceResource {
 #if NOVELTEA_ENABLE_EDITOR_VIEWPORT
     std::uint16_t editor_bounds_texture = UINT16_MAX;
 #endif
+    bool depth16 = false;
+
+    [[nodiscard]] bool has_depth() const noexcept { return depth_texture != UINT16_MAX; }
+    [[nodiscard]] std::uint16_t sampler_texture() const noexcept
+    {
+        return texture != UINT16_MAX ? texture : depth_texture;
+    }
 };
 
 class RenderSurfacePool {
 public:
-    static constexpr std::size_t capacity = 24;
+    static constexpr std::size_t capacity = 32;
     RenderSurfacePool() = default;
     RenderSurfacePool(const RenderSurfacePool&) = delete;
     RenderSurfacePool& operator=(const RenderSurfacePool&) = delete;

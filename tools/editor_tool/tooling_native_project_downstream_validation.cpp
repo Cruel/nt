@@ -1631,6 +1631,7 @@ bool validate_native_downstream(NativeDownstreamValidationCache& state,
             };
             try {
                 const Json pinned_revisions = revisions;
+                core::Diagnostics warnings;
                 (void)noveltea::cli::compile_native_compiled_project(
                     *state.complete_project, nullptr,
                     [&](const std::string& path) {
@@ -1651,7 +1652,13 @@ bool validate_native_downstream(NativeDownstreamValidationCache& state,
                                                                             revision->second);
                     },
                     noveltea::cli::pinned_model_attachment_lowerer(*state.complete_project, root,
-                                                                   pinned_revisions));
+                                                                   pinned_revisions),
+                    &state.material_effective, &warnings);
+                for (const auto& warning : warnings)
+                    diagnostics.push_back({{"code", warning.code},
+                                           {"severity", "warning"},
+                                           {"path", warning.json_pointer},
+                                           {"message", warning.message}});
             } catch (const noveltea::cli::NativeCompileDiagnostic& error) {
                 const bool markup = error.code.starts_with("rich_text.");
                 add(markup || error.code.starts_with("model.") ? error.code

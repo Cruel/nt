@@ -1,6 +1,7 @@
 #pragma once
 
 #include "noveltea/renderer.hpp"
+#include <set>
 #if NOVELTEA_ENABLE_EDITOR_VIEWPORT
 #include <array>
 #include <bgfx/bgfx.h>
@@ -63,15 +64,25 @@ public:
                                                                   std::uint16_t)>& render);
     void end_frame();
     void shutdown();
+    [[nodiscard]] core::Diagnostics take_diagnostics();
 
 private:
     void touch_spatial_view(std::uint16_t view);
+    core::Result<void, core::Diagnostics>
+    append_shadow_passes(std::vector<StageSurfacePass>& passes, bool preflight);
     RenderHost* m_render_host;
     GeometrySubmission& m_geometry;
     const bool& m_initialized;
     const PresentationMetrics& m_presentation;
     const ShaderMaterialProject* const& m_shader_materials;
     std::uint16_t m_stage_producer_count = 0;
+    std::uint16_t m_shadow_producer_count = 0;
+    std::vector<RenderSurfaceLease> m_shadow_submissions;
+    // Targets from the previous submitted frame may be reused, but never
+    // targets referenced by a camera already queued in this GPU frame.
+    std::vector<RenderSurfaceLease> m_idle_shadow_targets;
+    std::set<std::string> m_shadow_warnings;
+    core::Diagnostics m_shadow_diagnostics;
     struct StageSurfaceSubmission {
         RenderSurfaceLease target;
         std::uint16_t view;

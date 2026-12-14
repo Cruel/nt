@@ -605,9 +605,24 @@ void lower_controller_model_catalogs(Json& assets, const Json& spatial,
     }
 }
 
+std::set<core::MaterialId> custom_shadow_vertex_materials(const Json& effective_materials)
+{
+    std::set<core::MaterialId> result;
+    for (const auto& [id, material] : effective_materials.items()) {
+        if (material.at("role") != "engine-3d" ||
+            material.at("shader").at("vertexSource") == "engine:/world/vs_engine_3d.sc" ||
+            !material.value("custom", false))
+            continue;
+        if (const auto parsed = core::MaterialId::create(id))
+            result.insert(parsed.value());
+    }
+    return result;
+}
+
 Json compile_native_compiled_project(const Json& project, const Json* source_revisions,
                                      const ControllerSourceReader& read_source,
-                                     const ModelAttachmentLowerer& lower_model)
+                                     const ModelAttachmentLowerer& lower_model,
+                                     const Json* effective_materials, core::Diagnostics* warnings)
 {
     if (!project.contains("entrypoint") || project.at("entrypoint").is_null())
         throw std::runtime_error("at /entrypoint: A Room, Scene, or Dialogue entrypoint is "
@@ -650,6 +665,10 @@ Json compile_native_compiled_project(const Json& project, const Json* source_rev
         throw NativeCompileDiagnostic(
             authoring_diagnostic_path(wire, project, messages, path, code), code, message);
     }
+    if (effective_materials && warnings && decoded.value().feature_contract())
+        core::append_diagnostics(*warnings,
+                                 decoded.value().feature_contract()->shadow_caster_diagnostics(
+                                     custom_shadow_vertex_materials(*effective_materials)));
     return wire;
 }
 } // namespace noveltea::cli

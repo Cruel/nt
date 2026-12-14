@@ -355,9 +355,9 @@ StageLighting evaluate_stage_lighting(const MountedStage& stage,
                 } else
                     ++count;
             }
-            result.direct.push_back({node.occurrence, effective,
-                                     rgb(light->color, light->intensity),
-                                     transform_point(*world->second, {}), direction});
+            result.direct.push_back(
+                {node.occurrence, effective, rgb(light->color, light->intensity),
+                 transform_point(*world->second, {}), direction, *world->second});
         }
     }
     std::stable_sort(result.direct.begin(), result.direct.end(), [](const auto& a, const auto& b) {

@@ -142,6 +142,8 @@ void collect_node(Entry& entry, const StageNodeType& node, const Transform& tran
                     if (feature.texture)
                         entry.edges.insert(*feature.texture);
                     material_edges(feature.material);
+                    if (feature.cast_shadows && !feature.transparent && feature.material)
+                        entry.shadow_caster_materials.insert(feature.material->material);
                 } else if constexpr (std::is_same_v<T, Model>) {
                     entry.requires_spatial_3d = true;
                     entry.requires_model_3d = true;
@@ -154,6 +156,9 @@ void collect_node(Entry& entry, const StageNodeType& node, const Transform& tran
                     for (const auto& [slot, override] : feature.material_overrides) {
                         (void)slot;
                         material_edges(override.application);
+                        if (feature.cast_shadows && override.application &&
+                            override.alpha_mode != ModelAlphaMode::Blend)
+                            entry.shadow_caster_materials.insert(override.application->material);
                     }
                 } else if constexpr (std::is_same_v<T, Camera>) {
                     if (!std::holds_alternative<Canvas2D>(feature.projection))
@@ -1057,9 +1062,31 @@ Result<FeatureContractGraph, Diagnostics> FeatureContractGraph::compile(
             candidate.value().required_features.emplace(model_3d_feature);
         if (effective.requires_model_ozz)
             candidate.value().required_features.emplace(model_ozz_feature);
+        graph.m_shadow_caster_materials.insert(effective.shadow_caster_materials.begin(),
+                                               effective.shadow_caster_materials.end());
         graph.m_effective_stages.emplace(id, std::move(candidate.value()));
     }
+    for (const auto& [key, node] : graph.m_nodes) {
+        (void)key;
+        graph.m_shadow_caster_materials.insert(node.shadow_caster_materials.begin(),
+                                               node.shadow_caster_materials.end());
+    }
     return Result<FeatureContractGraph, Diagnostics>::success(std::move(graph));
+}
+
+Diagnostics FeatureContractGraph::shadow_caster_diagnostics(
+    const std::set<MaterialId>& custom_vertex_materials) const
+{
+    Diagnostics result;
+    for (const auto& material : m_shadow_caster_materials)
+        if (custom_vertex_materials.contains(material))
+            result.push_back(
+                {.code = "stage.shadow_custom_vertex",
+                 .message = "Material '" + material.text() +
+                            "' uses a custom vertex shader and cannot cast shadows.",
+                 .severity = ErrorSeverity::Warning,
+                 .json_pointer = "/materials/" + material.text() + "/data/shader/vertex"});
+    return result;
 }
 
 Result<FeatureClosure, Diagnostics>

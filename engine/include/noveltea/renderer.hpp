@@ -192,6 +192,7 @@ public:
             const LayoutSurfaceBatch&, RenderSurfaceExtent, std::uint16_t)>& render_layout = {},
         bool preflight = false);
     [[nodiscard]] bool retained_stage_sample() const noexcept;
+    [[nodiscard]] core::Diagnostics take_stage_diagnostics();
 #if NOVELTEA_ENABLE_EDITOR_VIEWPORT
     // Frame-local editor requests. They do not participate in Stage admission.
     void set_editor_world_overlays(std::vector<EditorWorldOverlayOutput> outputs,

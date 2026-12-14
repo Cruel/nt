@@ -24,6 +24,10 @@ const char* system_shader_name(SystemShader shader)
         return "engine_3d_pbr";
     case SystemShader::Engine3DToon:
         return "engine_3d_toon";
+    case SystemShader::ShadowOpaque:
+        return "shadow_opaque";
+    case SystemShader::ShadowMask:
+        return "shadow_mask";
     case SystemShader::WorldMesh:
         return "world_mesh";
     case SystemShader::WorldSurface:
