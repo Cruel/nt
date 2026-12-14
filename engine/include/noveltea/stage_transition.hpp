@@ -57,13 +57,14 @@ public:
     [[nodiscard]] std::vector<core::PresentationOperationRef> active_targeted_operations() const;
     [[nodiscard]] core::Result<std::vector<RealizedStageOutput>, core::Diagnostics>
     compose(core::PresentationSnapshotRevision revision) const;
-    // The first submitted image of a World Camera blend uses the source pose
-    // on the candidate graph, even before the operation has been installed.
+    // The first submitted image of a World Camera blend or World Stage
+    // Motion uses the initial sample, before the operation is installed.
     [[nodiscard]] core::Result<std::vector<RealizedStageOutput>, core::Diagnostics>
     initial_candidate_outputs(const RealizedStageFrame& candidate,
                               const core::CoordinatedOperationDelivery& delivery) const;
     [[nodiscard]] core::Result<std::vector<RealizedStageOutput>, core::Diagnostics>
-    sample_active_world_outputs(const RealizedStageFrame& candidate) const;
+    sample_active_world_outputs(const RealizedStageFrame& candidate,
+                                const core::CoordinatedOperationDelivery* pending = nullptr) const;
     // Bound every possible direct Canvas sample before publication, including
     // retained whole-stage endpoints, node blend duplicates, and camera flashes.
     [[nodiscard]] DirectCanvasDemand

@@ -78,16 +78,15 @@ def check_lantern(output):
 
 
 def find_cue_sample(records, time_ms):
-    # Find the observed zero-to-one finite Light lane, not an assumed host frame.
-    # At 60 Hz the .3 crossing is unique and the tolerances correspond to <1 ms.
+    # Select by elapsed gameplay time, never by finding a matching intensity.
+    # Frame 12 is the observed admission of the authored finite cue.
+    start = records[12]["gameplayUs"]
     target = {0: 0, 500: .3, 1500: 1}[time_ms]
-    for frame, record in records.items():
-        output = stage(record)
-        if abs(direct_intensity(output, "finite") - target) <= .0007:
-            return frame, record
-    raise AssertionError((time_ms, "missing finite cue sample", [
-        (f, direct_intensity(stage(r), "finite")) for f, r in records.items()
-    ]))
+    frame, record = min(((f, r) for f, r in records.items() if f >= 12),
+                        key=lambda pair: abs(pair[1]["gameplayUs"] - start - time_ms * 1000))
+    assert abs(record["gameplayUs"] - start - time_ms * 1000) <= 1000, (time_ms, record)
+    equal(direct_intensity(stage(record), "finite"), target, .0007)
+    return frame, record
 
 
 def run(cli, player, output):
@@ -169,30 +168,35 @@ def run(cli, player, output):
     equal(stage(replay[24])["desired"]["flicker"], stage(replay[40])["desired"]["flicker"])
     mark("controller-semantic-replay", log="room-player/replay.log")
 
-    # The opening Scene has an explicit input checkpoint before the finite
-    # cue. Two advance requests reveal and then advance the first line.
-    enter = [(12, "continue"), (16, "continue")]
+    # The opening line has finished revealing by frame 12. One real
+    # advance starts the awaited finite cue; another would be rejected.
+    enter = [(12, "continue")]
     reference = capture(scene_config, "finite-live", observe([10]) + enter +
-                        observe(range(17, 130)), 131)
+                        observe(range(12, 130)), 131)
     samples = {}
     for time in (0, 500, 1500):
         frame, record = find_cue_sample(reference, time)
         samples[time] = {"frame": frame, "gameplayUs": record["gameplayUs"],
                          "light": light(stage(record), "finite")}
     equal(samples[1500]["light"]["intensity"], 1)
-    assert "finite" not in stage(reference[samples[500]["frame"]])["desired"]
+    # The causal transaction commits the endpoint before realization.
+    # The disposable finite presentation must still begin at zero and
+    # progress smoothly instead of flashing that endpoint at admission.
+    equal(stage(reference[samples[500]["frame"]])["desired"]["finite"]["intensity"], 1)
+    assert 0 <= direct_intensity(stage(reference[13]), "finite") <= .011
+    levels = [direct_intensity(stage(reference[f]), "finite") for f in range(12, 130)]
+    assert all(a <= b + .0007 for a, b in zip(levels, levels[1:])), levels
     terminal = stage(reference[129])
     equal(terminal["desired"]["finite"]["intensity"], 1)
     mark("finite-live-pinned-times", samples=samples, log="scene-player/finite-live.log")
 
     for time in (0, 500):
         frame = samples[time]["frame"]
-        prefix = enter if time else []
+        prefix = enter
         # At zero, start the cue before issuing Skip so the finite operation
         # exists. At 500ms, skip directly from the sampled intermediate phase.
         if not time:
-            frame = samples[500]["frame"] - 30
-            prefix = enter
+            frame = samples[0]["frame"] + 1
         skipped = capture(scene_config, f"finite-skip-{time}", prefix +
                           observe([frame]) + [(frame, "skip")] +
                           observe([frame + 2, frame + 5]), frame + 6)

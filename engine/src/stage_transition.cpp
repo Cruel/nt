@@ -1581,11 +1581,19 @@ StageTransitionBackend::active_targeted_operations() const
 }
 
 core::Result<std::vector<RealizedStageOutput>, core::Diagnostics>
-StageTransitionBackend::sample_active_world_outputs(const RealizedStageFrame& candidate) const
+StageTransitionBackend::sample_active_world_outputs(
+    const RealizedStageFrame& candidate, const core::CoordinatedOperationDelivery* pending) const
 {
     using Result = core::Result<std::vector<RealizedStageOutput>, core::Diagnostics>;
+    const auto* finite =
+        pending ? std::get_if<core::FinitePresentationOperation>(&pending->operation) : nullptr;
+    const auto* node_effect =
+        finite ? std::get_if<core::StageNodeFiniteEffect>(&finite->effect) : nullptr;
+    const auto* pending_track =
+        node_effect ? std::get_if<core::StageMotionTrackPlayback>(&node_effect->effect) : nullptr;
     auto outputs = candidate.outputs;
     for (auto& output : outputs) {
+        std::optional<core::StageViewOverride> room_view;
         for (const auto& active : m_active) {
             const auto* camera = std::get_if<RoomCameraEffect>(&active.effect);
             if (!camera || output.surface_id || camera->selection.stage != output.geometry.stage ||
@@ -1594,6 +1602,7 @@ StageTransitionBackend::sample_active_world_outputs(const RealizedStageFrame& ca
             auto view = room_camera_sample(candidate, output, *camera, progress(active));
             if (!view)
                 return Result::failure(std::move(view).error());
+            room_view = view.value();
             auto sampled = apply_room_camera_sample(candidate, output, view.value());
             if (!sampled)
                 return Result::failure(std::move(sampled).error());
@@ -1604,6 +1613,95 @@ StageTransitionBackend::sample_active_world_outputs(const RealizedStageFrame& ca
         const auto* camera = stage ? node(*stage, output.geometry.camera) : nullptr;
         if (!camera)
             continue;
+        StageMotionNodeSamples samples = candidate.ambient_samples;
+        auto desired = candidate.snapshot->desired;
+        bool has_motion = false;
+        const auto accumulate = [&](const core::StageNodeOperationTarget& target,
+                                    core::MotionTrackRefKind kind, const core::MotionTrack& track,
+                                    const core::PreparedMotionTrack& prepared,
+                                    core::compiled::StageMotionPersistence persistence,
+                                    core::PresentationSnapshotRevision source_revision,
+                                    double time_ms) -> core::Result<void, core::Diagnostics> {
+            using R = core::Result<void, core::Diagnostics>;
+            const auto* target_node = operation_node(candidate, *stage, target);
+            if (!target_node)
+                return R::success();
+            if (persistence == core::compiled::StageMotionPersistence::Commit) {
+                auto terminal = prepared.sample_at(static_cast<double>(track.duration_ms) /
+                                                   track.playback_rate);
+                if (!terminal)
+                    return R::failure(std::move(terminal).error());
+                apply_commit_source_desired(*stage, m_stages.frame(source_revision),
+                                            target_node->occurrence, kind, terminal.value(),
+                                            desired, samples.eval);
+            }
+            auto sampled = prepared.sample_at(time_ms);
+            if (!sampled)
+                return R::failure(std::move(sampled).error());
+            stage_detail::accumulate_motion_track_sample(*stage, target_node->occurrence, kind,
+                                                         sampled.value(), true, samples);
+            has_motion = true;
+            return R::success();
+        };
+        for (const auto& active : m_active) {
+            const auto* motion = std::get_if<StageMotionEffect>(&active.effect);
+            if (!motion)
+                continue;
+            auto sampled =
+                accumulate(motion->target, motion->track_kind, motion->track, motion->prepared,
+                           motion->persistence, active.common.revisions.source,
+                           static_cast<double>(motion->track.duration_ms) /
+                               motion->track.playback_rate * progress(active));
+            if (!sampled)
+                return Result::failure(std::move(sampled).error());
+        }
+        if (pending_track) {
+            if (const auto* target = operation_node(candidate, *stage, node_effect->target)) {
+                auto prepared = core::prepare_mounted_motion_track(
+                    *stage, target->occurrence, pending_track->track_kind, pending_track->track);
+                if (!prepared)
+                    return Result::failure(std::move(prepared).error());
+                auto sampled =
+                    accumulate(node_effect->target, pending_track->track_kind, pending_track->track,
+                               prepared.value(), pending_track->persistence,
+                               finite->common.revisions.source, 0);
+                if (!sampled)
+                    return Result::failure(std::move(sampled).error());
+            }
+        }
+        if (has_motion) {
+            for (const auto& active : m_active)
+                if (const auto* blend = std::get_if<WorldCameraBlend>(&active.effect);
+                    blend && blend->camera == camera->key)
+                    samples.eval.finite[output.world->definition.camera] =
+                        interpolate_transform(blend->source, blend->target, progress(active));
+            const Rect target_rect =
+                output.surface ? output.geometry.viewport
+                               : Rect{0, 0, candidate.viewport.width, candidate.viewport.height};
+            auto geometry =
+                core::evaluate_world_output(*stage, output.world->definition, target_rect, desired,
+                                            samples.eval, room_view ? &*room_view : nullptr);
+            if (!geometry)
+                return Result::failure(std::move(geometry).error());
+            output.world->geometry = std::move(geometry).value();
+            std::get<WorldMeshBatch>(output.world->pass.content).camera =
+                output.world->geometry.matrices;
+            output.batch.clear();
+            auto materials = candidate.layout_surface_materials;
+            if (output.material_readback)
+                output.material_readback->clear();
+            stage_detail::rebuild_world(
+                output, candidate.sprites, candidate.texts, candidate.models,
+                candidate.layout_surfaces, materials, m_stages.m_clock, &samples,
+                output.material_readback ? &*output.material_readback : nullptr);
+            for (const auto& draw : output.world->geometry.draws) {
+                const auto material = materials.find(draw.node);
+                if (material != materials.end())
+                    output.world->layout_material_samples.insert_or_assign(draw.node,
+                                                                           material->second);
+            }
+            continue;
+        }
         for (const auto& active : m_active) {
             const auto* blend = std::get_if<WorldCameraBlend>(&active.effect);
             if (!blend || blend->camera != camera->key)
@@ -1623,7 +1721,7 @@ StageTransitionBackend::initial_candidate_outputs(
     const RealizedStageFrame& candidate, const core::CoordinatedOperationDelivery& delivery) const
 {
     using Result = core::Result<std::vector<RealizedStageOutput>, core::Diagnostics>;
-    auto active = sample_active_world_outputs(candidate);
+    auto active = sample_active_world_outputs(candidate, &delivery);
     if (!active)
         return active;
     auto outputs = std::move(active).value();
