@@ -931,6 +931,7 @@ add_executable(noveltea-cli-native-certify EXCLUDE_FROM_ALL tooling_native_proje
 target_link_libraries(noveltea-cli-native-certify PRIVATE noveltea_tooling_native nlohmann_json::nlohmann_json)
 target_compile_definitions(noveltea-cli-native-certify PRIVATE ${NOVELTEA_NLOHMANN_JSON_COMPILE_DEFINITIONS})
 if(BUILD_TESTING)
+    set_target_properties(noveltea-cli-native-certify PROPERTIES EXCLUDE_FROM_ALL FALSE)
     add_test(NAME native_authoring_cli_text_stage
         COMMAND noveltea-cli-native-certify --owner-session-smoke)
     add_test(NAME native_authoring_cli_icon_references

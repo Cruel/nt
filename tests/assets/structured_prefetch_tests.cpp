@@ -2161,8 +2161,10 @@ TEST_CASE("Model geometry participates in mounted readiness and speculative pref
     document["stages"] = nlohmann::json::parse(R"([
       {"id":"world","space":"world-3d","nodes":[
         {"id":"cam","camera":{"projection":"perspective-3d"}},
-        {"id":"first","model":{"asset":{"kind":"asset","id":"prop"},"scene":0,"ozzClipCount":0}},
-        {"id":"second","model":{"asset":{"kind":"asset","id":"prop"},"scene":1,"ozzClipCount":0}}
+        {"id":"first","model":{"asset":{"kind":"asset","id":"prop"},"scene":0,"ozzClipCount":0,
+          "structureHash":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}},
+        {"id":"second","model":{"asset":{"kind":"asset","id":"prop"},"scene":1,"ozzClipCount":0,
+          "structureHash":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}}
       ]}
     ])");
     auto package = package_from_document(std::move(document), "model-admission.json");
