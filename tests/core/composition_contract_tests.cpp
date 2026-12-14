@@ -202,8 +202,6 @@ TEST_CASE("Composition Light bindings are occurrence-local and kind-checked",
     second.inputs.emplace("enabled", false);
     const auto stage = id<StageId>("stage");
     definitions.stages.emplace(stage, Stage{stage, StageSpace::World3D, {first, second}, {}});
-    const FeatureResources resources{{model.asset, {}}};
-    REQUIRE(FeatureContractGraph::compile(definitions, resources));
     StageOccurrences occurrences;
     const StageMount mount{{ShellPresentationOwner{ShellPresentationScopeId::from_number(1)},
                             id<StageMountSlotId>("main")},
@@ -247,6 +245,8 @@ TEST_CASE("Composition morph bindings resolve logical multi-mesh keys per occurr
     StageNode second{.id = id<StageNodeId>("second"), .composition = component};
     const auto stage = id<StageId>("stage");
     definitions.stages.emplace(stage, Stage{stage, StageSpace::World3D, {first, second}, {}});
+    const FeatureResources resources{{model.asset, {}}};
+    REQUIRE(FeatureContractGraph::compile(definitions, resources));
     const StageMount mount{{ShellPresentationOwner{ShellPresentationScopeId::from_number(1)},
                             id<StageMountSlotId>("main")},
                            stage};
