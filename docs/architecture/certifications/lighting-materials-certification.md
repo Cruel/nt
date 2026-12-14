@@ -9,12 +9,13 @@ claimed. Development base: `abd25066cc3e180f239130a003f19a58be534c16`.
 | --- | --- |
 | Permanent Lighting Reference | Authored PBR, toon/custom material, shadows, unlit/stacked isolation, light/material scrub, overflow, Stage/Room resolution, Composition and Controller witnesses. Native admission including explicit blend-only caster rejection passed. |
 | Oracle unit checks | Four passing independent Python tests: channel tolerance and exact matching threshold, blank-image rejection, BGRA channel normalization and invalid region rejection. Generated GLB and PNG bytes match their generator. All 29 fixture records and the manifest passed the current editor sparse YAML projection and Zod schemas. Python compilation and JavaScript syntax checks passed. |
-| Native / Editor WebGL2 | All five native semantic regions passed, including toon/custom shader and six-axis static scrub. Matched Web execution remains outstanding. |
+| Native / Editor WebGL2 | All five named regions passed at 1280×720; minimum matching fraction across every subregion and pinned sample was 1.0 with per-channel tolerance 3/255. All twelve auxiliary counterfactuals also passed. Evidence: `wasm-candidate/report.json`, checkout `140b4dbd8`, before the later Model/Character rebase. |
 | Shadows | All twelve auxiliary counterfactuals passed (three maps, casters, receiver, blended exclusion, stacked Stage isolation, day/night and overflow). Native render-backend suite passed 147 cases / 4,866 assertions, including sharing, exhaustion rollback and unshadowed allocation. |
-| Six-axis invariance | Actual Debug player passed Room resolve, Composition binding, disposable flicker, Pause, durable Controller Save/Load, Rollback and semantic Replay. Finite cue playback at 0/500/1500 ms and monotonic admission passed after the World Stage publication fix. Live host Semantic Skip and remaining checkpoint comparisons are outstanding. |
+| Six-axis invariance | Actual Debug player passed Room resolve, Composition binding, disposable flicker, Pause, durable Controller Save/Load, Rollback and semantic Replay. Finite cue playback at 0/500/1500 ms and monotonic admission passed after the World Stage publication fix. Host primary-press Semantic Skip at 0/500 ms, retained Save/Load and settled endpoint, rollback/re-crossing and pause at all three timestamps passed in targeted runs. Complete permanent driver on rebased candidate remains outstanding. |
 | Feature Lab | Applicable; added World3D Lighting & Materials catalog station with PBR/toon/unlit primitives, directional shadows and a gameplay-clock point light pulse. Catalog validation passed (28 scenarios, 190 checks). Rebuilt CLI validated the project successfully; remaining findings were a Room-description warning and existing intentionally noninteractive hotspot information. |
-| #653 matched performance | Historical report located on the same host; benchmark target built. Clean matched candidate performance and counter gates remain outstanding. |
-| Native, Web, Android, editor and policies | Linux Debug builds completed; strict package manifest regression passed 40 assertions. Full CTest, Web debug and editor preview builds are in progress. Android Gradle/policy, editor checks/tests and remaining policy checks are outstanding. Editor check initially failed on six control-coverage inventory mismatches inherited from the base. |
+| #653 matched performance | Historical report located on the same host; matched devtools-disabled Debug benchmark built from clean `4040c8bf7`. Measurement and counter gates remain outstanding. |
+| Native, Web, editor and policies | Web Debug and Editor Preview builds completed; Linux formatting, runtime/dependency, module-boundary and schema-version policies passed. Full native CTest at the earlier revision had 27 nonpassing cases (including five unbuilt registered executables and GPU timeouts). Rebased editor static checks passed; full editor test run had six nonpassing cases, with all 89 tests in the five affected files passing on targeted retest after fixing the sparse Character discriminator oracle. Native regression retests are outstanding. |
+| Android | Maintainer explicitly waived Android certification for #805 on 2026-12-13. This host lacks Java and a configured SDK. Gradle/policy/device qualification is not claimed. |
 
 The initial isolated build needed the configured shell environment, a fresh
 CMake cache for shared dependencies, and the repository-pinned Node 24.18.0
@@ -49,8 +50,9 @@ removed the one-frame terminal Light flash at finite admission. Its
 0.0, 0.299988 and 0.999958 intensity at the pinned gameplay timestamps.
 An in-flight raw FastForwardInput is intentionally refused by the runtime
 barrier; the player harness now drives the host primary-press route instead,
-with the terminal realized Light value as the Skip oracle. That route still
-requires execution. These reports are development evidence at different
+with the terminal realized Light value as the Skip oracle. Targeted evidence
+is retained in `finite-skip-and-restore.log`, `finite-checkpoint-dev/` and
+`finite-rollback-pause.log`. These reports are development evidence at different
 revisions, not a single sealed V2 candidate.
 
 See [Lighting Reference](../../../tests/projects/lighting-reference/README.md)
