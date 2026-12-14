@@ -26,7 +26,9 @@ import {
 import { defaultRoomData } from '../../shared/project-schema/authoring-rooms';
 
 vi.mock('@/preview/DerivedPreviewPane', () => ({
-  DerivedPreviewPane: () => <div data-testid="character-derived-preview" />,
+  DerivedPreviewPane: ({ root }: { root?: { kind: string } }) => (
+    <div data-testid="character-derived-preview" data-preview-kind={root?.kind ?? 'legacy'} />
+  ),
 }));
 
 const tab: WorkbenchTab = {
@@ -48,6 +50,66 @@ beforeEach(() => {
 });
 
 describe('CharacterEditor', () => {
+  it('creates a Model profile and routes the selected default to native preview', async () => {
+    const project = createAuthoringProject();
+    project.characters.iris = { id: 'iris', label: 'Iris', data: defaultCharacterData('Iris') };
+    project.assets.hero = {
+      id: 'hero',
+      label: 'Hero',
+      data: {
+        kind: 'model',
+        source: { type: 'project-file', path: 'assets/models/hero.glb' },
+        aliases: [],
+        imageMetadata: null,
+      },
+    };
+    admitNativeRendererCommandFixture(project);
+    render(<CharacterEditor tab={tab} />);
+    expect(screen.getByTestId('character-derived-preview')).toHaveAttribute(
+      'data-preview-kind',
+      'legacy',
+    );
+    fireEvent.change(screen.getByLabelText('New profile type'), { target: { value: 'model-3d' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Add Profile' }));
+    const read = () =>
+      parseCharacterData(useProjectStore.getState().admittedProject!.characters.iris!.data)!;
+    await waitFor(() =>
+      expect(read().profiles[1]).toMatchObject({
+        kind: 'model-3d',
+        asset: { $ref: { id: 'hero' } },
+        defaultPoseId: 'default',
+      }),
+    );
+    await act(async () => {
+      const request = projectEdits.recordField({
+        record: { collection: 'characters', id: 'iris' },
+        field: '/defaults/profileId',
+        value: 'profile',
+        label: 'Select model profile',
+      });
+      if (request) await projectEdits.execute(request);
+    });
+    await waitFor(() =>
+      expect(screen.getByTestId('character-derived-preview')).toHaveAttribute(
+        'data-preview-kind',
+        'character-preview',
+      ),
+    );
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true);
+    try {
+      fireEvent.change(screen.getAllByLabelText('Profile type')[0]!, {
+        target: { value: 'layered-2d' },
+      });
+      await waitFor(() => expect(read().profiles[1]!.kind).toBe('layered-2d'));
+      expect(confirm).toHaveBeenCalledOnce();
+      await act(async () => expect((await useCommandStore.getState().undoAsync()).ok).toBe(true));
+      expect(read().profiles[1]!.kind).toBe('model-3d');
+      await act(async () => expect((await useCommandStore.getState().redoAsync()).ok).toBe(true));
+      expect(read().profiles[1]!.kind).toBe('layered-2d');
+    } finally {
+      confirm.mockRestore();
+    }
+  });
   it('shows a new initial Room selection before native acknowledgment and preserves independent toggles', async () => {
     const project = createAuthoringProject();
     project.characters.iris = { id: 'iris', label: 'Iris', data: defaultCharacterData('Iris') };
@@ -301,7 +363,7 @@ describe('CharacterEditor', () => {
     await user.click(
       screen.getByRole('combobox', { name: 'Character Gesture wave cue sound audio Asset' }),
     );
-    await user.keyboard('{ArrowDown}{ArrowDown}{Enter}');
+    await user.click(await screen.findByRole('option', { name: 'Second (second)' }));
     await waitFor(() =>
       expect(useProjectStore.getState().document).toMatchObject({
         characters: {

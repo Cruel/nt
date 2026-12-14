@@ -16,7 +16,8 @@ type Selector = { name: string; occurrence?: number };
 type Target =
   | { kind: 'node'; scene: Selector; path: Selector[] }
   | { kind: 'clip'; clip: Selector }
-  | { kind: 'material'; sourceMaterial: Selector };
+  | { kind: 'material'; sourceMaterial: Selector }
+  | { kind: 'morph'; target: Extract<ModelBinding, { kind: 'morph' }>['target'] };
 
 export interface ModelBindingTarget {
   id: string;
@@ -73,6 +74,31 @@ export function modelBindingTargets(model: ModelInspectionMetadata): ModelBindin
       target: { kind: 'material', sourceMaterial: selected },
     });
   }
+  const named = new Set<string>();
+  const ambiguous = new Set<string>();
+  for (const [mesh, info] of (model.meshes ?? []).entries()) {
+    const localNames = new Set<string>();
+    for (const [ordinal, morph] of info.morphTargets.entries()) {
+      if (morph.name) {
+        if (localNames.has(morph.name)) ambiguous.add(morph.name);
+        named.add(morph.name);
+        localNames.add(morph.name);
+      }
+      targets.push({
+        id: `morph:${mesh}:${ordinal}`,
+        label: `${morph.name || '—'} · Mesh ${mesh + 1} / ${ordinal + 1}`,
+        target: { kind: 'morph', target: { mesh, ordinal } },
+      });
+    }
+  }
+  for (const name of named) {
+    if (!ambiguous.has(name))
+      targets.push({
+        id: `morph:name:${name}`,
+        label: name,
+        target: { kind: 'morph', target: { name } },
+      });
+  }
   return targets;
 }
 
@@ -83,6 +109,12 @@ export function bindingForTarget(
   imageId?: string,
 ): ModelBinding {
   const value = target.target;
+  if (value.kind === 'morph')
+    return {
+      ...value,
+      bindingKey,
+      ...('ordinal' in value.target ? { sourceRevision } : {}),
+    };
   const selectors =
     value.kind === 'node'
       ? [value.scene, ...value.path]
@@ -110,10 +142,17 @@ export function modelBindingPatch(
   key: string,
   next: ModelBinding | null,
 ): JsonPatchOperation[] {
-  if (data.kind !== 'model' || (next && next.bindingKey !== key))
-    throw new Error('Invalid Model Binding edit.');
+  if (data.kind !== 'model') throw new Error('Invalid Model Binding edit.');
   const bindings = [...(data.modelBindings ?? [])];
   const index = bindings.findIndex((binding) => binding.bindingKey === key);
+  if (
+    next &&
+    next.bindingKey !== key &&
+    (index < 0 ||
+      next.kind !== 'morph' ||
+      bindings.some((binding) => binding.bindingKey === next.bindingKey))
+  )
+    throw new Error('Invalid or duplicate Model Binding key.');
   if (index >= 0 && next && bindings[index]!.kind !== next.kind)
     throw new Error('Cannot change the kind of an existing Model Binding.');
   if (index < 0) {

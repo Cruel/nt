@@ -137,6 +137,7 @@ export const modelPreviewInputsSchema = strict({
     .max(128)
     .optional(),
 });
+export type ModelPreviewInputs = z.infer<typeof modelPreviewInputsSchema>;
 export const materialPreviewInputsSchema = spatialPreviewInputsSchema.extend({
   shape: z.enum(['cube', 'plane']).default('cube'),
 });

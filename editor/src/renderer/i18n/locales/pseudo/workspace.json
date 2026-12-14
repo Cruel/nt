@@ -493,6 +493,17 @@
     "add": "⟦Add Audio Filter⟧"
   },
   "stageModel": {
+    "layer": "⟦Layer⟧",
+    "blendMode": "⟦Blend mode⟧",
+    "weight": "⟦Weight⟧",
+    "mask": "⟦Node mask⟧",
+    "fadeMs": "⟦Fade (ms)⟧",
+    "morphWeights": "⟦Morph weights⟧",
+    "addMorph": "⟦Add morph⟧",
+    "nodeVisibility": "⟦Node visibility⟧",
+    "addVisibility": "⟦Add visibility override⟧",
+    "auditionControls": "⟦Audition controls⟧",
+    "resetAudition": "⟦Reset audition⟧",
     "previewTitle": "［Môdêl prêvîêw］",
     "live": "［Lîvê］",
     "audition": "［Åûdîtîôn clîp］",
@@ -527,6 +538,11 @@
     "editCommand": "［Êdît Môdêl âttâchmênt］"
   },
   "modelInspector": {
+    "renameWarning": "⟦Rename this public morph key? Existing references to the old key will need repair.⟧",
+    "skins": "⟦Skins⟧",
+    "joints": "⟦{{count}} joints⟧",
+    "morphTargets": "⟦Morph targets⟧",
+    "morphTargetInfo": "⟦Mesh {{mesh}} · {{name}} · default {{weight}} · {{count}} sparse deltas⟧",
     "importStage": "⟦Import as Stage⟧",
     "importDescription": "⟦Review the generated editable Stage before creating it.⟧",
     "stageId": "⟦Stage ID⟧",
