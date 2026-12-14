@@ -44,6 +44,8 @@ struct SpeechSpeakingState {
 };
 
 [[nodiscard]] double resolve_speech_activity(SpeechSyncMode mode, SpeechSignalSample signal);
+[[nodiscard]] double smooth_speech_envelope(double envelope, double activity, double gain,
+                                            double attack_ms, double release_ms, double dt);
 [[nodiscard]] bool step_speech_speaking(SpeechSpeakingState& state, SpeechSyncMode mode,
                                         double voice_threshold, SpeechSignalSample signal,
                                         bool actor_speaking, double dt_seconds,

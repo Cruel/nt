@@ -46,6 +46,7 @@ set(NOVELTEA_MODULE_FILES_noveltea_domain
     engine/include/noveltea/core/prepared_model.hpp
     engine/include/noveltea/core/prepared_model_paths.hpp
     engine/include/noveltea/core/reactive_driver.hpp
+    engine/include/noveltea/core/character_automatic_motion.hpp
     engine/include/noveltea/core/presentation_contracts.hpp
     engine/include/noveltea/core/presentation_operation_contracts.hpp
     engine/include/noveltea/core/property.hpp
@@ -95,6 +96,7 @@ set(NOVELTEA_MODULE_FILES_noveltea_domain
     engine/src/core/prepared_model.cpp
     engine/src/core/model_playback.cpp
     engine/src/core/reactive_driver.cpp
+    engine/src/core/character_automatic_motion.cpp
     engine/src/core/property_resolver.cpp
     engine/src/core/player_profile.cpp
     engine/src/core/rich_text.cpp

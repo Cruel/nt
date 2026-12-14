@@ -13,6 +13,7 @@ export const nativeOperationCatalog = {
   'audio.cue-timing': 'refinement',
   'asset.attachment-path': 'refinement',
   'asset.validate': 'refinement',
+  'character.blink-range': 'refinement',
   'editor.recovery-pointer': 'refinement',
   'export.android-profile': 'refinement',
   'export.localization-policy': 'refinement',

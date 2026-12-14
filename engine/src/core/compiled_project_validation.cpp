@@ -1,5 +1,6 @@
 #include "compiled_project_validation.hpp"
 
+#include "noveltea/core/character_automatic_motion.hpp"
 #include "noveltea/core/data_asset.hpp"
 #include "noveltea/core/flow.hpp"
 #include "noveltea/core/presentation_contracts.hpp"
@@ -3209,10 +3210,10 @@ private:
                 if (profile.automatic_animations.blink) {
                     validate_automatic(*profile.automatic_animations.blink,
                                        profile_path + "/automaticAnimations/blink");
-                    if (profile.automatic_animations.blink->interval_ms == 0)
+                    if (!valid_character_blink_timing(profile.automatic_animations.blink->timing()))
                         error("compiled_project.invalid_character_animation_clip",
-                              "Automatic blink interval must be positive.",
-                              profile_path + "/automaticAnimations/blink/intervalMs");
+                              "Invalid automatic blink timing.",
+                              profile_path + "/automaticAnimations/blink");
                 }
                 if (profile.automatic_animations.speaking) {
                     validate_automatic(*profile.automatic_animations.speaking,

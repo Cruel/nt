@@ -1910,10 +1910,11 @@ export function CharacterEditor({ tab }: WorkbenchEditorProps) {
                                 value === '__none__'
                                   ? null
                                   : {
+                                      ...(profile.automaticAnimations.blink ?? {
+                                        intervalMs: 3000,
+                                      }),
                                       clipId: String(value),
                                       role,
-                                      intervalMs:
-                                        profile.automaticAnimations.blink?.intervalMs ?? 3000,
                                     },
                             },
                           });
@@ -1948,11 +1949,18 @@ export function CharacterEditor({ tab }: WorkbenchEditorProps) {
                     <div className="space-y-1">
                       <Label>Blink interval (ms)</Label>
                       <Input
-                        disabled={!profile.automaticAnimations.blink}
-                        value={String(profile.automaticAnimations.blink?.intervalMs ?? 3000)}
+                        disabled={
+                          !profile.automaticAnimations.blink ||
+                          profile.automaticAnimations.blink.mode === 'random-range'
+                        }
+                        value={
+                          profile.automaticAnimations.blink?.mode === 'random-range'
+                            ? ''
+                            : String(profile.automaticAnimations.blink?.intervalMs ?? 3000)
+                        }
                         onChange={(event) => {
                           const blink = profile.automaticAnimations.blink;
-                          if (!blink) return;
+                          if (!blink || blink.mode === 'random-range') return;
                           replaceProfile(profile.id, {
                             automaticAnimations: {
                               ...profile.automaticAnimations,

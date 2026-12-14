@@ -8,6 +8,7 @@ import { roomRefSchema } from './authoring-flow';
 import { inventoryDefinitionSchema } from './authoring-inventories';
 import type { AuthoringProject, AuthoringRecordBase } from './authoring-project';
 import { withSchemaDocumentation } from './schema-documentation';
+import { nativeOperation } from './native-schema-operations';
 
 export const characterPreviewBackgroundValues = [
   'transparent',
@@ -66,11 +67,39 @@ export const characterPoseDataSchema = z
   })
   .strict();
 
+const layered2dBlinkFields = { clipId: entityIdSchema, role: z.string().min(1) };
+export const layered2dBlinkSchema = z.union([
+  z
+    .object({
+      ...layered2dBlinkFields,
+      mode: z.literal('interval').optional(),
+      intervalMs: z.number().int().positive(),
+    })
+    .strict(),
+  nativeOperation(
+    'character.blink-range',
+    z
+      .object({
+        ...layered2dBlinkFields,
+        mode: z.literal('random-range'),
+        minIntervalMs: z.number().int().min(100).max(60000),
+        maxIntervalMs: z.number().int().min(100).max(60000),
+        doubleBlinkChance: z.number().finite().min(0).max(1).optional(),
+      })
+      .strict()
+      .refine((value) => value.minIntervalMs <= value.maxIntervalMs, {
+        message: 'Minimum blink interval must not exceed maximum blink interval.',
+        path: ['minIntervalMs'],
+      }),
+  ),
+]);
+
 export const characterPresentationProfileDataSchema = withSchemaDocumentation(
   z
     .object({
       id: entityIdSchema,
       label: z.string().min(1, 'Profile label is required.'),
+      kind: z.literal('layered-2d').optional(),
       layers: z.array(characterPresentationLayerDataSchema).default([]),
       defaultPoseId: entityIdSchema,
       poses: z.array(characterPoseDataSchema).default([]),
@@ -111,15 +140,7 @@ export const characterPresentationProfileDataSchema = withSchemaDocumentation(
         .default([]),
       automaticAnimations: z
         .object({
-          blink: z
-            .object({
-              clipId: entityIdSchema,
-              role: z.string().min(1),
-              intervalMs: z.number().int().positive(),
-            })
-            .strict()
-            .nullable()
-            .default(null),
+          blink: layered2dBlinkSchema.nullable().default(null),
           speaking: z
             .object({
               clipId: entityIdSchema,

@@ -8,6 +8,7 @@ import {
   compositionSignalsSchema,
 } from './authoring-composition-contract';
 import { entityIdSchema, layoutContractIdSchema } from './authoring-common';
+import { layered2dBlinkSchema } from './authoring-characters';
 import { audioLoopRangeSchema, imageSamplingValues } from './authoring-assets';
 import { dropSelectionSchema } from './authoring-flow';
 import {
@@ -1241,16 +1242,13 @@ const characterAnimationClipSchema = strict({
 });
 const characterPresentationProfileSchema = strict({
   id,
+  kind: z.literal('layered-2d').optional(),
   layers: z.array(characterPresentationLayerSchema),
   defaultPoseId: id,
   poses: z.array(characterPoseSchema),
   animationClips: z.array(characterAnimationClipSchema).optional(),
   automaticAnimations: strict({
-    blink: strict({
-      clipId: id,
-      role: z.string().min(1),
-      intervalMs: z.number().int().positive(),
-    }).nullable(),
+    blink: layered2dBlinkSchema.nullable(),
     speaking: strict({
       clipId: id,
       role: z.string().min(1),
@@ -4139,17 +4137,34 @@ export function computeCompiledProjectSaveContract(
   ) => ({
     ...character,
     profiles: character.profiles.map((profile) => {
-      if (!profile.automaticAnimations?.speaking) return profile;
-      const { syncMode, voiceThreshold, ...speaking } = profile.automaticAnimations.speaking;
+      const { kind: _kind, ...rest } = profile;
+      const automatic = profile.automaticAnimations;
+      if (!automatic) return rest;
+      const blink = automatic.blink;
+      const normalizedBlink =
+        blink?.mode === 'random-range'
+          ? (() => {
+              const { doubleBlinkChance, ...random } = blink;
+              return { ...random, ...(doubleBlinkChance ? { doubleBlinkChance } : {}) };
+            })()
+          : blink
+            ? { clipId: blink.clipId, role: blink.role, intervalMs: blink.intervalMs }
+            : null;
+      const { syncMode, voiceThreshold, ...speaking } = automatic.speaking ?? {};
       return {
-        ...profile,
+        ...rest,
         automaticAnimations: {
-          ...profile.automaticAnimations,
-          speaking: {
-            ...speaking,
-            ...(syncMode && syncMode !== 'auto' ? { syncMode } : {}),
-            ...(voiceThreshold !== undefined && voiceThreshold !== 0.04 ? { voiceThreshold } : {}),
-          },
+          ...automatic,
+          blink: normalizedBlink,
+          speaking: automatic.speaking
+            ? {
+                ...speaking,
+                ...(syncMode && syncMode !== 'auto' ? { syncMode } : {}),
+                ...(voiceThreshold !== undefined && voiceThreshold !== 0.04
+                  ? { voiceThreshold }
+                  : {}),
+              }
+            : null,
         },
       };
     }),

@@ -52,6 +52,19 @@ Animation clips are Profile-local, named finite frame sequences. A frame has a p
 
 Profiles may configure automatic `blink` and `speaking` behavior. Each names an animation clip and a semantic layer role. Blink declares the interval before the finite blink clip is replayed. Speaking selects the loop from the speaker-attributed disposable Speech Signal: `auto` (eligible Voice first, otherwise live text), `voice`, or `text`. The explicit `always` mode retains semantic `actor.speaking` behavior. Speaking takes precedence over blink; switching tracks does not change Character or Stage occurrence identity. Signal-driven speaking holds its phase during gameplay pause, including clips authored on an unscaled clock. Reset/load/reconstruction clears disposable speech state, and static focused rendering samples no live speech. See [ADR 0012](../adr/0012-audio-dsp-looping-and-speech-reactivity.md) for source precedence and reset policy.
 
+The backend-neutral automatic-motion foundation in `character_automatic_motion.hpp` provides
+occurrence-local fixed-interval and random-range blink schedules, deterministic double blinks,
+blink morph composition, and speech-driven morph envelopes and clip gating. The evaluator owns
+only disposable state and shares the speech envelope implementation with reactive drivers. The
+caller supplies the occurrence seed, gameplay time delta, and reset signal; no gameplay RNG or
+saved state is consumed. The model Profile schema and live Stage wiring are separate implementation
+work; these evaluators do not by themselves change live Profile behavior.
+
+The layered Profile's sparse `kind` defaults to `layered-2d`. Its blink contract defaults to
+`mode: interval` (a positive `intervalMs`); `random-range` instead requires `minIntervalMs` and
+`maxIntervalMs` in the inclusive range 100–60000, with an optional `doubleBlinkChance` in [0, 1].
+Explicit default discriminants and zero double-blink chance do not alter the save contract.
+
 ### Gestures and synchronized cues
 
 A Gesture is a Character-level semantic action with one optional mapping per Presentation Profile. Each mapping selects one Profile-local animation clip, so `desk-slam`, `point`, or similar actions keep one stable semantic Gesture ID even when different Profiles need different sprites or layer compositions. Starting a Gesture creates a typed finite `CharacterGestureOperation` targeted at one stable actor occurrence and bound to exact presentation revisions. During the operation the clip temporarily overrides admitted layers; completion returns immediately to the underlying desired Pose/Expression/Appearance without writing those semantic selections.

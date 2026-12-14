@@ -3,6 +3,8 @@ import { createAuthoringProject } from '../../shared/project-schema/authoring-pr
 import {
   characterAssetRef,
   defaultCharacterData,
+  characterPresentationProfileDataSchema,
+  layered2dBlinkSchema,
   validateCharacterData,
 } from '../../shared/project-schema/authoring-characters';
 import { emptyMaterialApplication } from '../../shared/project-schema/authoring-material-applications';
@@ -15,6 +17,36 @@ import {
 import { assetDataFromImportMetadata } from '../../shared/project-schema/authoring-assets';
 
 describe('authoring characters schema', () => {
+  it('accepts sparse layered-2d and fixed blink defaults and enforces random ranges', () => {
+    const profile = defaultCharacterData('Iris').profiles[0]!;
+    expect(characterPresentationProfileDataSchema.safeParse(profile).success).toBe(true);
+    expect(
+      characterPresentationProfileDataSchema.safeParse({ ...profile, kind: 'layered-2d' }).success,
+    ).toBe(true);
+    const blink = { clipId: 'blink', role: 'face' };
+    expect(layered2dBlinkSchema.safeParse({ ...blink, intervalMs: 1000 }).success).toBe(true);
+    expect(
+      layered2dBlinkSchema.safeParse({ ...blink, mode: 'interval', intervalMs: 1000 }).success,
+    ).toBe(true);
+    const random = {
+      ...blink,
+      mode: 'random-range',
+      minIntervalMs: 100,
+      maxIntervalMs: 60000,
+      doubleBlinkChance: 1,
+    };
+    expect(layered2dBlinkSchema.safeParse(random).success).toBe(true);
+    for (const invalid of [
+      { ...random, minIntervalMs: 99 },
+      { ...random, maxIntervalMs: 60001 },
+      { ...random, minIntervalMs: 1000, maxIntervalMs: 999 },
+      { ...random, doubleBlinkChance: 1.1 },
+      { ...random, intervalMs: 1000 },
+      { ...blink, mode: 'interval' },
+      { ...blink, intervalMs: 0 },
+    ])
+      expect(layered2dBlinkSchema.safeParse(invalid).success).toBe(false);
+  });
   it('accepts Animation Visuals in poses and choreography and rejects obsolete sprite inputs', () => {
     const project = createAuthoringProject();
     project.animations.portrait = {

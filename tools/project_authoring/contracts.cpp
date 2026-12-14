@@ -97,6 +97,7 @@ const std::set<std::string> implemented_operations{"value.default",
                                                    "audio.cue-timing",
                                                    "asset.attachment-path",
                                                    "asset.validate",
+                                                   "character.blink-range",
                                                    "hotspot.bounds",
                                                    "hotspot.motion-track",
                                                    "material.application-parameter",
@@ -852,6 +853,12 @@ class Validator {
                 report("morphWeight", "Only set-morph-weight requires a morph weight.");
             if (command.contains("visible") != (action == "set-node-visibility"))
                 report("visible", "Only set-node-visibility requires a visibility value.");
+        } else if (id == "character.blink-range") {
+            if (value && value->is_object() && value->contains("minIntervalMs") &&
+                value->contains("maxIntervalMs") &&
+                value->at("minIntervalMs").as<double>() > value->at("maxIntervalMs").as<double>())
+                issue(errors, path + "/minIntervalMs", "semantic." + id,
+                      "Minimum blink interval must not exceed maximum blink interval.");
         } else if (id == "spatial.model-node-visibility-count") {
             if (value && value->is_object() && value->size() > 512)
                 issue(errors, path, "semantic." + id,

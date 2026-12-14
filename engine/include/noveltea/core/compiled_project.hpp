@@ -43,6 +43,18 @@ enum class PresentationPlane : std::uint8_t;
 enum class ModelLayerMode : std::uint8_t;
 enum class ModelTextureChannel : std::uint8_t;
 enum class LayoutClockDomain : std::uint8_t;
+enum class CharacterBlinkMode : std::uint8_t {
+    Interval,
+    RandomRange
+};
+struct CharacterBlinkTiming {
+    CharacterBlinkMode mode = CharacterBlinkMode::Interval;
+    std::uint64_t interval_ms = 0;
+    std::uint64_t min_interval_ms = 0;
+    std::uint64_t max_interval_ms = 0;
+    double double_blink_chance = 0;
+    bool operator==(const CharacterBlinkTiming&) const = default;
+};
 enum class SpeechSyncMode {
     Auto,
     Voice,
@@ -906,7 +918,15 @@ struct CharacterAnimationClip {
 struct CharacterAutomaticBlink {
     CharacterAnimationClipId clip_id;
     std::string role;
-    std::uint64_t interval_ms;
+    std::uint64_t interval_ms = 0;
+    CharacterBlinkMode mode = CharacterBlinkMode::Interval;
+    std::uint64_t min_interval_ms = 0;
+    std::uint64_t max_interval_ms = 0;
+    double double_blink_chance = 0;
+    [[nodiscard]] CharacterBlinkTiming timing() const
+    {
+        return {mode, interval_ms, min_interval_ms, max_interval_ms, double_blink_chance};
+    }
     bool operator==(const CharacterAutomaticBlink&) const = default;
 };
 struct CharacterAutomaticSpeaking {

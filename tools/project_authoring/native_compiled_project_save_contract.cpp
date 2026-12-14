@@ -301,9 +301,18 @@ std::string compiled_project_save_contract(const nlohmann::json& compiled_projec
         if (!character.contains("profiles"))
             return;
         for (auto& profile : character.at("profiles")) {
+            if (profile.value("kind", "layered-2d") == "layered-2d")
+                profile.erase("kind");
             if (!profile.contains("automaticAnimations"))
                 continue;
             auto& automatic = profile.at("automaticAnimations");
+            if (automatic.contains("blink") && automatic.at("blink").is_object()) {
+                auto& blink = automatic.at("blink");
+                if (blink.value("mode", "interval") == "interval")
+                    blink.erase("mode");
+                if (blink.value("doubleBlinkChance", 0.0) == 0.0)
+                    blink.erase("doubleBlinkChance");
+            }
             if (!automatic.contains("speaking") || !automatic.at("speaking").is_object())
                 continue;
             auto& speaking = automatic.at("speaking");

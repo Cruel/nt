@@ -123,6 +123,16 @@ double resolve_speech_activity(SpeechSyncMode mode, SpeechSignalSample signal)
     return 0;
 }
 
+double smooth_speech_envelope(double envelope, double activity, double gain, double attack_ms,
+                              double release_ms, double dt)
+{
+    if (!std::isfinite(dt) || dt <= 0)
+        return envelope;
+    const auto desired = std::clamp(activity * gain, 0.0, 1.0);
+    const auto time_ms = desired > envelope ? attack_ms : release_ms;
+    return time_ms == 0 ? desired : std::lerp(envelope, desired, -std::expm1(-dt * 1000 / time_ms));
+}
+
 void SpeechSignalFrame::include_voice(const std::optional<CharacterId>& speaker, double rms)
 {
     const auto include = [rms](SpeechSignalSample& signal) {
@@ -317,16 +327,10 @@ ReactiveValue step_reactive_driver(const ReactiveDriver& driver, ReactiveFilterS
     Components offset{};
     if (reactive) {
         const auto activity = resolve_speech_activity(reactive->source, speech);
-        const auto desired = std::clamp((activity - reactive->threshold) /
-                                            (1 - reactive->threshold) * reactive->gain,
-                                        0.0, 1.0);
         auto& envelope = state.value[0];
-        if (dt > 0) {
-            const auto time_ms = desired > envelope ? reactive->attack_ms : reactive->release_ms;
-            envelope = time_ms == 0
-                           ? desired
-                           : std::lerp(envelope, desired, -std::expm1(-dt * 1000 / time_ms));
-        }
+        envelope = smooth_speech_envelope(
+            envelope, (activity - reactive->threshold) / (1 - reactive->threshold), reactive->gain,
+            reactive->attack_ms, reactive->release_ms, dt);
         const auto amplitude = components(reactive->amplitude);
         for (std::size_t i = 0; i < offset.size(); ++i)
             offset[i] = envelope * amplitude[i];

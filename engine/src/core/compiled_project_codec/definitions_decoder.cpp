@@ -1,4 +1,5 @@
 #include "internal.hpp"
+#include "noveltea/core/character_automatic_motion.hpp"
 #include "noveltea/core/presentation_contracts.hpp"
 #include "noveltea/core/spatial_stage.hpp"
 
@@ -827,8 +828,17 @@ std::optional<CharacterDefinition> decode_character(Decoder& decoder, const nloh
                       -> std::optional<CharacterPresentationProfile> {
                       if (!decoder.object(profile, profile_pointer,
                                           {"animationClips", "automaticAnimations", "defaultPoseId",
-                                           "id", "layers", "poses"}))
+                                           "id", "kind", "layers", "poses"}))
                           return std::nullopt;
+                      if (const auto* kind = json_access::member(profile, "kind")) {
+                          const auto decoded =
+                              decoder.string(*kind, pointer_child(profile_pointer, "kind"));
+                          if (!decoded || *decoded != "layered-2d") {
+                              decoder.error(k_code_type, "Expected layered-2d Character Profile.",
+                                            pointer_child(profile_pointer, "kind"));
+                              return std::nullopt;
+                          }
+                      }
                       const auto* id_value = decoder.member(profile, "id", profile_pointer);
                       const auto* layers_value = decoder.member(profile, "layers", profile_pointer);
                       const auto* default_pose_value =
@@ -1068,9 +1078,10 @@ std::optional<CharacterDefinition> decode_character(Decoder& decoder, const nloh
                           std::optional<CharacterAutomaticBlink> blink;
                           bool blink_ok = blink_value != nullptr;
                           if (blink_value && !blink_value->is_null()) {
-                              if (!decoder.object(*blink_value,
-                                                  pointer_child(automatic_pointer, "blink"),
-                                                  {"clipId", "intervalMs", "role"})) {
+                              if (!decoder.object(
+                                      *blink_value, pointer_child(automatic_pointer, "blink"),
+                                      {"clipId", "intervalMs", "role", "mode", "minIntervalMs",
+                                       "maxIntervalMs", "doubleBlinkChance"})) {
                                   blink_ok = false;
                               } else {
                                   const auto blink_pointer =
@@ -1079,8 +1090,6 @@ std::optional<CharacterDefinition> decode_character(Decoder& decoder, const nloh
                                       decoder.member(*blink_value, "clipId", blink_pointer);
                                   const auto* role_value =
                                       decoder.member(*blink_value, "role", blink_pointer);
-                                  const auto* interval_value =
-                                      decoder.member(*blink_value, "intervalMs", blink_pointer);
                                   auto clip_id =
                                       clip_value
                                           ? decoder.id<CharacterAnimationClipId>(
@@ -1091,21 +1100,64 @@ std::optional<CharacterDefinition> decode_character(Decoder& decoder, const nloh
                                           ? decoder.string(*role_value,
                                                            pointer_child(blink_pointer, "role"))
                                           : std::nullopt;
-                                  auto interval =
-                                      interval_value
-                                          ? decoder.unsigned_integer<std::uint64_t>(
-                                                *interval_value,
-                                                pointer_child(blink_pointer, "intervalMs"))
-                                          : std::nullopt;
-                                  if (interval && *interval == 0) {
+                                  auto mode = std::optional{CharacterBlinkMode::Interval};
+                                  if (const auto* field = json_access::member(*blink_value, "mode"))
+                                      mode = decoder.enumeration<CharacterBlinkMode>(
+                                          *field, pointer_child(blink_pointer, "mode"),
+                                          {{"interval", CharacterBlinkMode::Interval},
+                                           {"random-range", CharacterBlinkMode::RandomRange}});
+                                  CharacterBlinkTiming timing;
+                                  if (mode) {
+                                      timing.mode = *mode;
+                                      const auto read_ms = [&](const char* name,
+                                                               std::uint64_t& destination) {
+                                          const auto* field =
+                                              decoder.member(*blink_value, name, blink_pointer);
+                                          if (!field)
+                                              return false;
+                                          const auto parsed =
+                                              decoder.unsigned_integer<std::uint64_t>(
+                                                  *field, pointer_child(blink_pointer, name));
+                                          if (!parsed)
+                                              return false;
+                                          destination = *parsed;
+                                          return true;
+                                      };
+                                      if (*mode == CharacterBlinkMode::Interval) {
+                                          blink_ok = read_ms("intervalMs", timing.interval_ms) &&
+                                                     !blink_value->contains("minIntervalMs") &&
+                                                     !blink_value->contains("maxIntervalMs") &&
+                                                     !blink_value->contains("doubleBlinkChance");
+                                      } else {
+                                          blink_ok =
+                                              read_ms("minIntervalMs", timing.min_interval_ms) &&
+                                              read_ms("maxIntervalMs", timing.max_interval_ms) &&
+                                              !blink_value->contains("intervalMs");
+                                          if (const auto* field = json_access::member(
+                                                  *blink_value, "doubleBlinkChance")) {
+                                              const auto chance = decoder.finite_number(
+                                                  *field, pointer_child(blink_pointer,
+                                                                        "doubleBlinkChance"));
+                                              if (chance)
+                                                  timing.double_blink_chance = *chance;
+                                              else
+                                                  blink_ok = false;
+                                          }
+                                      }
+                                  } else
+                                      blink_ok = false;
+                                  if (!blink_ok || !valid_character_blink_timing(timing)) {
                                       decoder.error(k_code_number,
-                                                    "Blink interval must be positive.",
-                                                    pointer_child(blink_pointer, "intervalMs"));
-                                      interval.reset();
+                                                    "Invalid automatic blink timing.",
+                                                    blink_pointer);
+                                      blink_ok = false;
                                   }
-                                  if (clip_id && role && !role->empty() && interval)
-                                      blink = CharacterAutomaticBlink{std::move(*clip_id),
-                                                                      std::move(*role), *interval};
+                                  if (clip_id && role && !role->empty() && blink_ok)
+                                      blink = CharacterAutomaticBlink{
+                                          std::move(*clip_id),       std::move(*role),
+                                          timing.interval_ms,        timing.mode,
+                                          timing.min_interval_ms,    timing.max_interval_ms,
+                                          timing.double_blink_chance};
                                   else
                                       blink_ok = false;
                               }

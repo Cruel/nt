@@ -1,4 +1,5 @@
 #include "noveltea/core/reactive_driver.hpp"
+#include "noveltea/core/character_automatic_motion.hpp"
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
@@ -142,6 +143,96 @@ TEST_CASE("Speaking hangover applies only to an eligible quiet voice", "[reactiv
     CHECK_FALSE(step({false, 0, 1, true}, .01));
     CHECK(step({}, .01, SpeechSyncMode::Always, true));
     CHECK_FALSE(step({}, .01, SpeechSyncMode::Always, true, true));
+}
+
+TEST_CASE("Character blink schedules restart deterministically and preserve closed eyes",
+          "[reactive-driver]")
+{
+    const CharacterBlinkTiming timing{.interval_ms = 1000};
+    CharacterBlinkSchedule schedule;
+    CHECK_FALSE(step_character_blink(schedule, timing, 200, 123, .9).active);
+    auto blink = step_character_blink(schedule, timing, 200, 123, .15);
+    REQUIRE(blink.active);
+    CHECK(blink.elapsed_ms == Approx(50));
+    CHECK(character_blink_weight(blink, 70, 50, 80) == Approx(50.0 / 70));
+    CHECK(compose_character_blink_morph(.9, .5) == .9);
+    CHECK(compose_character_blink_morph(.1, 2) == 1);
+    CHECK_FALSE(step_character_blink(schedule, timing, 200, 123, 1, true).active);
+    CHECK_FALSE(step_character_blink(schedule, timing, 200, 123, .9).active);
+    blink = step_character_blink(schedule, timing, 200, 123, .15);
+    CHECK(blink.elapsed_ms == Approx(50));
+}
+
+TEST_CASE("Random Character blink uses an isolated repeatable double-blink schedule",
+          "[reactive-driver]")
+{
+    const CharacterBlinkTiming timing{.mode = CharacterBlinkMode::RandomRange,
+                                      .min_interval_ms = 100,
+                                      .max_interval_ms = 100,
+                                      .double_blink_chance = 1};
+    CharacterBlinkSchedule a, b;
+    CHECK(step_character_blink(a, timing, 200, 17, .15).active);
+    CHECK_FALSE(step_character_blink(a, timing, 200, 17, .2).active);
+    CHECK(step_character_blink(a, timing, 200, 17, .1).active);
+    CHECK_FALSE(step_character_blink(a, timing, 200, 17, 0, true).active);
+    CHECK(step_character_blink(a, timing, 200, 17, .15) ==
+          step_character_blink(b, timing, 200, 17, .15));
+    const CharacterBlinkTiming invalid{
+        .mode = CharacterBlinkMode::RandomRange, .min_interval_ms = 99, .max_interval_ms = 100};
+    CHECK_FALSE(valid_character_blink_timing(invalid));
+}
+
+TEST_CASE("Character speech morphs respect source, pause and disposable resets",
+          "[reactive-driver]")
+{
+    CharacterSpeechMorphState state;
+    CharacterSpeechMorphSettings settings;
+    settings.attack_ms = 0;
+    settings.release_ms = 0;
+    settings.gain = 2;
+    CHECK(step_character_speech_morph(state, settings, {true, .2, .8, false}, true, .016) ==
+          Approx(.4));
+    CHECK(step_character_speech_morph(state, settings, {false, 0, .3, false}, true, .016) ==
+          Approx(.6));
+    CHECK(step_character_speech_morph(state, settings, {}, true, .016, true) == Approx(.6));
+    CHECK(step_character_speech_morph(state, settings, {}, true, .016) == 0);
+    settings.sync_mode = SpeechSyncMode::Always;
+    CHECK(step_character_speech_morph(state, settings, {}, true, .016) == 1);
+    CHECK(step_character_speech_morph(state, settings, {.hard_reset = true}, true, .016) == 0);
+    CHECK(step_character_speech_morph(state, settings, {}, true, .016, false, true) == 0);
+    std::map<std::string, double> weights{{"eyes", .8}, {"mouth", .2}};
+    apply_character_speech_morphs(weights, {{"mouth", .5}}, .8);
+    CHECK(weights.at("eyes") == .8);
+    CHECK(weights.at("mouth") == Approx(.4));
+}
+
+TEST_CASE("Character speech clips freeze gameplay phase and stop at text pauses or resets",
+          "[reactive-driver]")
+{
+    CharacterSpeechClipState state;
+    const auto step = [&](SpeechSyncMode mode, SpeechSignalSample signal, double dt,
+                          bool paused = false, bool reset = false) {
+        return step_character_speech_clip(state, mode, .04, signal, true, dt, paused, reset);
+    };
+    CHECK(step(SpeechSyncMode::Auto, {.text_activity = .8}, .016));
+    CHECK(state.elapsed_seconds == 0);
+    CHECK(step(SpeechSyncMode::Auto, {.text_activity = .8}, .05));
+    CHECK(state.elapsed_seconds == Approx(.05));
+    CHECK(step(SpeechSyncMode::Auto, {}, .5, true));
+    CHECK(state.elapsed_seconds == Approx(.05));
+    CHECK_FALSE(step(SpeechSyncMode::Auto, {}, .016));
+    CHECK(state.elapsed_seconds == 0);
+    CHECK_FALSE(step(SpeechSyncMode::Voice, {.text_activity = .8}, .016));
+    CHECK(step(SpeechSyncMode::Voice, {.voice_active = true, .voice_rms = .8}, .016));
+    CHECK_FALSE(step(SpeechSyncMode::Voice, {}, .016));
+    CHECK(step(SpeechSyncMode::Always, {}, .016));
+    CHECK_FALSE(
+        step_character_speech_clip(state, SpeechSyncMode::Always, .04, {}, false, .016, true));
+    CHECK(step(SpeechSyncMode::Always, {}, .016, true));
+    CHECK(state.elapsed_seconds == 0);
+    CHECK_FALSE(step(SpeechSyncMode::Always, {.hard_reset = true}, .016, true));
+    CHECK(step(SpeechSyncMode::Always, {}, .016));
+    CHECK_FALSE(step(SpeechSyncMode::Always, {}, .016, false, true));
 }
 
 TEST_CASE("Reactive filters clamp frame hitches and scrub exactly neutral", "[reactive-driver]")

@@ -528,6 +528,57 @@ it('preserves the Save Contract when only rollback policy changes', () => {
   ).toBe(false);
 });
 
+it('normalizes layered Character kind and blink defaults but retains random ranges in sc2', () => {
+  const fixture = sceneGolden;
+  const character = fixture.definitions.characters[0]!;
+  const profile = character.profiles[0]!;
+  const withBlink = (options: Record<string, unknown>, kind?: string) =>
+    parseCompiledProjectWire({
+      ...fixture,
+      definitions: {
+        ...fixture.definitions,
+        characters: [
+          {
+            ...character,
+            profiles: [
+              {
+                ...profile,
+                ...(kind ? { kind } : {}),
+                animationClips: [
+                  {
+                    id: 'blink',
+                    clock: 'gameplay',
+                    frames: [{ durationMs: 100, layers: [{ layerId: 'body', visible: true }] }],
+                  },
+                ],
+                automaticAnimations: {
+                  blink: { clipId: 'blink', role: 'body', ...options },
+                  speaking: null,
+                },
+              },
+            ],
+          },
+        ],
+      },
+    });
+  const baseline = computeCompiledProjectSaveContract(withBlink({ intervalMs: 3000 }));
+  expect(
+    computeCompiledProjectSaveContract(
+      withBlink({ mode: 'interval', intervalMs: 3000 }, 'layered-2d'),
+    ),
+  ).toBe(baseline);
+  const random = { mode: 'random-range', minIntervalMs: 1000, maxIntervalMs: 3000 };
+  const randomHash = computeCompiledProjectSaveContract(withBlink(random));
+  expect(randomHash).not.toBe(baseline);
+  expect(computeCompiledProjectSaveContract(withBlink({ ...random, doubleBlinkChance: 0 }))).toBe(
+    randomHash,
+  );
+  expect(
+    computeCompiledProjectSaveContract(withBlink({ ...random, doubleBlinkChance: 0.25 })),
+  ).not.toBe(randomHash);
+  expect(() => withBlink({ ...random, maxIntervalMs: 500 })).toThrow();
+});
+
 it('normalizes automatic speaking defaults but retains authored nondefaults in sc2', () => {
   const fixture = sceneGolden;
   const profile = fixture.definitions.characters[0]!.profiles[0]!;

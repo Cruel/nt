@@ -1,4 +1,5 @@
 #include <noveltea/core/compiled_project.hpp>
+#include <noveltea/core/character_automatic_motion.hpp>
 #include <noveltea/core/feature_contract_graph.hpp>
 #include <noveltea/core/presentation_contracts.hpp>
 #include <noveltea/core/session_state.hpp>
@@ -15,6 +16,23 @@
 using namespace noveltea::core;
 namespace compiled = noveltea::core::compiled;
 using Catch::Approx;
+
+TEST_CASE("Character blink contract preserves legacy interval and enforces random timing",
+          "[character]")
+{
+    const auto clip = CharacterAnimationClipId::create("blink").value();
+    compiled::CharacterAutomaticBlink blink{clip, "face", 3000};
+    CHECK(valid_character_blink_timing(blink.timing()));
+    blink.mode = CharacterBlinkMode::RandomRange;
+    CHECK_FALSE(valid_character_blink_timing(blink.timing()));
+    blink.interval_ms = 0;
+    blink.min_interval_ms = 100;
+    blink.max_interval_ms = 60000;
+    blink.double_blink_chance = 1;
+    CHECK(valid_character_blink_timing(blink.timing()));
+    blink.min_interval_ms = 60001;
+    CHECK_FALSE(valid_character_blink_timing(blink.timing()));
+}
 
 TEST_CASE("Model slot applications enforce Engine3D channel and parameter compatibility",
           "[model][material]")
