@@ -329,3 +329,40 @@ JSON parsing versus copying, traversal and other processing remain open;
 do not infer Release or renderer input latency from that sample. #838 owns
 remediation, while #837 owns library consolidation and its own compatibility
 and performance evidence. See the revised #817/#832 issue acceptance criteria.
+
+### Post-#835 optimized large-workload sample
+
+Merged `origin/master` (through `e2d7c7cfa`, including #835) in
+`8a6a805aa` and rebuilt the standard `linux-authoring-release` CLI, addon and
+engine worker. The initial CMake regeneration required the existing explicit
+`NOVELTEA_CLI` host-tool environment setting; the corrected build passed.
+CLI SHA-256 `d3bbc4cb0a115bb350f3c88784a439a33f376dfa7e88fc42ecd9706377769572`,
+addon SHA-256 `a19bb2d304d30eb0ccf5139be3fcaf9091a1e720dff130d9738e2a9fb60765c6`.
+Same original 5,000-record workload (10,863,088 text bytes), five warm repeats;
+full sequence passed. Raw logs: `build/linux-debug/reports/issue-832/`
+`post-835-release-5000-10m.{jsonl,profile}`. Timings in milliseconds:
+
+| State | Release (post-#835) |
+| --- | ---: |
+| Open | 3,121.94 |
+| Cold saved | 11,109.19 |
+| Warm saved | 65.70 [61.72, 70.69] |
+| Warm saved prediction | 417.96 [387.39, 468.70] |
+| Single Dialogue text patch | 3,385.24 |
+| Dirty validation | 5,251.29 |
+| Warm dirty | 75.22 [71.10, 81.70] |
+| Warm dirty prediction | 442.32 [375.95, 466.91] |
+| Invalid speaker patch / repair patch | 2,324.98 / 2,478.01 |
+| Repair validation | 98.56 |
+| Scoped Save | 96.83 |
+| Equivalent post-Save validation | 108.93 |
+| Peak addon / worker RSS (bytes) | 1,014,800,384 / 1,637,584,896 |
+
+The benchmark structural assertions passed. The text-patch profile still
+counts three Project snapshot assemblies (2.424 s aggregate), one full graph
+assembly, 5,000 graph contributions, one editor record contribution check,
+and an 8,645-byte addon result. These demonstrate that the underlying scaling
+issue persists in optimized builds and is owned by #838. The preceding Debug
+sample is not a matched A/B isolation of #835; neither result measures actual
+renderer input latency. The other optimized workloads and actual browser/WASM
+and editor responsiveness witnesses remain outstanding.
