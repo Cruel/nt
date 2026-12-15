@@ -4,7 +4,7 @@ import { DEFAULT_EDITOR_LANGUAGE, editorI18n, initEditorI18n } from '@/i18n';
 import { createAuthoringProject } from '../../shared/project-schema/authoring-project';
 import { NOVELTEA_VERSION } from '../../shared/product-version';
 import type { ReadProjectTextSourcesRequest } from '../../shared/project-text-sources';
-import { configureSharpPlatformImageService } from '../../main/services/platform-image-sharp-service';
+import { configureSharpPlatformImageService } from '../../test-support/legacy-platform-export/platform-image-sharp-service';
 import {
   emptyEditorProjectState,
   stripEditorProjectState,

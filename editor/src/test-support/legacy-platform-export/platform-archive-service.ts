@@ -1,3 +1,4 @@
+// Independent legacy release-certification oracle; not an editor exporter.
 import { createReadStream, createWriteStream } from 'node:fs';
 import { open, type FileHandle } from 'node:fs/promises';
 import path from 'node:path';

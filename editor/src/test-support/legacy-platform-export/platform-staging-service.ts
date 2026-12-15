@@ -32,14 +32,17 @@ import {
   validateTargetPaths,
 } from '../../shared/project-schema/target-path-portability';
 import { createPlatformExportValidationDiagnostic } from '../../shared/project-schema/project-diagnostic-projection';
-import { templateRootForToken, verifyTemplateToken } from './template-registry-service';
+import {
+  templateRootForToken,
+  verifyTemplateToken,
+} from '../../main/services/template-registry-service';
 import {
   createPlatformArchive,
   platformAvailableDiskSpace,
   platformFileMode,
   runPlatformProcess,
 } from './platform-host-service';
-import { commitOutputPublicationTransaction } from './output-publication-transaction';
+import { commitOutputPublicationTransaction } from '../../main/services/output-publication-transaction';
 
 const cancellations = new Set<string>();
 const descriptorName = 'template.json';

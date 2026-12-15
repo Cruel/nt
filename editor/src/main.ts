@@ -268,6 +268,9 @@ import type {
 import type { ReadProjectTextSourcesRequest } from './shared/project-text-sources';
 import { normalizeTerminalPreferences } from './shared/terminal-preferences';
 import { candidateFormatRisk } from './shared/repair-format-risk';
+import { configureSharpImageInspection } from './main/services/sharp-image-inspection-service';
+
+configureSharpImageInspection();
 
 const USER_DATA_DIRECTORY_NAME = 'noveltea-editor';
 

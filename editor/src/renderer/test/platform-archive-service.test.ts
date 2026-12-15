@@ -3,7 +3,10 @@ import os from 'node:os';
 import path from 'node:path';
 import { gunzipSync } from 'node:zlib';
 import { afterEach, describe, expect, it } from 'vite-plus/test';
-import { createTarGzArchive, createZipArchive } from '../../main/services/platform-archive-service';
+import {
+  createTarGzArchive,
+  createZipArchive,
+} from '../../test-support/legacy-platform-export/platform-archive-service';
 
 const roots: string[] = [];
 

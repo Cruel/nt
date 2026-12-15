@@ -90,6 +90,7 @@ void test('retired editor validation and runtime cache cannot hide in a main bun
           '../../src/main/services/legacy-native-authoring-preview.ts',
           '../../src/shared/legacy-runtime-artifact-preparation.ts',
           '../../src/shared/legacy-runtime-build-cache.ts',
+          '../../src/test-support/legacy-platform-export/platform-staging-service.ts',
         ],
         mappings: '',
       }),
@@ -105,6 +106,7 @@ void test('retired editor validation and runtime cache cannot hide in a main bun
       'legacy-native-authoring-preview.ts',
       'legacy-runtime-artifact-preparation.ts',
       'legacy-runtime-build-cache.ts',
+      'platform-staging-service.ts',
     ])
       assert.match(failures, new RegExp(`main/main\\.cjs.*${module.replaceAll('.', '\\.')}`));
   });

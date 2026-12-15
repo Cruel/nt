@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vite-plus/test';
 import {
   buildAndroidManifest,
   publishAndroidArtifactSet,
-} from '../../main/services/android-export-service';
+} from '../../test-support/legacy-platform-export/android-export-service';
 import {
   parsePlatformExportProfile,
   parseTemplateDescriptor,

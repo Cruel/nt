@@ -400,6 +400,20 @@ The editor transport is private; standalone CLI commands and package formats are
 Platform check-only requests use the native check-only path. The renderer retains only UI
 orchestration, readiness presentation and editor-local successful-export identity bookkeeping.
 
+The saved export service reuses a native artifact only when the compiler identity, exact
+saved-source generation, complete projected runtime profile (including localization, shader
+variants and resource closure), and physical package pins match. The canonical runtime cache
+remains independent of the editor's single retained noncanonical platform generation. A
+read-only check may consume matching evidence but never creates or replaces it. A cache miss
+uses the generation-pinned native compiler and physical preparation; working Play leases are
+not accepted as saved-export authority. A private cooperative cancellation marker is checked
+at compilation, preparation and publication checkpoints on every host, including Windows.
+
+The previous TypeScript staging implementation is isolated under
+`editor/src/test-support/legacy-platform-export/` solely for existing independent V3
+release-certification witnesses. Production bundle closure rejects that directory; there is
+no editor or CLI fallback to it.
+
 Templates may carry a precompiled player or a platform build project. Desktop and Web templates
 normally carry precompiled players. Template installation verifies the descriptor and file byte
 inventory; target file modes come from that verified descriptor rather than host extraction

@@ -1,4 +1,5 @@
 import { spawn } from 'node:child_process';
+import { writeFileSync } from 'node:fs';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -33,7 +34,7 @@ interface NativeExportEnvelope extends Partial<Omit<PlatformStageResult, 'diagno
 
 /** The child owns the staged artifact and final transaction. Only a small
  * authorization message crosses the interactive ProjectSession boundary. */
-export function invokeSavedNativeExport(
+export async function invokeSavedNativeExport(
   projectRoot: string,
   args: readonly string[],
   authorizePublication: () => Promise<void>,
@@ -43,96 +44,114 @@ export function invokeSavedNativeExport(
     onProgress?: (stage: string, message: string) => void;
   } = {},
 ): Promise<NativeExportEnvelope> {
-  return new Promise((resolve, reject) => {
-    options.signal?.throwIfAborted();
-    const child = spawn(
-      options.executable ?? resolveNovelTeaCliPath(),
-      ['__editor-export', '--no-daemon', '--json', '--project', projectRoot, ...args],
-      { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true },
-    );
-    const lines = createInterface({ input: child.stdout });
-    let envelope: NativeExportEnvelope | undefined;
-    let authorizationFailure: unknown;
-    let transportFailure: unknown;
-    let authorizing = false;
-    let authorized = false;
-    let stderr = '';
-    let nativeReady = false;
-    const interrupt = () => {
-      if (nativeReady && process.platform !== 'win32') child.kill('SIGINT');
-    };
-    options.signal?.addEventListener('abort', interrupt, { once: true });
-    const failTransport = (error: unknown) => {
-      if (transportFailure) return;
-      transportFailure = error;
-      if (!child.stdin.destroyed) child.stdin.end();
-    };
-    child.stderr.setEncoding('utf8');
-    child.stderr.on('data', (chunk: string) => {
-      stderr = (stderr + chunk).slice(-8192);
-    });
-    child.stdin.on('error', failTransport);
-    child.on('error', (error) => {
-      options.signal?.removeEventListener('abort', interrupt);
-      reject(error);
-    });
-    lines.on('line', (line) => {
-      try {
-        const value = JSON.parse(line);
-        if (value.editorExport === 'progress') {
-          nativeReady = true;
-          if (options.signal?.aborted) interrupt();
-          options.onProgress?.(value.stage, value.message);
-          return;
+  options.signal?.throwIfAborted();
+  const controlDirectory = await mkdtemp(path.join(tmpdir(), 'noveltea-export-control-'));
+  const cancellationPath = path.join(controlDirectory, 'cancel');
+  try {
+    return await new Promise((resolve, reject) => {
+      options.signal?.throwIfAborted();
+      const child = spawn(
+        options.executable ?? resolveNovelTeaCliPath(),
+        [
+          '__editor-export',
+          cancellationPath,
+          '--no-daemon',
+          '--json',
+          '--project',
+          projectRoot,
+          ...args,
+        ],
+        { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true },
+      );
+      const lines = createInterface({ input: child.stdout });
+      let envelope: NativeExportEnvelope | undefined;
+      let authorizationFailure: unknown;
+      let transportFailure: unknown;
+      let authorizing = false;
+      let authorized = false;
+      let stderr = '';
+      const failTransport = (error: unknown) => {
+        if (transportFailure) return;
+        transportFailure = error;
+        if (!child.stdin.destroyed) child.stdin.end();
+      };
+      // Do not terminate the process: it owns a native publication journal.
+      // A private marker works even on Windows, where Node signals terminate
+      // the process rather than delivering a cooperative interrupt.
+      const interrupt = () => {
+        try {
+          writeFileSync(cancellationPath, '', { flag: 'wx', mode: 0o600 });
+        } catch (error) {
+          failTransport(error);
         }
-        if (value.editorExport === 'authorize-publication') {
-          nativeReady = true;
-          if (authorizing || envelope) throw new Error('Unexpected native export authorization.');
-          authorizing = true;
-          void Promise.resolve()
-            .then(async () => {
-              options.signal?.throwIfAborted();
-              await authorizePublication();
-              options.signal?.throwIfAborted();
-            })
-            .then(
-              () => {
-                authorizing = false;
-                authorized = true;
-                if (!child.stdin.destroyed) child.stdin.write('publish\n');
-              },
-              (error: unknown) => {
-                authorizing = false;
-                authorizationFailure = error;
-                if (!child.stdin.destroyed) child.stdin.end('reject\n');
-              },
-            );
-          return;
+      };
+      options.signal?.addEventListener('abort', interrupt, { once: true });
+      child.stderr.setEncoding('utf8');
+      child.stderr.on('data', (chunk: string) => {
+        stderr = (stderr + chunk).slice(-8192);
+      });
+      child.stdin.on('error', failTransport);
+      child.on('error', (error) => {
+        options.signal?.removeEventListener('abort', interrupt);
+        reject(error);
+      });
+      lines.on('line', (line) => {
+        try {
+          const value = JSON.parse(line);
+          if (value.editorExport === 'progress') {
+            options.onProgress?.(value.stage, value.message);
+            return;
+          }
+          if (value.editorExport === 'authorize-publication') {
+            if (authorizing || envelope) throw new Error('Unexpected native export authorization.');
+            authorizing = true;
+            void Promise.resolve()
+              .then(async () => {
+                options.signal?.throwIfAborted();
+                await authorizePublication();
+                options.signal?.throwIfAborted();
+              })
+              .then(
+                () => {
+                  authorizing = false;
+                  authorized = true;
+                  if (!child.stdin.destroyed) child.stdin.write('publish\n');
+                },
+                (error: unknown) => {
+                  authorizing = false;
+                  authorizationFailure = error;
+                  if (!child.stdin.destroyed) child.stdin.end('reject\n');
+                },
+              );
+            return;
+          }
+          if (
+            envelope ||
+            typeof value.success !== 'boolean' ||
+            !Number.isInteger(value.exitCode) ||
+            !Array.isArray(value.diagnostics)
+          )
+            throw new Error('Invalid native export response.');
+          envelope = value as NativeExportEnvelope;
+        } catch (error) {
+          failTransport(error);
         }
-        if (
-          envelope ||
-          typeof value.success !== 'boolean' ||
-          !Number.isInteger(value.exitCode) ||
-          !Array.isArray(value.diagnostics)
-        )
-          throw new Error('Invalid native export response.');
-        envelope = value as NativeExportEnvelope;
-      } catch (error) {
-        failTransport(error);
-      }
+      });
+      child.on('close', (code) => {
+        options.signal?.removeEventListener('abort', interrupt);
+        lines.close();
+        if (authorizationFailure) return reject(authorizationFailure);
+        if (transportFailure) return reject(transportFailure);
+        if (!envelope || code !== envelope.exitCode || (envelope.success && !authorized))
+          return reject(
+            new Error(stderr || 'Native export did not complete its publication contract.'),
+          );
+        resolve(envelope);
+      });
     });
-    child.on('close', (code) => {
-      options.signal?.removeEventListener('abort', interrupt);
-      lines.close();
-      if (authorizationFailure) return reject(authorizationFailure);
-      if (transportFailure) return reject(transportFailure);
-      if (!envelope || code !== envelope.exitCode || (envelope.success && !authorized))
-        return reject(
-          new Error(stderr || 'Native export did not complete its publication contract.'),
-        );
-      resolve(envelope);
-    });
-  });
+  } finally {
+    await rm(controlDirectory, { recursive: true, force: true });
+  }
 }
 
 const platformOperations = new Map<string, AbortController>();

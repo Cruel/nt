@@ -1,7 +1,6 @@
-import { execFile } from 'node:child_process';
+import { runPlatformProcess as runHostProcess } from '../../main/services/platform-process-service';
 import { lstat } from 'node:fs/promises';
 import * as fsPromises from 'node:fs/promises';
-import { promisify } from 'node:util';
 import {
   createTarGzArchive,
   createZipArchive,
@@ -52,7 +51,6 @@ export interface PlatformHostService {
   availableDiskSpace?(path: string): Promise<number>;
 }
 
-const nodeExecFile = promisify(execFile);
 const nodeFileMode: NonNullable<PlatformHostService['fileMode']> = async (filePath, fallback) => {
   // Windows does not preserve POSIX permission bits when extracting archives.
   // Descriptor modes remain authoritative there; native POSIX hosts can verify
@@ -63,14 +61,11 @@ const nodeFileMode: NonNullable<PlatformHostService['fileMode']> = async (filePa
 
 const nodeHost: PlatformHostService = {
   async runProcess(request) {
-    const result = await nodeExecFile(request.command, request.args, {
+    return runHostProcess(request.command, request.args, {
       cwd: request.cwd,
       env: request.env,
       maxBuffer: request.maxBuffer,
-      encoding: 'utf8',
-      windowsHide: true,
     });
-    return { stdout: result.stdout, stderr: result.stderr };
   },
   async createArchive(request) {
     if (request.format === 'tar.gz')

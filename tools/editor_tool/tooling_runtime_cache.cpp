@@ -498,7 +498,18 @@ Json probe(const Json& request)
         std::filesystem::is_symlink(project_status))
         return response("unusable", "project-manifest-unavailable");
 
-    const auto cache_root = root / ".noveltea" / "cache" / "runtime";
+    // The editor's last noncanonical platform profile is independent of
+    // the CLI's default runtime/test generation. Never replace that pointer.
+    const bool editor_platform = request.contains("editorPlatform") &&
+                                 request.at("editorPlatform").is_boolean() &&
+                                 request.at("editorPlatform").get<bool>();
+    const auto expected_generation = string_field(request, "expectedSourceGeneration");
+    if ((request.contains("editorPlatform") && !request.at("editorPlatform").is_boolean()) ||
+        (request.contains("expectedSourceGeneration") && !expected_generation) ||
+        (editor_platform && (!expected_generation || expected_generation->empty())))
+        return response("unusable", "probe-request-invalid");
+    const auto cache_root =
+        root / ".noveltea" / "cache" / (editor_platform ? "editor-platform-runtime" : "runtime");
     if (!contained_by_root(root, cache_root))
         return response("unusable", "cache-root-escapes-project");
     const auto current_path = cache_root / "current";
@@ -541,10 +552,13 @@ Json probe(const Json& request)
     const auto manifest_variant = string_field(manifest, "variant");
     const auto compiler_identity = string_field(manifest, "compilerIdentity");
     if (!manifest_schema || *manifest_schema != kCacheSchema || !manifest_variant ||
-        *manifest_variant != "canonical-runtime" || !compiler_identity)
+        *manifest_variant != (editor_platform ? "editor-platform-runtime" : "canonical-runtime") ||
+        !compiler_identity)
         return response("unusable", "manifest-invalid");
     if (*compiler_identity != request["compilerIdentity"].get<std::string>())
         return response("stale", "compiler-identity-changed");
+    if (expected_generation && string_field(manifest, "sourceGeneration") != expected_generation)
+        return response("stale", "source-generation-changed");
 
     if (!manifest.contains("projectWorkspace") || !manifest["projectWorkspace"].is_object() ||
         !manifest.contains("compiledProject") || !manifest["compiledProject"].is_object())
@@ -1166,10 +1180,20 @@ Json publish_runtime(const Json& request)
     };
     const auto root_text = string_field(request, "projectRoot");
     const auto identity = string_field(request, "compilerIdentity");
+    const auto expected_generation = string_field(request, "expectedSourceGeneration");
+    const bool editor_platform = request.contains("editorPlatform") &&
+                                 request.at("editorPlatform").is_boolean() &&
+                                 request.at("editorPlatform").get<bool>();
+    const auto artifact_generation = string_field(request, "artifactSourceGeneration");
     if (!root_text || !identity || identity->empty() || !request.contains("artifact") ||
         !request.contains("catalog") || !request.contains("runtimeInputPaths") ||
         !request.contains("testInputPaths") || !request.contains("authoringDiagnostics") ||
         !request.contains("expectedRuntimeInputs") || !request.contains("expectedTestInputs"))
+        return fail("publication-request-invalid");
+    if ((request.contains("editorPlatform") && !request.at("editorPlatform").is_boolean()) ||
+        (request.contains("artifactSourceGeneration") &&
+         (!artifact_generation || artifact_generation != expected_generation)) ||
+        (editor_platform && (!artifact_generation || artifact_generation->empty())))
         return fail("publication-request-invalid");
     if (request.contains("cancelled") && !request["cancelled"].is_boolean())
         return fail("publication-request-invalid");
@@ -1239,7 +1263,8 @@ Json publish_runtime(const Json& request)
     if (!discovery_matches(root, scopes, runtime_paths) || test_files(root) != test_paths)
         return fail("discovery-inputs-changed");
 
-    const auto cache_root = root / ".noveltea/cache/runtime";
+    const auto cache_root =
+        root / ".noveltea/cache" / (editor_platform ? "editor-platform-runtime" : "runtime");
     const auto generations = cache_root / "generations";
     if (!contained_by_root(root, generations))
         return fail("cache-root-escapes-project");
@@ -1282,9 +1307,9 @@ Json publish_runtime(const Json& request)
     };
     const auto artifact_text = artifact.dump() + "\n";
     const auto catalog_text = catalog.dump() + "\n";
-    const Json manifest{
+    Json manifest{
         {"schema", kCacheSchema},
-        {"variant", "canonical-runtime"},
+        {"variant", editor_platform ? "editor-platform-runtime" : "canonical-runtime"},
         {"compilerIdentity", *identity},
         {"projectWorkspace", {{"schema", kWorkspaceSchema}, {"formatVersion", kWorkspaceVersion}}},
         {"compiledProject",
@@ -1299,6 +1324,10 @@ Json publish_runtime(const Json& request)
          {{"inputs", *test_inputs},
           {"catalogFile", "tests.json"},
           {"catalogSha256", sha256_prefixed(catalog_text)}}}};
+    // Only a producer of newly prepared gameplay may bind this evidence.
+    // Refreshing a Test catalog must not relabel an older gameplay artifact.
+    if (artifact_generation)
+        manifest["sourceGeneration"] = *artifact_generation;
     if (!write_durable_file(directory / "artifact.json", artifact_text) ||
         !write_durable_file(directory / "tests.json", catalog_text) ||
         !write_durable_file(directory / "manifest.json", manifest.dump() + "\n") ||
@@ -1341,6 +1370,18 @@ Json publish_runtime(const Json& request)
     }
     published = true;
     (void)flush_directory(cache_root);
+    if (editor_platform) {
+        // The private slot retains one successful generation, not a growing
+        // cache per profile. A concurrent read of a retired generation may
+        // miss and prepare again; it can never accept partial evidence.
+        for (std::filesystem::directory_iterator it(generations, error), end; !error && it != end;
+             it.increment(error)) {
+            if (it->path() == directory || !is_uuid(filesystem_path_to_utf8(it->path().filename())))
+                continue;
+            std::error_code ignored;
+            std::filesystem::remove_all(it->path(), ignored);
+        }
+    }
     return Json{{"ok", true}, {"published", true}, {"generation", generation}};
 }
 

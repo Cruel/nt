@@ -1422,6 +1422,14 @@ PlatformCliResult export_preflight(const std::vector<std::string>& command, cons
                                    const PlatformExportTools& export_tools)
 {
     const auto options = parse_export_options(command);
+    const auto cancelled = [&] { return export_tools.cancelled && export_tools.cancelled(); };
+    const auto cancellation_result = [&] {
+        auto outcome = fail("export-cancelled", "/output", "Platform export was cancelled.", 130);
+        outcome.envelope["cancelled"] = true;
+        return outcome;
+    };
+    if (cancelled())
+        return cancellation_result();
     if (export_tools.progress)
         export_tools.progress("validating", "Validating project and export profile");
     if (root.empty())
@@ -1708,8 +1716,14 @@ PlatformCliResult export_preflight(const std::vector<std::string>& command, cons
             platform_runtime_profile(admitted.at("profile"), *profile,
                                      options.include_unused_assets, options.include_shader_sources);
         const auto checked = export_tools.check_runtime(admitted, native_profile);
-        if ((export_tools.editor_source_current && !export_tools.editor_source_current()) ||
-            !source_proof().value("ok", false))
+        if (cancelled())
+            return cancellation_result();
+        const bool current =
+            (!export_tools.editor_source_current || export_tools.editor_source_current()) &&
+            source_proof().value("ok", false);
+        if (cancelled())
+            return cancellation_result();
+        if (!current)
             return fail("WORKSPACE_REVISION_CONFLICT", "/output",
                         "Project changed during read-only platform preflight.", 5);
         if (!checked.value("ok", false)) {
@@ -1751,6 +1765,8 @@ PlatformCliResult export_preflight(const std::vector<std::string>& command, cons
                         export_tools.editor_source_current()) &&
                        source_proof().value("ok", false);
             });
+        if (!published.envelope.value("success", false) && cancelled())
+            return cancellation_result();
         if (published.envelope.value("success", false) && !export_tools.editor_source_current) {
             try {
                 if (!record_export_identity(root, local_identity, application_id, save_namespace))
