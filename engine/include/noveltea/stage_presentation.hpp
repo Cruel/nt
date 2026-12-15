@@ -217,6 +217,14 @@ struct RealizedStageFrame {
         core::LayoutClockDomain clock = core::LayoutClockDomain::Gameplay;
     };
     std::map<core::StageOccurrenceId, ModelSpringState> model_springs = {};
+    struct ModelDampingState {
+        std::shared_ptr<const core::PreparedModel> model;
+        core::ModelDampingValues values;
+        std::optional<std::chrono::microseconds> sampled_at;
+        core::LayoutClockDomain clock = core::LayoutClockDomain::Gameplay;
+        bool pending = false;
+    };
+    std::map<core::StageOccurrenceId, ModelDampingState> model_damping = {};
     bool focused_model_sample_clips = false;
     StageMotionNodeSamples ambient_samples = {};
     // Hidden mounted Animation occurrences retain clock anchors, not media

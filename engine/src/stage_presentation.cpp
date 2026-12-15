@@ -152,14 +152,30 @@ std::optional<RegionTriangles> highlight_triangles_in_owner_uv(const core::Input
     return triangles;
 }
 
-// One speculative spring pass per realized frame, shared across its outputs.
-// Only a completely successful frame admission publishes these copied tails.
-class ModelSpringPass {
+// One speculative Stage 5 pass per realized frame, shared across its outputs.
+// Only completely successful admission publishes copied damping and spring state.
+class ModelVisualPass {
 public:
-    ModelSpringPass(const RealizedStageFrame& frame,
+    ModelVisualPass(const RealizedStageFrame& frame,
                     const std::optional<core::RuntimeClockUpdate>& clock, bool advance)
         : m_frame(frame), m_clock(clock), m_advance(advance), m_states(frame.model_springs)
     {
+        if (frame.ambient_samples.eval.model_pose_inputs.empty())
+            return;
+        // Parent-first propagation avoids a Stage walk for every animated
+        // Model or correction channel.
+        for (const auto& stage : frame.snapshot->stages)
+            for (const auto& node : stage.nodes) {
+                auto clock_domain =
+                    node.parent ? domain(*node.parent) : core::LayoutClockDomain::Gameplay;
+                for (const auto& attachment : node.attachments)
+                    if (const auto* controller =
+                            std::get_if<core::StageControllerAttachment>(&attachment)) {
+                        clock_domain = controller->clock;
+                        break;
+                    }
+                m_domains.emplace(node.occurrence, clock_domain);
+            }
     }
 
     core::ModelSpringSampler sampler()
@@ -169,30 +185,92 @@ public:
         };
     }
 
+    core::ModelDampingSampler damping_sampler()
+    {
+        return [this](auto occurrence, const auto& key, auto value, auto smooth) {
+            return damp(occurrence, key, value, smooth);
+        };
+    }
+
     void commit(RealizedStageFrame& frame)
     {
+        // Seed a neutral epoch even for Models which have no current gaze/IK.
+        // A later desired command can then damp from the undriven upstream pose.
+        std::map<core::StageOccurrenceId, RealizedStageFrame::ModelDampingState> next;
+        for (const auto& [id, input] : frame.ambient_samples.eval.model_pose_inputs) {
+            if (!input || !input->model)
+                continue;
+            const auto clock_domain = domain(id);
+            const auto now =
+                m_clock ? std::optional{clock_time(*m_clock, clock_domain)} : std::nullopt;
+            auto& state = next[id];
+            state.model = input->model;
+            state.clock = clock_domain;
+            state.sampled_at = now;
+            if (const auto values = m_damped.find(id); values != m_damped.end())
+                state.values = values->second;
+            state.pending = m_pending.contains(id);
+        }
+        frame.model_damping = std::move(next);
+        frame.ambient_samples.eval.model_damping = std::move(m_damped);
         frame.model_springs = std::move(m_states);
         frame.ambient_samples.eval.model_spring_rotations = std::move(m_rotations);
     }
 
 private:
-    core::LayoutClockDomain domain(core::StageOccurrenceId occurrence) const
+    core::ModelDampingValue damp(core::StageOccurrenceId occurrence,
+                                 const core::ModelDampingKey& key, core::ModelDampingValue desired,
+                                 std::optional<std::uint32_t> smooth)
     {
-        for (const auto& stage : m_frame.snapshot->stages) {
-            auto node =
-                std::ranges::find(stage.nodes, occurrence, &core::MountedStageNode::occurrence);
-            while (node != stage.nodes.end()) {
-                for (const auto& attachment : node->attachments)
-                    if (const auto* controller =
-                            std::get_if<core::StageControllerAttachment>(&attachment))
-                        return controller->clock;
-                if (!node->parent)
-                    break;
-                node = std::ranges::find(stage.nodes, *node->parent,
-                                         &core::MountedStageNode::occurrence);
+        auto& values = m_damped[occurrence];
+        if (const auto found = values.find(key); found != values.end())
+            return found->second;
+        auto result = desired;
+        const auto previous = m_frame.model_damping.find(occurrence);
+        if (smooth && *smooth && previous != m_frame.model_damping.end()) {
+            const auto domain_now = domain(occurrence);
+            const auto now =
+                m_clock ? std::optional{clock_time(*m_clock, domain_now)} : std::nullopt;
+            const auto& state = previous->second;
+            if (state.clock == domain_now &&
+                (!now || !state.sampled_at || *now >= *state.sampled_at)) {
+                const double elapsed =
+                    m_advance && now && state.sampled_at
+                        ? std::chrono::duration<double, std::milli>(*now - *state.sampled_at)
+                              .count()
+                        : 0.;
+                const float alpha = static_cast<float>(-std::expm1(-elapsed / *smooth));
+                const auto prior = state.values.find(key);
+                if (const auto* rotation = std::get_if<core::Quaternion>(&desired)) {
+                    const auto base = prior == state.values.end()
+                                          ? core::Quaternion{}
+                                          : std::get<core::Quaternion>(prior->second);
+                    const auto sample = core::slerp(base, *rotation, alpha);
+                    const auto dot = sample.x * rotation->x + sample.y * rotation->y +
+                                     sample.z * rotation->z + sample.w * rotation->w;
+                    if (std::abs(dot) < 1.f - 1e-7f) {
+                        result = sample;
+                        m_pending.insert(occurrence);
+                    }
+                } else {
+                    const auto target = std::get<float>(desired);
+                    const auto base =
+                        prior == state.values.end() ? 0.f : std::get<float>(prior->second);
+                    const auto sample = std::lerp(base, target, alpha);
+                    if (std::abs(sample - target) > 1e-5f) {
+                        result = sample;
+                        m_pending.insert(occurrence);
+                    }
+                }
             }
         }
-        return core::LayoutClockDomain::Gameplay;
+        return values.emplace(key, result).first->second;
+    }
+
+    core::LayoutClockDomain domain(core::StageOccurrenceId occurrence) const
+    {
+        const auto found = m_domains.find(occurrence);
+        return found == m_domains.end() ? core::LayoutClockDomain::Gameplay : found->second;
     }
 
     core::DiagnosticResult<core::ModelSpringRotations>
@@ -275,6 +353,9 @@ private:
     bool m_advance;
     std::map<core::StageOccurrenceId, RealizedStageFrame::ModelSpringState> m_states;
     std::map<core::StageOccurrenceId, core::ModelSpringRotations> m_rotations;
+    std::map<core::StageOccurrenceId, core::ModelDampingValues> m_damped;
+    std::map<core::StageOccurrenceId, core::LayoutClockDomain> m_domains;
+    std::set<core::StageOccurrenceId> m_pending;
 };
 
 core::Result<void, core::Diagnostics>
@@ -287,6 +368,7 @@ evaluate_frame_ambient_samples(RealizedStageFrame& frame,
     samples.eval.models = frame.ambient_samples.eval.models;
     samples.eval.model_pose_inputs = frame.ambient_samples.eval.model_pose_inputs;
     samples.eval.model_spring_rotations = frame.ambient_samples.eval.model_spring_rotations;
+    samples.eval.model_damping = frame.ambient_samples.eval.model_damping;
     samples.eval.model_pointer_targets = frame.ambient_samples.eval.model_pointer_targets;
     for (auto& [occurrence, character] : frame.character_model_playbacks) {
         const auto input = samples.eval.model_pose_inputs.find(occurrence);
@@ -1210,8 +1292,16 @@ StagePresentationBackend::prepare(std::shared_ptr<const core::StageSnapshot> sna
                 input->second->model == state.model)
                 candidate->model_springs.emplace(occurrence, state);
         }
-    ModelSpringPass spring_pass(*candidate, m_clock, false);
+    if (previous && !m_fixed_sample && !snap_springs)
+        for (const auto& [occurrence, state] : previous->model_damping) {
+            const auto input = candidate->ambient_samples.eval.model_pose_inputs.find(occurrence);
+            if (input != candidate->ambient_samples.eval.model_pose_inputs.end() && input->second &&
+                input->second->model == state.model)
+                candidate->model_damping.emplace(occurrence, state);
+        }
+    ModelVisualPass spring_pass(*candidate, m_clock, false);
     const auto spring_sampler = spring_pass.sampler();
+    const auto damping_sampler = spring_pass.damping_sampler();
 
     for (const auto& output : candidate->snapshot->outputs) {
         const auto* destination = std::get_if<core::ViewportOutput>(&output.target);
@@ -1317,7 +1407,7 @@ StagePresentationBackend::prepare(std::shared_ptr<const core::StageSnapshot> sna
             }
             auto evaluated = core::evaluate_world_output(
                 *stage, output, full_viewport, candidate->snapshot->desired,
-                candidate->ambient_samples.eval, nullptr, &spring_sampler);
+                candidate->ambient_samples.eval, nullptr, &spring_sampler, &damping_sampler);
             if (!evaluated)
                 return Result::failure(std::move(evaluated).error());
             world = std::move(evaluated).value();
@@ -1984,8 +2074,9 @@ core::Result<RealizedStageFrame, core::Diagnostics> StagePresentationBackend::sa
     evaluation.disposable = transforms;
     evaluation.model_disposable = models;
     sampled.ambient_samples.eval.model_disposable = models;
-    ModelSpringPass spring_pass(sampled, m_clock, false);
+    ModelVisualPass spring_pass(sampled, m_clock, false);
     const auto spring_sampler = spring_pass.sampler();
+    const auto damping_sampler = spring_pass.damping_sampler();
     for (auto& output : sampled.outputs) {
         const auto& snapshot = *sampled.snapshot;
         const auto stage = std::ranges::find_if(
@@ -2013,9 +2104,9 @@ core::Result<RealizedStageFrame, core::Diagnostics> StagePresentationBackend::sa
             !output.surface && view != views.end() ? &view->second : nullptr;
         const Rect target = output.surface ? output.geometry.viewport : viewport;
         if (output.world) {
-            auto geometry =
-                core::evaluate_world_output(*stage, *definition, target, snapshot.desired,
-                                            evaluation, override_view, &spring_sampler);
+            auto geometry = core::evaluate_world_output(*stage, *definition, target,
+                                                        snapshot.desired, evaluation, override_view,
+                                                        &spring_sampler, &damping_sampler);
             if (!geometry)
                 return Result::failure(std::move(geometry).error());
             output.world->geometry = std::move(geometry).value();
@@ -2665,9 +2756,16 @@ void StagePresentationBackend::realize(const core::RuntimeClockUpdate& live_cloc
                     return state == frame->model_springs.end() || !state->second.sampled_at ||
                            *state->second.sampled_at != clock_time(clock, state->second.clock);
                 });
+        const bool damping_tick =
+            !m_fixed_sample && std::ranges::any_of(frame->model_damping, [&](const auto& entry) {
+                const auto& state = entry.second;
+                return state.pending &&
+                       (!state.sampled_at || *state.sampled_at != clock_time(clock, state.clock));
+            });
         if (!frame->ambient_motions.empty() || !frame->focused_model_playbacks.empty() ||
             !frame->character_model_playbacks.empty() ||
-            previous_controllers != controller_samples || spring_tick || pointer_changed) {
+            previous_controllers != controller_samples || spring_tick || pointer_changed ||
+            damping_tick) {
             auto previous_samples = frame->ambient_samples;
             auto sampled =
                 evaluate_frame_ambient_samples(*frame, m_clock, true, m_focused_replacement);
@@ -2676,8 +2774,9 @@ void StagePresentationBackend::realize(const core::RuntimeClockUpdate& live_cloc
             } else {
                 frame->ambient_samples.eval.controllers = std::move(controller_samples);
                 frame->ambient_samples.eval.model_pointer_targets = std::move(pointer_targets);
-                ModelSpringPass spring_pass(*frame, m_clock, !m_fixed_sample);
+                ModelVisualPass spring_pass(*frame, m_clock, !m_fixed_sample);
                 const auto spring_sampler = spring_pass.sampler();
+                const auto damping_sampler = spring_pass.damping_sampler();
                 const Rect full_viewport{0, 0, frame->viewport.width, frame->viewport.height};
                 // Stage every output first. A bad Model pose in a later
                 // viewport must not publish a newer hit sample in an earlier
@@ -2716,7 +2815,8 @@ void StagePresentationBackend::realize(const core::RuntimeClockUpdate& live_cloc
                     if (output.world) {
                         auto geometry = core::evaluate_world_output(
                             *stage, *definition, target, frame->snapshot->desired,
-                            frame->ambient_samples.eval, nullptr, &spring_sampler);
+                            frame->ambient_samples.eval, nullptr, &spring_sampler,
+                            &damping_sampler);
                         if (geometry) {
                             updated.emplace_back(index, std::move(geometry).value());
                         } else {
@@ -2832,8 +2932,9 @@ void StagePresentationBackend::sample_character_speech(const core::RuntimeClockU
             }
         if (valid && model_changed) {
             std::vector<std::pair<std::size_t, core::WorldStageOutputFrame>> updated;
-            ModelSpringPass spring_pass(*frame, m_clock, false);
+            ModelVisualPass spring_pass(*frame, m_clock, false);
             const auto spring_sampler = spring_pass.sampler();
+            const auto damping_sampler = spring_pass.damping_sampler();
             for (std::size_t i = 0; i < frame->outputs.size(); ++i) {
                 const auto& output = frame->outputs[i];
                 if (!output.world)
@@ -2847,9 +2948,9 @@ void StagePresentationBackend::sample_character_speech(const core::RuntimeClockU
                 const Rect target = output.surface
                                         ? output.geometry.viewport
                                         : Rect{0, 0, frame->viewport.width, frame->viewport.height};
-                auto geometry = core::evaluate_world_output(*stage, output.world->definition,
-                                                            target, frame->snapshot->desired,
-                                                            evaluation, nullptr, &spring_sampler);
+                auto geometry = core::evaluate_world_output(
+                    *stage, output.world->definition, target, frame->snapshot->desired, evaluation,
+                    nullptr, &spring_sampler, &damping_sampler);
                 if (!geometry) {
                     core::append_diagnostics(m_diagnostics, std::move(geometry).error());
                     valid = false;
@@ -2887,6 +2988,8 @@ void StagePresentationBackend::reset_model_springs() noexcept
     for (auto& [_, frame] : m_frames) {
         frame->model_springs.clear();
         frame->ambient_samples.eval.model_spring_rotations.clear();
+        frame->model_damping.clear();
+        frame->ambient_samples.eval.model_damping.clear();
         frame->ambient_samples.eval.model_pointer_targets.clear();
     }
 }

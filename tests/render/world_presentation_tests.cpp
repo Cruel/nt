@@ -1389,6 +1389,115 @@ TEST_CASE("Model Character automatic morphs and clips remain sparse and visual-o
     CHECK(morphs(true) == morphs(false));
 }
 
+TEST_CASE("Retained humanoid damping precedes weighted constraints and never changes picking",
+          "[vrm][stage-backend]")
+{
+    using namespace std::chrono_literals;
+    FakeWorldResources resources;
+    auto& asset = resources.model.emplace();
+    asset.path = "project:/assets/.prepared-models/aim/model.ntpm";
+    asset.model.scenes = {{"Scene", {0}}};
+    asset.model.nodes.resize(3);
+    asset.model.nodes[0].children = {1, 2};
+    for (auto& joint : asset.model.nodes)
+        joint.rest_trs = Transform{};
+    asset.model.nodes[2].mesh = 0;
+    asset.model.vrm.emplace().humanoid.bones.emplace("head", PreparedHumanoidBone{1, {}, {}});
+    asset.model.constraints.push_back(
+        {2, 1, ModelConstraintType::Rotation, ModelConstraintAxis::PositiveY, .5f});
+    PreparedModelPrimitive primitive{.material = std::nullopt};
+    primitive.vertices = {{{-.1f, -.1f, 0}}, {{.1f, -.1f, 0}}, {{0, .1f, 0}}};
+    primitive.indices = {0, 1, 2};
+    asset.model.meshes.push_back({{primitive}});
+    asset.mesh_bounds = prepared_model_geometry_bounds(asset.model);
+    asset.buffers = {{{10, 12}}};
+    asset.buffers[0][0].bounds = prepared_model_primitive_bounds(primitive);
+    resources.shared_model = std::make_shared<TestLeaseControl<assets::ModelAsset>>(asset);
+
+    Model model{id<AssetId>("aim"), {.scene = 0}, {}, {}};
+    model.active_node_count = 3;
+    model.playback_catalog = ModelPlaybackCatalog{{}, {}, {true, true, true}};
+    model.playback_catalog->parents = std::vector<std::optional<std::uint32_t>>{std::nullopt, 0, 0};
+    model.playback_catalog->vrm_expression_keys = std::set<std::string>{};
+    model.playback_catalog->gameplay_tracked_ancestors = {0, 2};
+    InputRegion region{id<InputRegionId>("tracked"), Rect{-.1f, -.1f, .2f, .2f}};
+    region.model_node = 2;
+    StageNode camera{.id = id<StageNodeId>("camera")};
+    camera.attachments.emplace_back(Camera{Perspective3D{60, 1, 20}});
+    StageNode prop{.id = id<StageNodeId>("prop")};
+    prop.transform.position = {0, 0, -4};
+    const auto stage = id<StageId>("world");
+    const PresentationOwner owner = SessionPresentationOwner{PresentationSessionId::from_number(1)};
+    const StageMount mount{{owner, id<StageMountSlotId>("world")}, stage};
+    StageOccurrences occurrences;
+    StagePresentationBackend backend(resources, {}, [](Rect) {
+        return Result<RenderSurfaceLease, Diagnostics>::success(
+            std::make_shared<RetainedRenderSurface>(RetainedRenderSurface{{1, 1}, {100, 100}}));
+    });
+    const auto publish = [&](std::uint64_t revision, bool snap = false, bool reject = false) {
+        prop.attachments = {model, region};
+        SpatialDefinitions definitions;
+        definitions.stages.emplace(
+            stage, Stage{stage,
+                         StageSpace::World3D,
+                         {camera, prop},
+                         {{{{}, {camera.id}}, ViewportOutput{.bounds = {0, 0, .5f, 1}}},
+                          {{{}, {camera.id}}, ViewportOutput{.bounds = {.5f, 0, .5f, 1}}}}});
+        REQUIRE(occurrences.recompose(definitions, {mount}));
+        RuntimePresentationSnapshot snapshot;
+        snapshot.revision = PresentationSnapshotRevision::from_number(revision);
+        snapshot.stages = std::make_shared<const StageSnapshot>(occurrences.snapshot());
+        snapshot.snap_audio_filters = snap;
+        return backend.reconcile(snapshot, {100, 100}, [reject](const auto&) {
+            return reject ? Result<void, Diagnostics>::failure(
+                                {{"test.rejected", "Injected admission failure."}})
+                          : Result<void, Diagnostics>::success();
+        });
+    };
+    const auto sample = [&] {
+        const auto* frame = backend.frame();
+        REQUIRE(frame);
+        REQUIRE(frame->outputs.size() == 2);
+        const auto& first = frame->outputs[0].world->geometry;
+        const auto& second = frame->outputs[1].world->geometry;
+        REQUIRE(first.draws.size() == 1);
+        REQUIRE(first.regions.size() == 1);
+        REQUIRE(second.draws.size() == 1);
+        CHECK(first.draws[0].world == second.draws[0].world);
+        return std::pair{first.draws[0].world, first.regions[0].world};
+    };
+    const auto tick = [&](auto gameplay, auto unscaled, bool paused = false) {
+        backend.realize(RuntimeClockUpdate{.unscaled_presentation_time = unscaled,
+                                           .gameplay_time = gameplay,
+                                           .gameplay_paused = paused});
+        REQUIRE(backend.take_diagnostics().empty());
+    };
+    REQUIRE(publish(1));
+    tick(0ms, 0ms);
+    const auto rest = sample();
+    model.gaze = ModelGazeIntent{ModelWorldPointTarget{{1, 0, -3}}, 100};
+    REQUIRE(publish(2));
+    const auto initial = sample();
+    CHECK(initial.first == rest.first);
+    CHECK(initial.second != rest.second);
+    // Authoritative half-weight constraint reaches 22.5 degrees immediately.
+    CHECK(initial.second[0] == Catch::Approx(std::cos(22.5f * 3.14159265f / 180.f)).margin(.001));
+    tick(100ms, 100ms);
+    const auto moving = sample();
+    CHECK(moving.second == initial.second);
+    CHECK(moving.first[0] < rest.first[0]);
+    CHECK(moving.first[0] > initial.second[0]);
+    tick(100ms, 200ms, true);
+    CHECK(sample() == moving);
+    model.gaze = ModelGazeIntent{ModelWorldPointTarget{{-1, 0, -3}}, 100};
+    REQUIRE_FALSE(publish(3, false, true));
+    CHECK(sample() == moving);
+    model.gaze = ModelGazeIntent{ModelWorldPointTarget{{1, 0, -3}}, 100};
+    REQUIRE(publish(4, true));
+    const auto snapped = sample();
+    CHECK(snapped.first[0] == Catch::Approx(snapped.second[0]).margin(.001));
+}
+
 TEST_CASE("Retained Stage spring tails obey clocks, admission and reset boundaries",
           "[vrm][stage-backend]")
 {

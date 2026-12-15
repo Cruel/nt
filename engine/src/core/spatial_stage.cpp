@@ -3617,7 +3617,8 @@ Result<WorldStageOutputFrame, Diagnostics>
 evaluate_world_output(const MountedStage& stage, const StageOutputSnapshot& output,
                       Rect target_viewport, const StageDesiredState& desired,
                       const StageEvaluationSamples& samples,
-                      const StageViewOverride* workspace_view, const ModelSpringSampler* springs)
+                      const StageViewOverride* workspace_view, const ModelSpringSampler* springs,
+                      const ModelDampingSampler* damping)
 {
     using Result = core::Result<WorldStageOutputFrame, Diagnostics>;
     if (stage.space != StageSpace::World3D || stage.key != output.stage ||
@@ -3771,6 +3772,7 @@ evaluate_world_output(const MountedStage& stage, const StageOutputSnapshot& outp
                     ModelPoseTargetContext targets;
                     targets.visual_model_to_world = *world;
                     targets.springs = springs;
+                    targets.damping = damping;
                     if (const auto pointer = samples.model_pointer_targets.find(stage.key);
                         pointer != samples.model_pointer_targets.end())
                         targets.pointer = pointer->second;
@@ -3916,7 +3918,8 @@ evaluate_world_output(const MountedStage& stage, const StageOutputSnapshot& outp
                         (prepared_model->spring_bones &&
                          (springs || samples.model_spring_rotations.contains(node.occurrence))) ||
                         !model->expression_weights.empty() || !source.expression_weights.empty() ||
-                        disposable_morphs || !source.automatic_nodes.empty() ||
+                        disposable_morphs || model->gaze || source.gaze || !model->ik.empty() ||
+                        !source.ik.empty() || !source.automatic_nodes.empty() ||
                         !source.blink_morphs.empty() || !source.automatic_morphs.empty()) {
                         auto evaluated = evaluate_sampled_model_pose(
                             *model, node.occurrence, samples, identity_matrix, disposable, true,
@@ -4308,12 +4311,34 @@ DiagnosticResult<PreparedModelStaticPose> evaluate_sampled_model_pose(
                                          *source.gaze)
                 : model.gaze ? std::optional<ModelGazeTarget>{model.gaze->target}
                              : std::nullopt;
-    if (visual_controller && visual_controller->model_gaze)
+    auto gaze_smooth = source.gaze  ? source.gaze_smooth_ms
+                       : model.gaze ? model.gaze->smooth_ms
+                                    : std::nullopt;
+    if (visual_controller && visual_controller->model_gaze) {
         gaze = visual_controller->model_gaze->target;
+        gaze_smooth = visual_controller->model_gaze->smooth_ms;
+    }
     const bool pointer =
         visual &&
         (source.pointer_gaze || (visual_controller && visual_controller->model_pointer_gaze)) &&
         targets && targets->pointer;
+    if (pointer)
+        gaze_smooth = visual_controller && visual_controller->model_pointer_gaze
+                          ? visual_controller->model_pointer_gaze->smooth_ms
+                          : source.pointer_gaze->smooth_ms;
+    const auto damp = [&](ModelDampingKey key, ModelDampingValue value,
+                          std::optional<std::uint32_t> smooth) -> ModelDampingValue {
+        if (!visual)
+            return value;
+        if (targets && targets->damping)
+            return (*targets->damping)(occurrence, key, value, smooth);
+        if (smooth && *smooth)
+            if (const auto cached = samples.model_damping.find(occurrence);
+                cached != samples.model_damping.end())
+                if (const auto sample = cached->second.find(key); sample != cached->second.end())
+                    return sample->second;
+        return value;
+    };
     if (ik.empty() && !gaze && !channels.look_at && !pointer && prepared.constraints.empty() &&
         !apply_springs)
         return evaluate_model_pose(prepared, *source.mesh_bounds, model.occurrence, world, clips,
@@ -4383,10 +4408,12 @@ DiagnosticResult<PreparedModelStaticPose> evaluate_sampled_model_pose(
         return !model.playback_catalog || (node < model.playback_catalog->writable.size() &&
                                            model.playback_catalog->writable[node]);
     };
-    const auto rotate = [&](std::uint32_t node, Quaternion correction) {
+    const auto rotate = [&](std::uint32_t node, Quaternion correction, ModelDampingPhase phase,
+                            std::optional<std::uint32_t> smooth) {
         const auto* sample = find(node);
         if (!sample || !sample->local_trs || !writable(node))
             return false;
+        correction = std::get<Quaternion>(damp({phase, node}, correction, smooth));
         solved[node].rotation = pose_rotation_product(sample->local_trs->rotation, correction);
         return true;
     };
@@ -4414,7 +4441,9 @@ DiagnosticResult<PreparedModelStaticPose> evaluate_sampled_model_pose(
         }
         return true;
     };
-    for (const auto& intent : ik) {
+    for (std::size_t chain_index = 0; chain_index < ik.size(); ++chain_index) {
+        const auto& intent = ik[chain_index];
+        const auto phase = static_cast<ModelDampingPhase>(chain_index);
         const auto& chain = intent.chain;
         const auto nodes = resolve_ik_binding(prepared, chain.binding);
         if (!nodes)
@@ -4449,8 +4478,8 @@ DiagnosticResult<PreparedModelStaticPose> evaluate_sampled_model_pose(
                                           .weight = chain.weight,
                                           .twist_angle_deg = chain.twist_angle_deg,
                                           .soften = chain.soften});
-        if (!corrections || !rotate(nodes->start, corrections->start) ||
-            !rotate(nodes->mid, corrections->mid) || !refresh())
+        if (!corrections || !rotate(nodes->start, corrections->start, phase, intent.smooth_ms) ||
+            !rotate(nodes->mid, corrections->mid, phase, intent.smooth_ms) || !refresh())
             return invalid("Model IK evaluation failed.");
     }
     ModelHumanoidChannels gaze_channels;
@@ -4513,7 +4542,8 @@ DiagnosticResult<PreparedModelStaticPose> evaluate_sampled_model_pose(
                     return invalid("Model gaze aim evaluation failed.");
                 for (std::size_t i = 0; i < bones.size(); ++i)
                     if ((*corrections)[i] &&
-                        (!bones[i] || !rotate(bones[i]->node, *(*corrections)[i])))
+                        (!bones[i] || !rotate(bones[i]->node, *(*corrections)[i],
+                                              ModelDampingPhase::Aim, gaze_smooth)))
                         return invalid("Invalid Model gaze aim correction.");
                 if (!refresh())
                     return invalid("Model gaze aim recomposition failed.");
@@ -4550,11 +4580,19 @@ DiagnosticResult<PreparedModelStaticPose> evaluate_sampled_model_pose(
                         vrm::evaluate_look_at(avatar, head->world, head_orientation, *target);
                     if (!look)
                         return invalid("VRM look-at evaluation failed.");
-                    gaze_channels.expressions = look->expressions;
+                    for (const auto& [name, weight] : look->expressions)
+                        gaze_channels.expressions.emplace(
+                            name, std::get<float>(damp({ModelDampingPhase::Expression, name},
+                                                       weight, gaze_smooth)));
                     for (const auto& [node, rotation] : look->eye_rotations) {
-                        if (!find(node) || !writable(node))
+                        const auto* eye = find(node);
+                        if (!eye || !eye->local_trs || !writable(node))
                             return invalid("VRM eye is outside the selected Model.");
-                        solved[node].rotation = rotation;
+                        const auto base = eye->local_trs->rotation;
+                        const auto delta =
+                            pose_rotation_product({-base.x, -base.y, -base.z, base.w}, rotation);
+                        if (!rotate(node, delta, ModelDampingPhase::Eye, gaze_smooth))
+                            return invalid("VRM eye correction is invalid.");
                     }
                     if (!refresh())
                         return invalid("VRM eye recomposition failed.");
@@ -4671,6 +4709,7 @@ bool sample_model_playback_inputs(ModelPoseInputs& inputs, const ModelPlayback& 
     inputs.visual_humanoid = std::move(visual_humanoid);
     inputs.expression_weights = playback.expression_weights();
     inputs.gaze = playback.gaze();
+    inputs.gaze_smooth_ms = playback.gaze_smooth_ms();
     inputs.ik = playback.ik();
     inputs.pointer_gaze = playback.pointer_gaze();
     return true;

@@ -1064,6 +1064,7 @@ struct ModelPoseInputs {
     std::optional<ModelAuthoritativeGaze> gaze = std::nullopt;
     std::vector<ModelIkIntent> ik = {};
     std::optional<ModelGazeIntent> pointer_gaze = std::nullopt;
+    std::optional<std::uint32_t> gaze_smooth_ms = std::nullopt;
     std::map<std::uint32_t, ModelMaterialExpressionSample> material_expressions = {};
 };
 using ModelPoseInputMap = std::map<StageOccurrenceId, std::shared_ptr<const ModelPoseInputs>>;
@@ -1090,6 +1091,22 @@ sample_character_model_playback_inputs(ModelPoseInputs& inputs,
     ModelMorphPose morph_defaults = {}, ModelAnimationLibraries libraries = {},
     ModelIkEvaluator ik_evaluator = {});
 
+// Separate IK, head aim, eye and expression correction identities. Values are
+// relative to the current upstream pose, so visual smoothing never owns TRS.
+enum class ModelDampingPhase : std::uint8_t {
+    Ik0,
+    Ik1,
+    Ik2,
+    Ik3,
+    Aim,
+    Eye,
+    Expression
+};
+using ModelDampingKey = std::pair<ModelDampingPhase, std::variant<std::uint32_t, std::string>>;
+using ModelDampingValue = std::variant<Quaternion, float>;
+using ModelDampingValues = std::map<ModelDampingKey, ModelDampingValue>;
+using ModelDampingSampler = std::function<ModelDampingValue(
+    StageOccurrenceId, const ModelDampingKey&, ModelDampingValue, std::optional<std::uint32_t>)>;
 using ModelSpringRotations = std::map<std::uint32_t, Quaternion>;
 // A presentation-owned sampler may advance disposable state. The domain
 // never retains the callable or mutates the logical Model state.
@@ -1105,6 +1122,7 @@ struct ModelPoseTargetContext {
     std::optional<Vec3> pointer = std::nullopt;
     Mat4 visual_model_to_world = identity_matrix;
     const ModelSpringSampler* springs = nullptr;
+    const ModelDampingSampler* damping = nullptr;
 };
 
 struct StageEvaluationSamples {
@@ -1138,6 +1156,7 @@ struct StageEvaluationSamples {
     // Last admitted visual spring correction, for read-only output resampling.
     // Never copied into a logical StageSnapshot or used by authoritative picking.
     std::map<StageOccurrenceId, ModelSpringRotations> model_spring_rotations = {};
+    std::map<StageOccurrenceId, ModelDampingValues> model_damping = {};
     // Pointer gaze is a render-only world point sampled from a live viewport.
     std::map<StageMountKey, Vec3> model_pointer_targets = {};
 };
@@ -1227,7 +1246,8 @@ struct WorldStageOutputFrame {
 [[nodiscard]] Result<WorldStageOutputFrame, Diagnostics> evaluate_world_output(
     const MountedStage& stage, const StageOutputSnapshot& output, Rect target_viewport,
     const StageDesiredState& desired, const StageEvaluationSamples& samples,
-    const StageViewOverride* workspace_view = nullptr, const ModelSpringSampler* springs = nullptr);
+    const StageViewOverride* workspace_view = nullptr, const ModelSpringSampler* springs = nullptr,
+    const ModelDampingSampler* damping = nullptr);
 
 [[nodiscard]] Result<WorldStageOutputFrame, Diagnostics>
 evaluate_world_output(const MountedStage& stage, const StageOutputSnapshot& output,
