@@ -4,10 +4,12 @@ import { createInterface } from 'node:readline';
 import { spawnSync } from 'node:child_process';
 import {
   WORKING_VALIDATION_MAX_REQUEST_BYTES,
+  WORKING_VALIDATION_MAX_RESPONSE_BYTES,
   WORKING_VALIDATION_REQUEST_CONTINUATION,
   workingValidationOfferSchema,
   workingValidationRequestParts,
 } from '../../editor/src/shared/working-validation-worker-contract.ts';
+import { WorkingValidationResponseFrames } from '../../editor/src/main/services/working-validation-response-frames.ts';
 
 const require = createRequire(import.meta.url);
 const native = require(process.argv[2]);
@@ -72,12 +74,9 @@ for await (const command of createInterface({ input: process.stdin })) {
             timeout: 30000,
           });
           if (run.status !== 0) throw new Error(run.stderr.toString());
-          const responses = [];
-          for (let at = 0; at < run.stdout.length;) {
-            const size = run.stdout.readUInt32BE(at);
-            responses.push(JSON.parse(run.stdout.subarray(at + 4, at + 4 + size).toString()));
-            at += 4 + size;
-          }
+          const frames = new WorkingValidationResponseFrames(WORKING_VALIDATION_MAX_RESPONSE_BYTES);
+          const responses = Array.from(frames.push(run.stdout), ({ payload }) => JSON.parse(payload));
+          frames.finish();
           const reply = responses[1];
           if (responses.length !== 2 || reply.status !== 'ok' || reply.acknowledgedProjectionId !== p.projectionId)
             throw new Error(JSON.stringify(responses));

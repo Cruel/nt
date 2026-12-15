@@ -174,6 +174,27 @@ writes display-encoded premultiplied RGBA. Opaque and surviving masked fragments
 depth. Mirrored transforms reverse single-sided winding. Neither Model geometry nor its
 bounds participate in gameplay occlusion. Animated channel composition is tracked by #780.
 
+The headless VRM algorithms in `noveltea/vrm/` belong to `noveltea_domain` (#819),
+consuming the immutable Prepared Model directly. Retargeting accepts sparse absolute local
+animation channels and outputs sparse target channels; normalized rest-world orientations
+remove artist-local axes, and hips displacement is scaled in model space. Expression evaluation
+returns final slot weights, summed morph contributions and weighted references to prepared
+material/texture binds (the Prepared Model must outlive those references). Material application
+uses deltas from the immutable base material, not repeated interpolation from the previous frame.
+Look-at accepts the model-space head matrix and separately composed head rotation to avoid
+extracting orientation from nonuniform-scale shear.
+
+Constraint and spring evaluation use dense local TRS in asset-node order. Constraints reject
+cyclic dependencies before writing, and visual re-evaluation uses a pre-constraint pose and
+the changed-node dependency closure. Spring state is disposable per occurrence; the caller
+supplies the evaluated upstream pose, world transform, presentation delta and wind. The solver
+interpolates input transforms at 120 Hz, caps a frame at 50 ms/six ticks, retains its state at
+zero delta, and resets on model changes or teleports over 2 m. Scalar collision radii use the
+largest world basis scale; offsets and bone segments use the full transform. Explicit resets
+seed both retained tails from the current upstream pose. Stage/Character integration (#823/#824)
+owns clock selection and invoking resets for lifecycle discontinuities; passive Save never
+resets spring state. Full integrated/rendered certification belongs to #827.
+
 ## Agent Rules
 
 Keep backend-neutral text/layout/state separate from bgfx submission and platform windowing details.

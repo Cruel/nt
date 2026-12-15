@@ -171,7 +171,10 @@ Request frames use the high bit as a continuation flag and the remaining 31 bits
 the length, with a nonzero length of at most 32 MiB per frame. Concatenated request
 payloads form one JSON message; no request is admitted before the final frame. This
 removes the fixed total request-size ceiling without changing the protocol version.
-Responses retain their 16 MiB frame limit. Only an acknowledged projection can be the base of a delta;
+Responses use the same continuation-bit convention with a 16 MiB limit per
+frame, not per logical response. The receiver reassembles the complete UTF-8
+message before decoding it; a large Flow Prediction Index does not revoke the
+generation. Only an acknowledged projection can be the base of a delta;
 otherwise the caller must send a full projection. The base is the last worker acknowledgment,
 not the previous editor mutation; this also handles coalescing and worker restart. The worker
 never owns the saved validation
@@ -189,8 +192,12 @@ owner; the potentially large downstream diagnostic batch does not. Stage 1 resol
 origins inside its own source-generation fence, including rejected semantic projections; it does
 not need an admitted downstream projection. The validation child uses below-normal process
 priority where supported. Compatible requests for the same revision, source
-observation and prediction demand join in-flight validation; explicit requests
-promote a pending compatible job. Supersession immediately revokes publication
+observation and prediction demand join in-flight validation; explicit Validate
+promotes a pending compatible job. Play and Test execution take precedence over
+background validation, Test readiness and export assessment. If observational
+work is already running, explicit demand cooperatively preempts it and retries
+still-current callers after the explicit queue, against the acknowledged base.
+Revision supersession immediately revokes publication
 of the obsolete result. After the complete logical request has been written,
 the host sends a request-ID-scoped `cancel` control frame. The native transport
 reader signals the running request, which cooperatively stops at stage and

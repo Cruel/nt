@@ -10,9 +10,11 @@ import { cp, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/pr
 import { createRequire } from 'node:module';
 import { tmpdir, hostname, cpus, totalmem, release } from 'node:os';
 import path from 'node:path';
+import { WorkingValidationResponseFrames } from '../src/main/services/working-validation-response-frames.ts';
 import { performance } from 'node:perf_hooks';
 import {
   WORKING_VALIDATION_MAX_REQUEST_BYTES,
+  WORKING_VALIDATION_MAX_RESPONSE_BYTES,
   WORKING_VALIDATION_REQUEST_CONTINUATION,
   workingValidationRequestParts,
 } from '../src/shared/working-validation-worker-contract.ts';
@@ -158,17 +160,13 @@ async function prepare(root, workload) {
 }
 
 async function* replies(stdout) {
-  let buffer = Buffer.alloc(0);
+  const frames = new WorkingValidationResponseFrames(WORKING_VALIDATION_MAX_RESPONSE_BYTES);
   for await (const chunk of stdout) {
-    buffer = Buffer.concat([buffer, chunk]);
-    while (buffer.length >= 4) {
-      const length = buffer.readUInt32BE();
-      if (buffer.length < length + 4) break;
-      yield { value: JSON.parse(buffer.subarray(4, length + 4)), bytes: length + 4 };
-      buffer = buffer.subarray(length + 4);
+    for (const { payload, bytes } of frames.push(chunk)) {
+      yield { value: JSON.parse(payload), bytes };
     }
   }
-  assert.equal(buffer.length, 0);
+  frames.finish();
 }
 
 async function measure(workload) {

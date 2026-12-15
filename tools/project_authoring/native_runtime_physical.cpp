@@ -1,4 +1,5 @@
 #include "native_runtime_physical.hpp"
+#include "native_runtime_paths.hpp"
 #include "native_runtime_preparation_profile.hpp"
 #include "native_runtime_media.hpp"
 #include "native_compiled_project.hpp"
@@ -58,7 +59,7 @@ struct PreparationError : std::runtime_error {
     if (value.empty() || value.front() == '/' || value.find('\\') != value.npos ||
         value.find(':') != value.npos)
         return false;
-    const fs::path path{value};
+    const auto path = runtime_path_from_utf8(value);
     if (path.is_absolute() || path.has_root_path())
         return false;
     for (const auto& part : path)
@@ -73,7 +74,7 @@ struct PreparationError : std::runtime_error {
         throw PreparationError("runtime-artifact.physical-source.unsafe", "/artifact/fileEntries",
                                "Unsafe Project source path: '" + relative + "'.");
     auto cursor = root;
-    for (const auto& part : fs::path(relative)) {
+    for (const auto& part : runtime_path_from_utf8(relative)) {
         cursor /= part;
         std::error_code ec;
         if (fs::is_symlink(fs::symlink_status(cursor, ec)))
@@ -94,16 +95,17 @@ struct PreparationError : std::runtime_error {
     if (size > max_bytes)
         throw PreparationError("runtime-artifact.physical-source.limit", "/artifact/fileEntries",
                                "Project source exceeds the preparation size limit: '" +
-                                   path.generic_string() + "'.");
+                                   runtime_path_to_utf8(path) + "'.");
     std::ifstream stream(path, std::ios::binary);
     if (!stream)
         throw PreparationError("runtime-artifact.physical-source.missing", "/artifact/fileEntries",
-                               "Cannot read Project source: '" + path.generic_string() + "'.");
+                               "Cannot read Project source: '" + runtime_path_to_utf8(path) + "'.");
     std::string bytes(static_cast<std::size_t>(size), '\0');
     if (!stream.read(bytes.data(), static_cast<std::streamsize>(bytes.size())) ||
         stream.peek() != std::char_traits<char>::eof() || stream.bad())
         throw PreparationError("runtime-artifact.physical-source.missing", "/artifact/fileEntries",
-                               "Cannot finish Project source: '" + path.generic_string() + "'.");
+                               "Cannot finish Project source: '" + runtime_path_to_utf8(path) +
+                                   "'.");
     runtime_preparation_count(RuntimePreparationMetric::runtimePhysicalReadCalls);
     runtime_preparation_count(RuntimePreparationMetric::runtimePhysicalReadBytes, bytes.size());
     return bytes;
@@ -237,7 +239,7 @@ void prepare_runtime_models(Json& artifact, const Json& project, const Json& rev
             if (found != cache->entries.end() && found->second.source_path == source_path &&
                 found->second.source_hashes == hashes &&
                 std::ranges::all_of(found->second.files, [&](const Json& file) {
-                    const auto path = fs::path(file.at("source").get<std::string>());
+                    const auto path = runtime_path_from_utf8(file.at("source").get<std::string>());
                     return path.parent_path() == output_root / ".noveltea/build/prepared-models" &&
                            fs::is_regular_file(fs::symlink_status(path));
                 })) {
@@ -296,9 +298,8 @@ void prepare_runtime_models(Json& artifact, const Json& project, const Json& rev
                 const std::string_view bytes(reinterpret_cast<const char*>(file.bytes.data()),
                                              file.bytes.size());
                 const auto hash = sha256(bytes);
-                const auto source = stage_content_file(output_root.empty() ? root : output_root,
-                                                       "prepared-models", bytes, hash)
-                                        .generic_string();
+                const auto source = runtime_path_to_utf8(stage_content_file(
+                    output_root.empty() ? root : output_root, "prepared-models", bytes, hash));
                 physical_files.push_back({{"source", source},
                                           {"packagePath", file.path},
                                           {"storage", "stored"},
@@ -420,7 +421,7 @@ void check_absent_shader_dependency(const fs::path& root, const Json& revisions,
             return;
     }
     auto cursor = root;
-    for (const auto& part : fs::path(relative)) {
+    for (const auto& part : runtime_path_from_utf8(relative)) {
         cursor /= part;
         std::error_code ec;
         const auto status = fs::symlink_status(cursor, ec);
@@ -435,7 +436,7 @@ void check_absent_shader_dependency(const fs::path& root, const Json& revisions,
 
 [[nodiscard]] std::string relative_source(const fs::path& root, const std::string& value)
 {
-    const fs::path path{value};
+    const auto path = runtime_path_from_utf8(value);
     if (!path.is_absolute()) {
         if (safe_relative(value))
             return value;
@@ -458,8 +459,8 @@ void check_absent_shader_dependency(const fs::path& root, const Json& revisions,
 #endif
         const auto relative = source_for_containment.lexically_relative(root);
         if (!relative.empty() && relative != "." && *relative.begin() != fs::path("..") &&
-            safe_relative(relative.generic_string()))
-            return relative.generic_string();
+            safe_relative(runtime_path_to_utf8(relative)))
+            return runtime_path_to_utf8(relative);
         // Windows may serialize an absolute Project source through an 8.3
         // alias (RUNNER~1) while fs::canonical(root) expands that alias. The
         // paths still refer to the same file, even though lexical comparison
@@ -481,8 +482,8 @@ void check_absent_shader_dependency(const fs::path& root, const Json& revisions,
         if (!ec) {
             const auto resolved = canonical.lexically_relative(root);
             if (!resolved.empty() && resolved != "." && *resolved.begin() != fs::path("..") &&
-                safe_relative(resolved.generic_string()))
-                return resolved.generic_string();
+                safe_relative(runtime_path_to_utf8(resolved)))
+                return runtime_path_to_utf8(resolved);
         }
     }
     throw PreparationError("runtime-artifact.physical-source.unsafe", "/artifact/fileEntries",
@@ -524,7 +525,7 @@ void prepare_notices(Json& artifact, const Json& project, const Json& revisions,
     std::map<std::string, std::pair<std::string, bool>> notices;
     const auto add = [&](const Json& notice) {
         const auto path = notice.at("path").get<std::string>();
-        const auto extension = fs::path(path).extension().string();
+        const auto extension = runtime_path_to_utf8(runtime_path_from_utf8(path).extension());
         std::string lower = extension;
         std::transform(lower.begin(), lower.end(), lower.begin(),
                        [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
@@ -540,8 +541,9 @@ void prepare_notices(Json& artifact, const Json& project, const Json& revisions,
                                    "/settings/distributionNotices",
                                    "Conflicting distribution notice names: '" + path + "'.");
         if (found == notices.end() || (!found->second.second && !name.empty()))
-            notices[path] = {name.empty() ? fs::path(path).filename().string() : name,
-                             !name.empty()};
+            notices[path] = {
+                name.empty() ? runtime_path_to_utf8(runtime_path_from_utf8(path).filename()) : name,
+                !name.empty()};
     };
     const auto& settings = project.at("settings");
     for (const auto& notice : settings.value("distributionNotices", Json::array()))
@@ -574,7 +576,7 @@ void prepare_notices(Json& artifact, const Json& project, const Json& revisions,
                 "Distribution notice is empty or invalid UTF-8/text: '" + relative + "'.");
         const auto revision = check_revision(root, revisions, relative, 1024 * 1024);
         const auto package_path = "licenses/" + relative;
-        artifact["packageOptions"]["fileEntries"].push_back({{"source", path.generic_string()},
+        artifact["packageOptions"]["fileEntries"].push_back({{"source", runtime_path_to_utf8(path)},
                                                              {"packagePath", package_path},
                                                              {"storage", "stored"},
                                                              {"expectedSha256", revision}});
@@ -892,10 +894,10 @@ void prepare_shaders(Json& artifact, const Json& admitted, const fs::path& root,
                 if (profile.value("stripShaderSources", true) ||
                     !packaged_sources.insert(relative).second)
                     return;
-                const auto source = (working && working->overlays.contains(relative)
-                                         ? root / relative
-                                         : checked_source(root, relative))
-                                        .generic_string();
+                const auto source =
+                    runtime_path_to_utf8(working && working->overlays.contains(relative)
+                                             ? root / runtime_path_from_utf8(relative)
+                                             : checked_source(root, relative));
                 artifact["fileEntries"].push_back({{"source", source},
                                                    {"packagePath", relative},
                                                    {"storage", "auto"},
@@ -965,7 +967,7 @@ void prepare_shaders(Json& artifact, const Json& admitted, const fs::path& root,
         artifact["manifestPreview"]["entryCount"].get<std::size_t>() + binaries.size();
     if (!variants.empty())
         artifact["packageOptions"]["shaderAssetRoot"] =
-            (output / ".noveltea/build").generic_string();
+            runtime_path_to_utf8(output / ".noveltea/build");
 }
 } // namespace
 
@@ -1100,9 +1102,9 @@ Json prepare_native_runtime_physical(const Json& assembled, const Json& admitted
                 return;
             const auto overlay = working->overlays.find(relative);
             if (overlay != working->overlays.end())
-                entry["source"] = stage_content_file(output_root, "working-text", overlay->second,
-                                                     entry.at("expectedSha256").get<std::string>())
-                                      .generic_string();
+                entry["source"] = runtime_path_to_utf8(
+                    stage_content_file(output_root, "working-text", overlay->second,
+                                       entry.at("expectedSha256").get<std::string>()));
         };
         for (auto& entry : artifact.at("fileEntries")) {
             if (entry.at("kind") == "prepared-media" || entry.at("kind") == "model" ||
@@ -1119,7 +1121,7 @@ Json prepare_native_runtime_physical(const Json& assembled, const Json& admitted
             if (entry.at("packagePath")
                     .get<std::string>()
                     .starts_with("assets/.prepared-models/")) {
-                const auto source = fs::path(entry.at("source").get<std::string>());
+                const auto source = runtime_path_from_utf8(entry.at("source").get<std::string>());
                 if (source.parent_path() != output_root / ".noveltea/build/prepared-models" ||
                     fs::is_symlink(fs::symlink_status(source)) ||
                     sha256(read_bytes(source, core::prepared_model_max_artifact_bytes)) !=
@@ -1129,7 +1131,7 @@ Json prepare_native_runtime_physical(const Json& assembled, const Json& admitted
             } else if (entry.at("packagePath")
                            .get<std::string>()
                            .starts_with("assets/.prepared-media/")) {
-                const auto source = fs::path(entry.at("source").get<std::string>());
+                const auto source = runtime_path_from_utf8(entry.at("source").get<std::string>());
                 if (fs::is_symlink(fs::symlink_status(source)) ||
                     sha256(read_bytes(source, 128ull * 1024 * 1024)) !=
                         entry.value("expectedSha256", std::string{}))

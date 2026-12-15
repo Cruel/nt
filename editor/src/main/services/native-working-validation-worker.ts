@@ -5,6 +5,7 @@ import { readFile, rm, realpath } from 'node:fs/promises';
 import path from 'node:path';
 import { resolveNovelTeaCliPath } from '../../shared/noveltea-cli-subprocess';
 import { WorkingValidationError } from './working-validation-error';
+import { WorkingValidationResponseFrames } from './working-validation-response-frames';
 import {
   WORKING_VALIDATION_MAX_REQUEST_BYTES,
   WORKING_VALIDATION_MAX_RESPONSE_BYTES,
@@ -46,6 +47,7 @@ type Job = {
   resolve: (result: Outcome) => void;
   reject: (error: Error) => void;
   superseded?: boolean;
+  deferred?: boolean;
   cancelDispatched?: () => void;
 };
 type Connection = {
@@ -85,6 +87,7 @@ export class NativeWorkingValidationWorker {
   private active: Job | null = null;
   private pending: Job | null = null;
   private readonly explicit: Job[] = [];
+  private readonly observational: Job[] = [];
   private readonly releases: Release[] = [];
   private settle: ReturnType<typeof setTimeout> | undefined;
   private closed = false;
@@ -137,6 +140,7 @@ export class NativeWorkingValidationWorker {
         resolve,
         reject,
       });
+      this.preemptObservational();
       this.pump();
     });
   }
@@ -147,7 +151,7 @@ export class NativeWorkingValidationWorker {
   ): Promise<Outcome> {
     if (this.closed) return Promise.reject(new Error('Working validation Project closed.'));
     return new Promise((resolve, reject) => {
-      this.explicit.push({
+      this.observational.push({
         projection,
         exportAssessment,
         includePrediction: false,
@@ -165,7 +169,8 @@ export class NativeWorkingValidationWorker {
   ): Promise<Outcome> {
     if (this.closed) return Promise.reject(new Error('Working validation Project closed.'));
     return new Promise((resolve, reject) => {
-      this.explicit.push({
+      const queue = testOperation.execute ? this.explicit : this.observational;
+      queue.push({
         projection,
         testOperation,
         onTestProgress,
@@ -173,6 +178,7 @@ export class NativeWorkingValidationWorker {
         resolve,
         reject,
       });
+      if (testOperation.execute) this.preemptObservational();
       this.pump();
     });
   }
@@ -208,6 +214,7 @@ export class NativeWorkingValidationWorker {
   supersede(): void {
     this.cancelPending();
     for (const job of this.explicit.splice(0)) job.resolve({ status: 'superseded' });
+    for (const job of this.observational.splice(0)) job.resolve({ status: 'superseded' });
     this.supersedeActive();
   }
 
@@ -227,13 +234,32 @@ export class NativeWorkingValidationWorker {
     const job = this.active;
     if (!job || job.superseded) return;
     job.superseded = true;
-    job.resolve({ status: 'superseded' });
+    if (!job.deferred) job.resolve({ status: 'superseded' });
     if (!this.closed) job.cancelDispatched?.();
     // A preparation still in the authoring queue cannot be interrupted;
     // its eventual return must not dispatch work for the superseded job.
     // A true worker failure or watchdog expiry still terminates the
     // connection. Dispatched work cooperatively acknowledges the applied
     // generation even when its remaining validation stages are skipped.
+  }
+
+  /** Explicit demand overtakes speculation without losing its still-current
+   * caller. Retry against the acknowledged base after the explicit queue. */
+  private preemptObservational(): void {
+    const job = this.active;
+    if (!job || job.superseded || job.runtimePreparation || job.testOperation?.execute) return;
+    const retry = { ...job, cancelDispatched: undefined };
+    if (job.testOperation || job.exportAssessment) {
+      this.observational.unshift(retry);
+    } else {
+      if (this.pending) {
+        this.supersedeActive();
+        return;
+      }
+      this.pending = retry;
+    }
+    job.deferred = true;
+    this.supersedeActive();
   }
 
   private pump(): void {
@@ -250,7 +276,8 @@ export class NativeWorkingValidationWorker {
         });
       return;
     }
-    const job = this.explicit.shift() ?? (this.settle ? null : this.pending);
+    const job =
+      this.explicit.shift() ?? (this.settle ? null : this.pending) ?? this.observational.shift();
     if (!job) return;
     if (job === this.pending) this.pending = null;
     this.running = true;
@@ -266,7 +293,10 @@ export class NativeWorkingValidationWorker {
           if (connection)
             await this.releaseOnConnection(connection, outcome.ack.runtimeArtifact.leaseId);
         }
-        job.resolve(this.closed || job.superseded || !outcome ? { status: 'superseded' } : outcome);
+        if (!job.deferred)
+          job.resolve(
+            this.closed || job.superseded || !outcome ? { status: 'superseded' } : outcome,
+          );
       })
       .catch((error: unknown) => {
         if (!job.superseded) job.reject(error instanceof Error ? error : new Error(String(error)));
@@ -314,13 +344,7 @@ export class NativeWorkingValidationWorker {
       acknowledged: null,
       leases: new Set(),
     };
-    // A response may be megabytes long and arrive in many small pipe
-    // chunks. Allocate the bounded frame once instead of copying its entire
-    // accumulated prefix for every chunk.
-    const header = Buffer.allocUnsafe(4);
-    let headerBytes = 0;
-    let frame: Buffer | null = null;
-    let frameBytes = 0;
+    const frames = new WorkingValidationResponseFrames(WORKING_VALIDATION_MAX_RESPONSE_BYTES);
     let stderr = '';
     const fail = (error: Error) => {
       connection.failure ??= error;
@@ -344,34 +368,10 @@ export class NativeWorkingValidationWorker {
     child.stdout.on('data', (chunk: Buffer) => {
       if (connection.failure) return;
       try {
-        let offset = 0;
-        while (offset < chunk.length) {
-          if (!frame) {
-            const copied = Math.min(4 - headerBytes, chunk.length - offset);
-            chunk.copy(header, headerBytes, offset, offset + copied);
-            offset += copied;
-            headerBytes += copied;
-            if (headerBytes !== 4) continue;
-            const size = header.readUInt32BE();
-            if (size > WORKING_VALIDATION_MAX_RESPONSE_BYTES)
-              throw new WorkingValidationError(
-                'editor.native-validation.payload-too-large',
-                'Working validation response exceeds the protocol size limit.',
-              );
-            if (size === 0) throw new Error('Invalid working validation response frame size.');
-            frame = Buffer.allocUnsafe(size);
-            frameBytes = 0;
-            headerBytes = 0;
-          }
-          const copied = Math.min(frame.length - frameBytes, chunk.length - offset);
-          chunk.copy(frame, frameBytes, offset, offset + copied);
-          frameBytes += copied;
-          offset += copied;
-          if (frameBytes !== frame.length) continue;
-          const payload = new TextDecoder('utf-8', { fatal: true }).decode(frame);
-          frame = null;
-          frameBytes = 0;
-          const message: unknown = JSON.parse(payload);
+        for (const { payload } of frames.push(chunk)) {
+          const message: unknown = JSON.parse(
+            new TextDecoder('utf-8', { fatal: true }).decode(payload),
+          );
           const exchange = connection.exchange;
           if (!exchange) throw new Error('Unexpected working validation response.');
           if (message && typeof message === 'object' && 'type' in message) {

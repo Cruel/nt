@@ -3,6 +3,7 @@
 #include "native_working_runtime_artifacts.hpp"
 #include "native_runtime_artifact.hpp"
 #include "native_runtime_asset_references.hpp"
+#include "native_runtime_paths.hpp"
 #include "native_runtime_preparation_profile.hpp"
 #include <noveltea/core/compiled_project_codec.hpp>
 #include "tooling_native_project_downstream_validation.hpp"
@@ -52,7 +53,6 @@ class ProtocolOutput {
 public:
     enum class WriteResult {
         Written,
-        Oversized,
         IoFailure
     };
 
@@ -87,17 +87,19 @@ public:
     WriteResult write(const Json& response) const
     {
         const auto bytes = response.dump();
-        if (bytes.empty() || bytes.size() > max_response)
-            return WriteResult::Oversized;
-        const auto size = static_cast<std::uint32_t>(bytes.size());
-        const std::array<unsigned char, 4> header{
-            static_cast<unsigned char>(size >> 24), static_cast<unsigned char>(size >> 16),
-            static_cast<unsigned char>(size >> 8), static_cast<unsigned char>(size)};
-        return std::fwrite(header.data(), 1, header.size(), stream_) == header.size() &&
-                       std::fwrite(bytes.data(), 1, bytes.size(), stream_) == bytes.size() &&
-                       std::fflush(stream_) == 0
-                   ? WriteResult::Written
-                   : WriteResult::IoFailure;
+        for (std::size_t offset = 0; offset < bytes.size();) {
+            const auto size = std::min(max_response, bytes.size() - offset);
+            const auto word = static_cast<std::uint32_t>(size) |
+                              (offset + size < bytes.size() ? request_continuation : 0u);
+            const std::array<unsigned char, 4> header{
+                static_cast<unsigned char>(word >> 24), static_cast<unsigned char>(word >> 16),
+                static_cast<unsigned char>(word >> 8), static_cast<unsigned char>(word)};
+            if (std::fwrite(header.data(), 1, header.size(), stream_) != header.size() ||
+                std::fwrite(bytes.data() + offset, 1, size, stream_) != size)
+                return WriteResult::IoFailure;
+            offset += size;
+        }
+        return std::fflush(stream_) == 0 ? WriteResult::Written : WriteResult::IoFailure;
     }
 
 private:
@@ -747,7 +749,7 @@ private:
         }
         const auto prepared = cli::prepare_native_runtime_artifact(
             project, compilation.wire, cli::native_runtime_asset_references(project), profile,
-            compilation.material_inputs, root_.generic_string(), nullptr, {}, {},
+            compilation.material_inputs, cli::runtime_path_to_utf8(root_), nullptr, {}, {},
             &compilation.message_workflow);
         if (prepared.value("status", "") != "prepared")
             return prepared;
@@ -1168,12 +1170,8 @@ int run_working_validation_worker()
         }
         const auto written = output.write(response);
         if (written != ProtocolOutput::WriteResult::Written) {
-            if (written == ProtocolOutput::WriteResult::Oversized) {
-                auto error = worker.failed(request, "editor.native-validation.payload-too-large");
-                (void)output.write(error);
-            }
             // A fatal transport failure cannot wait for a blocked stdin
-            // reader. The error frame (if any) was flushed above.
+            // reader.
             std::_Exit(2);
         }
     }
