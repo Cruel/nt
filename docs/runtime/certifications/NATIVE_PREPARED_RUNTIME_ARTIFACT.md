@@ -1,5 +1,13 @@
 # Native Prepared Runtime Artifact certification (#558)
 
+**Current entrypoint (#832):** use
+`ctest --test-dir build/linux-debug -R '^native_runtime_artifact_certification$|^native_runtime_physical$' --output-on-failure`.
+The differential oracle has been retired. The native replacement certifies
+independent repeat assembly, canonical gameplay JSON, native decoding,
+package inventory and manifest consistency, locale projection and diagnostics.
+The physical test covers actual package/media/shader preparation and execution.
+The #558 record below describes the earlier migration stage.
+
 ## Ownership and scope
 
 `tools/project_authoring/native_runtime_artifact.cpp::prepare_native_runtime_artifact`

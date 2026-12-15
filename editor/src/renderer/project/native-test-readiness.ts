@@ -1,4 +1,4 @@
-import type { TestRunReadiness } from '../../shared/project-schema/test-playback-projection';
+import type { TestRunReadiness } from '../../shared/project-schema/test-run-readiness';
 import { useCommandStore } from '../commands/command-store';
 import { useProjectStore } from './project-store';
 

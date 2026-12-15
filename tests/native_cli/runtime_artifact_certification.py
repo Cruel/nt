@@ -1,11 +1,10 @@
-"""Native cold artifact vs independently executed TypeScript preparation.
+"""Native cold artifact certification of resource closure and package invariants.
 
-Source authority is admitted by the native C++ Project owner before either
-lowerer runs; no warmed runtime artifact is read or passed between processes.
+Source authority is admitted by the native C++ Project owner. Independent
+native assembly and runtime decoding verify the published artifact.
 """
 import json
 from copy import deepcopy
-import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -13,7 +12,6 @@ import sys
 import tempfile
 
 binary, source = map(lambda p: Path(p).resolve(), sys.argv[1:3])
-reference = source / "editor/scripts/native-runtime-artifact-parity-reference.mjs"
 
 
 def invoke(command, input_text=None, cwd=None):
@@ -46,19 +44,51 @@ def difference(expected, actual, path=""):
     return None
 
 
-def assert_artifact_matches(name, reference_result, native_result):
-    assert reference_result["status"] == "prepared", (name, reference_result.get("diagnostics", [])[:5])
-    assert native_result["status"] == "prepared", (name, native_result.get("diagnostics", [])[:5])
-    assert reference_result["schemaValid"] and reference_result["nativeSchemaValid"], (
-        name, "Prepared artifact fails canonical schema")
-    for component in ("profile", "sourceFingerprint", "compiledProject", "gameplayJson", "fileEntries",
-                      "manifestPreview", "packageOptions", "localization", "diagnostics"):
-        mismatch = difference(reference_result["artifact"][component], native_result["artifact"][component],
-                              "/" + component)
-        if mismatch:
-            path, left, right = mismatch
-            raise AssertionError(f"{name}: {path}: ref={str(left)[:250]!r} "
-                                 f"native={str(right)[:250]!r}")
+def verify_native_artifact(name, result, profile):
+    """Assert published logical package invariants independently of the compiler."""
+    assert result["status"] == "prepared", (name, result.get("diagnostics", [])[:8])
+    artifact = result["artifact"]
+    wire = artifact["compiledProject"]
+    assert artifact["schema"] == "noveltea.prepared-runtime-artifact", name
+    assert artifact["profile"] == profile, name
+    assert artifact["gameplayJson"] == json.dumps(wire, ensure_ascii=False,
+                                                  sort_keys=True, separators=(",", ":")), name
+    verified = invoke([str(binary), "--verify-compiled-stdin"], artifact["gameplayJson"])
+    assert verified["verified"], (name, verified.get("diagnostics", [])[:8])
+    options, preview = artifact["packageOptions"], artifact["manifestPreview"]
+    for key in ("projectName", "projectVersion", "display", "accessibility", "platform",
+                "shaderVariants", "requiredShaderBinaryPaths"):
+        assert options[key] == preview[key], (name, key)
+    assert options["projectName"] == wire["project"]["name"], name
+    assert options["projectVersion"] == wire["project"]["version"], name
+    for key in ("kind", "includeChecksums", "stripShaderSources"):
+        assert options[key] == profile[key], (name, key)
+    files = artifact["fileEntries"]
+    assert preview["assetCount"] == len(files), name
+    assert options["fileEntries"] == [
+        {key: value for key, value in entry.items() if key not in ("assetId", "kind")}
+        for entry in files], name
+    package_paths = [entry["packagePath"] for entry in files + options["textEntries"]]
+    assert len(package_paths) == len(set(package_paths)), name
+    assert preview["entryCount"] == 1 + len(package_paths) + int(
+        "shaderMaterialMetadata" in options), name
+    assert artifact["requiredShaderBinaryPaths"] == options["requiredShaderBinaryPaths"], name
+    assert not any(d["severity"] == "error" for d in artifact["diagnostics"]), name
+    assert artifact["sourceFingerprint"], name
+    localization = artifact["localization"]
+    assert localization["defaultLocale"] in localization["includedLocales"], name
+
+
+def verify_repeatable_artifact(name, request, result):
+    profile = request["profile"]
+    verify_native_artifact(name, result, profile)
+    compiled = invoke([str(binary), "--compile-admitted-stdin"], json.dumps(request["project"]))
+    repeated = invoke([str(binary), "--assemble-admitted-stdin"], json.dumps({
+        **request, "compiledProject": compiled,
+    }))
+    verify_native_artifact(name + " repeat", repeated, profile)
+    mismatch = difference(result["artifact"], repeated["artifact"])
+    assert mismatch is None, (name, mismatch)
 
 
 def check_input_region_export():
@@ -305,12 +335,11 @@ def check_voice_locale_export(native):
         "profile": profile,
     }))
     assert artifact["status"] == "prepared", artifact.get("diagnostics", [])[:6]
-    expected = invoke(["node", str(reference)], json.dumps({
+    verify_repeatable_artifact("voice-only locale", {
         "project": project, "referencedAssetIds": referenced,
         "materialEffectiveInputs": native["materialEffectiveInputs"],
-        "profile": profile, "nativeArtifact": artifact["artifact"],
-    }), source / "editor")
-    assert_artifact_matches("voice-only locale", expected, artifact)
+        "profile": profile,
+    }, artifact)
     wire = artifact["artifact"]["compiledProject"]
     assert wire["localization"]["audioLocales"] == ["ko"]
     assert [locale["locale"] for locale in wire["localization"]["locales"]] == ["fr"]
@@ -379,7 +408,7 @@ def main():
         assert native["status"] == "prepared", native.get("diagnostics", [])[:5]
         check_voice_locale_export(native)
         check_voice_locale_source_admission()
-        print("Voice-only locale export and native/TypeScript parity passed")
+        print("Voice-only locale export passed")
         return
     check_input_region_export()
     if "--input-region-only" in sys.argv[3:]:
@@ -393,16 +422,12 @@ def main():
         check_voice_locale_source_admission()
         compiled = invoke([str(binary), "--compile-admitted-stdin"], json.dumps(native["project"]))
         assert "localization" in compiled, "Native compiled input is invalid"
-        expected = invoke(["node", str(reference)], json.dumps({
+        verify_repeatable_artifact(name, {
             "project": native["project"],
             "referencedAssetIds": native["referencedAssetIds"],
             "materialEffectiveInputs": native["materialEffectiveInputs"],
-            "nativeArtifact": native["artifact"],
-        }), source / "editor")
-        if os.environ.get("NOVELTEA_ARTIFACT_INSPECT"):
-            Path("/tmp/nt558-native.json").write_text(json.dumps(native, ensure_ascii=False))
-            Path("/tmp/nt558-reference.json").write_text(json.dumps(expected, ensure_ascii=False))
-        assert_artifact_matches(name, expected, native)
+            "profile": native["artifact"]["profile"],
+        }, native)
         assert native["artifact"]["gameplayJson"] == json.dumps(
             native["artifact"]["compiledProject"], separators=(",", ":"), ensure_ascii=False)
         # Custom shaders have not been reflected at this logical seam. Their
@@ -439,16 +464,11 @@ def main():
             "profile": alternate_profile,
         }))
         assert alternate["status"] == "prepared", alternate.get("diagnostics", [])[:5]
-        alternate_reference = invoke(["node", str(reference)], json.dumps({
+        verify_repeatable_artifact(name + " alternate", {
             "project": native["project"], "referencedAssetIds": native["referencedAssetIds"],
             "materialEffectiveInputs": native["materialEffectiveInputs"],
-            "profile": alternate_profile, "nativeArtifact": alternate["artifact"],
-        }), source / "editor")
-        if os.environ.get("NOVELTEA_ARTIFACT_INSPECT"):
-            Path("/tmp/nt558-compiled.json").write_text(json.dumps(compiled, ensure_ascii=False))
-            Path("/tmp/nt558-alternate.json").write_text(json.dumps(alternate, ensure_ascii=False))
-            Path("/tmp/nt558-alternate-reference.json").write_text(json.dumps(alternate_reference, ensure_ascii=False))
-        assert_artifact_matches(name + " alternate", alternate_reference, alternate)
+            "profile": alternate_profile,
+        }, alternate)
 
         # Quality diagnostics must not silently omit stale but otherwise valid
         # authored translations or localized Asset variants.
@@ -466,11 +486,11 @@ def main():
             "materialEffectiveInputs": native["materialEffectiveInputs"],
             "profile": alternate_profile,
         }))
-        stale_reference = invoke(["node", str(reference)], json.dumps({
+        verify_repeatable_artifact(name + " stale", {
             "project": stale_project, "referencedAssetIds": native["referencedAssetIds"],
-            "profile": alternate_profile, "nativeArtifact": stale.get("artifact"),
-        }), source / "editor")
-        assert_artifact_matches(name + " stale", stale_reference, stale)
+            "materialEffectiveInputs": native["materialEffectiveInputs"],
+            "profile": alternate_profile,
+        }, stale)
         warning_codes = [item["code"] for item in stale["artifact"]["diagnostics"]]
         assert "localization.export.message_outdated" in warning_codes, warning_codes[-4:]
         assert any(item["code"] == "localization.export.message_outdated" and
@@ -521,6 +541,7 @@ def main():
         }))
         assert unsafe["status"] == "blocked" and "artifact" not in unsafe
         assert any(d["code"] == "runtime-artifact.preparation.invalid" for d in unsafe["diagnostics"])
+        print(f"{name}: native artifact, locale, source closure and runtime execution certified")
 
 
 if __name__ == "__main__":

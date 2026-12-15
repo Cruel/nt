@@ -68,7 +68,7 @@ import {
   type TestStepData,
 } from '../../../shared/project-schema/authoring-tests';
 import { parseVerbData } from '../../../shared/project-schema/authoring-verbs';
-import type { TestRunReadiness } from '../../../shared/project-schema/test-playback-projection';
+import type { TestRunReadiness } from '../../../shared/project-schema/test-run-readiness';
 
 const TESTS_EDITOR_TAB_STATE_SCHEMA = 'noveltea.editor.tab-state.test';
 

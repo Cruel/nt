@@ -1,9 +1,8 @@
-"""Cold C++/TypeScript differential certification for #552–#557.
+"""Cold native compiler certification: admission, determinism, wire and execution.
 
-An authoritative C++ Project reader admits every case. A separately run TS
-reference compiles only those admitted JSON generations; neither process reads
-cached compiled runtime artifacts. #557 requires exact *complete* native wire
-parity, in addition to staged family parity from previous migration tickets.
+Two independent native lowerings use normal and reversed object insertion order.
+The native decoder, execution probes and pinned hashes check semantics separately.
+Neither compilation reads warmed runtime artifacts.
 """
 
 import json
@@ -19,8 +18,6 @@ import tempfile
 
 binary, source = map(lambda s: Path(s).resolve(), sys.argv[1:3])
 fixture = source / "tests/projects/feature-lab"
-reference = source / "editor/scripts/native-compiled-parity-reference.mjs"
-native_only = "--native-only" in sys.argv[3:]
 
 
 def invoke(*command, stdin=None):
@@ -557,29 +554,17 @@ def main():
             assert not (target / ".noveltea/cache/runtime").exists(), (
                 f"{name}: cold parity may not create or consume runtime cache")
 
-        admitted_cases = [{"name": name, "project": data["project"],
-                           "sourceRevisions": data.get("sourceRevisions", {})}
-                          for name, data in cases.items()
-                          if "project" in data and (data["ok"] or name == "missing-entrypoint")]
         required = {"feature-lab", "unicode-label", "ordering", "missing-entrypoint"}
-        if os.environ.get("NOVELTEA_PARITY_CASES"):
-            required &= set(os.environ["NOVELTEA_PARITY_CASES"].split(","))
-        missing = required - {entry["name"] for entry in admitted_cases}
+        if requested is not None:
+            required &= requested
+        missing = required - {name for name, data in cases.items()
+                              if data["ok"] or name == "missing-entrypoint"}
         assert not missing, {name: cases[name].get("diagnostics", []) for name in sorted(missing)}
-        if native_only:
-            # Independently lower the admitted input with reversed object order.
-            # The normal lowering, source-backed compiler and decoder below
-            # must agree; semantic assertions and pinned hashes remain separate.
-            references = {name: {"ok": True, "project": compile_admitted(data, reverse=True)}
-                          for name, data in cases.items() if data["ok"]}
-        else:
-            reference_results = invoke("node", reference,
-                                       stdin=json.dumps({"cases": admitted_cases}, ensure_ascii=False))
-            references = {value["name"]: value for value in reference_results["results"]}
-        if os.environ.get("NOVELTEA_PARITY_CAPTURE"):
-            Path(os.environ["NOVELTEA_PARITY_CAPTURE"]).write_text(
-                json.dumps({"cases": cases, "references": references}, ensure_ascii=False),
-                encoding="utf-8")
+        # Independently lower the admitted input with reversed object order.
+        # The normal lowering, source-backed compiler and decoder below
+        # must agree; semantic assertions and pinned hashes remain separate.
+        reordered = {name: compile_admitted(data, reverse=True)
+                     for name, data in cases.items() if data["ok"]}
         checked = 0
         for name, data in cases.items():
             target = root / name
@@ -590,17 +575,10 @@ def main():
                                 "invalid-dialogue-target", "invalid-interaction-verb"}, (name, data)
                 assert data["diagnostics"], (name, data)
                 if name == "missing-entrypoint":
-                    if not native_only:
-                        assert not references[name]["ok"], name
-                        reference_diagnostics = [
-                            {"code": item["code"], "severity": item["severity"],
-                             "path": item["jsonPointer"], "message": item["message"]}
-                            for item in references[name]["diagnostics"]]
-                        compare(name, "diagnostics.entrypoint", reference_diagnostics,
-                                data["diagnostics"])
-                    else:
-                        assert any(item["path"] == "/entrypoint" and item["severity"] == "error"
-                                   for item in data["diagnostics"]), data["diagnostics"]
+                    assert any(item["path"] == "/entrypoint" and
+                               item["severity"] == "error" and
+                               item["code"] == "COMPILER_ENTRYPOINT_REQUIRED"
+                               for item in data["diagnostics"]), data["diagnostics"]
                     rejected = invoke(binary, target, "--emit-native-compiled")
                     assert rejected["ok"] is False and any(
                         item["path"] == "/entrypoint"
@@ -646,9 +624,7 @@ def main():
                     "Native source proof lost physical Asset authority")
                 assert data["referencedAssetIds"], (
                     "Native source proof lost external Asset reference closure")
-            expected = references[name]
-            assert expected["ok"], (name, expected.get("diagnostics"))
-            wire, partial = expected["project"], data["native"]
+            wire, partial = reordered[name], data["native"]
             # Independently admitted native source, compiled without a warm cache
             # or reference-provided gameplay families, must match the complete
             # canonical wire including prediction graphs and Save Contract.
@@ -818,12 +794,8 @@ def main():
             if name == "unicode-label":
                 assert any(entry["value"] == "ユニコード ☕ 😀"
                            for entry in native_messages["sourceEntries"]), name
-            if native_only:
-                assert not any(item["severity"] == "error" for item in data["loweringDiagnostics"]), (
-                    name, data["loweringDiagnostics"])
-            else:
-                compare(name, "diagnostics.supported", expected["diagnostics"],
-                        data["loweringDiagnostics"])
+            assert not any(item["severity"] == "error" for item in data["loweringDiagnostics"]), (
+                name, data["loweringDiagnostics"])
             verified = invoke(binary, "--verify-compiled-stdin", stdin=json.dumps(wire))
             assert verified["verified"], (name, verified.get("diagnostics"))
             compare(name, "saveContract", wire["saveContract"], verified["saveContract"])
@@ -832,8 +804,8 @@ def main():
                              if asset["id"] == "pilot-voice-audio")
                 if name == "audio-loop-marked":
                     assert audio["audioLoop"] == {"startMs": 125, "endMs": 1500}, audio
-                    if "audio-loop-plain" in references:
-                        assert wire["saveContract"] != references["audio-loop-plain"]["project"]["saveContract"]
+                    if "audio-loop-plain" in reordered:
+                        assert wire["saveContract"] != reordered["audio-loop-plain"]["saveContract"]
                 else:
                     assert "audioLoop" not in audio, audio
             if name == "feature-lab":
@@ -845,9 +817,8 @@ def main():
             missing = data["unsupportedFamilies"]
             assert "programs.room-scene" not in missing and "programs.dialogue-interaction" not in missing
             assert "properties.message" not in missing
-            comparison = "native determinism" if native_only else "native/TypeScript parity"
             print(f"{name}: PASS full native Compiled Project, Flow Prediction, localization, "
-                  f"Save Contract, and staged gameplay families ({comparison}); "
+                  f"Save Contract, and staged gameplay families (native determinism); "
                   f"staged-draft omissions {', '.join(missing)}; "
                   f"source messages={len(reference_catalogs[source])}, save={wire['saveContract']}")
             checked += 1
@@ -868,8 +839,7 @@ def main():
                    cases[drift_case]["native"]["messages"]["ids"][stable]
         # Verify mismatch reporting pinpoints the actual family and ordered index.
         assert difference(["a", "b"], ["b", "a"], "/resources/assets")[0] == "/resources/assets/0"
-        comparison = "determinism" if native_only else "parity"
-        print(f"Native complete Compiled Project cold {comparison} PASSED: {checked} complete-wire cases; "
+        print(f"Native complete Compiled Project cold determinism PASSED: {checked} complete-wire cases; "
               "staged-draft omissions never publish.")
 
 

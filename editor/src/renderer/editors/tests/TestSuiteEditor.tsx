@@ -13,7 +13,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { isAuthoringProjectView } from '../../../shared/project-schema/authoring-project-view';
 import type { NativeTestProgress } from '../../../shared/editor-tooling';
-import type { TestRunReadiness } from '../../../shared/project-schema/test-playback-projection';
+import type { TestRunReadiness } from '../../../shared/project-schema/test-run-readiness';
 
 type SuiteStatus = 'passed' | 'failed' | 'blocked' | 'error';
 

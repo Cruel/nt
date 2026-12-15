@@ -2367,7 +2367,7 @@ export class NativeEditorSessionController {
     projectSessionId: string,
     expectedRevision: number,
     testId: string,
-  ): Promise<import('../../shared/project-schema/test-playback-projection').TestRunReadiness> {
+  ): Promise<import('../../shared/project-schema/test-run-readiness').TestRunReadiness> {
     if (this.working.workingRevision() !== expectedRevision)
       throw new Error('Stale native Test readiness revision.');
     const result = await this.requestTestOperation(projectSessionId, expectedRevision, {

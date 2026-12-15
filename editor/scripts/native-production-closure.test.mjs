@@ -96,6 +96,9 @@ void test('retired editor validation and runtime cache cannot hide in a main bun
           '../../src/shared/authoring-compiler-shared-lowering.ts',
           '../../src/shared/flow-prediction-index-compiler.ts',
           '../../src/shared/runtime-artifact-preparation.ts',
+          '../../src/shared/runtime-build-cache.ts',
+          '../../src/shared/runtime-test-catalog.ts',
+          '../../src/shared/project-schema/test-playback-projection.ts',
           '../../src/test-support/legacy-platform-export/platform-staging-service.ts',
         ],
         mappings: '',
@@ -118,6 +121,9 @@ void test('retired editor validation and runtime cache cannot hide in a main bun
       'authoring-compiler-shared-lowering.ts',
       'flow-prediction-index-compiler.ts',
       'runtime-artifact-preparation.ts',
+      'runtime-build-cache.ts',
+      'runtime-test-catalog.ts',
+      'test-playback-projection.ts',
       'platform-staging-service.ts',
     ])
       assert.match(failures, new RegExp(`main/main\\.cjs.*${module.replaceAll('.', '\\.')}`));

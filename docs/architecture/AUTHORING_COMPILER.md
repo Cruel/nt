@@ -1,16 +1,18 @@
 # Authoring Compiler
 
-`compileAuthoringProject` in `editor/src/shared/authoring-compiler.ts` is the sole public
-current AuthoringProject to Compiled Project Format V1 compiler. It accepts an untrusted raw value, performs the
-authoring-schema parse itself, and is a pure TypeScript module: it has no DOM, Electron, filesystem,
-or native-addon dependency, parses a detached default-normalized copy, and does not mutate the
-authored input.
+`compile_native_compiled_project` in `tools/project_authoring/native_compiled_project.cpp`
+is the sole production Authoring Project to Compiled Project Format V1 compiler.
+It consumes an already-admitted, normalized Project generation and, where applicable,
+pinned source revisions and native-resolved Model and Material inputs. The saved CLI
+and retained editor worker share native compilation and preparation; editor-only
+parsing, field projections and transport do not own compiler semantics.
 
-`publishCompiledArtifact` in `editor/src/shared/compiled-artifact-publication.ts` is the production
-publication boundary used by editor validation, preview/runtime export, package/platform export, and
-the standalone project compiler. It delegates exclusively to `compileAuthoringProject` and publishes
-the validated compiled object together with the exact canonical gameplay JSON. Production consumers
-must not independently parse, lower, canonicalize, or serialize a compiled project. Localized text
+The native runtime preparation and publication owner assembles the validated
+compiled object and exact canonical gameplay JSON. Validation, prediction,
+Play, authored Tests, and export demand the appropriate generation-pinned evidence.
+The renderer receives diagnostics, bounded projections or artifact capabilities,
+not a second compiler input/output round trip. Production consumers must not
+independently lower or publish a compiled Project. Localized text
 remains a semantic Message reference through compilation rather than being rendered into the current
 locale. Project localization stores opaque stable Message identities, one Source locale, one Supported
 Default locale, explicit locale metadata, sparse target translations, and sparse structured-owner
@@ -35,7 +37,7 @@ use the closed `CompiledDiagnostic` shape with stable codes, source path, JSON p
 sort keys, and de-duplication. A compiled project and canonical JSON are published together only when
 no error diagnostic exists.
 
-## Staged native compiler parity
+## Native compiler stages
 
 As part of the native authoring/CLI cutover, `tools/project_authoring/native_authoring_resources.cpp`,
 `native_authoring_messages.cpp`, `native_authoring_shared.cpp`,
@@ -58,19 +60,18 @@ segments and edges, speaker identity, completion targets and numeric Message
 references. Interaction lowering includes selectors, rules, nullable offers,
 guards, Verb defaults and Project undefined behavior.
 
-`tests/native_cli/compiled_project_parity.py` compares these projections against the independent
-TypeScript reference compiler on cold native-admitted generations, including stable array ordering,
-nested declarations, inherited defaults, typed references, and malformed-input rejection.
-Room/Scene/Dialogue/Interaction parity covers the representative Feature Lab gameplay
-flows and cold small fixtures. The test also substitutes every native gameplay program into an otherwise reference-compiled
-document and independently decodes that mixed candidate through the native runtime decoder.
+`tests/native_cli/compiled_project_certification.py` checks these projections on cold
+native-admitted generations, including stable array ordering, nested declarations, inherited
+defaults, typed references, and malformed-input rejection. It compares independent native
+compilations with changed object insertion order and checks native decoder admission.
+The test also substitutes the staged native programs into the complete wire and
+independently decodes that candidate through the native runtime decoder.
 The Feature Lab witness also exercises native-lowered Dialogue and Interaction
 through the real runtime executor, including a global Property mutation.
-The parity runner deliberately returns the staged structures under `native.shared`, **not** a
+The staged certification probe deliberately returns the structures under `native.shared`, **not** a
 complete `CompiledProjectWire`. Locale runtime metadata, prediction, production
 Save Contract, assembly and publication are separate stages. A
-passing staged projection does not authorize a runtime-cache publication or package/export path,
-and the TypeScript compiler remains the production compiler until the final native cutover.
+passing staged projection does not authorize a runtime-cache publication or package/export path.
 
 The compiler builds complete collection and nested-ID symbol tables and runs a semantic link pass over
 authored references. Before shared-definition lowering, declared Room, Character, and Interactable
@@ -127,14 +128,14 @@ The editor allocates collision-free IDs on creation and preserves them during ed
 validation rejects duplicates within each program.
 
 Focused expected-output, malformed-input, and deterministic-order tests cover each draft boundary and
-`compileAuthoringProject`. Resource closure and assembly retain every authored runtime resource in the
+the native compiler. Resource closure and assembly retain every authored runtime resource in the
 compiled tables because approved Lua APIs
 may resolve stable IDs dynamically; the compiler also walks every typed Asset and Layout reference in
 the assembled document and rejects an absent gameplay resource. Material references remain typed but
 resolve through the separate authoritative shader/material manifest rather than being copied into
 gameplay JSON.
 
-`compileAuthoringProject` now strictly validates and publishes the complete wire value and canonical
+The native compiler strictly validates and publishes the complete wire value and canonical
 JSON together. Definition/resource tables are stable-ID sorted while authored semantic sequences stay
 in authored order. The checked-in corpus under
 `editor/src/renderer/test/fixtures/compiled-project-golden/` contains thirteen current-format decoder
@@ -146,9 +147,8 @@ with the compiler's compact canonical bytes. The corpus therefore still detects 
 without treating repository whitespace as part of the runtime contract. It covers every top-level
 definition/declaration/resource family, all specialized program discriminants, typed resource
 references, inline and asset-backed resource sources, every variable/property scalar type, Trait
-attachment/configuration, and nested stable IDs. `pnpm goldens:compiled-project` regenerates the
-documents from the sole compiler API; the test suite rejects semantic/canonical byte drift and
-explicitly verifies the closed decoder vocabulary.
+attachment/configuration, and nested stable IDs. The former TypeScript golden generator is
+retired; these checked-in decoder fixtures are not regenerated by a second compiler.
 
 Tests also prove editor metadata and representative authoring collection insertion order cannot affect
 bytes, and that metadata-only project changes leave `saveContract` stable while executable changes
@@ -157,44 +157,17 @@ canonical artifact; no runtime-project adapter remains.
 
 ## Standalone Project Compilation
 
-A saved project can be compiled without launching Electron or building the native editor tool. From
-the repository root, run:
+A saved Project is admitted from its tracked workspace sources by the native
+`noveltea` executable, without launching Electron. Use the public `noveltea validate`
+and `noveltea package export` commands documented in [CLI](../editor/CLI.md).
+The obsolete `pnpm project:compile` TypeScript entrypoint is not a supported
+production command. The CLI documentation owns its current diagnostic,
+argument and exit-code contract.
 
-```sh
-pnpm project:compile -- \
-  --project path/to/project \
-  --output path/to/compiled-project.json
-```
-
-The equivalent editor-package invocation is:
-
-```sh
-cd editor
-pnpm project:compile -- \
-  --project path/to/project \
-  --output path/to/compiled-project.json
-```
-
-Paths are resolved relative to the directory where the pnpm command was invoked, including through
-the repository-root forwarding target. The command opens one explicit workspace-v1 project directory
-through its `project.json` manifest and writes the canonical compact gameplay bytes returned by
-`publishCompiledArtifact`; it does not append a newline, build a `.ntpkg`, copy assets, compile
-shaders, or perform platform export.
-
-Use `--json` for one structured report on stdout. Human-readable compiler diagnostics are written to
-stderr and preserve their severity, stable code, JSON pointer, message, and compiler stage reports.
-The command publishes atomically and leaves an existing output unchanged when reading, parsing,
-compilation, or publication fails.
-
-Stable exit codes are:
-
-| Code | Meaning |
-| --- | --- |
-| `0` | Help or successful compilation |
-| `2` | Invalid or missing arguments |
-| `3` | Input read or JSON parse failure |
-| `4` | Compiler diagnostics prevented publication |
-| `5` | Output conflict or output publication failure |
+For developer-only cold complete-wire inspection and regression certification,
+build `noveltea-runtime-cache-publish-certify` and use
+`--emit-native-compiled` as described in the
+[native compiler certification record](../runtime/certifications/NATIVE_COMPILED_PROJECT.md).
 
 `editor/src/renderer/test/fixtures/project-compiler-cli/minimal-project/` is an existing
 small, valid workspace-v1 fixture used by native cold Runtime Package export and focused

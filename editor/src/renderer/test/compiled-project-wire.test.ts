@@ -200,7 +200,7 @@ it('invalidates the Save Contract when a Model structural fingerprint changes', 
       ],
       roomStageMounts: { start: [] },
     });
-  // Paired native wire assertions live in compiled_project_parity.py.
+  // Paired native wire assertions live in compiled_project_certification.py.
   expect(computeCompiledProjectSaveContract(wire('a'.repeat(64)))).toBe(
     'sc2:1812777a8439b9a87e2f974adf69cae4',
   );
@@ -249,7 +249,7 @@ it('keeps default Model layer fields sparse in the Save Contract and validates w
       roomStageMounts: { start: [] },
     });
   const baseline = computeCompiledProjectSaveContract(wire({}));
-  // Paired native verifier oracles in tests/native_cli/compiled_project_parity.py.
+  // Paired native verifier assertions in tests/native_cli/compiled_project_certification.py.
   expect(baseline).toBe('sc2:1e55bd84c01f283a732a24d4a47cf97e');
   expect(
     computeCompiledProjectSaveContract(

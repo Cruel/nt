@@ -224,7 +224,7 @@ interface NovelTeaElectronApiContract {
     projectSessionId: string,
     expectedRevision: number,
     testId: string,
-  ): Promise<import('./project-schema/test-playback-projection').TestRunReadiness>;
+  ): Promise<import('./project-schema/test-run-readiness').TestRunReadiness>;
   nativeProjectRunTest(
     projectSessionId: string,
     expectedRevision: number,

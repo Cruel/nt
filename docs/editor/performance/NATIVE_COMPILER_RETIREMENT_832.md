@@ -3,9 +3,7 @@
 This is the in-progress V2 evidence ledger for #817. Production editor
 validation, prediction, Play, authored Test and export use the retained native
 owner. The remaining TypeScript semantic compiler and artifact preparation
-modules are differential test dependencies, not production fallbacks. Do not
-remove the differential registrations until their native replacements cover
-the relevant behavior and pass.
+modules are used only by legacy editor tests, not production fallbacks.
 
 ## Production closure
 
@@ -45,12 +43,41 @@ the unconditional speaking/model/physical glTF drift witnesses. The full
 native-only corpus also passed 11 complete-wire cases and nine invalid-input
 rejections, including Feature Lab runtime execution, prediction hints,
 extended locales and source drift (about 183 s elapsed). The original
-differential registrations are retained until the migration is complete.
+differential registrations were retained until the replacement corpus passed.
+
+## Native-only certification cutover
+
+The artifact corpus passed in native-only mode after correcting the repeat
+assembly request to include admitted Material inputs. It checks native
+decoding, canonical JSON, package metadata and file inventory consistency,
+repeat assembly, locale quality warnings, and rejected source paths. The
+physical test passed in 49.42 s with the pinned FFmpeg 9.0.1 executable from
+the existing native CLI installation, supplied through `NOVELTEA_FFMPEG`.
+This supersedes the earlier missing-tool skip.
+
+The two differential CTest registrations and TypeScript reference scripts
+were removed and replaced by `native_compiled_project_certification` and
+`native_runtime_artifact_certification`. The unused TypeScript runtime
+build cache and Test catalog implementations were physically deleted;
+the native catalog contract remains unchanged. Editor typechecking and
+16 closure tests passed after that deletion. The renamed CTest registrations
+passed independently (165.35 s compiler, 111.16 s artifact, Debug).
+
+The TypeScript Test playback projection was removed after its audio,
+player-loop/scoped-choice and spatial pre-action assertions were migrated to
+the native Test catalog certification executable. The native catalog test
+and all 11 editor authored-Test schema tests passed. The editor retains
+only the readiness contract for this projection; playback lowering belongs
+to `native_cli_test_catalog.cpp`. The schema inventory names the native
+producer without changing any contract version. The renderer and Electron
+bundles were rebuilt and passed closure after the removal. The Linux Debug
+`format-check` and `cxx-policy` targets passed, including JSON boundaries,
+schema inventory, module boundaries and dependency checks.
 
 ## Outstanding V2 work
 
-Physical deletion of the semantic test implementations and migration of
-their remaining tests; native-only artifact/package coverage; optimized
+Physical deletion of the remaining semantic test implementations and migration of
+their tests; optimized
 compiler corpus certification; actual editor Play/Test/export integration and
 lifecycle/failure witnesses; applicable web/platform runs; and comparative
 performance certification against the #828 baseline and #829 budgets. Record

@@ -40,6 +40,8 @@ const retired = [
   /(?:^|\/)authoring-compiler-(?:dialogue-interaction-|scene-room-|shared-)?lowering\.ts$/u,
   /(?:^|\/)flow-prediction-index-compiler\.ts$/u,
   /(?:^|\/)runtime-artifact-preparation\.ts$/u,
+  /(?:^|\/)runtime-(?:build-cache|test-catalog)\.ts$/u,
+  /(?:^|\/)test-playback-projection\.ts$/u,
   /(?:^|\/)test-support\/legacy-platform-export\//u,
   /(?:^|\/)authoring-source-analysis\.ts$/u,
   /(?:^|\/)authoring-dependency-graph\.ts$/u,

@@ -118,6 +118,7 @@ set(approved_source_paths
     "tools/editor_tool/native_cli_platform.cpp"
     "tools/editor_tool/native_cli_platform_stage.cpp"
     "tools/editor_tool/native_cli_test_catalog.cpp"
+    "tools/editor_tool/native_cli_test_catalog_certify.cpp"
     # Test-only JSON command transport for compiled Project/package acceptance.
     "tools/editor_tool/tooling_runtime_cache_publish_certify.cpp"
     "tools/editor_tool/font_coverage_tool.cpp"

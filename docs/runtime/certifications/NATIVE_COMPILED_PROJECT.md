@@ -1,5 +1,13 @@
 # Native Compiled Project certification (#557)
 
+**Current entrypoint (#832):** the native compiler is the production owner.
+The historical differential registration below has been replaced by
+`native_compiled_project_certification`, which retains native admission,
+deterministic ordering, staged-family, pinned Save Contract, and runtime
+execution witnesses without a TypeScript compiler. Run
+`ctest --test-dir build/linux-debug -R '^native_compiled_project_certification$' --output-on-failure`.
+The #557 record below describes the earlier migration stage.
+
 ## Ownership and boundary
 
 The native C++ compiler entrypoint is

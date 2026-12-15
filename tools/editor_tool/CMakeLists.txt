@@ -870,6 +870,13 @@ if(BUILD_TESTING)
                 --media-only --ffmpeg "${NOVELTEA_NATIVE_CLI_CERTIFY_FFMPEG}")
         set_tests_properties(native_cli_focused_stage_video PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300)
     endif()
+    add_executable(noveltea-native-test-catalog-certify
+        native_cli_test_catalog_certify.cpp native_cli_test_catalog.cpp)
+    target_link_libraries(noveltea-native-test-catalog-certify PRIVATE nlohmann_json::nlohmann_json)
+    target_compile_definitions(noveltea-native-test-catalog-certify PRIVATE
+        ${NOVELTEA_NLOHMANN_JSON_COMPILE_DEFINITIONS})
+    add_test(NAME native_cli_test_catalog_certification
+        COMMAND "$<TARGET_FILE:noveltea-native-test-catalog-certify>")
     add_executable(noveltea-runtime-cache-publish-certify
         tooling_runtime_cache_publish_certify.cpp)
     target_link_libraries(noveltea-runtime-cache-publish-certify PRIVATE
@@ -935,11 +942,11 @@ if(BUILD_TESTING)
     add_test(NAME native_semantic_prediction
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tests/native_cli/native_semantic_prediction.py"
             "$<TARGET_FILE:noveltea-runtime-cache-publish-certify>" "${CMAKE_SOURCE_DIR}")
-    add_test(NAME native_compiled_project_parity
-        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tests/native_cli/compiled_project_parity.py"
+    add_test(NAME native_compiled_project_certification
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tests/native_cli/compiled_project_certification.py"
             "$<TARGET_FILE:noveltea-runtime-cache-publish-certify>" "${CMAKE_SOURCE_DIR}")
-    add_test(NAME native_runtime_artifact_parity
-        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tests/native_cli/runtime_artifact_parity.py"
+    add_test(NAME native_runtime_artifact_certification
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tests/native_cli/runtime_artifact_certification.py"
             "$<TARGET_FILE:noveltea-runtime-cache-publish-certify>" "${CMAKE_SOURCE_DIR}")
     add_test(NAME native_runtime_physical
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tests/native_cli/runtime_physical.py"
