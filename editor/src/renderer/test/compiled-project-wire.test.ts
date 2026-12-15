@@ -360,6 +360,18 @@ it('admits typed humanoid Model wire intents without admitting disposable pointe
     roomStageMounts: { start: [] },
   });
   expect(compiledProjectWireSchema.safeParse(wire({})).success).toBe(true);
+  for (const [blockedTrackingNodes, expected] of [
+    [[1, 2], true],
+    [[1, 1], false],
+    [[3], false],
+    [[], false],
+  ] as const) {
+    expect(
+      compiledProjectWireSchema.safeParse(
+        wire({ playbackCatalog: { ...model.playbackCatalog, blockedTrackingNodes } }),
+      ).success,
+    ).toBe(expected);
+  }
   expect(compiledProjectWireSchema.safeParse(wire({ gaze: { kind: 'pointer' } })).success).toBe(
     false,
   );

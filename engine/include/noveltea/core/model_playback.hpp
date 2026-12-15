@@ -138,6 +138,7 @@ struct ModelPlaybackCatalog {
 
 [[nodiscard]] std::optional<std::set<std::uint32_t>>
 model_tracking_ancestry(const ModelPlaybackCatalog& catalog, std::uint32_t node);
+[[nodiscard]] std::set<std::uint32_t> model_spring_tracking_nodes(const PreparedModel& model);
 
 using ModelClipPose = std::vector<TransformOverride>;
 using ModelClipEvaluator =

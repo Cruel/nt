@@ -186,6 +186,11 @@ seed both retained tails from the current upstream pose. Stage/Character integra
 owns clock selection and invoking resets for lifecycle discontinuities; passive Save never
 resets spring state. Full integrated/rendered certification belongs to #827.
 
+Prepared spring joints and their descendants are excluded from gameplay Model-node
+tracking. Native compilation records these exclusions in the playback catalog, and World
+evaluation checks them against the prepared Model. Animation-only prepared assets finalize
+without creating GPU geometry buffers.
+
 ## Agent Rules
 
 Keep backend-neutral text/layout/state separate from bgfx submission and platform windowing details.

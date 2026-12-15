@@ -1,10 +1,32 @@
 #include <noveltea/core/model_playback.hpp>
+#include <noveltea/core/model_playback_catalog.hpp>
 #include <noveltea/core/spatial_stage.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/catch_approx.hpp>
 
 namespace {
 using namespace noveltea::core;
+
+TEST_CASE("Spring joints and their descendants are excluded from gameplay tracking",
+          "[model-ozz][vrm]")
+{
+    PreparedModel model;
+    model.nodes.resize(6);
+    model.nodes[0].children = {1, 5};
+    model.nodes[1].children = {2, 3};
+    model.nodes[3].children = {4};
+    model.scenes = {{"world", {0}}};
+    auto& springs = model.spring_bones.emplace().springs;
+    springs.push_back({.joints = {{.node = 1}, {.node = 3}}});
+    const auto catalog = model_playback_catalog(model, {.scene = 0}, {});
+    REQUIRE(catalog);
+    CHECK(catalog.value().blocked_tracking_nodes == std::set<std::uint32_t>{1, 2, 3, 4});
+    const auto safe = model_tracking_ancestry(catalog.value(), 5);
+    REQUIRE(safe);
+    CHECK(*safe == std::set<std::uint32_t>{0, 5});
+    model.spring_bones.reset();
+    CHECK(model_spring_tracking_nodes(model).empty());
+}
 
 TEST_CASE("Humanoid intents preserve only authoritative state across reconstruction", "[model-ozz]")
 {

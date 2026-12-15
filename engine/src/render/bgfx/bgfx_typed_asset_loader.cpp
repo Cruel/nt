@@ -1660,6 +1660,10 @@ core::Result<assets::PreparedAsset<assets::ModelAsset>, core::Diagnostics>
 BgfxTypedAssetLoader::finalize_model_on_owner(PreparedModelUpload prepared) noexcept
 {
     auto& asset = prepared.asset;
+    using Output = core::Result<assets::PreparedAsset<assets::ModelAsset>, core::Diagnostics>;
+    if (asset.model.animation_only)
+        return Output::success(
+            {.asset = std::move(asset), .cost = prepared.cost, .destroy_on_owner = {}});
     const auto layout = engine_3d_vertex_layout();
     static_assert(sizeof(core::PreparedModelVertex) == 16 * sizeof(float) + 20);
     if (layout.getStride() != sizeof(core::PreparedModelVertex))
@@ -1692,7 +1696,6 @@ BgfxTypedAssetLoader::finalize_model_on_owner(PreparedModelUpload prepared) noex
                     "Could not create immutable Model geometry buffers.");
             }
         }
-    using Output = core::Result<assets::PreparedAsset<assets::ModelAsset>, core::Diagnostics>;
     return Output::success({.asset = std::move(asset),
                             .cost = prepared.cost,
                             .destroy_on_owner = destroy_model_buffers});

@@ -495,7 +495,7 @@ std::optional<Model> decode_model(Decoder& decoder, const Json& value, const std
         const auto cp = pointer_child(path, "playbackCatalog");
         if (decoder.object(*catalog_value, cp,
                            {"nodeCount", "writableNodes", "clips", "nodeParents", "morphChannels",
-                            "morphKeys", "externalClips"})) {
+                            "morphKeys", "externalClips", "blockedTrackingNodes"})) {
             const auto* count_v = decoder.member(*catalog_value, "nodeCount", cp);
             const auto* writable_v = decoder.member(*catalog_value, "writableNodes", cp);
             const auto* clips_v = decoder.member(*catalog_value, "clips", cp);
@@ -508,6 +508,21 @@ std::optional<Model> decode_model(Decoder& decoder, const Json& value, const std
             else if (node_count && writable_v && clips_v) {
                 ModelPlaybackCatalog catalog;
                 catalog.writable.assign(*node_count, false);
+                if (const auto* blocked = field(*catalog_value, "blockedTrackingNodes")) {
+                    const auto bp = pointer_child(cp, "blockedTrackingNodes");
+                    if (!blocked->is_array() || blocked->empty() || blocked->size() > *node_count)
+                        decoder.error(k_code_type, "Invalid blocked Model Node list.", bp);
+                    else
+                        for (std::size_t i = 0; i < blocked->size(); ++i) {
+                            const auto ep = pointer_index(bp, i);
+                            const auto index =
+                                decoder.unsigned_integer<std::uint32_t>((*blocked)[i], ep);
+                            if (!index || *index >= *node_count ||
+                                !catalog.blocked_tracking_nodes.insert(*index).second)
+                                decoder.error(k_code_number,
+                                              "Invalid or duplicate blocked Model Node.", ep);
+                        }
+                }
                 const auto morph_channels = [&](const Json& items, const std::string& mp) {
                     std::set<ModelMorphChannel> channels;
                     if (!items.is_array() ||

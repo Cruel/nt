@@ -3657,6 +3657,13 @@ evaluate_world_output(const MountedStage& stage, const StageOutputSnapshot& outp
                                                            "Missing Model pose inputs.");
                     const auto& source = *input->second;
                     prepared_model = source.model.get();
+                    if (model->playback_catalog &&
+                        !std::ranges::includes(
+                            model->playback_catalog->blocked_tracking_nodes,
+                            model_spring_tracking_nodes(*prepared_model)))
+                        return fail<WorldStageOutputFrame>(
+                            "model.tracked_region_target",
+                            "Compiled Model tracking exclusions omit prepared spring bones.");
                     auto morphs =
                         evaluate_sampled_model_morphs(*model, node.occurrence, samples, true);
                     if (!morphs)

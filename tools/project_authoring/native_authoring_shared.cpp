@@ -2403,6 +2403,11 @@ pinned_model_attachment_lowerer(const Json& project, const std::filesystem::path
                         if (subtree_nodes.contains(child))
                             parents[child] = node;
                 result["playbackCatalog"]["nodeParents"] = std::move(parents);
+                catalog.blocked_tracking_nodes =
+                    model_spring_tracking_nodes(record.prepared.model);
+                if (!catalog.blocked_tracking_nodes.empty())
+                    result["playbackCatalog"]["blockedTrackingNodes"] =
+                        catalog.blocked_tracking_nodes;
                 const auto& binding_source = record.prepared.binding_source;
                 const auto& scene = binding_source.scenes[occurrence.scene];
                 std::set<std::string> binding_keys;

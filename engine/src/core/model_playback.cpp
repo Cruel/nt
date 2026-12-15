@@ -331,6 +331,26 @@ std::optional<std::set<std::uint32_t>> model_tracking_ancestry(const ModelPlayba
     }
 }
 
+std::set<std::uint32_t> model_spring_tracking_nodes(const PreparedModel& model)
+{
+    std::set<std::uint32_t> blocked;
+    if (!model.spring_bones)
+        return blocked;
+    std::vector<std::uint32_t> pending;
+    for (const auto& spring : model.spring_bones->springs)
+        for (const auto& joint : spring.joints)
+            pending.push_back(joint.node);
+    while (!pending.empty()) {
+        const auto node = pending.back();
+        pending.pop_back();
+        if (node >= model.nodes.size() || !blocked.insert(node).second)
+            continue;
+        const auto& children = model.nodes[node].children;
+        pending.insert(pending.end(), children.begin(), children.end());
+    }
+    return blocked;
+}
+
 DiagnosticResult<ModelEntryId> ModelPlayback::play(const ModelPlaybackCatalog& catalog,
                                                    ModelClipRequest request, bool replace,
                                                    std::uint32_t fade_ms,

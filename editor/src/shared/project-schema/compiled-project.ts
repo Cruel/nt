@@ -3174,6 +3174,7 @@ const modelPlaybackCatalogSchema = strict({
   nodeCount: modelIndex.min(1).max(1024),
   writableNodes: z.array(modelIndex.max(1023)).max(512),
   nodeParents: z.array(modelIndex.max(1023).nullable()).max(1024).optional(),
+  blockedTrackingNodes: z.array(modelIndex.max(1023)).min(1).max(1024).optional(),
   morphChannels: z.array(modelMorphChannelSchema).max(32768).optional(),
   morphKeys: z
     .record(z.string().min(1), z.array(modelMorphChannelSchema).min(1).max(32768))
@@ -3307,6 +3308,12 @@ const modelWireSchema = strict({
       return false;
     if (playbackCatalog) {
       if (playbackCatalog.clips.length !== ozzClipCount) return false;
+      const blocked = playbackCatalog.blockedTrackingNodes ?? [];
+      if (
+        new Set(blocked).size !== blocked.length ||
+        blocked.some((node) => node >= playbackCatalog.nodeCount)
+      )
+        return false;
       const parents = playbackCatalog.nodeParents;
       if (parents) {
         if (parents.length !== playbackCatalog.nodeCount) return false;
@@ -3566,6 +3573,7 @@ const stageNodeWireSchema: z.ZodType<StageNodeWire> = z.lazy(() =>
           const parents = catalog?.nodeParents;
           if (!catalog || !keys || !parents) return false;
           const ancestors = new Set<number>();
+          const blocked = new Set(catalog.blockedTrackingNodes ?? []);
           for (const region of tracked) {
             if (
               !region?.modelNode ||
@@ -3579,7 +3587,8 @@ const stageNodeWireSchema: z.ZodType<StageNodeWire> = z.lazy(() =>
             let current: number | null = keys[region.modelNode]!;
             const path = new Set<number>();
             while (current !== null) {
-              if (current >= parents.length || path.has(current)) return false;
+              if (current >= parents.length || path.has(current) || blocked.has(current))
+                return false;
               path.add(current);
               ancestors.add(current);
               current = parents[current]!;
