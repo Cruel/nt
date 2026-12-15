@@ -228,7 +228,14 @@ function mutateCharacterItem<T extends { id: string }>(
   const staged = useNativeFieldDraftStore.getState().entries[draft.fieldKey]?.value;
   const latest = Array.isArray(staged) ? (staged as T[]) : items;
   if (!latest.some((entry) => entry.id === id)) return;
-  draft.change(toJsonValue(latest.map((entry) => (entry.id === id ? mutate(entry) : entry))));
+  // Optional authoring fields are removed, not represented by JSON null.
+  // Explicit nullable fields retain null; nested sparse edits must also omit
+  // undefined before entering the native field-draft JSON boundary.
+  draft.change(
+    JSON.parse(
+      JSON.stringify(latest.map((entry) => (entry.id === id ? mutate(entry) : entry))),
+    ) as JsonValue,
+  );
 }
 
 type CharacterAppearanceData = CharacterData['appearances'][number];
@@ -328,6 +335,9 @@ export function CharacterEditor({ tab }: WorkbenchEditorProps) {
     modelCatalogRequested ||
       newProfileKind === 'model-3d' ||
       draftData.profiles.some((profile) => profile.kind === 'model-3d'),
+    draftData.profiles.flatMap((profile) =>
+      profile.kind === 'model-3d' ? [profile.asset.$ref.id] : [],
+    ),
   );
   const [previewSelection, setPreviewSelection] = useState<{
     characterId?: string;

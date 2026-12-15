@@ -821,7 +821,7 @@ describe('Stage editor viewport command boundary', () => {
     }
   });
 
-  it('authors morph weights, visibility and layers through Stage-owned history', async () => {
+  it('authors morph weights, visibility, layers and humanoid intents through Stage-owned history', async () => {
     const project = createAuthoringProject();
     project.assets.hero = {
       id: 'hero',
@@ -832,6 +832,16 @@ describe('Stage editor viewport command boundary', () => {
         aliases: [],
         imageMetadata: null,
         modelBindings: [{ kind: 'morph', bindingKey: 'smile', target: { name: 'Smile' } }],
+      },
+    };
+    project.assets.dance = {
+      id: 'dance',
+      label: 'Dance',
+      data: {
+        kind: 'model',
+        source: { type: 'project-file', path: 'assets/dance.vrma' },
+        aliases: [],
+        imageMetadata: null,
       },
     };
     project.stages.hall = {
@@ -847,43 +857,79 @@ describe('Stage editor viewport command boundary', () => {
     Object.defineProperty(window.noveltea, 'nativeProjectInspectModelAsset', {
       configurable: true,
       writable: true,
-      value: vi.fn(async () => ({
+      value: vi.fn(async (_session: string, _revision: number, id: string) => ({
         ok: true,
         diagnostics: [],
-        model: {
-          sourceRevision: 'sha256:' + 'a'.repeat(64),
-          defaultScene: 0,
-          scenes: [{ name: 'Scene', roots: [0] }],
-          nodes: [
-            {
-              name: 'Head',
-              children: [],
-              mesh: 0,
-              textureMaterials: [],
-              camera: null,
-              decomposable: true,
-            },
-          ],
-          meshes: [{ morphTargets: [{ name: 'Smile', defaultWeight: 0, sparseDeltaCount: 3 }] }],
-          clips: [
-            {
-              name: 'Face',
-              durationSeconds: 1,
-              channels: [],
-              morphChannels: [{ node: 0, target: 0, interpolation: 'linear', keyCount: 2 }],
-            },
-            {
-              name: 'Idle',
-              durationSeconds: 1,
-              channels: [{ node: 0, path: 'rotation', interpolation: 'linear', keyCount: 2 }],
-            },
-          ],
-          cameras: [],
-          materials: [],
-          images: [],
-          dependencies: [],
-          bindings: [],
-        },
+        model:
+          id === 'dance'
+            ? {
+                sourceRevision: 'sha256:' + 'b'.repeat(64),
+                defaultScene: null,
+                animationOnly: true,
+                scenes: [],
+                nodes: [],
+                clips: [],
+                cameras: [],
+                materials: [],
+                images: [],
+                dependencies: [],
+                bindings: [],
+                vrmaClips: [
+                  { name: 'Dance', durationSeconds: 1, hasBoneTracks: true, expressions: [] },
+                ],
+              }
+            : {
+                sourceRevision: 'sha256:' + 'a'.repeat(64),
+                meta: {
+                  name: 'Hero',
+                  version: '1',
+                  authors: [],
+                  licenseUrl: 'https://example.com',
+                },
+                humanoid: { bones: { head: 0 }, restHipsHeight: 1 },
+                expressions: [
+                  {
+                    name: 'happy',
+                    isBinary: false,
+                    morphBindCount: 1,
+                    colorBindCount: 0,
+                    textureBindCount: 0,
+                  },
+                ],
+                defaultScene: 0,
+                scenes: [{ name: 'Scene', roots: [0] }],
+                nodes: [
+                  {
+                    name: 'Head',
+                    children: [],
+                    mesh: 0,
+                    textureMaterials: [],
+                    camera: null,
+                    decomposable: true,
+                  },
+                ],
+                meshes: [
+                  { morphTargets: [{ name: 'Smile', defaultWeight: 0, sparseDeltaCount: 3 }] },
+                ],
+                clips: [
+                  {
+                    name: 'Face',
+                    durationSeconds: 1,
+                    channels: [],
+                    morphChannels: [{ node: 0, target: 0, interpolation: 'linear', keyCount: 2 }],
+                  },
+                  {
+                    name: 'Idle',
+                    durationSeconds: 1,
+                    channels: [{ node: 0, path: 'rotation', interpolation: 'linear', keyCount: 2 }],
+                  },
+                ],
+                cameras: [],
+                materials: [],
+                images: [],
+                dependencies: [],
+                bindings: [],
+              },
       })),
     });
     try {
@@ -957,6 +1003,44 @@ describe('Stage editor viewport command boundary', () => {
       fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
       expect(host.inputs).not.toHaveProperty('modelAudition');
       expect(read()).toEqual(final);
+      await choose('Add VRM expression', 'happy');
+      await waitFor(() => expect(read().expressionWeights).toEqual({ happy: 0 }));
+      await waitFor(() => expect(screen.getByLabelText('happy')).toBeEnabled());
+      fireEvent.change(screen.getByLabelText('happy'), { target: { value: '0.7' } });
+      fireEvent.blur(screen.getByLabelText('happy'));
+      await waitFor(() => expect(read().expressionWeights).toEqual({ happy: 0.7 }));
+      fireEvent.click(screen.getByText('Gaze and inverse kinematics'));
+      const gaze = within(screen.getByRole('group', { name: 'Authoritative gaze' }));
+      await waitFor(() => expect(gaze.getByLabelText('Target')).toBeEnabled());
+      fireEvent.change(gaze.getByLabelText('Target'), { target: { value: 'activeCamera' } });
+      fireEvent.click(gaze.getByRole('button', { name: 'Apply gaze' }));
+      await waitFor(() => expect(read().gaze).toEqual({ kind: 'activeCamera' }));
+      await waitFor(() => expect(screen.getByRole('button', { name: 'Add chain' })).toBeEnabled());
+      fireEvent.click(screen.getByRole('button', { name: 'Add chain' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Apply IK' }));
+      await waitFor(() => expect(read().ik).toMatchObject([{ binding: { limb: 'leftArm' } }]));
+      await waitFor(() =>
+        expect(
+          within(screen.getByLabelText('Add external VRMA clip')).getByRole('option', {
+            name: 'Dance · Dance',
+          }),
+        ).toBeInTheDocument(),
+      );
+      await choose('Add external VRMA clip', JSON.stringify({ assetId: 'dance', clip: 'Dance' }));
+      await waitFor(() =>
+        expect(read().clips?.at(-1)).toMatchObject({
+          clip: 'Dance',
+          clipAsset: { $ref: { id: 'dance' } },
+          layer: 2,
+        }),
+      );
+      const humanoid = structuredClone(read());
+      for (let i = 0; i < 5; i++)
+        await act(async () => expect((await useCommandStore.getState().undoAsync()).ok).toBe(true));
+      expect(read()).toEqual(final);
+      for (let i = 0; i < 5; i++)
+        await act(async () => expect((await useCommandStore.getState().redoAsync()).ok).toBe(true));
+      expect(read()).toEqual(humanoid);
     } finally {
       Reflect.deleteProperty(window.noveltea, 'nativeProjectInspectModelAsset');
     }

@@ -9,7 +9,11 @@ import type { StageNodeData } from '../../../shared/project-schema/authoring-spa
 import { modelTextureChannelValues } from '../../../shared/project-schema/authoring-assets';
 import { resolveMaterialData } from '../../../shared/project-schema/authoring-materials';
 import { MaterialApplicationEditor } from '@/components/materials/MaterialApplicationEditor';
-import { useModelAssetCatalog, vrmaClipOptionKey } from '../assets/useVrmaClips';
+import {
+  inspectModelAssetOnce,
+  useModelAssetCatalog,
+  vrmaClipOptionKey,
+} from '../assets/useVrmaClips';
 import { HumanoidModelFields } from './HumanoidModelFields';
 import {
   ModelMorphWeightsFields,
@@ -176,7 +180,7 @@ export function StageModelInspector({
   useEffect(() => {
     if (!session || revision === null || !asset) return;
     let active = true;
-    void window.noveltea.nativeProjectInspectModelAsset(session, revision, asset).then(
+    void inspectModelAssetOnce(session, revision, asset).then(
       (result) => {
         if (active) setInspection({ session, revision, asset, result });
       },
@@ -196,7 +200,11 @@ export function StageModelInspector({
       : null;
   const metadata = result?.model;
   const model = node.model;
-  const { renderableAssetIds, vrmaClips } = useModelAssetCatalog(!model || !!metadata?.meta);
+  const conflict = modelDrawableConflict(node);
+  const { renderableAssetIds, vrmaClips } = useModelAssetCatalog(
+    !disabled && !conflict && (!model || !!metadata?.meta),
+    asset ? [asset] : [],
+  );
   const selection = model ?? pendingScene;
   const scene = metadata
     ? modelSceneIndex(metadata, selection.scene, selection.sceneOrdinal)
@@ -240,7 +248,6 @@ export function StageModelInspector({
       onError(String(error));
     }
   };
-  const conflict = modelDrawableConflict(node);
   const commit = async (next: StageNodeData['model']) => {
     if (disabled || busy) return;
     setBusy(true);

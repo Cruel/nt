@@ -117,6 +117,9 @@ describe('Model Asset Inspector', () => {
         authors: ['Artist'],
         licenseUrl: 'https://example.com/license',
         allowRedistribution: false,
+        thumbnailImage: 0,
+        thumbnailDataUrl:
+          'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg==',
       },
       expressions: [
         {
@@ -159,6 +162,10 @@ describe('Model Asset Inspector', () => {
     expect(screen.getByText('head · Required · Unmapped')).toBeInTheDocument();
     expect(screen.getByText('leftEye · Optional · Unmapped')).toBeInTheDocument();
     expect(screen.getByText('Artist')).toBeInTheDocument();
+    expect(screen.getByAltText('VRM avatar thumbnail')).toHaveAttribute(
+      'src',
+      avatar.meta.thumbnailDataUrl,
+    );
     expect(screen.getByText('allowRedistribution').nextElementSibling).toHaveTextContent('No');
     fireEvent.click(screen.getByText('Audition controls'));
     const read = () => JSON.parse(screen.getByTestId('model-preview-inputs').textContent!);

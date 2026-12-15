@@ -586,6 +586,7 @@
     "optionalBone": "Opcional",
     "unmappedBone": "Não mapeado",
     "vrmMetadata": "Atribuição e licença VRM",
+    "vrmThumbnail": "Miniatura do avatar VRM",
     "permissionYes": "Sim",
     "permissionNo": "Não",
     "animationOnly": "Asset de Modelo somente de animação",

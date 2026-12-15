@@ -600,4 +600,178 @@ describe('CharacterEditor', () => {
     });
     expect(read('stage').automaticAnimations.blink).toMatchObject({ mode: 'random-range' });
   });
+
+  it('round-trips humanoid Character profile authoring through native history', async () => {
+    const project = createAuthoringProject();
+    const data = defaultCharacterData('Iris');
+    const profile = createCharacterProfile('world', 'World', 'model-3d', 'hero');
+    if (profile.kind !== 'model-3d') throw new Error('Expected Model profile');
+    project.characters.iris = {
+      id: 'iris',
+      label: 'Iris',
+      data: { ...data, profiles: [...data.profiles, profile] },
+    };
+    for (const [id, path] of [
+      ['hero', 'hero.vrm'],
+      ['dance', 'dance.vrma'],
+    ] as const) {
+      project.assets[id] = {
+        id,
+        label: id,
+        data: {
+          kind: 'model',
+          source: { type: 'project-file', path: 'assets/' + path },
+          aliases: [],
+          imageMetadata: null,
+        },
+      };
+    }
+    admitNativeRendererCommandFixture(project);
+    const base = {
+      sourceRevision: 'sha256:' + 'a'.repeat(64),
+      defaultScene: 0,
+      scenes: [{ name: 'Main', roots: [0] }],
+      nodes: [
+        {
+          name: 'Root',
+          children: [],
+          mesh: 0,
+          textureMaterials: [],
+          camera: null,
+          decomposable: true,
+        },
+      ],
+      clips: [],
+      cameras: [],
+      materials: [],
+      images: [],
+      dependencies: [],
+      bindings: [],
+    };
+    Object.defineProperty(window.noveltea, 'nativeProjectInspectModelAsset', {
+      configurable: true,
+      value: vi.fn(async (_session: string, _revision: number, id: string) => ({
+        ok: true,
+        diagnostics: [],
+        model:
+          id === 'dance'
+            ? {
+                ...base,
+                animationOnly: true,
+                scenes: [],
+                vrmaClips: [
+                  { name: 'Dance', durationSeconds: 1, hasBoneTracks: true, expressions: [] },
+                ],
+              }
+            : {
+                ...base,
+                meta: {
+                  name: 'Hero',
+                  version: '1',
+                  authors: [],
+                  licenseUrl: 'https://example.com',
+                },
+                humanoid: { bones: { hips: 0 }, restHipsHeight: 1 },
+                expressions: ['blink', 'aa', 'happy'].map((name) => ({
+                  name,
+                  isBinary: false,
+                  morphBindCount: 1,
+                  colorBindCount: 0,
+                  textureBindCount: 0,
+                })),
+                springBones: {
+                  springCount: 1,
+                  jointCount: 1,
+                  colliderCount: 0,
+                  colliderGroupCount: 0,
+                  interactionCount: 0,
+                },
+              },
+      })),
+    });
+    render(<CharacterEditor tab={tab} />);
+    const pane = within(
+      document.querySelector<HTMLElement>('[data-workbench-anchor="character.profile.world"]')!,
+    );
+    const read = () => {
+      const current = parseCharacterData(
+        useProjectStore.getState().admittedProject!.characters.iris!.data,
+      )!.profiles.find((p) => p.id === 'world')!;
+      if (current.kind !== 'model-3d') throw new Error('Expected Model profile');
+      return current;
+    };
+    const flush = async () => {
+      await act(async () => {
+        projectEdits.endFieldSession('/characters/iris/data/profiles');
+        await projectEdits.flushField('/characters/iris/data/profiles');
+      });
+    };
+    const choose = async (label: string, value: string) => {
+      await waitFor(() => expect(pane.getByLabelText(label)).toBeEnabled());
+      fireEvent.change(pane.getByLabelText(label), { target: { value } });
+    };
+    const click = (name: string) => fireEvent.click(pane.getByRole('button', { name }));
+    const initial = structuredClone(read());
+    await pane.findByRole('option', { name: 'dance · Dance' });
+    expect(
+      within(pane.getByLabelText('Model Asset')).queryByRole('option', { name: 'dance' }),
+    ).not.toBeInTheDocument();
+    await choose('External VRMA clip', JSON.stringify({ assetId: 'dance', clip: 'Dance' }));
+    await waitFor(() => expect(read().poses[0]?.clipAsset?.$ref.id).toBe('dance'));
+    await flush();
+    fireEvent.change(pane.getByLabelText('Mask name'), { target: { value: 'body' } });
+    await waitFor(() =>
+      expect(
+        within(pane.getByLabelText('First mask node')).getByRole('option', { name: 'hips' }),
+      ).toBeInTheDocument(),
+    );
+    await choose('First mask node', 'hips');
+    await waitFor(() => expect(read().layerMasks).toEqual({ body: ['hips'] }));
+    await flush();
+    fireEvent.click(pane.getByText('Gaze and inverse kinematics'));
+    const gaze = within(pane.getByRole('group', { name: 'Authoritative gaze' }));
+    await waitFor(() => expect(gaze.getByLabelText('Target')).toBeEnabled());
+    fireEvent.change(gaze.getByLabelText('Target'), { target: { value: 'activeCamera' } });
+    click('Apply gaze');
+    await waitFor(() => expect(read().gaze).toEqual({ kind: 'activeCamera' }));
+    await flush();
+    await waitFor(() => expect(pane.getByRole('button', { name: 'Add chain' })).toBeEnabled());
+    click('Add chain');
+    const chain = within(pane.getByRole('group', { name: 'Chain 1' }));
+    fireEvent.change(chain.getByLabelText('World point X'), { target: { value: '1' } });
+    click('Apply IK');
+    await waitFor(() =>
+      expect(read().ik).toMatchObject([
+        { binding: { limb: 'leftArm' }, target: { kind: 'worldPoint', position: [1, 0, 0] } },
+      ]),
+    );
+    await flush();
+    await choose('SpringBone world wind X', '2');
+    click('Apply wind');
+    await waitFor(() => expect(read().springWind).toEqual([2, 0, 0]));
+    await flush();
+    await waitFor(() =>
+      expect(
+        within(pane.getByLabelText('Blink target')).getByRole('option', { name: 'vrm' }),
+      ).toBeInTheDocument(),
+    );
+    await choose('Blink target', 'vrm');
+    await waitFor(() => expect(read().automaticAnimations.blink).toMatchObject({ vrm: true }));
+    await flush();
+    await waitFor(() =>
+      expect(
+        within(pane.getByLabelText('Speaking target')).getByRole('option', { name: 'vrm' }),
+      ).toBeInTheDocument(),
+    );
+    await choose('Speaking target', 'vrm');
+    await waitFor(() => expect(read().automaticAnimations.speaking).toMatchObject({ vrm: true }));
+    await flush();
+    const final = structuredClone(read());
+    for (let i = 0; i < 7; i++)
+      await act(async () => expect((await useCommandStore.getState().undoAsync()).ok).toBe(true));
+    expect(read()).toEqual(initial);
+    for (let i = 0; i < 7; i++)
+      await act(async () => expect((await useCommandStore.getState().redoAsync()).ok).toBe(true));
+    expect(read()).toEqual(final);
+  });
 });

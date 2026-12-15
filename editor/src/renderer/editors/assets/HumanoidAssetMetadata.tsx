@@ -73,6 +73,13 @@ export function HumanoidAssetMetadata({
       {meta && (
         <details>
           <summary>{t('modelInspector.vrmMetadata')}</summary>
+          {meta.thumbnailDataUrl && (
+            <img
+              src={meta.thumbnailDataUrl}
+              alt={t('modelInspector.vrmThumbnail')}
+              className="my-2 max-h-48 max-w-full rounded object-contain"
+            />
+          )}
           <dl className="grid grid-cols-2 gap-1 break-words text-xs">
             {rows
               .filter(([, value]) => value !== undefined && value !== '')

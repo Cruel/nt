@@ -120,7 +120,7 @@ function targetForKind(kind: Gaze['kind']): Gaze {
   }
 }
 
-function TargetFields({
+export function TargetFields({
   target,
   ik = false,
   onChange,
@@ -291,7 +291,7 @@ function GazeFields({
   );
 }
 
-function defaultIk(humanoid: boolean, current: Ik[]): Ik {
+export function defaultIk(humanoid: boolean, current: Ik[]): Ik {
   const limb =
     humanoid &&
     limbs.find(
@@ -303,15 +303,17 @@ function defaultIk(humanoid: boolean, current: Ik[]): Ik {
   };
 }
 
-function IkChainFields({
+export function IkChainFields({
   chain,
   nodes,
   humanoid,
+  numericBindings = false,
   onChange,
 }: {
   chain: Ik;
   nodes: readonly ModelSelector[];
   humanoid: boolean;
+  numericBindings?: boolean;
   onChange: (value: Ik) => void;
 }) {
   const { t } = useTranslation('workspace');
@@ -352,20 +354,37 @@ function IkChainFields({
         }
       />
       {'start' in binding &&
-        (['start', 'mid', 'end'] as const).map((key) => (
-          <NodeChoice
-            key={key}
-            label={t(`humanoidModel.${key}`)}
-            value={binding[key]}
-            nodes={nodes.filter(
-              (node) =>
-                !Object.entries(binding).some(
-                  ([other, value]) => other !== key && value === node.key,
-                ),
-            )}
-            onChange={(value) => onChange({ ...chain, binding: { ...binding, [key]: value } })}
-          />
-        ))}
+        (['start', 'mid', 'end'] as const).map((key) =>
+          numericBindings ? (
+            <NumberField
+              key={key}
+              label={t(`humanoidModel.${key}`)}
+              min={0}
+              max={1023}
+              step={1}
+              value={binding[key] === '' ? NaN : Number(binding[key])}
+              onChange={(value) =>
+                onChange({
+                  ...chain,
+                  binding: { ...binding, [key]: Number.isFinite(value) ? String(value) : '' },
+                })
+              }
+            />
+          ) : (
+            <NodeChoice
+              key={key}
+              label={t(`humanoidModel.${key}`)}
+              value={binding[key]}
+              nodes={nodes.filter(
+                (node) =>
+                  !Object.entries(binding).some(
+                    ([other, value]) => other !== key && value === node.key,
+                  ),
+              )}
+              onChange={(value) => onChange({ ...chain, binding: { ...binding, [key]: value } })}
+            />
+          ),
+        )}
       <TargetFields
         target={chain.target}
         ik

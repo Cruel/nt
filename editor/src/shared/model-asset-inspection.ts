@@ -41,6 +41,11 @@ export const modelAssetInspectionSchema = z.object({
           modification: z.string().optional(),
           otherLicenseUrl: z.string().optional(),
           thumbnailImage: index.nullable().optional(),
+          thumbnailDataUrl: z
+            .string()
+            .max(5592440)
+            .regex(/^data:image\/(?:png|jpeg);base64,[A-Za-z0-9+/]+={0,2}$/u)
+            .optional(),
           allowExcessivelyViolentUsage: z.boolean().optional(),
           allowExcessivelySexualUsage: z.boolean().optional(),
           allowPoliticalOrReligiousUsage: z.boolean().optional(),

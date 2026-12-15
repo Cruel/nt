@@ -586,6 +586,7 @@
     "optionalBone": "⟦Optional⟧",
     "unmappedBone": "⟦Unmapped⟧",
     "vrmMetadata": "⟦VRM attribution and license⟧",
+    "vrmThumbnail": "⟦VRM avatar thumbnail⟧",
     "permissionYes": "⟦Yes⟧",
     "permissionNo": "⟦No⟧",
     "animationOnly": "⟦Animation-only Model Asset⟧",
