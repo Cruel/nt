@@ -1,5 +1,5 @@
 import type { ToolDiagnostic } from '../editor-tooling';
-import { lowerCompositionValue } from '../authoring-compiler-shared-lowering';
+import { lowerCompositionValue } from '../composition-input-wire';
 import {
   isCanonicalTestSaveSlotId,
   type TestData,

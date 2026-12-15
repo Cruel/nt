@@ -34,6 +34,14 @@ const retiredAuthority = new Set([
   'src/main/services/legacy-native-authoring-preview.ts',
   'src/shared/legacy-runtime-artifact-preparation.ts',
   'src/shared/legacy-runtime-build-cache.ts',
+  // #832: retained native preparation owns these semantics. The temporary
+  // differential test oracle is not a valid production dependency.
+  'src/shared/authoring-compiler-lowering.ts',
+  'src/shared/authoring-compiler-dialogue-interaction-lowering.ts',
+  'src/shared/authoring-compiler-scene-room-lowering.ts',
+  'src/shared/authoring-compiler-shared-lowering.ts',
+  'src/shared/flow-prediction-index-compiler.ts',
+  'src/shared/runtime-artifact-preparation.ts',
   'scripts/noveltea.ts',
   'scripts/compile-project.ts',
   'scripts/materialize-platform-export-fixture.ts',

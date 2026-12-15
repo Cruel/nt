@@ -36,7 +36,7 @@ import type {
   SharedInteractionDefinition,
   SharedVerbDefinition,
 } from './authoring-compiler-shared-lowering';
-import { lowerCompositionValue } from './authoring-compiler-shared-lowering';
+import { lowerCompositionValue } from './composition-input-wire';
 
 export interface ProgramLoweringDiagnostic {
   code: string;

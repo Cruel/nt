@@ -61,7 +61,6 @@ import {
   evaluateTemplateCompatibility,
   spatialRequiredFeatures,
 } from '../../shared/project-schema/template-compatibility';
-import { hasAuthoringShadersOrMaterials } from '../../shared/runtime-artifact-preparation';
 import type { NativeExportAssessment } from '../../shared/native-export-assessment';
 import { hostPathDirname, joinHostPath } from '../host-filesystem-path';
 import { exportProjectPreferenceKey } from './export-local-preferences';
@@ -585,7 +584,7 @@ export function PackageExportDialog({
   const currentProjectSettings = projectSettingsForEditing(currentProject);
   const outputPath =
     runtimeOutput || defaultRuntimeOutput(currentProject, projectRoot, projectFilePath);
-  const usesProjectShaders = hasAuthoringShadersOrMaterials(currentProject);
+  const usesProjectShaders = Object.keys(currentProject.materials).length > 0;
   const runtimeDiagnostics = preview?.runtimeDiagnostics ?? [];
   const blockingDiagnostics = preview?.runtimeBlockers ?? [];
   const failedResultDiagnostics =

@@ -9,7 +9,7 @@ import type { ExportProfileData } from '../../shared/project-schema/authoring-ex
 import type {
   ExportFileEntry,
   ExportManifestPreview,
-} from '../../shared/runtime-artifact-preparation';
+} from '../../shared/project-schema/prepared-runtime-artifact';
 import type {
   PlatformExportProfile,
   PlatformStageResult,

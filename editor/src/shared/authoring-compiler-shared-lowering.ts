@@ -1,4 +1,5 @@
 import { parseAssetData } from './project-schema/authoring-assets';
+import { lowerCompositionValue } from './composition-input-wire';
 import {
   resolveArchetypeConfiguration,
   resolveGameplayInstanceRecord,
@@ -398,23 +399,6 @@ function compileTypography(project: AuthoringProject): CompiledProjectWire['typo
   };
 }
 
-type AuthoredCompositionValue = NonNullable<StageNodeData['inputs']>[string];
-type CompiledCompositionValue = NonNullable<StageNodeWire['inputs']>[string];
-export function lowerCompositionValue(value: AuthoredCompositionValue): CompiledCompositionValue {
-  if (typeof value !== 'object' || Array.isArray(value)) return value;
-  if ('kind' in value) return value;
-  const { collection, id } = value.$ref;
-  switch (collection) {
-    case 'assets':
-      return { kind: 'asset', id };
-    case 'animations':
-      return { kind: 'animation', id };
-    case 'materials':
-      return { kind: 'material', id };
-    case 'motion-tracks':
-      return { kind: 'motion-track', id };
-  }
-}
 function visitRoomStacks(
   project: AuthoringProject,
   visit: (id: string, data: ReturnType<typeof parseRoomData>, archetype: boolean) => void,

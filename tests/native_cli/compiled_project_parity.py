@@ -20,6 +20,7 @@ import tempfile
 binary, source = map(lambda s: Path(s).resolve(), sys.argv[1:3])
 fixture = source / "tests/projects/feature-lab"
 reference = source / "editor/scripts/native-compiled-parity-reference.mjs"
+native_only = "--native-only" in sys.argv[3:]
 
 
 def invoke(*command, stdin=None):
@@ -63,6 +64,22 @@ def compare(case, family, expected, actual):
             print(f"MISMATCH {case}: {pointer}: reference={str(left)[:200]!r}, native={str(right)[:200]!r}", flush=True)
         raise AssertionError(f"{case}: {family} mismatch at {pointer}: "
                              f"reference={str(left)[:350]!r}, native={str(right)[:350]!r}")
+
+
+def reverse_object_order(value):
+    """Change object insertion order without changing ordered authoring arrays."""
+    if isinstance(value, dict):
+        return {key: reverse_object_order(value[key]) for key in reversed(value)}
+    if isinstance(value, list):
+        return [reverse_object_order(item) for item in value]
+    return value
+
+
+def compile_admitted(data, reverse=False):
+    request = {"admittedProject": data["project"],
+               "sourceRevisions": data.get("sourceRevisions", {})}
+    return invoke(binary, "--compile-admitted-stdin", stdin=json.dumps(
+        reverse_object_order(request) if reverse else request, ensure_ascii=False))
 
 
 def copy_project(destination):
@@ -549,9 +566,16 @@ def main():
             required &= set(os.environ["NOVELTEA_PARITY_CASES"].split(","))
         missing = required - {entry["name"] for entry in admitted_cases}
         assert not missing, {name: cases[name].get("diagnostics", []) for name in sorted(missing)}
-        reference_results = invoke("node", reference,
-                                   stdin=json.dumps({"cases": admitted_cases}, ensure_ascii=False))
-        references = {value["name"]: value for value in reference_results["results"]}
+        if native_only:
+            # Independently lower the admitted input with reversed object order.
+            # The normal lowering, source-backed compiler and decoder below
+            # must agree; semantic assertions and pinned hashes remain separate.
+            references = {name: {"ok": True, "project": compile_admitted(data, reverse=True)}
+                          for name, data in cases.items() if data["ok"]}
+        else:
+            reference_results = invoke("node", reference,
+                                       stdin=json.dumps({"cases": admitted_cases}, ensure_ascii=False))
+            references = {value["name"]: value for value in reference_results["results"]}
         if os.environ.get("NOVELTEA_PARITY_CAPTURE"):
             Path(os.environ["NOVELTEA_PARITY_CAPTURE"]).write_text(
                 json.dumps({"cases": cases, "references": references}, ensure_ascii=False),
@@ -566,13 +590,17 @@ def main():
                                 "invalid-dialogue-target", "invalid-interaction-verb"}, (name, data)
                 assert data["diagnostics"], (name, data)
                 if name == "missing-entrypoint":
-                    assert not references[name]["ok"], name
-                    reference_diagnostics = [
-                        {"code": item["code"], "severity": item["severity"],
-                         "path": item["jsonPointer"], "message": item["message"]}
-                        for item in references[name]["diagnostics"]]
-                    compare(name, "diagnostics.entrypoint", reference_diagnostics,
-                            data["diagnostics"])
+                    if not native_only:
+                        assert not references[name]["ok"], name
+                        reference_diagnostics = [
+                            {"code": item["code"], "severity": item["severity"],
+                             "path": item["jsonPointer"], "message": item["message"]}
+                            for item in references[name]["diagnostics"]]
+                        compare(name, "diagnostics.entrypoint", reference_diagnostics,
+                                data["diagnostics"])
+                    else:
+                        assert any(item["path"] == "/entrypoint" and item["severity"] == "error"
+                                   for item in data["diagnostics"]), data["diagnostics"]
                     rejected = invoke(binary, target, "--emit-native-compiled")
                     assert rejected["ok"] is False and any(
                         item["path"] == "/entrypoint"
@@ -619,16 +647,17 @@ def main():
                 assert data["referencedAssetIds"], (
                     "Native source proof lost external Asset reference closure")
             expected = references[name]
-            assert expected["ok"], (name, expected["diagnostics"])
+            assert expected["ok"], (name, expected.get("diagnostics"))
             wire, partial = expected["project"], data["native"]
             # Independently admitted native source, compiled without a warm cache
             # or reference-provided gameplay families, must match the complete
             # canonical wire including prediction graphs and Save Contract.
-            compiled = invoke(binary, "--compile-admitted-stdin",
-                              stdin=json.dumps({"admittedProject": data["project"],
-                                                "sourceRevisions": data.get("sourceRevisions", {})},
-                                               ensure_ascii=False))
+            compiled = compile_admitted(data)
             compare(name, "compiledProject", wire, compiled)
+            if name == "ordering":
+                ids = [item["id"] for item in compiled["properties"]
+                       if item["scope"] == "global"]
+                assert ids == ["alpha", "zeta"], ids
             if name == "prediction-hints":
                 assert len(compiled["flowPrediction"]["supplementalHints"]) == 4
                 assert any(hint["potentialExpansionSlices"]
@@ -789,8 +818,12 @@ def main():
             if name == "unicode-label":
                 assert any(entry["value"] == "ユニコード ☕ 😀"
                            for entry in native_messages["sourceEntries"]), name
-            compare(name, "diagnostics.supported", expected["diagnostics"],
-                    data["loweringDiagnostics"])
+            if native_only:
+                assert not any(item["severity"] == "error" for item in data["loweringDiagnostics"]), (
+                    name, data["loweringDiagnostics"])
+            else:
+                compare(name, "diagnostics.supported", expected["diagnostics"],
+                        data["loweringDiagnostics"])
             verified = invoke(binary, "--verify-compiled-stdin", stdin=json.dumps(wire))
             assert verified["verified"], (name, verified.get("diagnostics"))
             compare(name, "saveContract", wire["saveContract"], verified["saveContract"])
@@ -812,10 +845,11 @@ def main():
             missing = data["unsupportedFamilies"]
             assert "programs.room-scene" not in missing and "programs.dialogue-interaction" not in missing
             assert "properties.message" not in missing
+            comparison = "native determinism" if native_only else "native/TypeScript parity"
             print(f"{name}: PASS full native Compiled Project, Flow Prediction, localization, "
-                  f"Save Contract, and staged gameplay family parity; "
+                  f"Save Contract, and staged gameplay families ({comparison}); "
                   f"staged-draft omissions {', '.join(missing)}; "
-                  f"reference messages={len(reference_catalogs[source])}, save={wire['saveContract']}")
+                  f"source messages={len(reference_catalogs[source])}, save={wire['saveContract']}")
             checked += 1
         # A focused selection can intentionally contain only rejected inputs;
         # still exercise all their diagnostic assertions without requiring a
@@ -834,7 +868,8 @@ def main():
                    cases[drift_case]["native"]["messages"]["ids"][stable]
         # Verify mismatch reporting pinpoints the actual family and ordered index.
         assert difference(["a", "b"], ["b", "a"], "/resources/assets")[0] == "/resources/assets/0"
-        print(f"Native complete Compiled Project cold parity PASSED: {checked} complete-wire cases; "
+        comparison = "determinism" if native_only else "parity"
+        print(f"Native complete Compiled Project cold {comparison} PASSED: {checked} complete-wire cases; "
               "staged-draft omissions never publish.")
 
 

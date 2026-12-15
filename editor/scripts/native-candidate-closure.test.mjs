@@ -15,11 +15,12 @@ import { fileURLToPath } from 'node:url';
 
 const sourceRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../src');
 const candidates = [
+  'main.ts',
+  'preload.ts',
   'renderer/main.tsx',
-  'shared/authoring-compiler-lowering.ts',
   'shared/authoring-source-downstream.ts',
   'shared/authoring-native-lua-sources.ts',
-  'shared/runtime-artifact-preparation.ts',
+  'main/services/native-authoring-worker.ts',
   'main/services/native-authoring-runtime-preparation.ts',
   'main/services/native-runtime-tool-service.ts',
   'main/services/project-editor-metadata-service.ts',
@@ -36,6 +37,10 @@ const candidates = [
 
 const retired = [
   /(?:^|\/)authoring-compiler\.ts$/u,
+  /(?:^|\/)authoring-compiler-(?:dialogue-interaction-|scene-room-|shared-)?lowering\.ts$/u,
+  /(?:^|\/)flow-prediction-index-compiler\.ts$/u,
+  /(?:^|\/)runtime-artifact-preparation\.ts$/u,
+  /(?:^|\/)test-support\/legacy-platform-export\//u,
   /(?:^|\/)authoring-source-analysis\.ts$/u,
   /(?:^|\/)authoring-dependency-graph\.ts$/u,
   /(?:^|\/)authoring-validation\.ts$/u,
@@ -114,13 +119,13 @@ function forbiddenEdges(paths, rootDir) {
   });
 }
 
-void test('native candidate editor, CLI and runtime lowering contain no retired Project authority', () => {
+void test('native candidate editor and CLI contain no retired Project or compiler authority', () => {
   for (const root of candidates) {
     const chain = provenance(path.join(sourceRoot, root));
     // A pure lexical helper legitimately imports only one local utility.
     // Entrypoint closures must still traverse multiple implementation layers.
     const smallAdapter =
-      /(?:project-editor-metadata|native-(?:runtime-tool|desktop-project-import|editor-project-(?:open|create|handoff)|editor-observer-watch|project-copy))/u.test(
+      /(?:^preload\.ts$|project-editor-metadata|native-(?:runtime-tool|desktop-project-import|editor-project-(?:open|create|handoff)|editor-observer-watch|project-copy))/u.test(
         root,
       );
     assert.ok(
