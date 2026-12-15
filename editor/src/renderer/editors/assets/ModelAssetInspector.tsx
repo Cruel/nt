@@ -891,6 +891,7 @@ function BindingEditor({
             onValueChange={(id) =>
               setChannelIds((current) => ({ ...current, baseColor: id ?? undefined }))
             }
+            items={images.map((image) => ({ value: image.id, label: image.label }))}
             placeholderItem={t('modelInspector.embedded')}
           >
             <SelectTrigger aria-label={t('modelInspector.image')}>

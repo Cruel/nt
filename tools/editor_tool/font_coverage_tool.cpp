@@ -31,6 +31,9 @@
 #include <vector>
 
 #if defined(_WIN32)
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
 #include <windows.h>
 #elif defined(__APPLE__)
 #include <mach-o/dyld.h>
@@ -174,7 +177,8 @@ bool valid_xxh3_revision(std::string_view value)
     });
 }
 
-std::string compute_locale_fingerprint_impl(const noveltea::tooling::FontCoverageLocaleInput& locale)
+std::string
+compute_locale_fingerprint_impl(const noveltea::tooling::FontCoverageLocaleInput& locale)
 {
     noveltea::core::Xxh3Hasher hasher;
     hash_str(hasher, "font-coverage-locale");
@@ -301,10 +305,11 @@ std::string compute_failure_cache_key(std::string_view project_root, std::string
     return std::string(failure_ledger_prefix) + hasher.finish();
 }
 
-std::string compute_shape_key(std::string_view locale, std::string_view text, float size,
-                              std::string_view style_signature, float spacing,
-                              const std::map<std::string, std::uint32_t>& features,
-                              const std::vector<std::pair<std::string_view, std::string_view>>& fonts)
+std::string
+compute_shape_key(std::string_view locale, std::string_view text, float size,
+                  std::string_view style_signature, float spacing,
+                  const std::map<std::string, std::uint32_t>& features,
+                  const std::vector<std::pair<std::string_view, std::string_view>>& fonts)
 {
     noveltea::core::Xxh3Hasher hasher;
     hash_str(hasher, "typography-shape");
@@ -334,14 +339,14 @@ void merge_pending_shapes_locked(ShapeCache& pending_shapes)
         ordered.reserve(retained_shape_results.size());
         for (auto it = retained_shape_results.begin(); it != retained_shape_results.end(); ++it)
             ordered.emplace_back(it->second.last_used, it);
-        const std::size_t evict = std::min(
-            ordered.size(),
-            std::max<std::size_t>(ordered.size() / 2,
-                                  retained_shape_results.size() + pending_shapes.size() -
-                                      shape_resident_limit));
-        std::nth_element(ordered.begin(), ordered.begin() + static_cast<std::ptrdiff_t>(evict),
-                         ordered.end(),
-                         [](const auto& left, const auto& right) { return left.first < right.first; });
+        const std::size_t evict =
+            std::min(ordered.size(),
+                     std::max<std::size_t>(ordered.size() / 2, retained_shape_results.size() +
+                                                                   pending_shapes.size() -
+                                                                   shape_resident_limit));
+        std::nth_element(
+            ordered.begin(), ordered.begin() + static_cast<std::ptrdiff_t>(evict), ordered.end(),
+            [](const auto& left, const auto& right) { return left.first < right.first; });
         for (std::size_t i = 0; i < evict; ++i)
             retained_shape_results.erase(ordered[i].second);
     }
@@ -1066,8 +1071,7 @@ nlohmann::json validate_font_coverage_structured_misses(
             resolved.effective_stack.push_back(logical_path);
             auto cached = shared_font_aliases.find(logical_path);
             if (cached == shared_font_aliases.end()) {
-                const auto alias =
-                    "coverage-shared-" + std::to_string(shared_font_aliases.size());
+                const auto alias = "coverage-shared-" + std::to_string(shared_font_aliases.size());
                 noveltea::FontFamilyDesc family;
                 family.alias = alias;
                 family.regular = noveltea::FontDesc{logical_path};
@@ -1159,7 +1163,8 @@ nlohmann::json validate_font_coverage_structured_misses(
                     : resolved_stacks.at(message.font_stack_index);
             const bool has_style =
                 message.style_index != noveltea::tooling::FontCoverageMessageUse::kDefaultIndex;
-            const auto& spec = has_style ? locale_input.styles.at(message.style_index) : default_spec;
+            const auto& spec =
+                has_style ? locale_input.styles.at(message.style_index) : default_spec;
             const auto& prepared =
                 has_style ? prepared_styles.at(message.style_index) : default_prepared_style;
 
@@ -1174,9 +1179,9 @@ nlohmann::json validate_font_coverage_structured_misses(
             if (shaped == shaped_text_cache.end()) {
                 std::string retained_key;
                 if (stack.proven_eligible)
-                    retained_key = compute_shape_key(locale, message.text, prepared.size,
-                                                     spec.style_signature, prepared.spacing,
-                                                     spec.open_type_features, stack.proven_revisions);
+                    retained_key = compute_shape_key(
+                        locale, message.text, prepared.size, spec.style_signature, prepared.spacing,
+                        spec.open_type_features, stack.proven_revisions);
                 std::optional<ClusterCounts> retained;
                 if (!retained_key.empty()) {
                     std::scoped_lock lock(font_coverage_cache_mutex);
@@ -1248,9 +1253,8 @@ nlohmann::json validate_font_coverage_structured_misses(
                 });
                 if (!spec.text_style.empty()) {
                     diagnostic["textStyle"] = spec.text_style;
-                    diagnostic["message"] =
-                        diagnostic.at("message").get<std::string>() + " Text Style: " +
-                        spec.text_style + ".";
+                    diagnostic["message"] = diagnostic.at("message").get<std::string>() +
+                                            " Text Style: " + spec.text_style + ".";
                 }
                 diagnostics.push_back(std::move(diagnostic));
             }
@@ -1378,16 +1382,16 @@ bool restore_font_coverage_ledger_json(const nlohmann::json& value)
             const auto response = nlohmann::json::parse(entry.response_json);
             const bool failure = item.at("failure").get<bool>();
             if (entry.request.starts_with(shape_ledger_prefix)) {
-                const auto rest = std::string_view(entry.request).substr(shape_ledger_prefix.size());
+                const auto rest =
+                    std::string_view(entry.request).substr(shape_ledger_prefix.size());
                 const auto sep = rest.rfind(':');
                 if (sep == std::string_view::npos)
                     return false;
                 const auto key = rest.substr(0, sep);
                 const auto bytes_text = rest.substr(sep + 1);
                 std::size_t text_bytes = 0;
-                const auto [ptr, ec] =
-                    std::from_chars(bytes_text.data(), bytes_text.data() + bytes_text.size(),
-                                    text_bytes);
+                const auto [ptr, ec] = std::from_chars(
+                    bytes_text.data(), bytes_text.data() + bytes_text.size(), text_bytes);
                 shape_bytes += entry.request.size() + entry.response_json.size();
                 if (failure || entry.exit_code != 0 || !item.at("fingerprints").empty() ||
                     !valid_xxh3_revision(key) || ec != std::errc{} ||
@@ -1415,20 +1419,22 @@ bool restore_font_coverage_ledger_json(const nlohmann::json& value)
                     gaps.emplace_back(gap, count);
                 }
                 const auto last_used = shape_ledger_limit - shapes.size();
-                if (!shapes.emplace(std::string(key),
-                                    RetainedShape{std::move(gaps), last_used, text_bytes})
+                if (!shapes
+                         .emplace(std::string(key),
+                                  RetainedShape{std::move(gaps), last_used, text_bytes})
                          .second)
                     return false;
                 continue;
             }
             // Reject retired full-request or legacy versioned prefixes atomically.
             const bool valid_key =
-                failure ? (entry.request.starts_with(failure_ledger_prefix) &&
-                           valid_xxh3_revision(
-                               std::string_view(entry.request).substr(failure_ledger_prefix.size())))
-                        : (entry.request.starts_with(locale_ledger_prefix) &&
-                           valid_xxh3_revision(
-                               std::string_view(entry.request).substr(locale_ledger_prefix.size())));
+                failure
+                    ? (entry.request.starts_with(failure_ledger_prefix) &&
+                       valid_xxh3_revision(
+                           std::string_view(entry.request).substr(failure_ledger_prefix.size())))
+                    : (entry.request.starts_with(locale_ledger_prefix) &&
+                       valid_xxh3_revision(
+                           std::string_view(entry.request).substr(locale_ledger_prefix.size())));
             if (!valid_key)
                 return false;
             const auto& diagnostics = failure ? response.at("diagnostics") : response;
@@ -1504,8 +1510,8 @@ nlohmann::json validate_font_coverage_structured(
         std::vector<FontCoverageFingerprint> fingerprints;
         fingerprints.reserve(logical_paths.size());
         for (const auto& logical_path : logical_paths)
-            fingerprints.push_back(font_coverage_fingerprint(
-                file_source, logical_path, observed_project_revisions, &proofs));
+            fingerprints.push_back(font_coverage_fingerprint(file_source, logical_path,
+                                                             observed_project_revisions, &proofs));
         return fingerprints;
     };
 
@@ -1526,8 +1532,7 @@ nlohmann::json validate_font_coverage_structured(
         locale_fingerprints.push_back(locale.locale_fingerprint.empty()
                                           ? compute_locale_fingerprint_impl(locale)
                                           : locale.locale_fingerprint);
-    const auto failure_key =
-        compute_failure_cache_key(root_string, {}, {}, locale_fingerprints);
+    const auto failure_key = compute_failure_cache_key(root_string, {}, {}, locale_fingerprints);
     if (whole_proven) {
         std::scoped_lock lock(font_coverage_cache_mutex);
         if (!font_coverage_failures.empty()) {
@@ -1562,12 +1567,11 @@ nlohmann::json validate_font_coverage_structured(
                                        source.logical_path) ||
                     source.logical_path == noveltea::kSystemFontAsset)
                     item.fingerprints.push_back(source);
-            item.eligible = std::all_of(item.fingerprints.begin(), item.fingerprints.end(),
-                                        [](const auto& font) {
-                                            return font.error.empty() &&
-                                                   !font.source_identity.empty() &&
-                                                   !font.exact_content_revision.empty();
-                                        });
+            item.eligible = std::all_of(
+                item.fingerprints.begin(), item.fingerprints.end(), [](const auto& font) {
+                    return font.error.empty() && !font.source_identity.empty() &&
+                           !font.exact_content_revision.empty();
+                });
             if (item.eligible) {
                 for (const auto& cached : font_coverage_cache)
                     if (cached.request == item.key && cached.fingerprints == item.fingerprints) {

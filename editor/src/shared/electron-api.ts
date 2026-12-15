@@ -553,7 +553,6 @@ import type {
   SaveProjectEditorMetadataResponse,
   PackageExportResponse,
   PackagePreviewResponse,
-  PlaybackReportResponse,
   SaveProjectResponse,
   ShaderCompileOptions,
   ShaderCompileResponse,

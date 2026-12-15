@@ -45,6 +45,23 @@ remains limited to non-morph lanes. Neither changes the preview clock.
 `motion-track-timeline.test.tsx` verifies the required morph selector,
 scalar values, additive mode and rejection of a conflicting node selector.
 
+#806 adds Model Asset and Stage layered audition controls (O), including
+clip add/remove, playback policy, layer masks, fades, sparse morph weights,
+and visibility overrides. Asset audition updates only focused preview state;
+Stage audition sends revision-qualified disposable preview requests. The
+shared Stage `ModelPlaybackFields` also edits authored initial clips and
+sparse morph/visibility overrides through the parent Stage-owned semantic
+command (S). Numeric inputs retain raw text until valid blur (F); selectors,
+checkboxes and explicit add/remove actions pass sparse updates to their
+owner. Character Model profile, Pose, Expression, Appearance, Gesture, Idle,
+and automatic animation controls in `ModelCharacterFields` use the parent
+Character record's manual-save edit path (S), with local selection/name
+drafts and numeric blur validation (F). Profile preview selection remains
+disposable (O), never an authored default selection. Evidence:
+`model-asset-inspector.test.tsx`, `stage-editor.test.tsx`, and
+`character-editor.test.tsx` cover the focused audition, native owner edits,
+and Character profile/automatic animation boundaries.
+
 #800/#804 extend the Model Asset binding draft with per-channel Image and
 Material selectors (O until the existing revision-checked Apply command).
 The Model Stage import default-light checkbox is a local review option (O);

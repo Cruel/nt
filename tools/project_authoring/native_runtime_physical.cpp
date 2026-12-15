@@ -295,7 +295,8 @@ void prepare_runtime_models(Json& artifact, const Json& project, const Json& rev
                     id, WorkingRuntimeModelCache::Entry{source_path, hashes, physical_files});
             }
         }
-        if (physical_files.empty() || package_path != physical_files.front().at("packagePath"))
+        if (physical_files.empty() ||
+            package_path != physical_files.front().at("packagePath").get<std::string>())
             throw PreparationError("model.staging_path", owner,
                                    "Compiled Model path does not match prepared artifact path.");
         for (auto physical : physical_files) {
