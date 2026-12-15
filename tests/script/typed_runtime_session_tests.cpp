@@ -8713,7 +8713,7 @@ TEST_CASE("Gameplay Lua humanoid commands validate, save and restore raw Model i
                                 "humanoid-commands"));
     REQUIRE(dispatch_settled(*fixture.session, core::AdvanceTimeInput{}).diagnostics.empty());
     const auto& playback = playback_at(*fixture.session, "left");
-    const auto external = playback.find_clip(0, 7, id<core::AssetId>("model-motion"));
+    const auto external = playback.find_clip(0, 7, core::AssetId::create("model-motion").value());
     REQUIRE(external);
     CHECK(playback.time(*external) == .5);
     CHECK(playback.expression_weights().at("happy") == .75);
@@ -9066,7 +9066,7 @@ TEST_CASE("Scene humanoid commands reconstruct external playback through rollbac
     REQUIRE(saved.gaze);
     CHECK(std::holds_alternative<core::ModelWorldPointTarget>(*saved.gaze));
     REQUIRE(saved.ik.size() == 1);
-    CHECK(saved.entries.back().request.clip_asset == id<core::AssetId>("model-motion"));
+    CHECK(saved.entries.back().request.clip_asset == core::AssetId::create("model-motion").value());
     const auto slot = core::TypedSaveSlotId::manual(1);
     check(dispatch_settled(*fixture.session, core::SaveRuntimeInput{slot}));
     check(dispatch_settled(*fixture.session, core::ContinueInput{}));
@@ -9076,8 +9076,8 @@ TEST_CASE("Scene humanoid commands reconstruct external playback through rollbac
     REQUIRE(terminal.gaze);
     CHECK(std::holds_alternative<core::ModelGazeNone>(*terminal.gaze));
     CHECK(terminal.ik.empty());
-    const auto clip =
-        playback_at(*fixture.session, "left").find_clip(0, 7, id<core::AssetId>("model-motion"));
+    const auto clip = playback_at(*fixture.session, "left")
+                          .find_clip(0, 7, core::AssetId::create("model-motion").value());
     REQUIRE(clip);
     CHECK(playback_at(*fixture.session, "left").time(*clip) == 2.0);
     check(dispatch_settled(*fixture.session, core::ContinueInput{}));
@@ -9219,7 +9219,7 @@ TEST_CASE("Dialogue Model cues share foreground arbitration and atomically cross
     REQUIRE(left.gaze());
     CHECK(std::holds_alternative<core::ModelGazeNone>(*left.gaze()));
     REQUIRE(left.ik().size() == 1);
-    const auto clip = left.find_clip(0, 7, id<core::AssetId>("model-motion"));
+    const auto clip = left.find_clip(0, 7, core::AssetId::create("model-motion").value());
     REQUIRE(clip);
     CHECK(left.time(*clip) == 2.0);
     const auto settled = left.save_snapshot();
