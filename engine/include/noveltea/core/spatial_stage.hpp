@@ -1154,10 +1154,10 @@ evaluate_sampled_model_pose(const Model& model, StageOccurrenceId occurrence,
                             const std::map<std::uint32_t, TransformOverride>& disposable = {},
                             bool visual = false, const ModelPoseTargetContext* targets = nullptr,
                             ModelHumanoidChannels* humanoid = nullptr);
-[[nodiscard]] DiagnosticResult<ModelMorphPose>
-evaluate_sampled_model_morphs(const Model& model, StageOccurrenceId occurrence,
-                              const StageEvaluationSamples& samples, bool visual = false,
-                              const ModelHumanoidChannels* humanoid = nullptr);
+[[nodiscard]] DiagnosticResult<ModelMorphPose> evaluate_sampled_model_morphs(
+    const Model& model, StageOccurrenceId occurrence, const StageEvaluationSamples& samples,
+    bool visual = false, const ModelHumanoidChannels* humanoid = nullptr,
+    std::map<std::uint32_t, ModelMaterialExpressionSample>* materials = nullptr);
 
 [[nodiscard]] Result<std::vector<EvaluatedStageNode>, Diagnostics>
 evaluate_stage(const MountedStage& stage, const StageDesiredState& desired,

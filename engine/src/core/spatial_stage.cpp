@@ -3757,7 +3757,7 @@ evaluate_world_output(const MountedStage& stage, const StageOutputSnapshot& outp
                 std::map<std::uint32_t, Mat4> local_poses;
                 std::map<std::uint32_t, PreparedModelBounds> visual_bounds;
                 const PreparedModel* prepared_model = nullptr;
-                const ModelPoseInputs* pose_inputs = nullptr;
+                std::map<std::uint32_t, ModelMaterialExpressionSample> visual_materials;
                 std::map<std::uint32_t, std::shared_ptr<const std::vector<Mat4>>> skin_palettes;
                 std::set<std::uint32_t> hidden_model_nodes;
                 ModelMorphPose visual_morphs;
@@ -3767,7 +3767,6 @@ evaluate_world_output(const MountedStage& stage, const StageOutputSnapshot& outp
                         return fail<WorldStageOutputFrame>("model.pose_invalid",
                                                            "Missing Model pose inputs.");
                     const auto& source = *input->second;
-                    pose_inputs = &source;
                     prepared_model = source.model.get();
                     ModelPoseTargetContext targets;
                     targets.visual_model_to_world = *world;
@@ -3926,8 +3925,8 @@ evaluate_world_output(const MountedStage& stage, const StageOutputSnapshot& outp
                             return Result::failure({evaluated.error()});
                         visual_pose = std::move(evaluated).value();
                     }
-                    auto morphs = evaluate_sampled_model_morphs(*model, node.occurrence, samples,
-                                                                true, &gaze_channels);
+                    auto morphs = evaluate_sampled_model_morphs(
+                        *model, node.occurrence, samples, true, &gaze_channels, &visual_materials);
                     if (!morphs)
                         return Result::failure({morphs.error()});
                     visual_morphs = std::move(morphs).value();
@@ -3991,9 +3990,9 @@ evaluate_world_output(const MountedStage& stage, const StageOutputSnapshot& outp
                     if (prepared_model) {
                         const auto& prepared_node = prepared_model->nodes[part.node];
                         const auto& primitives = prepared_model->meshes[part.mesh].primitives;
-                        if (pose_inputs && part.primitive < primitives.size() &&
+                        if (part.primitive < primitives.size() &&
                             primitives[part.primitive].material) {
-                            const auto& samples_by_slot = pose_inputs->material_expressions;
+                            const auto& samples_by_slot = visual_materials;
                             const auto sample =
                                 samples_by_slot.find(*primitives[part.primitive].material);
                             if (sample != samples_by_slot.end())
@@ -4765,13 +4764,17 @@ DiagnosticResult<std::shared_ptr<const ModelPoseInputs>> sample_model_pose_input
 DiagnosticResult<ModelMorphPose>
 evaluate_sampled_model_morphs(const Model& model, StageOccurrenceId occurrence,
                               const StageEvaluationSamples& samples, bool visual,
-                              const ModelHumanoidChannels* humanoid)
+                              const ModelHumanoidChannels* humanoid,
+                              std::map<std::uint32_t, ModelMaterialExpressionSample>* materials)
 {
     using R = DiagnosticResult<ModelMorphPose>;
     const auto found = samples.model_pose_inputs.find(occurrence);
     if (found == samples.model_pose_inputs.end() || !found->second)
         return R::failure({"model.pose_invalid", "Missing Model morph pose inputs."});
     const auto& input = *found->second;
+    if (materials)
+        *materials = visual ? input.material_expressions
+                            : std::map<std::uint32_t, ModelMaterialExpressionSample>{};
     auto pose = input.morph_defaults;
     for (auto& [channel, weight] : pose) {
         if (!std::isfinite(weight))
@@ -4865,6 +4868,14 @@ evaluate_sampled_model_morphs(const Model& model, StageOccurrenceId occurrence,
                 for (const auto& [name, weight] : humanoid->expressions)
                     desired.insert_or_assign(name, weight);
             const auto expressions = vrm::evaluate_expressions(*input.model->vrm, desired);
+            if (materials) {
+                auto sampled = vrm::sample_expression_materials(*input.model, expressions);
+                if (!sampled)
+                    return R::failure(
+                        {"model.invalid_expression", "Invalid VRM material expression sample."});
+                for (auto& [slot, value] : *sampled)
+                    materials->insert_or_assign(slot, std::move(value));
+            }
             for (const auto& [channel, delta] : expressions.morphs)
                 if (const auto current = pose.find(channel); current != pose.end())
                     current->second = std::clamp(current->second + delta, -4.f, 4.f);

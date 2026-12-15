@@ -178,6 +178,83 @@ ExpressionResult evaluate_expressions(const PreparedVrm& vrm, const ExpressionWe
     return result;
 }
 
+std::optional<std::map<std::uint32_t, ModelMaterialExpressionSample>>
+sample_expression_materials(const PreparedModel& model, const ExpressionResult& expressions)
+{
+    std::map<std::uint32_t, ModelMaterialExpressionSample> result;
+    const auto rgba = [](Vec3 v) { return std::array<float, 4>{v.x, v.y, v.z, 1.f}; };
+    for (const auto& weighted : expressions.colors) {
+        const auto& bind = *weighted.bind;
+        if (bind.material >= model.materials.size())
+            return std::nullopt;
+        const auto& material = model.materials[bind.material];
+        std::array<float, 4> base;
+        switch (bind.type) {
+        case ModelExpressionColor::Color:
+            base = material.base_color;
+            break;
+        case ModelExpressionColor::EmissionColor:
+            base = {material.emissive_factor[0], material.emissive_factor[1],
+                    material.emissive_factor[2], 1.f};
+            break;
+        case ModelExpressionColor::ShadeColor:
+        case ModelExpressionColor::MatcapColor:
+        case ModelExpressionColor::RimColor:
+        case ModelExpressionColor::OutlineColor:
+            if (!material.mtoon)
+                continue;
+            if (bind.type == ModelExpressionColor::ShadeColor)
+                base = rgba(material.mtoon->shade_color);
+            else if (bind.type == ModelExpressionColor::MatcapColor)
+                base = rgba(material.mtoon->matcap_factor);
+            else if (bind.type == ModelExpressionColor::RimColor)
+                base = rgba(material.mtoon->parametric_rim_color);
+            else
+                base = rgba(material.mtoon->outline_color);
+            break;
+        default:
+            return std::nullopt;
+        }
+        auto& value = result[bind.material].colors[static_cast<std::size_t>(bind.type)];
+        if (!value)
+            value = base;
+        const auto count = bind.type == ModelExpressionColor::Color ? 4u : 3u;
+        for (std::size_t i = 0; i < count; ++i) {
+            (*value)[i] += (bind.target_value[i] - base[i]) * weighted.weight;
+            if (!std::isfinite((*value)[i]))
+                return std::nullopt;
+        }
+    }
+    for (const auto& weighted : expressions.textures) {
+        const auto& bind = *weighted.bind;
+        if (bind.material >= model.materials.size())
+            return std::nullopt;
+        const auto slot =
+            model.materials[bind.material].base_color_texture.value_or(PreparedModelTextureSlot{});
+        const std::array<float, 4> base{slot.offset[0], slot.offset[1], slot.scale[0],
+                                        slot.scale[1]};
+        const std::array<float, 4> target{bind.offset.x, bind.offset.y, bind.scale.x, bind.scale.y};
+        auto& value = result[bind.material].uv_transform;
+        if (!value)
+            value = base;
+        for (std::size_t i = 0; i < base.size(); ++i) {
+            (*value)[i] += (target[i] - base[i]) * weighted.weight;
+            if (!std::isfinite((*value)[i]))
+                return std::nullopt;
+        }
+    }
+    // Color factors cannot become negative. Preserve HDR emission, while
+    // normalized color factors and alpha stay within their physical range.
+    for (auto& [slot, sample] : result)
+        for (std::size_t i = 0; i < sample.colors.size(); ++i)
+            if (auto& color = sample.colors[i]; color)
+                for (auto& component : *color)
+                    component = i == static_cast<std::size_t>(ModelExpressionColor::EmissionColor)
+                                    ? std::max(0.f, component)
+                                    : std::clamp(component, 0.f, 1.f);
+    return result;
+}
+
 std::optional<LookAtResult> evaluate_look_at(const PreparedVrm& vrm, const Mat4& head,
                                              Quaternion head_orientation, Vec3 target)
 {

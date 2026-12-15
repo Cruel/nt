@@ -290,6 +290,52 @@ TEST_CASE("VRM expression groups and all preset and material bind types are inde
     CHECK(result.weights.at("blink") == 1);
 }
 
+TEST_CASE("VRM material binds share expression arbitration and immutable slot bases", "[vrm-core]")
+{
+    PreparedModel model;
+    auto& vrm = model.vrm.emplace();
+    model.materials.resize(2);
+    auto& material = model.materials[1];
+    material.base_color = {.2f, .4f, .6f, .8f};
+    material.emissive_factor = {0, .2f, .4f};
+    material.base_color_texture = PreparedModelTextureSlot{0};
+    material.base_color_texture->offset = {.1f, .2f};
+    material.base_color_texture->scale = {2, 3};
+    material.mtoon.emplace().shade_color = {.2f, .4f, .6f};
+    auto& happy = vrm.expressions["happy"];
+    happy.color_binds = {{1, ModelExpressionColor::Color, {.6f, .8f, .2f, .4f}},
+                         {1, ModelExpressionColor::EmissionColor, {2, .6f, 0, 0}},
+                         {1, ModelExpressionColor::ShadeColor, {.6f, .8f, .2f, 0}}};
+    happy.texture_binds = {{1, {4, 5}, {.5f, .6f}}};
+    auto& angry = vrm.expressions["angry"];
+    angry.color_binds = {{1, ModelExpressionColor::Color, {0, 0, 1, 1}}};
+    auto& blink = vrm.expressions["blink"];
+    blink.is_binary = true;
+    blink.texture_binds = {{1, {100, 100}, {10, 10}}};
+    happy.override_blink = ModelExpressionOverride::Block;
+    auto result = sample_expression_materials(
+        model, evaluate_expressions(vrm, {{"happy", .5f}, {"angry", .25f}, {"blink", 1.f}}));
+    REQUIRE(result);
+    REQUIRE(result->size() == 1);
+    const auto& sample = result->at(1);
+    REQUIRE(sample.uv_transform);
+    CHECK((*sample.uv_transform)[0] == Approx(.3f));
+    CHECK((*sample.uv_transform)[1] == Approx(.4f));
+    CHECK((*sample.uv_transform)[2] == Approx(3.f));
+    CHECK((*sample.uv_transform)[3] == Approx(4.f));
+    REQUIRE(sample.colors[0]);
+    CHECK((*sample.colors[0])[0] == Approx(.35f));
+    CHECK((*sample.colors[0])[1] == Approx(.5f));
+    CHECK((*sample.colors[0])[2] == Approx(.5f));
+    CHECK((*sample.colors[0])[3] == Approx(.65f));
+    REQUIRE(sample.colors[1]);
+    CHECK((*sample.colors[1])[0] == Approx(1.f));
+    REQUIRE(sample.colors[2]);
+    CHECK((*sample.colors[2])[0] == Approx(.4f));
+    CHECK(material.base_color == std::array<float, 4>{.2f, .4f, .6f, .8f});
+    REQUIRE(sample_expression_materials(model, evaluate_expressions(vrm, {}))->empty());
+}
+
 TEST_CASE("VRM rotation constraints order dependencies and re-evaluate affected visual poses",
           "[vrm-core]")
 {

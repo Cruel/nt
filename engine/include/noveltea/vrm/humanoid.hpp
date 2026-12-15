@@ -35,6 +35,10 @@ struct ExpressionResult {
 [[nodiscard]] ExpressionResult evaluate_expressions(const core::PreparedVrm& vrm,
                                                     const ExpressionWeights& desired);
 
+// Sum each active bind's delta from the immutable prepared material value.
+[[nodiscard]] std::optional<std::map<std::uint32_t, core::ModelMaterialExpressionSample>>
+sample_expression_materials(const core::PreparedModel& model, const ExpressionResult& expressions);
+
 struct LookAtResult {
     float yaw_degrees = 0;
     float pitch_degrees = 0;
