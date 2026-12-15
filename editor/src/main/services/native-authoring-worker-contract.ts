@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { workingValidationProjectionSchema } from '../../shared/working-validation-worker-contract';
+import { workingValidationOfferSchema } from '../../shared/working-validation-worker-contract';
 import { workingValidationFailureCodeSchema } from './working-validation-error';
 import {
   compositionPreviewInputsSchema,
@@ -646,7 +646,7 @@ export const nativeAuthoringEventSchema = z.discriminatedUnion('type', [
         nativeFocusedWorkingPreparationSchema,
         nativeAuthoringCleanValidationSchema,
         nativeAuthoringWorkingValidationSchema,
-        workingValidationProjectionSchema,
+        workingValidationOfferSchema,
         nativeWorkingDiagnosticLocationsSchema,
         nativeSemanticGraphReplySchema,
         nativeSaveUnitPathsSchema,
@@ -682,6 +682,7 @@ export const nativeAuthoringCommandSchema = z.discriminatedUnion('operation', [
       requestId: z.number().int().positive(),
       operation: z.literal('workingValidationProjection'),
       expectedRevision: z.number().int().nonnegative(),
+      baseProjectionId: z.string().min(1).nullable(),
     })
     .strict(),
   z

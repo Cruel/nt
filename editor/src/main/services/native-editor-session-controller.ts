@@ -54,6 +54,8 @@ import { jsonValuesEqual, type JsonValue } from '../../renderer/project/json-val
 import { nativeAssetContentHashes, verifyNativeSourceBytes } from './native-authoring-source-proof';
 import { classifyProjectValidationDiagnostics } from '../../shared/project-schema/project-diagnostic-projection';
 import { NativeWorkingValidationWorker } from './native-working-validation-worker';
+import { projectFlowPredictionIndexForTooling } from '../../shared/flow-prediction-tooling';
+import { flowPredictionIndexSchema } from '../../shared/project-schema/compiled-project';
 import {
   workingValidationFailureCode,
   workingValidationSourceConflict,
@@ -109,6 +111,17 @@ export class NativeEditorSessionController {
   private readonly workingSourcePublisher: NativeWorkingSourcePublisher;
   private validationWorker: NativeWorkingValidationWorker | null = null;
   private validationSequence = 0;
+  private validationFlight: {
+    sessionId: string;
+    generation: number;
+    workingRevision: number;
+    projectionRevision: number;
+    physicalSequence: number;
+    includePrediction: boolean;
+    immediate: boolean;
+    publish?: (result: NativeProjectValidationResponse) => void;
+    promise?: Promise<NativeProjectValidationResponse>;
+  } | null = null;
   private validationDiagnosticSequence = 0;
   private retainedValidationDiagnostics: {
     projection: WorkingValidationProjection;
@@ -1547,7 +1560,51 @@ export class NativeEditorSessionController {
     fullStages = false,
     projectionRevision = expectedRevision,
     publish?: (result: NativeProjectValidationResponse) => void,
+    includePrediction = false,
   ): Promise<NativeProjectValidationResponse> {
+    if (!this.isAdmitted(projectSessionId))
+      throw new Error('Native Project is not admitted for this editor session.');
+    if (this.working.workingRevision() !== expectedRevision)
+      throw new Error('Stale native validation working revision.');
+    const prior = this.validationFlight;
+    if (
+      prior?.promise &&
+      prior.sessionId === projectSessionId &&
+      prior.generation === this.generation &&
+      prior.workingRevision === expectedRevision &&
+      prior.projectionRevision === projectionRevision &&
+      prior.physicalSequence === this.validationPhysicalSequence &&
+      prior.includePrediction === includePrediction
+    ) {
+      if (fullStages) {
+        prior.immediate = true;
+        this.validationWorker?.prioritizePending();
+      }
+      prior.publish ??= publish;
+      return prior.promise;
+    }
+    const flight: NonNullable<NativeEditorSessionController['validationFlight']> = {
+      sessionId: projectSessionId,
+      generation: this.generation,
+      workingRevision: expectedRevision,
+      projectionRevision,
+      physicalSequence: this.validationPhysicalSequence,
+      includePrediction,
+      immediate: fullStages,
+      publish,
+    };
+    this.validationFlight = flight;
+    flight.promise = this.validateGeneration(flight).finally(() => {
+      if (this.validationFlight === flight) this.validationFlight = null;
+    });
+    return flight.promise;
+  }
+
+  private async validateGeneration(
+    flight: NonNullable<NativeEditorSessionController['validationFlight']>,
+  ): Promise<NativeProjectValidationResponse> {
+    const { sessionId: projectSessionId, includePrediction } = flight;
+    let { workingRevision: expectedRevision, projectionRevision } = flight;
     if (!this.isAdmitted(projectSessionId))
       throw new Error('Native Project is not admitted for this editor session.');
     const generation = this.generation;
@@ -1560,6 +1617,7 @@ export class NativeEditorSessionController {
     let projectionId: string | null = null;
     let semanticValid = false;
     let entrypointConfigured = false;
+    let prediction: NativeProjectValidationResponse['prediction'] = null;
     const current = () =>
       generation === this.generation &&
       this.isAdmitted(projectSessionId) &&
@@ -1601,8 +1659,11 @@ export class NativeEditorSessionController {
         ...(validationStatus === 'complete'
           ? { diagnosticsId: retained?.id ?? String(++this.validationDiagnosticSequence) }
           : {}),
+        ...(includePrediction && validationStatus === 'complete'
+          ? { prediction: success ? prediction : null }
+          : {}),
       };
-      if (current() && validationStatus !== 'superseded') publish?.(response);
+      if (current() && validationStatus !== 'superseded') flight.publish?.(response);
       return response;
     };
     for (let attempt = 0; attempt < 2; attempt++) {
@@ -1696,26 +1757,32 @@ export class NativeEditorSessionController {
         this.validationWorker ??= new NativeWorkingValidationWorker(root, projectSessionId);
         const admission: { projection?: WorkingValidationProjection } = {};
         const downstream = await this.validationWorker
-          .validate(async () => {
-            if (!current()) return null;
-            const projection =
-              reuse?.projection ?? (await this.working.workingValidationProjection!());
-            if (!current() || projection.workingRevision !== expectedRevision) return null;
-            if (
-              !projection.semanticValid ||
-              projection.entrypointConfigured !== entrypointConfigured
-            )
-              throw workingValidationSourceConflict(
-                'Working validation sources changed during projection.',
-              );
-            await this.fenceValidationObservation(physicalSequence, true);
-            if (!current()) return null;
-            projectionId = projection.projectionId;
-            admission.projection = projection;
-            // Expose the detached native projection identity before dispatch.
-            result('pending', validated.diagnostics);
-            return projection;
-          }, fullStages)
+          .validate(
+            async (baseProjectionId) => {
+              if (!current()) return null;
+              const projection = await this.working.workingValidationProjection!(baseProjectionId);
+              if (!current() || projection.workingRevision !== expectedRevision) return null;
+              if (projection.status === 'resync-required') return projection;
+              if (
+                projection.status !== 'ok' ||
+                !projection.semanticValid ||
+                projection.entrypointConfigured !== entrypointConfigured
+              )
+                throw workingValidationSourceConflict(
+                  'Working validation sources changed during projection.',
+                );
+              await this.fenceValidationObservation(physicalSequence, true);
+              if (!current()) return null;
+              const { payload: _payload, ...metadata } = projection;
+              projectionId = metadata.projectionId;
+              admission.projection = metadata;
+              // Expose the detached native projection identity before dispatch.
+              result('pending', validated.diagnostics);
+              return projection;
+            },
+            flight.immediate,
+            includePrediction,
+          )
           .catch(async (error: unknown) => {
             // The detached pipeline can reject a stale physical read before
             // returning findings. Ask the native owner to prove the generation:
@@ -1742,6 +1809,10 @@ export class NativeEditorSessionController {
         const locatedStage1 = reuse?.stage1 ?? newlyLocated;
         await this.fenceValidationObservation(physicalSequence, true);
         if (!current()) return result('superseded', []);
+        if (includePrediction)
+          prediction = projectFlowPredictionIndexForTooling(
+            flowPredictionIndexSchema.nullable().parse(downstream.ack.prediction),
+          );
         const prior = this.retainedValidationDiagnostics;
         if (
           prior?.downstream === downstream.ack.diagnostics &&

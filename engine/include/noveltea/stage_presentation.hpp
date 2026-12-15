@@ -2,6 +2,7 @@
 
 #include "noveltea/core/spatial_stage.hpp"
 #include "noveltea/core/character_automatic_motion.hpp"
+#include "noveltea/core/focused_model_preview.hpp"
 #include "noveltea/core/stage_motion.hpp"
 #include "noveltea/core/runtime_clock.hpp"
 #include "noveltea/core/runtime_presentation_contracts.hpp"
@@ -321,7 +322,7 @@ public:
         SpriteResourceResolver& resources, const core::RuntimePresentationSnapshot& snapshot,
         Size viewport, const Admission& admit = {},
         std::optional<std::uint64_t> sample_time_ms = std::nullopt,
-        std::optional<core::ModelPreviewFadePolicy> model_preview_fades = std::nullopt,
+        std::optional<core::FocusedModelPreviewFadePolicy> model_preview_fades = std::nullopt,
         std::optional<FocusedCharacterAudition> character_audition = std::nullopt);
     void adopt_replacement(StagePresentationBackend& prepared);
     // Focused-only publication: evaluate new authored transforms using the
@@ -470,7 +471,7 @@ private:
     bool m_fixed_sample = false;
     bool m_focused_replacement = false;
     bool m_focused_model_live = false;
-    std::optional<core::ModelPreviewFadePolicy> m_model_preview_fades;
+    std::optional<core::FocusedModelPreviewFadePolicy> m_model_preview_fades;
     std::optional<FocusedCharacterAudition> m_character_audition;
     bool m_character_audition_live = false;
     struct ReactiveEpoch {

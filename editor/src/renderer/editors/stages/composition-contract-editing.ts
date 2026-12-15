@@ -359,6 +359,10 @@ export function bindingTargets(
     if (input.type === 'string') targets.push('text.content');
     if (input.type === 'number') targets.push('text.reveal');
   }
+  if (node.model && input.type === 'number') {
+    for (const binding of project.assets[node.model.asset.$ref.id]?.data.modelBindings ?? [])
+      if (binding.kind === 'morph') targets.push('model.morphWeight.' + binding.bindingKey);
+  }
   if (node.light) {
     const kind = node.light.kind;
     if (input.type === 'boolean') targets.push('light.enabled');

@@ -4,6 +4,7 @@ import type {
   NativeValidationStatus,
   ToolDiagnostic,
 } from '../../shared/editor-tooling';
+import type { FlowPredictionToolingProjection } from '../../shared/flow-prediction-tooling';
 import { jsonValuesEqual } from './json-value';
 import { mergeEditorValidationDiagnostics } from '../diagnostics/validation-diagnostic-merge';
 import { useCommandStore } from '../commands/command-store';
@@ -64,6 +65,9 @@ let checkingTimer: ReturnType<typeof setTimeout> | undefined;
 let generation = 0;
 let version = 0;
 let pending: Promise<NativeValidationStatus> | null = null;
+let predictionConsumers = 0;
+let predictionKey = '';
+let prediction: FlowPredictionToolingProjection | null = null;
 const listeners = new Set<() => void>();
 function notify() {
   version++;
@@ -210,6 +214,8 @@ export function refreshNativeProjectDiagnostics(force = false): Promise<NativeVa
   const key = validationKey(current);
   if (!force && key === requested) return pending ?? Promise.resolve(validationStatus);
   requested = key;
+  predictionKey = '';
+  prediction = null;
   validationStatus = current ? 'pending' : 'superseded';
   stopChecking();
   stage1 = [];
@@ -234,15 +240,25 @@ export function refreshNativeProjectDiagnostics(force = false): Promise<NativeVa
     return Promise.resolve(validationStatus);
   }
   const retained = retainedComplete?.instance === current.instance ? retainedComplete : null;
+  const includePrediction = predictionConsumers > 0;
   pending = Promise.resolve()
     .then(() =>
-      window.noveltea.nativeProjectValidate(
-        current.session,
-        current.revision,
-        force,
-        current.projection,
-        ...(retained ? [retained.id] : []),
-      ),
+      includePrediction
+        ? window.noveltea.nativeProjectValidate(
+            current.session,
+            current.revision,
+            force,
+            current.projection,
+            retained?.id,
+            true,
+          )
+        : window.noveltea.nativeProjectValidate(
+            current.session,
+            current.revision,
+            force,
+            current.projection,
+            ...(retained ? [retained.id] : []),
+          ),
     )
     .then((reply) => {
       if (token !== generation || key !== JSON.stringify(identity())) return 'superseded' as const;
@@ -293,6 +309,10 @@ export function refreshNativeProjectDiagnostics(force = false): Promise<NativeVa
       }
       visibleInstance = current.instance;
       validationStatus = reply.validationStatus;
+      if (includePrediction && reply.validationStatus === 'complete') {
+        predictionKey = key;
+        prediction = reply.prediction ?? null;
+      }
       notify();
       return validationStatus;
     })
@@ -360,4 +380,35 @@ export function useNativeProjectDiagnostics(ownerPath?: string) {
         : current,
     [current, ownerPath],
   );
+}
+
+/** The visible Prediction panel shares the existing admitted validation lane.
+ * Mounting during an active validation waits for it rather than superseding it;
+ * subsequent edits coalesce through the same revision-keyed scheduler. */
+export function useNativeFlowPrediction(): FlowPredictionToolingProjection | null {
+  useNativeProjectDiagnostics();
+  useEffect(() => {
+    predictionConsumers++;
+    let mounted = true;
+    const demand = () => {
+      if (!mounted || !identity() || predictionKey === validationKey()) return;
+      if (pending) {
+        void pending.then(demand);
+        return;
+      }
+      requested = '';
+      void refreshNativeProjectDiagnostics();
+    };
+    demand();
+    return () => {
+      mounted = false;
+      if (--predictionConsumers === 0) {
+        predictionKey = '';
+        prediction = null;
+      }
+    };
+  }, []);
+  return currentNativeValidationStatus() === 'complete' && predictionKey === validationKey()
+    ? prediction
+    : null;
 }

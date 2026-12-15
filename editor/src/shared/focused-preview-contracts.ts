@@ -89,13 +89,37 @@ const spatialPreviewInputsSchema = strict({
   displayPreference: previewDisplayPreferenceSchema,
   sampleTimeMs: z.number().int().nonnegative().max(86_400_000).nullable().default(null),
 });
-export const modelAuditionSchema = strict({
+const modelAuditionLayerSchema = strict({
+  layer: z.number().int().min(0).max(7),
+  clip: z.string().min(1).max(1024),
+  mode: z.enum(['override', 'additive']).optional(),
+  weight: z.number().finite().min(0).max(1).optional(),
+  mask: z.array(z.string().min(1).max(1024)).max(512).optional(),
+  fadeMs: z.number().int().min(0).max(10000).optional(),
+  loopMode: z.enum(['once', 'loop', 'ping-pong']).optional(),
+  rate: z.number().finite().positive().max(64).optional(),
+  paused: z.boolean().optional(),
+});
+const modelAuditionTarget = {
   nodePath: z.array(entityIdSchema).min(1).max(128),
   assetId: entityIdSchema,
   sourceRevision: z.string().regex(/^sha256:[0-9a-f]{64}$/u),
-  clip: z.string().min(1).max(1024),
-});
+};
+export const modelAuditionSchema = z.union([
+  strict({ ...modelAuditionTarget, clip: z.string().min(1).max(1024) }),
+  strict({
+    ...modelAuditionTarget,
+    layers: z
+      .array(
+        modelAuditionLayerSchema.extend({
+          clock: z.enum(['gameplay', 'ambient']).optional(),
+        }),
+      )
+      .max(128),
+  }),
+]);
 export type ModelAudition = z.infer<typeof modelAuditionSchema>;
+export type ModelOccurrenceAuditionLayers = Extract<ModelAudition, { layers: unknown }>['layers'];
 export const stagePreviewInputsSchema = spatialPreviewInputsSchema.extend({
   modelAudition: modelAuditionSchema.optional(),
   hotspotFocus: strict({
@@ -120,23 +144,9 @@ export const modelPreviewInputsSchema = strict({
     .record(z.string().min(1).max(1024), z.boolean())
     .refine((values) => Object.keys(values).length <= 512)
     .optional(),
-  layers: z
-    .array(
-      strict({
-        layer: z.number().int().min(0).max(7),
-        clip: z.string().min(1).max(1024),
-        mode: z.enum(['override', 'additive']).optional(),
-        weight: z.number().finite().min(0).max(1).optional(),
-        mask: z.array(z.string().min(1).max(1024)).max(512).optional(),
-        fadeMs: z.number().int().min(0).max(10000).optional(),
-        loopMode: z.enum(['once', 'loop', 'ping-pong']).optional(),
-        rate: z.number().finite().positive().max(64).optional(),
-        paused: z.boolean().optional(),
-      }),
-    )
-    .max(128)
-    .optional(),
+  layers: z.array(modelAuditionLayerSchema).max(128).optional(),
 });
+export type ModelPreviewInputs = z.infer<typeof modelPreviewInputsSchema>;
 export const materialPreviewInputsSchema = spatialPreviewInputsSchema.extend({
   shape: z.enum(['cube', 'plane']).default('cube'),
 });

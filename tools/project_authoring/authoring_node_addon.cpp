@@ -7,6 +7,7 @@
 #include <jsoncons/json.hpp>
 
 #include <cstdint>
+#include <cstring>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
@@ -718,15 +719,40 @@ napi_value call(napi_env env, napi_callback_info info)
             return js_string(env, working_validation_json(*session.project,
                                                           static_cast<std::uint64_t>(revision)));
         }
-        if (name == "workingValidationProjection" || name == "locateWorkingDiagnostics") {
-            if (argc != (name == "workingValidationProjection" ? 2 : 4))
+        if (name == "workingValidationGeneration" || name == "locateWorkingDiagnostics") {
+            if (argc != (name == "workingValidationGeneration" ? 3 : 4))
                 throw std::runtime_error("Invalid working validation operation arguments.");
             std::int64_t revision = -1;
             if (napi_get_value_int64(env, argv[1], &revision) != napi_ok || revision < 0)
                 throw std::runtime_error("Invalid working validation revision.");
-            if (name == "workingValidationProjection")
-                return js_string(env, session.project->working_validation_projection(
-                                          static_cast<std::uint64_t>(revision)));
+            if (name == "workingValidationGeneration") {
+                napi_valuetype type;
+                if (napi_typeof(env, argv[2], &type) != napi_ok ||
+                    (type != napi_null && type != napi_string))
+                    throw std::runtime_error("Invalid acknowledged working generation.");
+                const auto base = type == napi_string
+                                      ? std::optional<std::string>(string_arg(env, argv[2]))
+                                      : std::nullopt;
+                if (base && base->empty())
+                    throw std::runtime_error("Invalid acknowledged working generation.");
+                const auto offer = session.project->working_validation_generation(
+                    static_cast<std::uint64_t>(revision),
+                    base ? std::optional<std::string_view>(*base) : std::nullopt);
+                napi_value reply, array_buffer, payload;
+                void* storage = nullptr;
+                if (napi_create_object(env, &reply) != napi_ok ||
+                    napi_create_arraybuffer(env, offer.payload.size(), &storage, &array_buffer) !=
+                        napi_ok ||
+                    napi_create_typedarray(env, napi_uint8_array, offer.payload.size(),
+                                           array_buffer, 0, &payload) != napi_ok)
+                    throw std::runtime_error("Cannot allocate native generation payload.");
+                std::memcpy(storage, offer.payload.data(), offer.payload.size());
+                if (napi_set_named_property(env, reply, "metadata",
+                                            js_string(env, offer.metadata)) != napi_ok ||
+                    napi_set_named_property(env, reply, "payload", payload) != napi_ok)
+                    throw std::runtime_error("Cannot return native generation payload.");
+                return reply;
+            }
             const auto projection_id = string_arg(env, argv[2]);
             const auto input = Json::parse(string_arg(env, argv[3]));
             if (!input.is_array())
@@ -1501,7 +1527,7 @@ napi_value initialize(napi_env env, napi_value exports)
                                     "validateClean",
                                     "validateWorking",
                                     "validateWorkingDetached",
-                                    "workingValidationProjection",
+                                    "workingValidationGeneration",
                                     "locateWorkingDiagnostics",
                                     "observe",
                                     "inspect",

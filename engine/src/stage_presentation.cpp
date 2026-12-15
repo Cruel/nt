@@ -717,7 +717,13 @@ StagePresentationBackend::prepare(std::shared_ptr<const core::StageSnapshot> sna
                                 "model.pose_invalid",
                                 "Model playback pose could not be evaluated.");
                     } else if (m_focused_replacement && !node.transient &&
-                               (!model->initial_clips.empty() || m_model_preview_fades)) {
+                               (!model->initial_clips.empty() ||
+                                (m_model_preview_fades &&
+                                 (!m_model_preview_fades->target ||
+                                  *m_model_preview_fades->target == node.key.address)))) {
+                        const bool audition = m_model_preview_fades &&
+                                              (!m_model_preview_fades->target ||
+                                               *m_model_preview_fades->target == node.key.address);
                         core::ModelPlayback initial;
                         const auto catalog = model->effective_playback_catalog();
                         for (const auto& request : model->initial_clips) {
@@ -730,7 +736,7 @@ StagePresentationBackend::prepare(std::shared_ptr<const core::StageSnapshot> sna
                                 "model.pose_invalid", "Initial preview Model pose is unavailable.");
                         RealizedStageFrame::FocusedModelPlayback preview{
                             node.key, std::move(initial), std::nullopt, std::nullopt};
-                        if (m_model_preview_fades) {
+                        if (audition) {
                             preview.audition_initial = preview.base;
                             preview.audition_selection = model->occurrence;
                         }
@@ -790,11 +796,13 @@ StagePresentationBackend::prepare(std::shared_ptr<const core::StageSnapshot> sna
                                             retained.insert(existing_entry->first);
                                             continue;
                                         }
-                                        const auto fade = m_model_preview_fades->find(
+                                        const auto fade = m_model_preview_fades->layers.find(
                                             {request.layer, request.clip});
                                         auto started = playback.play(
                                             catalog, request, true,
-                                            fade == m_model_preview_fades->end() ? 0 : fade->second,
+                                            fade == m_model_preview_fades->layers.end()
+                                                ? 0
+                                                : fade->second,
                                             &source);
                                         if (!started)
                                             return Result::failure({started.error()});
@@ -1854,7 +1862,7 @@ core::Result<std::unique_ptr<StagePresentationBackend>, core::Diagnostics>
 StagePresentationBackend::prepare_replacement(
     SpriteResourceResolver& resources, const core::RuntimePresentationSnapshot& snapshot,
     Size viewport, const Admission& admit, std::optional<std::uint64_t> sample_time_ms,
-    std::optional<core::ModelPreviewFadePolicy> model_preview_fades,
+    std::optional<core::FocusedModelPreviewFadePolicy> model_preview_fades,
     std::optional<FocusedCharacterAudition> character_audition)
 {
     using Result = core::Result<std::unique_ptr<StagePresentationBackend>, core::Diagnostics>;

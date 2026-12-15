@@ -768,10 +768,9 @@ RuntimeBuild load_runtime(const std::filesystem::path& root, bool force = false,
             profile["stripShaderSources"] = false;
         }
         const nlohmann::json source_revisions = admitted.at("sourceRevisions");
-        const auto compiled = compile_native_compiled_project(
-            admitted.at("project"), &source_revisions,
-            pinned_controller_source_reader(root, source_revisions),
-            pinned_model_attachment_lowerer(admitted.at("project"), root, source_revisions));
+        const auto compiled = tooling::compile_pinned_runtime_semantics(
+            admitted.at("project"), source_revisions, admitted.at("materialEffectiveInputs"),
+            profile, root);
         auto prepared = prepare_native_runtime_artifact(
             admitted.at("project"), compiled, admitted.at("referencedAssetIds"), profile,
             admitted.at("materialEffectiveInputs"), root_text);
@@ -821,6 +820,9 @@ RuntimeBuild load_runtime(const std::filesystem::path& root, bool force = false,
         if (!runtime_source_current(root_text, result.source_generation, allow_pinned_snapshot))
             return fail("WORKSPACE_REVISION_CONFLICT", "Runtime sources changed after publication.",
                         5);
+    } catch (const tooling::RuntimeSemanticShaderFailure& error) {
+        result.diagnostics = error.diagnostics();
+        return fail("native.runtime.physical", "Native runtime physical preparation failed.", 4);
     } catch (const std::exception& error) {
         return fail("native.runtime.preparation", error.what(), 4);
     }
@@ -3686,11 +3688,9 @@ int run(const std::vector<std::string>& argv)
                             {"code", "WORKSPACE_REVISION_CONFLICT"},
                             {"error", "Platform source generation changed before compilation."}};
                     const nlohmann::json source_revisions = admitted.at("sourceRevisions");
-                    const auto compiled = compile_native_compiled_project(
-                        admitted.at("project"), &source_revisions,
-                        pinned_controller_source_reader(selected, source_revisions),
-                        pinned_model_attachment_lowerer(admitted.at("project"), selected,
-                                                        source_revisions));
+                    const auto compiled = tooling::compile_pinned_runtime_semantics(
+                        admitted.at("project"), source_revisions,
+                        admitted.at("materialEffectiveInputs"), runtime_profile, selected);
                     auto prepared = prepare_native_runtime_artifact(
                         admitted.at("project"), compiled, admitted.at("referencedAssetIds"),
                         runtime_profile, admitted.at("materialEffectiveInputs"), root_text);
@@ -3743,6 +3743,13 @@ int run(const std::vector<std::string>& argv)
                     return {{"ok", true},
                             {"artifact", artifact},
                             {"diagnostics", written.value("diagnostics", Json::array())}};
+                } catch (const tooling::RuntimeSemanticShaderFailure& error) {
+                    return {
+                        {"ok", false},
+                        {"code", "native.runtime.physical"},
+                        {"error", std::string("Platform physical runtime preparation failed. ") +
+                                      error.what()},
+                        {"diagnostics", error.diagnostics()}};
                 } catch (const std::exception& error) {
                     return {{"ok", false},
                             {"code", "native.platform.preparation"},

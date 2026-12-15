@@ -28,6 +28,16 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import { DerivedPreviewPane } from '@/preview/DerivedPreviewPane';
+import { createCharacterProfile, switchCharacterProfileKind } from '@/project/character-operations';
+import {
+  BlinkTimingFields,
+  ModelCharacterProfileFields,
+  ModelExpressionFields,
+  ModelAppearanceFields,
+  ModelGestureFields,
+  ModelIdleFields,
+  useModelCharacterInspections,
+} from './ModelCharacterFields';
 import { useEntityUsagesStore } from '@/project/entity-usages-store';
 import {
   ownerLocalPropertyReferences,
@@ -46,7 +56,7 @@ import {
   type ScrollViewState,
   type WorkbenchTabStatePayload,
 } from '@/workbench/workbench-tab-state';
-import { useMemo, useRef } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import type { Visual } from '../../../shared/project-schema/authoring-animations';
 import {
   resolveArchetypeConfiguration,
@@ -57,11 +67,12 @@ import {
   characterAssetRef,
   characterIdleKindValues,
   defaultCharacterData,
-  isLayeredCharacter,
   parseCharacterData,
   presentationClockValues,
-  type LayeredCharacterData as CharacterData,
+  type CharacterData,
   type CharacterData as AnyCharacterData,
+  type Model3dProfileData,
+  type CharacterPresentationProfileData as AnyProfile,
   type CharacterIdleData,
   type CharacterLayerCompositionData,
   type CharacterLayerOverrideData,
@@ -232,11 +243,13 @@ function profileForPreview(data: CharacterData) {
   );
 }
 
-function poseForPreview(data: CharacterData) {
-  const profile = profileForPreview(data);
+function poseForPreview(profile: AnyProfile | null, poseId?: string) {
   if (!profile) return null;
   return (
-    profile.poses.find((pose) => pose.id === profile.defaultPoseId) ?? profile.poses[0] ?? null
+    profile.poses.find((pose) => pose.id === (poseId ?? profile.defaultPoseId)) ??
+    profile.poses.find((pose) => pose.id === profile.defaultPoseId) ??
+    profile.poses[0] ??
+    null
   );
 }
 
@@ -308,6 +321,25 @@ export function CharacterEditor({ tab }: WorkbenchEditorProps) {
     idles: idlesDraft.value as CharacterData['idles'],
     gestures: gesturesDraft.value as typeof acknowledgedData.gestures,
   };
+  const inspections = useModelCharacterInspections(draftData.profiles);
+  const [newModelAsset, setNewModelAsset] = useState('');
+  const [newProfileKind, setNewProfileKind] = useState<'layered-2d' | 'model-3d'>('layered-2d');
+  const [previewSelection, setPreviewSelection] = useState<{
+    characterId?: string;
+    profileId?: string;
+    poseId?: string;
+    expressionId?: string;
+    appearanceId?: string;
+    idleId?: string;
+    gestureId?: string;
+    speechPreviewLevel?: number;
+  }>({});
+  const modelAssets = Object.entries(project?.assets ?? {})
+    .filter(([, asset]) => asset.data.kind === 'model')
+    .map(([id, asset]) => ({ id, label: asset.label }));
+  const modelAssetId = modelAssets.some((asset) => asset.id === newModelAsset)
+    ? newModelAsset
+    : modelAssets[0]?.id;
   const imageAssets = project
     ? Object.entries(project.assets)
         .filter(([, asset]) => parseAssetData(asset.data)?.kind === 'image')
@@ -357,14 +389,10 @@ export function CharacterEditor({ tab }: WorkbenchEditorProps) {
 
   if (!characterId || !record || !project)
     return <div className="p-4 text-sm text-muted-foreground">Character record not found.</div>;
-  if (!isLayeredCharacter(draftData))
-    return (
-      <div className="p-4 text-sm text-muted-foreground">
-        Model Character profiles are edited in the source view until the 3D Character workbench is
-        available.
-      </div>
-    );
   const data = draftData;
+  const layeredProfiles = data.profiles.filter((profile) => profile.kind !== 'model-3d');
+  const modelProfiles = data.profiles.filter((profile) => profile.kind === 'model-3d');
+  const layeredProfile = (id: string) => layeredProfiles.find((profile) => profile.id === id);
 
   const activeCharacterId = characterId;
   const activeRecord = record;
@@ -399,9 +427,33 @@ export function CharacterEditor({ tab }: WorkbenchEditorProps) {
     revision,
     data: buildCharacterPreviewDocumentData(activeProject, activeCharacterId),
   };
-  const previewProfile = profileForPreview(data);
-  const previewPose = poseForPreview(data);
-  const previewExpression = expressionForPreview(data);
+  // Preview selection is disposable; only acknowledged profiles/semantic IDs
+  // may be sent to the native focused graph.
+  const selection = previewSelection.characterId === activeCharacterId ? previewSelection : {};
+  const previewProfile =
+    acknowledgedData.profiles.find(
+      (profile) => profile.id === selection.profileId && profile.kind === 'model-3d',
+    ) ?? profileForPreview(acknowledgedData);
+  const previewPose = poseForPreview(previewProfile, selection.poseId);
+  const previewExpression =
+    acknowledgedData.expressions.find((expression) => expression.id === selection.expressionId) ??
+    expressionForPreview(acknowledgedData);
+  const previewAppearance = acknowledgedData.appearances.find(
+    (appearance) =>
+      appearance.id === (selection.appearanceId ?? acknowledgedData.defaults.appearanceId),
+  );
+  const previewIdle = acknowledgedData.idles.find(
+    (idle) => idle.id === (selection.idleId ?? acknowledgedData.defaults.idleId),
+  );
+  const previewGesture = acknowledgedData.gestures.find(
+    (gesture) =>
+      gesture.id === selection.gestureId &&
+      gesture.profiles.some(
+        (mapping) => mapping.profileId === previewProfile?.id && 'clip' in mapping,
+      ),
+  );
+  const setPreview = (patch: Partial<typeof previewSelection>) =>
+    setPreviewSelection({ ...selection, characterId: activeCharacterId, ...patch });
   const previewLayers = resolveCharacterPresentationLayers(data);
 
   function commit(next: CharacterData, label = 'Update character') {
@@ -478,15 +530,27 @@ export function CharacterEditor({ tab }: WorkbenchEditorProps) {
     commit({ ...data, defaults: { ...data.defaults, ...patch } }, 'Update character defaults');
   }
 
-  function replaceProfile(profileId: string, patch: Partial<CharacterPresentationProfileData>) {
-    stageCharacterItem(profilesDraft, data.profiles, profileId, patch);
+  function replaceProfile(
+    profileId: string,
+    patch: Partial<CharacterPresentationProfileData> | Partial<Model3dProfileData>,
+  ) {
+    mutateCharacterItem(
+      profilesDraft,
+      data.profiles,
+      profileId,
+      (profile) => ({ ...profile, ...patch }) as AnyProfile,
+    );
   }
 
   function replacePose(profileId: string, poseId: string, patch: Partial<CharacterPoseData>) {
-    mutateCharacterItem(profilesDraft, data.profiles, profileId, (profile) => ({
-      ...profile,
-      poses: profile.poses.map((pose) => (pose.id === poseId ? { ...pose, ...patch } : pose)),
-    }));
+    mutateCharacterItem(profilesDraft, data.profiles, profileId, (profile) =>
+      profile.kind === 'model-3d'
+        ? profile
+        : {
+            ...profile,
+            poses: profile.poses.map((pose) => (pose.id === poseId ? { ...pose, ...patch } : pose)),
+          },
+    );
   }
 
   function mutatePoseLayer(
@@ -495,19 +559,23 @@ export function CharacterEditor({ tab }: WorkbenchEditorProps) {
     layerId: string,
     mutate: (layer: CharacterLayerCompositionData) => CharacterLayerCompositionData,
   ) {
-    mutateCharacterItem(profilesDraft, data.profiles, profileId, (profile) => ({
-      ...profile,
-      poses: profile.poses.map((pose) =>
-        pose.id === poseId
-          ? {
-              ...pose,
-              layers: pose.layers.map((layer) =>
-                layer.layerId === layerId ? mutate(layer) : layer,
-              ),
-            }
-          : pose,
-      ),
-    }));
+    mutateCharacterItem(profilesDraft, data.profiles, profileId, (profile) =>
+      profile.kind === 'model-3d'
+        ? profile
+        : {
+            ...profile,
+            poses: profile.poses.map((pose) =>
+              pose.id === poseId
+                ? {
+                    ...pose,
+                    layers: pose.layers.map((layer) =>
+                      layer.layerId === layerId ? mutate(layer) : layer,
+                    ),
+                  }
+                : pose,
+            ),
+          },
+    );
   }
 
   function replacePoseLayer(
@@ -524,12 +592,16 @@ export function CharacterEditor({ tab }: WorkbenchEditorProps) {
     clipId: string,
     patch: Partial<CharacterPresentationProfileData['animationClips'][number]>,
   ) {
-    mutateCharacterItem(profilesDraft, data.profiles, profileId, (profile) => ({
-      ...profile,
-      animationClips: profile.animationClips.map((clip) =>
-        clip.id === clipId ? { ...clip, ...patch } : clip,
-      ),
-    }));
+    mutateCharacterItem(profilesDraft, data.profiles, profileId, (profile) =>
+      profile.kind === 'model-3d'
+        ? profile
+        : {
+            ...profile,
+            animationClips: profile.animationClips.map((clip) =>
+              clip.id === clipId ? { ...clip, ...patch } : clip,
+            ),
+          },
+    );
   }
 
   function replaceExpression(expressionId: string, patch: Partial<CharacterExpressionData>) {
@@ -550,7 +622,10 @@ export function CharacterEditor({ tab }: WorkbenchEditorProps) {
     const entries = kind === 'expression' ? data.expressions : data.appearances;
     const entry = entries.find((candidate) => candidate.id === entryId);
     if (!entry) return;
-    const currentProfile = entry.profiles.find((candidate) => candidate.profileId === profileId);
+    const currentProfile = entry.profiles.find(
+      (candidate) => candidate.profileId === profileId && 'layers' in candidate,
+    );
+    if (currentProfile && !('layers' in currentProfile)) return;
     const currentLayer = currentProfile?.layers.find((candidate) => candidate.layerId === layerId);
     const nextLayer = { layerId, ...currentLayer, ...patch };
     const layers = currentProfile
@@ -578,7 +653,7 @@ export function CharacterEditor({ tab }: WorkbenchEditorProps) {
   }
 
   function addAnimationClip(profileId: string) {
-    const profile = data.profiles.find((item) => item.id === profileId);
+    const profile = layeredProfile(profileId);
     if (!profile) return;
     const id = nextUniqueId(
       profile.animationClips.map((clip) => clip.id),
@@ -598,7 +673,7 @@ export function CharacterEditor({ tab }: WorkbenchEditorProps) {
   }
 
   function deleteAnimationClip(profileId: string, clipId: string) {
-    const profile = data.profiles.find((item) => item.id === profileId);
+    const profile = layeredProfile(profileId);
     if (!profile) return;
     const nextProfile = {
       ...profile,
@@ -623,7 +698,12 @@ export function CharacterEditor({ tab }: WorkbenchEditorProps) {
         gestures: data.gestures.map((gesture) => ({
           ...gesture,
           profiles: gesture.profiles.filter(
-            (candidate) => !(candidate.profileId === profileId && candidate.clipId === clipId),
+            (candidate) =>
+              !(
+                candidate.profileId === profileId &&
+                'clipId' in candidate &&
+                candidate.clipId === clipId
+              ),
           ),
         })),
       },
@@ -637,7 +717,7 @@ export function CharacterEditor({ tab }: WorkbenchEditorProps) {
     frameIndex: number,
     patch: Partial<CharacterPresentationProfileData['animationClips'][number]['frames'][number]>,
   ) {
-    const profile = data.profiles.find((item) => item.id === profileId);
+    const profile = layeredProfile(profileId);
     const clip = profile?.animationClips.find((item) => item.id === clipId);
     if (!clip) return;
     replaceAnimationClip(profileId, clipId, {
@@ -654,7 +734,7 @@ export function CharacterEditor({ tab }: WorkbenchEditorProps) {
     layerId: string,
     enabled: boolean,
   ) {
-    const profile = data.profiles.find((item) => item.id === profileId);
+    const profile = layeredProfile(profileId);
     const clip = profile?.animationClips.find((item) => item.id === clipId);
     const frame = clip?.frames[frameIndex];
     if (!frame) return;
@@ -676,7 +756,7 @@ export function CharacterEditor({ tab }: WorkbenchEditorProps) {
       CharacterPresentationProfileData['animationClips'][number]['frames'][number]['layers'][number]
     >,
   ) {
-    const profile = data.profiles.find((item) => item.id === profileId);
+    const profile = layeredProfile(profileId);
     const clip = profile?.animationClips.find((item) => item.id === clipId);
     const frame = clip?.frames[frameIndex];
     if (!frame) return;
@@ -788,33 +868,22 @@ export function CharacterEditor({ tab }: WorkbenchEditorProps) {
     profilesDraft.change(
       toJsonValue([
         ...data.profiles,
-        {
-          id,
-          label: 'Profile',
-          kind: 'layered-2d',
-          layers: [{ id: 'body', label: 'Body', role: 'body' }],
-          defaultPoseId: 'default',
-          animationClips: [],
-          automaticAnimations: { blink: null, speaking: null },
-          poses: [
-            {
-              id: 'default',
-              label: 'Default',
-              layers: [
-                {
-                  layerId: 'body',
-                  visual: null,
-                  materialApplication: null,
-                  offset: { x: 0, y: 0 },
-                  scale: 1,
-                  anchor: { x: 0.5, y: 1 },
-                  visible: true,
-                },
-              ],
-            },
-          ],
-        },
+        createCharacterProfile(id, 'Profile', newProfileKind, modelAssetId),
       ]),
+    );
+  }
+
+  function changeProfileKind(profile: AnyProfile, kind: 'layered-2d' | 'model-3d') {
+    if ((profile.kind ?? 'layered-2d') === kind || (kind === 'model-3d' && !modelAssetId)) return;
+    if (
+      !window.confirm(
+        'Change profile type? Poses, automatic animations, and profile-specific expression, appearance, gesture and idle mappings will be reset.',
+      )
+    )
+      return;
+    commit(
+      switchCharacterProfileKind(data, profile.id, kind, modelAssetId),
+      'Change character profile type',
     );
   }
 
@@ -839,13 +908,21 @@ export function CharacterEditor({ tab }: WorkbenchEditorProps) {
         expressions: data.expressions.map(removeProfileOverrides),
         appearances: data.appearances.map(removeProfileOverrides),
         gestures: data.gestures.map(removeProfileOverrides),
+        idles: data.idles.map((idle) =>
+          idle.profiles
+            ? {
+                ...idle,
+                profiles: idle.profiles.filter((mapping) => mapping.profileId !== profileId),
+              }
+            : idle,
+        ),
       },
       'Delete character presentation profile',
     );
   }
 
   function addLayer(profileId: string) {
-    const profile = data.profiles.find((item) => item.id === profileId);
+    const profile = layeredProfile(profileId);
     if (!profile) return;
     const id = nextUniqueId(
       profile.layers.map((layer) => layer.id),
@@ -872,16 +949,16 @@ export function CharacterEditor({ tab }: WorkbenchEditorProps) {
   }
 
   function deleteLayer(profileId: string, layerId: string) {
-    const profile = data.profiles.find((item) => item.id === profileId);
+    const profile = layeredProfile(profileId);
     if (!profile || profile.layers.length <= 1) return;
     const stripOverrides = <
-      T extends { profiles: Array<{ profileId: string; layers: CharacterLayerOverrideData[] }> },
+      T extends { profiles: Array<{ profileId: string; layers?: CharacterLayerOverrideData[] }> },
     >(
       entry: T,
     ) => ({
       ...entry,
       profiles: entry.profiles.map((candidate) =>
-        candidate.profileId === profileId
+        candidate.profileId === profileId && candidate.layers
           ? { ...candidate, layers: candidate.layers.filter((layer) => layer.layerId !== layerId) }
           : candidate,
       ),
@@ -890,7 +967,7 @@ export function CharacterEditor({ tab }: WorkbenchEditorProps) {
       {
         ...data,
         profiles: data.profiles.map((candidate) =>
-          candidate.id === profileId
+          candidate.id === profileId && candidate.kind !== 'model-3d'
             ? {
                 ...candidate,
                 layers: candidate.layers.filter((layer) => layer.id !== layerId),
@@ -930,7 +1007,7 @@ export function CharacterEditor({ tab }: WorkbenchEditorProps) {
   }
 
   function addPose(profileId: string) {
-    const profile = data.profiles.find((item) => item.id === profileId);
+    const profile = layeredProfile(profileId);
     if (!profile) return;
     const id = nextUniqueId(
       profile.poses.map((pose) => pose.id),
@@ -957,7 +1034,7 @@ export function CharacterEditor({ tab }: WorkbenchEditorProps) {
   }
 
   function deletePose(profileId: string, poseId: string) {
-    const profile = data.profiles.find((item) => item.id === profileId);
+    const profile = layeredProfile(profileId);
     if (!profile) return;
     const remaining = profile.poses.filter((pose) => pose.id !== poseId);
     if (remaining.length === 0) return;
@@ -1411,16 +1488,127 @@ export function CharacterEditor({ tab }: WorkbenchEditorProps) {
                   Each occurrence chooses one profile. Profiles own their ordered layers and poses.
                 </p>
               </div>
-              <Button size="sm" variant="outline" onClick={addProfile}>
-                Add Profile
-              </Button>
+              <div className="space-y-1">
+                <select
+                  aria-label="New profile type"
+                  className="rounded border bg-background p-1 text-xs"
+                  value={newProfileKind}
+                  onChange={(event) =>
+                    setNewProfileKind(event.currentTarget.value as typeof newProfileKind)
+                  }
+                >
+                  <option value="layered-2d">Layered 2D</option>
+                  <option value="model-3d">Model 3D</option>
+                </select>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={addProfile}
+                  disabled={newProfileKind === 'model-3d' && !modelAssetId}
+                >
+                  Add Profile
+                </Button>
+              </div>
             </div>
-            {data.profiles.map((profile, profileIndex) => (
+            {modelAssets.length > 0 && (
+              <label className="block text-xs">
+                Model Asset for new or converted profile
+                <select
+                  className="block w-full rounded border bg-background p-1"
+                  value={modelAssetId}
+                  onChange={(event) => setNewModelAsset(event.currentTarget.value)}
+                >
+                  {modelAssets.map((asset) => (
+                    <option key={asset.id} value={asset.id}>
+                      {asset.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
+            {modelProfiles.map((profile) => (
+              <div
+                key={profile.id}
+                className="space-y-3 rounded border p-3"
+                data-workbench-anchor={`character.profile.${profile.id}`}
+              >
+                <div className="grid gap-2 @3xl:grid-cols-2">
+                  <label className="block text-xs">
+                    ID
+                    <Input value={profile.id} readOnly />
+                  </label>
+                  <label className="block text-xs">
+                    Label
+                    <Input
+                      value={profile.label}
+                      onChange={(event) =>
+                        replaceProfile(profile.id, { label: event.currentTarget.value })
+                      }
+                    />
+                  </label>
+                  <label className="block text-xs">
+                    Profile type
+                    <select
+                      className="block w-full rounded border bg-background p-1"
+                      value="model-3d"
+                      onChange={() => changeProfileKind(profile, 'layered-2d')}
+                    >
+                      <option value="model-3d">Model 3D</option>
+                      <option value="layered-2d">Layered 2D</option>
+                    </select>
+                  </label>
+                  <label className="block text-xs">
+                    Default pose
+                    <select
+                      className="block w-full rounded border bg-background p-1"
+                      value={profile.defaultPoseId}
+                      onChange={(event) =>
+                        replaceProfile(profile.id, { defaultPoseId: event.currentTarget.value })
+                      }
+                    >
+                      {profile.poses.map((pose) => (
+                        <option key={pose.id} value={pose.id}>
+                          {pose.label}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                </div>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={data.profiles.length <= 1}
+                  onClick={() => deleteProfile(profile.id)}
+                >
+                  Delete Profile
+                </Button>
+                <ModelCharacterProfileFields
+                  project={activeProject}
+                  profile={profile}
+                  inspection={inspections[profile.asset.$ref.id]}
+                  onChange={(patch) => replaceProfile(profile.id, patch)}
+                />
+              </div>
+            ))}
+            {layeredProfiles.map((profile, profileIndex) => (
               <div
                 key={profile.id}
                 className="space-y-3 rounded border p-3"
                 data-workbench-anchor={`character.profile.${profile.id || profileIndex}`}
               >
+                <label className="block text-xs">
+                  Profile type
+                  <select
+                    className="block w-full rounded border bg-background p-1"
+                    value="layered-2d"
+                    onChange={() => changeProfileKind(profile, 'model-3d')}
+                  >
+                    <option value="layered-2d">Layered 2D</option>
+                    <option value="model-3d" disabled={!modelAssetId}>
+                      Model 3D
+                    </option>
+                  </select>
+                </label>
                 <div className="grid gap-2 @3xl:grid-cols-[1fr_1fr_1fr_auto]">
                   <div className="space-y-1">
                     <Label>ID</Label>
@@ -1958,36 +2146,16 @@ export function CharacterEditor({ tab }: WorkbenchEditorProps) {
                         }}
                       />
                     </div>
-                    <div className="space-y-1">
-                      <Label>Blink interval (ms)</Label>
-                      <Input
-                        disabled={
-                          !profile.automaticAnimations.blink ||
-                          profile.automaticAnimations.blink.mode === 'random-range'
-                        }
-                        value={
-                          profile.automaticAnimations.blink?.mode === 'random-range'
-                            ? ''
-                            : String(profile.automaticAnimations.blink?.intervalMs ?? 3000)
-                        }
-                        onChange={(event) => {
-                          const blink = profile.automaticAnimations.blink;
-                          if (!blink || blink.mode === 'random-range') return;
+                    {profile.automaticAnimations.blink && (
+                      <BlinkTimingFields
+                        blink={profile.automaticAnimations.blink}
+                        onChange={(blink) =>
                           replaceProfile(profile.id, {
-                            automaticAnimations: {
-                              ...profile.automaticAnimations,
-                              blink: {
-                                ...blink,
-                                intervalMs: Math.max(
-                                  1,
-                                  Math.round(toNumber(event.currentTarget.value, blink.intervalMs)),
-                                ),
-                              },
-                            },
-                          });
-                        }}
+                            automaticAnimations: { ...profile.automaticAnimations, blink },
+                          })
+                        }
                       />
-                    </div>
+                    )}
                   </div>
                   <div className="grid gap-2 @3xl:grid-cols-2">
                     <div className="space-y-1">
@@ -2137,11 +2305,35 @@ export function CharacterEditor({ tab }: WorkbenchEditorProps) {
                     Profile overrides are optional. Missing overrides deliberately fall back to this
                     Character&apos;s default Expression for the selected profile.
                   </div>
-                  {data.profiles.map((profile) => (
+                  {modelProfiles.map((profile) => (
+                    <ModelExpressionFields
+                      key={profile.id}
+                      project={activeProject}
+                      profile={profile}
+                      inspection={inspections[profile.asset.$ref.id]}
+                      value={expression.profiles
+                        .filter((mapping) => !('layers' in mapping))
+                        .find((mapping) => mapping.profileId === profile.id)}
+                      onChange={(mapping) =>
+                        replaceExpression(expression.id, {
+                          profiles: [
+                            ...expression.profiles.filter((item) => item.profileId !== profile.id),
+                            ...(Object.entries(mapping).some(
+                              ([key, value]) => key !== 'profileId' && value !== undefined,
+                            )
+                              ? [mapping]
+                              : []),
+                          ],
+                        })
+                      }
+                    />
+                  ))}
+                  {layeredProfiles.map((profile) => (
                     <div key={profile.id} className="space-y-2 rounded bg-muted/20 p-2">
                       <div className="text-xs font-medium">{profile.label}</div>
                       {profile.layers.map((layer) => {
                         const override = expression.profiles
+                          .filter((candidate) => 'layers' in candidate)
                           .find((candidate) => candidate.profileId === profile.id)
                           ?.layers.find((candidate) => candidate.layerId === layer.id);
                         return (
@@ -2307,11 +2499,35 @@ export function CharacterEditor({ tab }: WorkbenchEditorProps) {
                   />
                 </div>
                 <div className="space-y-2 @3xl:col-span-2">
-                  {data.profiles.map((profile) => (
+                  {modelProfiles.map((profile) => (
+                    <ModelAppearanceFields
+                      key={profile.id}
+                      project={activeProject}
+                      profile={profile}
+                      inspection={inspections[profile.asset.$ref.id]}
+                      value={appearance.profiles
+                        .filter((mapping) => !('layers' in mapping))
+                        .find((mapping) => mapping.profileId === profile.id)}
+                      onChange={(mapping) =>
+                        replaceAppearance(appearance.id, {
+                          profiles: [
+                            ...appearance.profiles.filter((item) => item.profileId !== profile.id),
+                            ...(Object.entries(mapping).some(
+                              ([key, value]) => key !== 'profileId' && value !== undefined,
+                            )
+                              ? [mapping]
+                              : []),
+                          ],
+                        })
+                      }
+                    />
+                  ))}
+                  {layeredProfiles.map((profile) => (
                     <div key={profile.id} className="space-y-2 rounded bg-muted/20 p-2">
                       <div className="text-xs font-medium">{profile.label}</div>
                       {profile.layers.map((layer) => {
                         const override = appearance.profiles
+                          .filter((candidate) => 'layers' in candidate)
                           .find((candidate) => candidate.profileId === profile.id)
                           ?.layers.find((candidate) => candidate.layerId === layer.id);
                         return (
@@ -2491,23 +2707,44 @@ export function CharacterEditor({ tab }: WorkbenchEditorProps) {
                         </div>
                         <div className="space-y-1">
                           <Label>Animation clip</Label>
-                          <Select
-                            value={mapping?.clipId ?? '__none__'}
-                            onValueChange={(value) =>
-                              setGestureProfile(
-                                gesture.id,
-                                profile.id,
-                                value === '__none__' ? null : String(value),
-                              )
-                            }
-                          >
-                            <SelectItem value="__none__">Not available for this profile</SelectItem>
-                            {profile.animationClips.map((clip) => (
-                              <SelectItem key={clip.id} value={clip.id}>
-                                {clip.label} ({clip.id})
+                          {profile.kind === 'model-3d' ? (
+                            <ModelGestureFields
+                              project={activeProject}
+                              profile={profile}
+                              inspection={inspections[profile.asset.$ref.id]}
+                              value={mapping && 'clip' in mapping ? mapping : undefined}
+                              onChange={(next) =>
+                                replaceGesture(gesture.id, {
+                                  profiles: [
+                                    ...gesture.profiles.filter(
+                                      (item) => item.profileId !== profile.id,
+                                    ),
+                                    ...(next ? [next] : []),
+                                  ],
+                                })
+                              }
+                            />
+                          ) : (
+                            <Select
+                              value={mapping && 'clipId' in mapping ? mapping.clipId : '__none__'}
+                              onValueChange={(value) =>
+                                setGestureProfile(
+                                  gesture.id,
+                                  profile.id,
+                                  value === '__none__' ? null : String(value),
+                                )
+                              }
+                            >
+                              <SelectItem value="__none__">
+                                Not available for this profile
                               </SelectItem>
-                            ))}
-                          </Select>
+                              {profile.animationClips.map((clip) => (
+                                <SelectItem key={clip.id} value={clip.id}>
+                                  {clip.label} ({clip.id})
+                                </SelectItem>
+                              ))}
+                            </Select>
+                          )}
                         </div>
                       </div>
                       {mapping ? (
@@ -2747,19 +2984,149 @@ export function CharacterEditor({ tab }: WorkbenchEditorProps) {
                     Delete
                   </Button>
                 </div>
+                {modelProfiles.map((profile) => (
+                  <div key={profile.id} className="@3xl:col-span-2 @7xl:col-span-6">
+                    <ModelIdleFields
+                      project={activeProject}
+                      profile={profile}
+                      inspection={inspections[profile.asset.$ref.id]}
+                      value={idle.profiles?.find((mapping) => mapping.profileId === profile.id)}
+                      onChange={(mapping) =>
+                        replaceIdle(idle.id, {
+                          profiles: [
+                            ...(idle.profiles ?? []).filter(
+                              (item) => item.profileId !== profile.id,
+                            ),
+                            ...(mapping ? [mapping] : []),
+                          ],
+                        })
+                      }
+                    />
+                  </div>
+                ))}
               </div>
             ))}
           </section>
         </div>
 
         <aside className="rounded border bg-muted/20 p-4" data-workbench-anchor="character.preview">
+          {acknowledgedData.profiles.some((profile) => profile.kind === 'model-3d') && (
+            <label className="mb-2 block text-xs">
+              Preview profile
+              <select
+                className="block w-full rounded border bg-background p-1"
+                value={selection.profileId ?? ''}
+                onChange={(event) =>
+                  setPreviewSelection({
+                    characterId: activeCharacterId,
+                    profileId: event.currentTarget.value || undefined,
+                  })
+                }
+              >
+                <option value="">Character default</option>
+                {acknowledgedData.profiles
+                  .filter((profile) => profile.kind === 'model-3d')
+                  .map((profile) => (
+                    <option key={profile.id} value={profile.id}>
+                      {profile.label}
+                    </option>
+                  ))}
+              </select>
+            </label>
+          )}
           <div className="h-72 overflow-hidden rounded border bg-background">
-            <DerivedPreviewPane
-              ownerTabId={tab.id}
-              previewMode="character"
-              previewDocument={previewDocument}
-            />
+            {previewProfile?.kind === 'model-3d' && previewPose && previewExpression ? (
+              <DerivedPreviewPane
+                ownerTabId={tab.id}
+                previewMode="character"
+                root={{ kind: 'character-preview', recordId: activeCharacterId }}
+                inputs={{
+                  characterId: activeCharacterId,
+                  profileId: previewProfile.id,
+                  poseId: previewPose.id,
+                  expressionId: previewExpression.id,
+                  appearanceId: previewAppearance?.id,
+                  idleId: previewIdle?.id,
+                  gestureId: previewGesture?.id,
+                  speechPreviewLevel: selection.speechPreviewLevel,
+                  sampleTimeMs: null,
+                }}
+              />
+            ) : (
+              <DerivedPreviewPane
+                ownerTabId={tab.id}
+                previewMode="character"
+                previewDocument={previewDocument}
+              />
+            )}
           </div>
+          {previewProfile?.kind === 'model-3d' && (
+            <div className="mt-2 space-y-2">
+              {(
+                [
+                  ['Preview pose', 'poseId', previewPose?.id, previewProfile.poses],
+                  [
+                    'Preview expression',
+                    'expressionId',
+                    previewExpression?.id,
+                    acknowledgedData.expressions,
+                  ],
+                  [
+                    'Preview appearance',
+                    'appearanceId',
+                    previewAppearance?.id,
+                    acknowledgedData.appearances,
+                  ],
+                  ['Preview idle', 'idleId', previewIdle?.id, acknowledgedData.idles],
+                  [
+                    'Preview gesture',
+                    'gestureId',
+                    previewGesture?.id,
+                    acknowledgedData.gestures.filter((gesture) =>
+                      gesture.profiles.some(
+                        (mapping) => mapping.profileId === previewProfile.id && 'clip' in mapping,
+                      ),
+                    ),
+                  ],
+                ] as const
+              ).map(([label, field, value, options]) => (
+                <label key={field} className="block text-xs">
+                  {label}
+                  <select
+                    className="block w-full rounded border bg-background p-1"
+                    value={value ?? ''}
+                    onChange={(event) =>
+                      setPreview({ [field]: event.currentTarget.value || undefined })
+                    }
+                  >
+                    <option value="">{field === 'gestureId' ? '—' : 'Character default'}</option>
+                    {options.map((item) => (
+                      <option key={item.id} value={item.id}>
+                        {item.label}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              ))}
+              <label className="block text-xs">
+                Speech preview level
+                <input
+                  className="block w-full"
+                  type="range"
+                  min={0}
+                  max={1}
+                  step={0.01}
+                  value={selection.speechPreviewLevel ?? 0}
+                  onChange={(event) =>
+                    setPreview({ speechPreviewLevel: event.currentTarget.valueAsNumber })
+                  }
+                />
+              </label>
+              <Button size="sm" variant="outline" onClick={() => setPreviewSelection({})}>
+                Reset preview
+              </Button>
+            </div>
+          )}
           <div className="mt-3 space-y-2 text-xs text-muted-foreground">
             <div>
               <span className="font-medium text-foreground">Profile:</span>{' '}
@@ -2775,18 +3142,21 @@ export function CharacterEditor({ tab }: WorkbenchEditorProps) {
             </div>
             <div>
               <span className="font-medium text-foreground">Appearance:</span>{' '}
-              {data.defaults.appearanceId ?? 'None'}
+              {previewProfile?.kind === 'model-3d'
+                ? (previewAppearance?.label ?? 'None')
+                : (data.defaults.appearanceId ?? 'None')}
             </div>
-            {previewLayers.map((layer) => (
-              <div key={layer.id}>
-                <span className="font-medium text-foreground">{layer.id}:</span>{' '}
-                {layer.visible
-                  ? layer.visual
-                    ? visualValue(layer.visual)
-                    : 'No visual'
-                  : 'Hidden'}
-              </div>
-            ))}
+            {previewProfile?.kind !== 'model-3d' &&
+              previewLayers.map((layer) => (
+                <div key={layer.id}>
+                  <span className="font-medium text-foreground">{layer.id}:</span>{' '}
+                  {layer.visible
+                    ? layer.visual
+                      ? visualValue(layer.visual)
+                      : 'No visual'
+                    : 'Hidden'}
+                </div>
+              ))}
           </div>
           <div className="mt-3 overflow-hidden font-mono text-[10px] text-muted-foreground">
             revision {revision.slice(0, 80)}

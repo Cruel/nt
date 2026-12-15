@@ -85,6 +85,14 @@ const model = modelAssetInspectionSchema.parse({
       { name: 'Grain', mimeType: 'image/png', hasAlpha: false, dependency: null, byteSize: 100 },
     ],
     dependencies: [],
+    meshes: [
+      {
+        morphTargets: [
+          { name: 'Smile', defaultWeight: 0.2, sparseDeltaCount: 12 },
+          { name: '', defaultWeight: 0, sparseDeltaCount: 0 },
+        ],
+      },
+    ],
     bindings: [{ bindingKey: 'door' }],
   },
 }).model!;
@@ -116,6 +124,71 @@ function project() {
 }
 
 describe('Model Binding authoring', () => {
+  it('creates and explicitly renames a morph binding in separate undoable edits', () => {
+    const document = project();
+    const initial = createInitialCommandBusState(toJsonValue(document));
+    const binding: ModelBinding = { kind: 'morph', bindingKey: 'smile', target: { name: 'Smile' } };
+    const data = parseAssetData(document.assets.cabinet!.data)!;
+    const created = executeCommand(initial, {
+      type: 'project.applyPatch',
+      payload: modelBindingPatch('cabinet', data, 'smile', binding),
+    });
+    expect(created.ok).toBe(true);
+    const renamed = executeCommand(created.state, {
+      type: 'project.applyPatch',
+      payload: modelBindingPatch(
+        'cabinet',
+        { ...data, modelBindings: [...(data.modelBindings ?? []), binding] },
+        'smile',
+        { ...binding, bindingKey: 'expression-smile' },
+      ),
+    });
+    expect(renamed.ok).toBe(true);
+    const undone = undoCommand(renamed.state);
+    expect(undone.document).toEqual(created.document);
+    expect(redoCommand(undone.state).document).toEqual(renamed.document);
+    expect(undoCommand(undone.state).document).toEqual(initial.document);
+  });
+  it('offers portable named morphs and revision-pinned ordinal repair with stable keys', () => {
+    const targets = modelBindingTargets(model);
+    const named = targets.find((target) => target.id === 'morph:name:Smile')!;
+    const ordinal = targets.find((target) => target.id === 'morph:0:1')!;
+    expect(bindingForTarget(named, 'mouth', newRevision)).toEqual({
+      kind: 'morph',
+      bindingKey: 'mouth',
+      target: { name: 'Smile' },
+    });
+    const before: ModelBinding = {
+      kind: 'morph',
+      bindingKey: 'mouth',
+      target: { mesh: 0, ordinal: 0 },
+      sourceRevision: oldRevision,
+    };
+    const after = bindingForTarget(ordinal, 'mouth', newRevision);
+    expect(after).toEqual({
+      kind: 'morph',
+      bindingKey: 'mouth',
+      target: { mesh: 0, ordinal: 1 },
+      sourceRevision: newRevision,
+    });
+    const document = project();
+    document.assets.cabinet!.data.modelBindings = [before];
+    const initial = createInitialCommandBusState(toJsonValue(document));
+    const result = executeCommand(initial, {
+      type: 'project.applyPatch',
+      payload: modelBindingPatch(
+        'cabinet',
+        parseAssetData(document.assets.cabinet!.data)!,
+        'mouth',
+        after,
+      ),
+    });
+    expect(result.ok).toBe(true);
+    expect(undoCommand(result.state).state.document).toEqual(initial.document);
+    expect(redoCommand(undoCommand(result.state).state).state.document).toEqual(
+      result.state.document,
+    );
+  });
   it('uses sibling-scoped selectors and pins duplicates and unnamed targets only', () => {
     const targets = modelBindingTargets(model);
     expect(

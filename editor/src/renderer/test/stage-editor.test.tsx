@@ -33,6 +33,7 @@ const host = vi.hoisted(() => ({
   finish: vi.fn().mockResolvedValue(undefined),
   clear: vi.fn().mockResolvedValue(undefined),
   sample: vi.fn().mockResolvedValue(undefined),
+  inputs: null as unknown,
   deferApply: false,
   publish: null as (() => void) | null,
   fail: null as ((message: string) => void) | null,
@@ -61,17 +62,20 @@ vi.mock('@/preview/DerivedPreviewPane', () => {
   return {
     DerivedPreviewPane: ({
       root,
+      inputs,
       onLease,
       onFocusedDocumentApplied,
       onFocusedDocumentFailure,
       prepareOverlayRetirement,
     }: {
       root?: { recordId: string };
+      inputs?: unknown;
       onLease?: (lease: PreviewHostLease) => void;
       onFocusedDocumentApplied?: (result: AppliedPreviewDocumentResult) => void;
       onFocusedDocumentFailure?: (message: string) => void;
       prepareOverlayRetirement?: (revision: number) => StageOverlayRetirement | undefined;
     }) => {
+      host.inputs = inputs;
       const project = useProjectStore((state) => state.projectInstanceId);
       const revision = useProjectStore((state) => state.projectRevision);
       useEffect(() => {
@@ -817,6 +821,147 @@ describe('Stage editor viewport command boundary', () => {
     }
   });
 
+  it('authors morph weights, visibility and layers through Stage-owned history', async () => {
+    const project = createAuthoringProject();
+    project.assets.hero = {
+      id: 'hero',
+      label: 'Hero',
+      data: {
+        kind: 'model',
+        source: { type: 'project-file', path: 'assets/hero.glb' },
+        aliases: [],
+        imageMetadata: null,
+        modelBindings: [{ kind: 'morph', bindingKey: 'smile', target: { name: 'Smile' } }],
+      },
+    };
+    project.stages.hall = {
+      id: 'hall',
+      label: 'Hall',
+      data: {
+        kind: 'stage',
+        space: 'world-3d',
+        nodes: [{ id: 'sprite', model: { asset: { $ref: { collection: 'assets', id: 'hero' } } } }],
+      },
+    };
+    admitNativeRendererCommandFixture(project);
+    Object.defineProperty(window.noveltea, 'nativeProjectInspectModelAsset', {
+      configurable: true,
+      writable: true,
+      value: vi.fn(async () => ({
+        ok: true,
+        diagnostics: [],
+        model: {
+          sourceRevision: 'sha256:' + 'a'.repeat(64),
+          defaultScene: 0,
+          scenes: [{ name: 'Scene', roots: [0] }],
+          nodes: [
+            {
+              name: 'Head',
+              children: [],
+              mesh: 0,
+              textureMaterials: [],
+              camera: null,
+              decomposable: true,
+            },
+          ],
+          meshes: [{ morphTargets: [{ name: 'Smile', defaultWeight: 0, sparseDeltaCount: 3 }] }],
+          clips: [
+            {
+              name: 'Face',
+              durationSeconds: 1,
+              channels: [],
+              morphChannels: [{ mesh: 0, target: 0, interpolation: 'linear', keyCount: 2 }],
+            },
+            {
+              name: 'Idle',
+              durationSeconds: 1,
+              channels: [{ node: 0, path: 'rotation', interpolation: 'linear', keyCount: 2 }],
+            },
+          ],
+          cameras: [],
+          materials: [],
+          images: [],
+          dependencies: [],
+          bindings: [],
+        },
+      })),
+    });
+    try {
+      render(<StageEditor tab={tab} />);
+      fireEvent.click(screen.getByRole('button', { name: 'sprite' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
+      const read = () =>
+        useProjectStore.getState().admittedProject!.stages.hall!.data.nodes[0]!.model!;
+      const initial = structuredClone(read());
+      const choose = async (label: string, value: string) => {
+        await waitFor(() => expect(screen.getByLabelText(label)).toBeEnabled());
+        fireEvent.change(screen.getByLabelText(label), { target: { value } });
+      };
+      await choose('Add morph', 'smile');
+      await waitFor(() => expect(read().morphWeights).toEqual({ smile: 0 }));
+      await waitFor(() => expect(screen.getByLabelText('smile')).toBeEnabled());
+      fireEvent.change(screen.getByLabelText('smile'), { target: { value: '0.75' } });
+      fireEvent.blur(screen.getByLabelText('smile'));
+      await waitFor(() => expect(read().morphWeights).toEqual({ smile: 0.75 }));
+      await choose('Add visibility override', 'Head');
+      await waitFor(() => expect(read().nodeVisibility).toEqual({ Head: false }));
+      await choose('Add initial clip', 'Idle');
+      await waitFor(() => expect(read().clips).toEqual([{ clip: 'Idle' }]));
+      await choose('Add initial clip', 'Face');
+      await waitFor(() =>
+        expect(read().clips).toEqual([{ clip: 'Idle' }, { clip: 'Face', layer: 1 }]),
+      );
+      const face = within(screen.getByRole('group', { name: 'Face' }));
+      await waitFor(() => expect(face.getByLabelText('Blend mode')).toBeEnabled());
+      fireEvent.change(face.getByLabelText('Blend mode'), { target: { value: 'additive' } });
+      await waitFor(() => expect(read().clips?.[1]?.mode).toBe('additive'));
+      const final = structuredClone(read());
+      for (let i = 0; i < 6; i++)
+        await act(async () => expect((await useCommandStore.getState().undoAsync()).ok).toBe(true));
+      expect(read()).toEqual(initial);
+      for (let i = 0; i < 6; i++)
+        await act(async () => expect((await useCommandStore.getState().redoAsync()).ok).toBe(true));
+      expect(read()).toEqual(final);
+      const historyBeforeAudition = useCommandStore.getState().history.entries.length;
+      fireEvent.click(screen.getByRole('button', { name: 'Audition layers' }));
+      await waitFor(() =>
+        expect(host.inputs).toMatchObject({
+          modelAudition: {
+            nodePath: ['sprite'],
+            assetId: 'hero',
+            layers: [
+              { clip: 'Idle', layer: 0 },
+              { clip: 'Face', layer: 1, mode: 'additive' },
+            ],
+          },
+        }),
+      );
+      const audition = within(screen.getByRole('group', { name: 'Audition controls' }));
+      const auditionFace = within(audition.getByRole('group', { name: 'Face' }));
+      const fade = auditionFace.getByLabelText('Fade (ms)');
+      fireEvent.change(fade, { target: { value: '250' } });
+      fireEvent.blur(fade);
+      await waitFor(() =>
+        expect(host.inputs).toMatchObject({
+          modelAudition: { layers: [{ clip: 'Idle' }, { clip: 'Face', fadeMs: 250 }] },
+        }),
+      );
+      fireEvent.change(auditionFace.getByLabelText('Clips'), { target: { value: 'Idle' } });
+      await waitFor(() =>
+        expect(host.inputs).toMatchObject({
+          modelAudition: { layers: [{ clip: 'Idle' }, { clip: 'Idle', fadeMs: 250, layer: 1 }] },
+        }),
+      );
+      expect(read()).toEqual(final);
+      expect(useCommandStore.getState().history.entries).toHaveLength(historyBeforeAudition);
+      fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
+      expect(host.inputs).not.toHaveProperty('modelAudition');
+      expect(read()).toEqual(final);
+    } finally {
+      Reflect.deleteProperty(window.noveltea, 'nativeProjectInspectModelAsset');
+    }
+  });
+
   it('attaches a Model and promotes its root transform as one undoable command', async () => {
     const project = createAuthoringProject();
     project.assets.cabinet = {
@@ -1025,6 +1170,35 @@ describe('Stage editor viewport command boundary', () => {
     );
     await act(async () => expect((await useCommandStore.getState().undoAsync()).ok).toBe(true));
     expect(root()).toMatchObject({ property: 'lightColor' });
+  });
+
+  it('authors a logical morph Motion Track lane and additive blend through history', async () => {
+    render(<StageEditor tab={tab} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Add track' }));
+    const read = () =>
+      useProjectStore.getState().admittedProject!.stages.hall!.data.motionTracks![0]!;
+    await waitFor(() => expect(screen.getByLabelText('Model morph binding or name')).toBeEnabled());
+    const selector = screen.getByLabelText('Model morph binding or name');
+    fireEvent.change(selector, { target: { value: 'smile' } });
+    fireEvent.blur(selector);
+    await waitFor(() =>
+      expect(read().root).toMatchObject({
+        property: 'model-morph-weight',
+        modelMorph: 'smile',
+        frames: [{ timeMs: 0, value: 0 }],
+      }),
+    );
+    await act(async () => expect((await useCommandStore.getState().undoAsync()).ok).toBe(true));
+    expect(read().root).toMatchObject({ property: 'position' });
+    await act(async () => expect((await useCommandStore.getState().redoAsync()).ok).toBe(true));
+    expect(read().root).toMatchObject({ property: 'model-morph-weight', modelMorph: 'smile' });
+    await waitFor(() => expect(screen.getByLabelText('Blend')).toBeEnabled());
+    fireEvent.change(screen.getByLabelText('Blend'), { target: { value: 'additive' } });
+    await waitFor(() => expect(read().blend).toBe('additive'));
+    await act(async () => expect((await useCommandStore.getState().undoAsync()).ok).toBe(true));
+    expect(read().blend ?? 'replace').toBe('replace');
+    await act(async () => expect((await useCommandStore.getState().redoAsync()).ok).toBe(true));
+    expect(read().blend).toBe('additive');
   });
 
   it('commits a pointer retime once, cancels Escape and superseded drafts, and supports redo', async () => {

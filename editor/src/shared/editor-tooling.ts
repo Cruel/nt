@@ -91,6 +91,7 @@ export interface NativeProjectValidationResponse extends ValidationResponse {
   validationStatus: NativeValidationStatus;
   diagnosticsId?: string;
   diagnosticsUnchanged?: true;
+  prediction?: import('./flow-prediction-tooling').FlowPredictionToolingProjection | null;
 }
 
 export interface PlaybackTestSummary {

@@ -150,6 +150,7 @@ const api: NovelTeaElectronApi = {
     fullStages,
     projectionRevision,
     knownDiagnosticsId,
+    includePrediction,
   ) =>
     invokeGuarded(
       IPC_CHANNELS.NATIVE_PROJECT_VALIDATE,
@@ -158,6 +159,7 @@ const api: NovelTeaElectronApi = {
       fullStages ?? false,
       projectionRevision,
       knownDiagnosticsId,
+      includePrediction,
     ),
   onNativeProjectValidation: (callback) => {
     const listener = (

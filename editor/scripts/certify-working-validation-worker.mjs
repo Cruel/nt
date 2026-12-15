@@ -16,9 +16,10 @@ import {
 import {
   WORKING_VALIDATION_MAX_REQUEST_BYTES,
   WORKING_VALIDATION_MAX_RESPONSE_BYTES,
+  WORKING_VALIDATION_REQUEST_CONTINUATION,
   workingValidationAckSchema,
-  workingValidationProjectionSchema,
-  workingValidationRequest,
+  workingValidationOfferSchema,
+  workingValidationRequestParts,
   workingValidationRequestSchema,
 } from '../src/shared/working-validation-worker-contract.ts';
 
@@ -29,12 +30,43 @@ assert.ok(cli && addonPath && fixture, 'Expected CLI, addon, and Project fixture
 const require = createRequire(import.meta.url);
 const native = require(addonPath);
 const args = ['__editor-native', 'working-validation-worker'];
+const capture = (handle, revision, baseProjectionId) => {
+  const offer = native.workingValidationGeneration(handle, revision, baseProjectionId);
+  return workingValidationOfferSchema.parse({
+    ...JSON.parse(offer.metadata),
+    payload: offer.payload,
+  });
+};
+const changes = (offer) => JSON.parse(Buffer.from(offer.payload).toString());
+// Test-only decoded requests allow intentional contract corruption below.
+// Production and the measurement harness never decode the payload.
+const workingValidationRequest = (id, target, base, counters, diagnosticsId) => {
+  assert.equal(target.baseProjectionId, base?.projectionId ?? null);
+  assert.equal(target.status, 'ok');
+  return JSON.parse(
+    Buffer.concat(workingValidationRequestParts(id, target, counters, diagnosticsId)),
+  );
+};
+const pointer = (domain, path) =>
+  '/' + domain + '/' + path.replaceAll('~', '~0').replaceAll('/', '~1');
 const frame = (request) => {
   const body = Buffer.from(JSON.stringify(workingValidationRequestSchema.parse(request)));
-  const header = Buffer.alloc(4);
-  header.writeUInt32BE(body.length);
-  return Buffer.concat([header, body]);
+  return frames(body);
 };
+
+function frames(body, chunkSize = WORKING_VALIDATION_MAX_REQUEST_BYTES) {
+  const chunks = [];
+  for (let offset = 0; offset < body.length;) {
+    const size = Math.min(chunkSize, body.length - offset);
+    const header = Buffer.alloc(4);
+    offset += size;
+    header.writeUInt32BE(
+      size + (offset < body.length ? WORKING_VALIDATION_REQUEST_CONTINUATION : 0),
+    );
+    chunks.push(header, body.subarray(offset - size, offset));
+  }
+  return Buffer.concat(chunks);
+}
 
 async function* responses(stdout) {
   let buffered = Buffer.alloc(0);
@@ -65,10 +97,9 @@ let child;
 try {
   handle = native.open(root);
   const snapshot = () => JSON.parse(native.snapshot(handle));
-  const projection = () =>
-    workingValidationProjectionSchema.parse(
-      JSON.parse(native.workingValidationProjection(handle, snapshot().workingRevision)),
-    );
+  let acknowledged = null;
+  const projection = (base = acknowledged) =>
+    capture(handle, snapshot().workingRevision, base?.projectionId ?? null);
   const patch = (patches) => {
     const result = JSON.parse(
       native.patch(handle, snapshot().workingRevision, JSON.stringify(patches)),
@@ -111,7 +142,11 @@ try {
   let stderr = '';
   child.stderr.on('data', (chunk) => (stderr += chunk));
   const send = async (request, split = false) => {
-    const bytes = frame(request);
+    // Exercise the actual worker's continuation parser as well as arbitrary
+    // pipe fragmentation. A UTF-8 character may straddle frame boundaries.
+    const bytes = split
+      ? frames(Buffer.from(JSON.stringify(workingValidationRequestSchema.parse(request))), 127)
+      : frame(request);
     if (split) {
       child.stdin.write(bytes.subarray(0, 2));
       await new Promise((resolve) => setImmediate(resolve));
@@ -121,6 +156,9 @@ try {
     } else child.stdin.write(bytes);
     const { value, done } = await reply.next();
     assert.equal(done, false, stderr);
+    if (request.type === 'validate' && value.status === 'ok')
+      acknowledged = { projectionId: value.acknowledgedProjectionId };
+    if (value.status === 'error') acknowledged = null;
     return value;
   };
   assert.equal(
@@ -139,20 +177,29 @@ try {
   assert.equal(cold.status, 'ok', JSON.stringify(cold));
   assert.deepEqual(cold.diagnostics, []);
   assert.equal(cold.acknowledgedProjectionId, initial.projectionId);
-  const warm = await send(workingValidationRequest('warm', initial, initial, true));
+  const unchanged = projection();
+  assert.deepEqual(changes(unchanged), { replacements: {}, removals: [] });
+  assert.equal(cold.prediction, undefined, 'Undemanded validation must not transfer prediction');
+  const warm = await send({
+    ...workingValidationRequest('warm', unchanged, initial, true),
+    includePrediction: true,
+  });
   assert.equal(warm.status, 'ok');
   assert.deepEqual(warm.diagnostics, cold.diagnostics);
+  assert.ok(warm.prediction, 'Demanded admitted prediction must come from native compilation');
   if (process.env.NOVELTEA_REQUIRE_WORK_COUNTERS)
     assert.ok(warm.work, 'Missing warm work counters');
   if (warm.work) {
     assert.equal(warm.work.spatialCompilerReuses, 1);
+    assert.equal(warm.work.semanticCompilations, 0);
+    assert.equal(warm.work.semanticCompilationReuses, 1);
     assert.equal(warm.work.fontCoverageRuns, 0);
     assert.equal(warm.work.shaderCompileRuns, 0);
     assert.equal(warm.work.portableSourceReuses, 1);
     assert.equal(warm.work.noticeValidationRuns, 0);
     assert.equal(warm.work.dropMaskInspections, 0);
   }
-  const mismatched = workingValidationRequest('wrong-base', initial, initial, true);
+  const mismatched = workingValidationRequest('wrong-base', unchanged, initial, true);
   mismatched.baseProjectionId = 'not-acknowledged';
   const rejected = await send(mismatched);
   assert.equal(rejected.status, 'resync-required');
@@ -162,7 +209,12 @@ try {
   patch([{ operation: 'replace', path: '/rooms/unrelated/label', value: 'Unsaved label' }]);
   const dirty = projection();
   assert.notEqual(dirty.projectionId, initial.projectionId);
-  assert.match(dirty.domains.overlays.data['records/rooms/unrelated.yaml'], /Unsaved label/);
+  assert.match(
+    changes(dirty).replacements[pointer('overlays', 'records/rooms/unrelated.yaml')],
+    /Unsaved label/,
+  );
+  assert.ok(changes(dirty).replacements['/project/rooms/unrelated']);
+  assert.ok(!changes(dirty).replacements['/project/rooms/start']);
   const label = await send(workingValidationRequest('label', dirty, initial, true));
   assert.equal(label.status, 'ok', JSON.stringify(label));
   assert.deepEqual(label.diagnostics, []);
@@ -189,7 +241,83 @@ try {
   assert.equal(located[0].sourcePath, 'project:/records/rooms/unrelated.yaml');
   assert.equal(located[0].line, 2);
   assert.equal(await readFile(room, 'utf8'), saved);
-  const full = await send(workingValidationRequest('full-resync', dirty, null, true));
+  // Test catalog lowering is independently demand-driven. A change to an
+  // enabled Test step cannot invalidate the admitted gameplay or prediction.
+  const demand = async (id, base) => {
+    const target = projection();
+    const reply = await send({
+      ...workingValidationRequest(id, target, base, true),
+      includePrediction: true,
+      includeTestCatalog: true,
+    });
+    assert.equal(reply.status, 'ok', JSON.stringify(reply));
+    assert.deepEqual(reply.prediction, warm.prediction);
+    if (reply.work) assert.equal(reply.work.semanticCompilations, 0, id);
+    return { target, reply };
+  };
+  const catalog = await demand('first-test-catalog', dirty);
+  assert.equal(catalog.reply.testCatalog.schema, 'noveltea.runtime-test-catalog');
+  if (catalog.reply.work) assert.equal(catalog.reply.work.testCatalogCompilations, 1);
+  patch([{ operation: 'replace', path: '/tests/probe-smoke/data/steps/0/enabled', value: false }]);
+  const changedTest = await demand('test-only-edit', catalog.target);
+  assert.notDeepEqual(changedTest.reply.testCatalog, catalog.reply.testCatalog);
+  if (changedTest.reply.work) assert.equal(changedTest.reply.work.testCatalogCompilations, 1);
+  const savedTest = JSON.parse(
+    native.saveOwners(
+      handle,
+      snapshot().workingRevision,
+      JSON.stringify(['tests/probe-smoke']),
+      false,
+      'keep',
+    ),
+  );
+  assert.equal(savedTest.accepted, true, JSON.stringify(savedTest));
+  const equivalentSave = await demand('equivalent-test-save', changedTest.target);
+  assert.deepEqual(equivalentSave.reply.testCatalog, changedTest.reply.testCatalog);
+  if (equivalentSave.reply.work) assert.equal(equivalentSave.reply.work.testCatalogCompilations, 0);
+  patch([
+    {
+      operation: 'add',
+      path: '/editor/tags/records/probe',
+      value: { name: 'Probe', color: '#112233' },
+    },
+  ]);
+  const metadata = await demand('editor-metadata-only', equivalentSave.target);
+  assert.deepEqual(metadata.reply.testCatalog, equivalentSave.reply.testCatalog);
+  if (metadata.reply.work) assert.equal(metadata.reply.work.testCatalogCompilations, 0);
+  const dataPath = path.join(root, 'assets/data/probe.txt');
+  await writeFile(dataPath, (await readFile(dataPath, 'utf8')) + '\nChanged runtime data.\n');
+  const data = await demand('unrelated-physical-data', metadata.target);
+  assert.deepEqual(data.reply.testCatalog, metadata.reply.testCatalog);
+  if (data.reply.work) assert.equal(data.reply.work.testCatalogCompilations, 0);
+  // The child receives the obsolete request and cancellation on the same
+  // framed stream. Its fully applied generation is acknowledged even when
+  // native validation is interrupted, and a repair needs no resynchronization.
+  patch([
+    { operation: 'replace', path: '/rooms/unrelated/data/displayName', value: 'Cancelled Room' },
+  ]);
+  const obsolete = projection();
+  child.stdin.write(
+    Buffer.concat([
+      frame({
+        ...workingValidationRequest('cancelled-generation', obsolete, data.target, true),
+        includePrediction: true,
+      }),
+      frame({ protocolVersion: 1, type: 'cancel', requestId: 'cancelled-generation' }),
+    ]),
+  );
+  const cancelled = (await reply.next()).value;
+  assert.equal(cancelled.status, 'superseded', JSON.stringify(cancelled));
+  assert.equal(cancelled.acknowledgedProjectionId, obsolete.projectionId);
+  assert.equal(cancelled.prediction, undefined);
+  acknowledged = { projectionId: obsolete.projectionId };
+  patch([
+    { operation: 'replace', path: '/rooms/unrelated/data/displayName', value: 'Unrelated Room' },
+  ]);
+  const afterCancel = await demand('repair-cancelled-generation', obsolete);
+  assert.equal(afterCancel.target.baseProjectionId, obsolete.projectionId);
+  const fullOffer = projection(null);
+  const full = await send(workingValidationRequest('full-resync', fullOffer, null, true));
   assert.equal(full.status, 'ok', JSON.stringify(full));
   assert.deepEqual(full.diagnostics, label.diagnostics);
   const finding = (path, extra = {}) => ({
@@ -211,7 +339,7 @@ try {
   const scene = path.join(root, 'records/scenes/probe-scene.yaml');
   const sceneSource = await readFile(scene, 'utf8');
   const origin = finding('/scenes/probe-scene/data/events/@brief-wait/durationMs');
-  const [beforeShift, locationless] = locate(dirty, [
+  const [beforeShift, locationless] = locate(fullOffer, [
     origin,
     finding('/compiler', { line: 1, column: 1 }),
   ]);
@@ -224,7 +352,7 @@ try {
   const repeated = Array.from({ length: 24_000 }, (_, index) =>
     finding(origin.path, { message: `Repeated finding ${index}` }),
   );
-  const repeatedLocations = locate(dirty, repeated);
+  const repeatedLocations = locate(fullOffer, repeated);
   assert.equal(repeatedLocations.length, repeated.length);
   for (const [index, diagnostic] of repeatedLocations.entries()) {
     assert.equal(diagnostic.message, repeated[index].message);
@@ -232,27 +360,30 @@ try {
     assert.equal(diagnostic.line, beforeShift.line);
     assert.equal(diagnostic.column, beforeShift.column);
   }
-  assert.throws(() => locate({ ...dirty, projectionId: 'wrong-projection' }, [origin]));
+  assert.throws(() => locate({ ...fullOffer, projectionId: 'wrong-projection' }, [origin]));
   await writeFile(scene, '# Shifted source coordinates\n' + sceneSource);
   // Same working revision is not enough: the old physical generation must
   // not authorize publishing a worker result against newly observed bytes.
-  assert.throws(() => locate(dirty, [origin]), /sources changed|source proof unavailable/);
+  assert.throws(() => locate(fullOffer, [origin]), /sources changed|source proof unavailable/);
   const shifted = projection();
   const [afterShift] = locate(shifted, [origin]);
   assert.equal(afterShift.line, beforeShift.line + 1);
   assert.equal(afterShift.column, beforeShift.column);
-  const shiftResult = await send(workingValidationRequest('shifted', shifted, dirty, true));
+  const shiftResult = await send(workingValidationRequest('shifted', shifted, fullOffer, true));
   assert.equal(shiftResult.status, 'ok', JSON.stringify(shiftResult));
   assert.deepEqual(shiftResult.diagnostics, full.diagnostics);
-  const conflicting = workingValidationRequest('conflicting', shifted, shifted, true);
-  conflicting.domains.completeProject = structuredClone(shifted.domains.completeProject);
-  conflicting.domains.completeProject.data.rooms.unrelated.label = 'Not the admitted label';
+  const shiftedWarm = projection();
+  const conflicting = workingValidationRequest('conflicting', shiftedWarm, shifted, true);
+  conflicting.changes.replacements['/project/rooms/unrelated'] = {
+    label: 'Not the admitted label',
+  };
   const conflict = await send(conflicting);
   assert.equal(conflict.status, 'error');
   assert.equal(conflict.acknowledgedProjectionId, null);
-  const restart = await send(workingValidationRequest('after-error', shifted, shifted, true));
+  const restart = await send(workingValidationRequest('after-error', shiftedWarm, shifted, true));
   assert.equal(restart.status, 'resync-required');
-  const recovered = await send(workingValidationRequest('recover', shifted, null, true));
+  const recoveredOffer = projection(null);
+  const recovered = await send(workingValidationRequest('recover', recoveredOffer, null, true));
   assert.equal(recovered.status, 'ok', JSON.stringify(recovered));
   const scriptPath = 'scripts/bootstrap.lua';
   const script = await readFile(path.join(root, scriptPath), 'utf8');
@@ -268,9 +399,19 @@ try {
   patch([{ operation: 'remove', path: '/rooms/unrelated' }]);
   const deleted = projection();
   assert.equal(deleted.semanticValid, true);
-  assert.ok(deleted.domains.deletions.data.includes('records/rooms/unrelated.yaml'));
-  assert.equal(deleted.domains.sourceRevisions.data['records/rooms/unrelated.yaml'], 'absent');
-  assert.match(deleted.domains.overlays.data[scriptPath], /Unsaved source line/);
+  assert.equal(
+    changes(deleted).replacements[pointer('deletions', 'records/rooms/unrelated.yaml')],
+    true,
+  );
+  assert.equal(
+    changes(deleted).replacements[pointer('sourceRevisions', 'records/rooms/unrelated.yaml')],
+    'absent',
+  );
+  assert.match(
+    changes(deleted).replacements[pointer('overlays', scriptPath)],
+    /Unsaved source line/,
+  );
+  assert.ok(changes(deleted).removals.includes('/project/rooms/unrelated'));
   const [textLocation, tombstone] = locate(deleted, [
     finding('/scripts/bootstrap.lua', { sourcePath: scriptPath, line: 2, column: 1 }),
     finding('/rooms/unrelated/label', { line: 2, column: 1 }),
@@ -282,7 +423,7 @@ try {
   assert.equal(tombstone.line, undefined);
   assert.equal(tombstone.column, undefined);
   assert.equal(
-    (await send(workingValidationRequest('deleted', deleted, shifted, true))).status,
+    (await send(workingValidationRequest('deleted', deleted, recoveredOffer, true))).status,
     'ok',
   );
   assert.equal(await readFile(room, 'utf8'), saved);
@@ -335,8 +476,8 @@ try {
   patch([{ operation: 'replace', path: `${coveragePath}/key`, value: 'coverage.renamed' }]);
   const changedLocationSource = projection();
   assert.notEqual(
-    changedLocationSource.domains.sourceRevisions.data['i18n/messages.yaml'],
-    unrelated.domains.sourceRevisions.data['i18n/messages.yaml'],
+    changes(changedLocationSource).replacements[pointer('sourceRevisions', 'i18n/messages.yaml')],
+    changes(missingGlyphProjection).replacements[pointer('sourceRevisions', 'i18n/messages.yaml')],
   );
   const changedGlyph = await send(
     workingValidationRequest(
@@ -352,6 +493,36 @@ try {
   assert.notEqual(changedGlyph.diagnosticsId, retainedGlyph.diagnosticsId);
   assert.ok(changedGlyph.diagnostics.some((item) => item.code === 'localization.font_coverage'));
   assert.match(await readFile(messagesFile, 'utf8'), /messages: \{\}/);
+
+  // Missing entrypoint still admits independent downstream font validation.
+  patch([{ operation: 'replace', path: '/entrypoint', value: null }]);
+  const noEntry = projection();
+  assert.equal(noEntry.semanticValid, true);
+  assert.equal(noEntry.entrypointConfigured, false);
+  const noEntryAck = await send(
+    workingValidationRequest('no-entrypoint', noEntry, changedLocationSource, true),
+  );
+  assert.equal(noEntryAck.status, 'ok', JSON.stringify(noEntryAck));
+  assert.ok(noEntryAck.diagnostics.some((item) => item.code === 'localization.font_coverage'));
+
+  // Retired full-domain DTOs must not be accepted under the unchanged V1.
+  const legacy = workingValidationRequest('retired-shape', projection(), noEntry, true);
+  delete legacy.changes;
+  legacy.domains = {
+    completeProject: 'unchanged',
+    sourceRevisions: 'unchanged',
+    overlays: 'unchanged',
+    deletions: 'unchanged',
+  };
+  child.stdin.write(frames(Buffer.from(JSON.stringify(legacy))));
+  const legacyResponse = await reply.next();
+  assert.equal(legacyResponse.value.status, 'error');
+  assert.equal(legacyResponse.value.acknowledgedProjectionId, null);
+  assert.equal(
+    (await send(workingValidationRequest('recover-current-shape', projection(null), null, true)))
+      .status,
+    'ok',
+  );
   child.stdin.end(frame({ protocolVersion: 1, type: 'shutdown' }));
   assert.deepEqual(await exited, [0, null], stderr);
   assert.equal((await reply.next()).done, true);
@@ -367,6 +538,33 @@ try {
   assert.equal(overflowAck.error, 'editor.native-validation.payload-too-large');
   const truncated = spawnSync(cli, args, { input: Buffer.from([0, 0]) });
   assert.equal(truncated.status, 2);
+  const unfinished = Buffer.alloc(7);
+  unfinished.writeUInt32BE(WORKING_VALIDATION_REQUEST_CONTINUATION + 3);
+  unfinished.write('{"p', 4);
+  const missingFinalFrame = spawnSync(cli, args, { input: unfinished });
+  assert.equal(missingFinalFrame.status, 2);
+  assert.equal(missingFinalFrame.stdout.length, 0);
+
+  // Independently exercise logical request sizes beyond the previous cap.
+  // Whitespace is valid JSON and isolates framing from expensive compilation.
+  const largeInit = Buffer.concat([
+    Buffer.alloc(WORKING_VALIDATION_MAX_REQUEST_BYTES, 0x20),
+    Buffer.from(
+      JSON.stringify({
+        protocolVersion: 1,
+        type: 'init',
+        projectRoot: root,
+        sessionId: 'large-frame-witness',
+      }),
+    ),
+  ]);
+  const large = spawnSync(cli, args, {
+    input: Buffer.concat([frames(largeInit), frame({ protocolVersion: 1, type: 'shutdown' })]),
+    timeout: 30000,
+  });
+  assert.equal(large.status, 0, large.stderr.toString());
+  assert.equal(large.stdout.readUInt32BE(), large.stdout.length - 4);
+  assert.equal(workingValidationAckSchema.parse(JSON.parse(large.stdout.subarray(4))).status, 'ok');
   console.log('Working validation wire contract, projection resync, and label-only reuse passed.');
 } finally {
   if (child && child.exitCode === null && child.signalCode === null) {
@@ -420,16 +618,29 @@ if (spatialFixture) {
     const stageSaved = await readFile(yaml, 'utf8');
     spatialHandle = native.open(projectRoot);
     const revision = () => JSON.parse(native.snapshot(spatialHandle)).workingRevision;
-    const project = () =>
-      workingValidationProjectionSchema.parse(
-        JSON.parse(native.workingValidationProjection(spatialHandle, revision())),
-      );
+    const requests = [
+      { protocolVersion: 1, type: 'init', projectRoot, sessionId: 'spatial-witness' },
+    ];
+    let spatialBase = null;
+    const project = (name, warmName) => {
+      const offer = capture(spatialHandle, revision(), spatialBase?.projectionId ?? null);
+      if (name) {
+        requests.push(workingValidationRequest(name, offer, spatialBase, true));
+        spatialBase = offer;
+        if (warmName) {
+          const warm = capture(spatialHandle, revision(), spatialBase.projectionId);
+          requests.push(workingValidationRequest(warmName, warm, spatialBase, true));
+          spatialBase = warm;
+        }
+      }
+      return offer;
+    };
     const edit = (patches) => {
       const changed = JSON.parse(native.patch(spatialHandle, revision(), JSON.stringify(patches)));
       assert.equal(changed.accepted, true, JSON.stringify(changed));
     };
     edit([{ operation: 'replace', path: '/rooms/hall/label', value: 'Dirty before init' }]);
-    const partial = project();
+    const partial = project('partial');
     assert.equal(partial.semanticValid, true);
     edit([
       {
@@ -450,9 +661,10 @@ if (spatialFixture) {
     const bad = project();
     assert.equal(bad.semanticValid, true, 'Invalid ActiveText must reach the downstream compiler');
     edit([{ operation: 'replace', path: '/rooms/hall/label', value: 'Later label' }]);
-    const later = project();
+    // Skip the intervening bad projection, as the main-process coalescer will.
+    const later = project('later', 'same-error');
     edit([{ operation: 'remove', path: '/stages/layered/data/nodes/2' }]);
-    const repaired = project();
+    project('repaired');
     const shaderPath = 'shaders/tint.fs.sc';
     const shaderSaved = await readFile(path.join(projectRoot, shaderPath), 'utf8');
     const stagedShader = JSON.parse(
@@ -467,18 +679,18 @@ if (spatialFixture) {
       ),
     );
     assert.equal(stagedShader.accepted, true, JSON.stringify(stagedShader));
-    const missingInclude = project();
+    const missingInclude = project('missing-include', 'retain-missing-include');
     assert.equal(missingInclude.semanticValid, true);
     const repairedShader = JSON.parse(
       native.stageShaderSource(spatialHandle, revision(), shaderPath, shaderSaved),
     );
     assert.equal(repairedShader.accepted, true, JSON.stringify(repairedShader));
-    const includeRepaired = project();
+    project('repair-include');
     edit([{ operation: 'replace', path: fontTranslationPath, value: missingGlyph }]);
-    const fontInvalid = project();
+    const fontInvalid = project('invalid-font', 'warm-invalid-font');
     assert.equal(fontInvalid.semanticValid, true);
     edit([{ operation: 'replace', path: fontTranslationPath, value: fontTranslation }]);
-    const fontRepaired = project();
+    const fontRepaired = project('repair-font');
     assert.equal(fontRepaired.semanticValid, true);
     edit([
       {
@@ -494,7 +706,7 @@ if (spatialFixture) {
         },
       },
     ]);
-    const maskInvalid = project();
+    const maskInvalid = project('invalid-mask', 'warm-invalid-mask');
     assert.equal(maskInvalid.semanticValid, true);
     edit([
       {
@@ -503,7 +715,7 @@ if (spatialFixture) {
         value: { $ref: { collection: 'assets', id: 'white' } },
       },
     ]);
-    const maskRepaired = project();
+    const maskRepaired = project('repair-mask');
     assert.equal(maskRepaired.semanticValid, true);
     const shadowPath = 'shaders/noveltea_shader.sc';
     const shadowEdit = JSON.parse(
@@ -515,13 +727,13 @@ if (spatialFixture) {
       ),
     );
     assert.equal(shadowEdit.accepted, true, JSON.stringify(shadowEdit));
-    const shadow = project();
+    const shadow = project('shadow-include', 'warm-shadow-include');
     assert.equal(shadow.semanticValid, true);
     const shadowRemoval = JSON.parse(
       native.stageShaderSource(spatialHandle, revision(), shadowPath, ''),
     );
     assert.equal(shadowRemoval.accepted, true, JSON.stringify(shadowRemoval));
-    const shadowRepaired = project();
+    project('remove-shadow-include');
     edit([
       {
         operation: 'replace',
@@ -529,38 +741,14 @@ if (spatialFixture) {
         value: 140,
       },
     ]);
-    const transformed = project();
+    const transformed = project('transform');
     edit([{ operation: 'replace', path: '/assets/blue/label', value: 'Renamed Blue' }]);
-    const assetRenamed = project();
+    project('asset-label');
     edit([{ operation: 'replace', path: fontTranslationPath, value: missingGlyph }]);
-    const textChanged = project();
+    project('text-change');
     edit([{ operation: 'replace', path: fontTranslationPath, value: fontTranslation }]);
-    const textRestored = project();
-    const requests = [
-      { protocolVersion: 1, type: 'init', projectRoot, sessionId: 'spatial-witness' },
-      workingValidationRequest('partial', partial, null, true),
-      // Skip the intervening bad projection, as the main-process coalescer will.
-      workingValidationRequest('later', later, partial, true),
-      workingValidationRequest('same-error', later, later, true),
-      workingValidationRequest('repaired', repaired, later, true),
-      workingValidationRequest('missing-include', missingInclude, repaired, true),
-      workingValidationRequest('retain-missing-include', missingInclude, missingInclude, true),
-      workingValidationRequest('repair-include', includeRepaired, missingInclude, true),
-      workingValidationRequest('invalid-font', fontInvalid, includeRepaired, true),
-      workingValidationRequest('warm-invalid-font', fontInvalid, fontInvalid, true),
-      workingValidationRequest('repair-font', fontRepaired, fontInvalid, true),
-      workingValidationRequest('invalid-mask', maskInvalid, fontRepaired, true),
-      workingValidationRequest('warm-invalid-mask', maskInvalid, maskInvalid, true),
-      workingValidationRequest('repair-mask', maskRepaired, maskInvalid, true),
-      workingValidationRequest('shadow-include', shadow, maskRepaired, true),
-      workingValidationRequest('warm-shadow-include', shadow, shadow, true),
-      workingValidationRequest('remove-shadow-include', shadowRepaired, shadow, true),
-      workingValidationRequest('transform', transformed, shadowRepaired, true),
-      workingValidationRequest('asset-label', assetRenamed, transformed, true),
-      workingValidationRequest('text-change', textChanged, assetRenamed, true),
-      workingValidationRequest('text-restore', textRestored, textChanged, true),
-      { protocolVersion: 1, type: 'shutdown' },
-    ];
+    project('text-restore');
+    requests.push({ protocolVersion: 1, type: 'shutdown' });
     const run = spawnSync(cli, args, {
       input: Buffer.concat(requests.map(frame)),
       maxBuffer: WORKING_VALIDATION_MAX_RESPONSE_BYTES,
@@ -638,11 +826,18 @@ if (spatialFixture) {
       assert.equal(invalid.work.shaderCompileRuns, 0);
       assert.equal(retained.work.spatialCompilerReuses, 1);
       assert.equal(retained.work.fontCoverageRuns, 0);
-      assert.equal(fixed.work.spatialCompilerReuses, 0);
+      // The invalid candidate cannot displace the last successful semantic
+      // compilation. Restoring equivalent content reuses that exact wire.
+      assert.equal(fixed.work.spatialCompilerReuses, 1);
+      assert.equal(fixed.work.semanticCompilations, 0);
       assert.equal(missing.work.shaderCompileRuns, 1);
-      assert.equal(missing.work.spatialCompilerReuses, 1);
+      // #795 includes shader sources in compiled semantic identity, since
+      // reflection can alter model channel compatibility. A changed shader
+      // must not inherit the previous spatial compilation proof.
+      assert.equal(missing.work.spatialCompilerReuses, 0);
       assert.equal(missing.work.fontCoverageRuns, 0);
       assert.equal(retainedMissing.work.shaderCompileRuns, 0);
+      assert.equal(retainedMissing.work.spatialCompilerReuses, 1);
       assert.equal(badFont.work.fontCoverageRuns, 1);
       assert.equal(badFont.work.fontCoverageReusedLocales, 1);
       assert.equal(badFont.work.shaderCompileRuns, 0);
@@ -654,11 +849,14 @@ if (spatialFixture) {
       assert.equal(retainedMask.work.dropMaskInspections, 0);
       assert.equal(fixedMask.work.dropMaskInspections, 1);
       assert.equal(shadowed.work.shaderCompileRuns, 1);
-      assert.equal(shadowed.work.spatialCompilerReuses, 1);
+      assert.equal(shadowed.work.spatialCompilerReuses, 0);
       assert.equal(shadowed.work.fontCoverageRuns, 0);
       assert.equal(shadowed.work.dropMaskInspections, 0);
       assert.equal(retainedShadow.work.shaderCompileRuns, 0);
-      assert.equal(fixedShadow.work.spatialCompilerReuses, 1);
+      assert.equal(retainedShadow.work.spatialCompilerReuses, 1);
+      // The shadow is itself a successful compilation, unlike an invalid
+      // candidate. Removing it changes the currently retained generation.
+      assert.equal(fixedShadow.work.spatialCompilerReuses, 0);
     }
     const includeFinding = missing.diagnostics.find(
       ({ code }) => code === 'native.shader.missing_source',

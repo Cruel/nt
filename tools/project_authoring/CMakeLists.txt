@@ -401,6 +401,10 @@ if(BUILD_TESTING)
     add_test(NAME native_authoring_focused_room_stage_cast COMMAND noveltea-semantic-graph-certify
         --focused-room-stage-cast "${CMAKE_CURRENT_SOURCE_DIR}/../../tests/projects/feature-lab")
     add_test(NAME native_authoring_project_session COMMAND noveltea-project-session-certify "${CMAKE_CURRENT_SOURCE_DIR}/../../tests/projects/feature-lab")
+    add_test(NAME native_authoring_working_generation COMMAND noveltea-project-session-certify
+        --working-generation "${CMAKE_CURRENT_SOURCE_DIR}/../../editor/src/renderer/test/fixtures/project-compiler-cli/minimal-project")
+    add_test(NAME native_authoring_working_generation_feature_lab COMMAND noveltea-project-session-certify
+        --working-generation-feature-lab "${CMAKE_CURRENT_SOURCE_DIR}/../../tests/projects/feature-lab")
     add_test(NAME native_authoring_presentation_edit COMMAND noveltea-project-session-certify
         --presentation-edit "${CMAKE_CURRENT_SOURCE_DIR}/../../tests/projects/feature-lab")
     add_test(NAME native_authoring_single_file_save COMMAND noveltea-project-session-certify

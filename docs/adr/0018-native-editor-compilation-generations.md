@@ -1,0 +1,11 @@
+# Retain native editor compilation generations and prepared artifacts
+
+Status: accepted design; implementation pending (#817).
+
+Extend the editor-managed persistent native downstream validation worker from ADR 0009 to own compilation-oriented working generations, shared native compiler results and immutable leased Prepared Runtime Artifacts. The Node-API addon remains the only interactive ProjectSession and Project-tree SourceAuthority owner; the CLI and editor share native compilation and preparation implementations, not a second TypeScript compiler.
+
+Retain the process boundary from ADR 0006 and ADR 0009 rather than link downstream tooling into Electron or create another daemon/ProjectSession. Native tooling has process-global shader compiler behavior and expensive work needing crash/memory isolation. A one-time initial or exceptional resynchronization transfer is an acceptable trade-off; normal operations must use acknowledged native-generated record/source deltas and generation references, without constructing, serializing or hashing complete Projects merely for synchronization/cache lookup. Opaque native bytes avoid intermediate JavaScript reconstruction; bounded framing must not limit Project size. Do not add shared memory or a new binary format absent evidence.
+
+The worker retains compatible compilation outputs from validation, prepares physical resources on demand and leases immutable generation-pinned artifacts to preview, Test and export consumers. Consumers receive handles or scoped byte delivery, not complete intermediate objects; source proof, saved-cache isolation, cancellation, stale publication rejection and active artifact lifetime remain binding. Explicit work must not be stalled by obsolete speculative work or block interactive edits. Recover downstream failure independently of the ProjectSession.
+
+Existing native execution and export services remain authoritative; engine-dependent operations retain the private engine-worker boundary. All changed contracts replace their current shape atomically **without incrementing any schema or protocol version** or adding compatibility paths, per the development compatibility policy. See #817 for detailed scope, acceptance and performance gates.

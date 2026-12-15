@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vite-plus/test';
-import { act, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { ModelAssetInspector } from '@/editors/assets/ModelAssetInspector';
 import { useCommandStore } from '@/commands/command-store';
@@ -10,18 +10,16 @@ import { parseAssetData, type ModelBinding } from '../../shared/project-schema/a
 import { isAuthoringProjectView } from '../../shared/project-schema/authoring-project-view';
 import type { ModelAssetInspection } from '../../shared/model-asset-inspection';
 import type { ImportedAssetMetadata } from '../../shared/asset-import';
+import type { ModelPreviewInputs } from '../../shared/focused-preview-contracts';
 
 // The native WebGL2 witness independently checks the real host; this fixture
 // observes the renderer's requested scene and its CommandBus boundary.
 vi.mock('@/preview/DerivedPreviewPane', () => ({
-  DerivedPreviewPane: ({
-    inputs,
-  }: {
-    inputs: { sceneIndex: number; clipIndex?: number | null };
-  }) => (
+  DerivedPreviewPane: ({ inputs }: { inputs: ModelPreviewInputs }) => (
     <>
       <output data-testid="model-preview-scene">{inputs.sceneIndex}</output>
       <output data-testid="model-preview-clip">{inputs.clipIndex ?? 'none'}</output>
+      <output data-testid="model-preview-inputs">{JSON.stringify(inputs)}</output>
     </>
   ),
 }));
@@ -91,6 +89,76 @@ beforeEach(() => {
 });
 
 describe('Model Asset Inspector', () => {
+  it('auditions native morph, visibility and layered crossfade inputs without editing the Asset', async () => {
+    const project = createAuthoringProject();
+    project.assets.cabinet = {
+      id: 'cabinet',
+      label: 'Cabinet',
+      data: {
+        kind: 'model',
+        source: { type: 'project-file', path: 'assets/models/cabinet.glb' },
+        aliases: [],
+        imageMetadata: null,
+        modelBindings: [{ kind: 'morph', bindingKey: 'smile', target: { name: 'Smile' } }],
+      },
+    };
+    const fixture = admitNativeRendererCommandFixture(project);
+    const model = {
+      ...metadata,
+      nodes: metadata.nodes.map((node, i) => ({ ...node, name: 'Node' + i })),
+      meshes: [{ morphTargets: [{ name: 'Smile', defaultWeight: 0.2, sparseDeltaCount: 12 }] }],
+      skins: [
+        {
+          name: 'Body',
+          joints: [
+            { node: 0, inverseBindMatrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1] },
+          ],
+        },
+      ],
+      clips: [
+        ...metadata.clips,
+        {
+          name: 'Smile',
+          durationSeconds: 1,
+          channels: [],
+          morphChannels: [{ mesh: 0, target: 0, interpolation: 'linear', keyCount: 2 }],
+        },
+      ],
+      bindings: [{ bindingKey: 'smile', resolvedMorphTargets: [{ mesh: 0, target: 0 }] }],
+    };
+    Object.defineProperty(window.noveltea, 'nativeProjectInspectModelAsset', {
+      configurable: true,
+      value: vi.fn(async () => ({ ok: true, diagnostics: [], model })),
+    });
+    render(<InspectorFixture />);
+    const read = () => JSON.parse(screen.getByTestId('model-preview-inputs').textContent!);
+    await screen.findByText('Audition controls');
+    expect(screen.getByText('Skins (1)')).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('Add morph'), { target: { value: 'smile' } });
+    fireEvent.change(screen.getByLabelText('smile'), { target: { value: '0.8' } });
+    fireEvent.change(screen.getByLabelText('Add visibility override'), {
+      target: { value: 'Node0' },
+    });
+    fireEvent.change(screen.getByLabelText('Add initial clip'), { target: { value: 'Open' } });
+    fireEvent.change(screen.getByLabelText('Add initial clip'), { target: { value: 'Smile' } });
+    const layer = within(screen.getByRole('group', { name: 'Smile' }));
+    fireEvent.change(layer.getByLabelText('Fade (ms)'), { target: { value: '250' } });
+    fireEvent.blur(layer.getByLabelText('Fade (ms)'));
+    expect(read()).toMatchObject({
+      morphWeights: { smile: 0.8 },
+      nodeVisibility: { Node0: false },
+      layers: [
+        { clip: 'Open', layer: 0 },
+        { clip: 'Smile', layer: 1, fadeMs: 250 },
+      ],
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Reset audition' }));
+    expect(read()).not.toHaveProperty('layers');
+    expect(read()).not.toHaveProperty('morphWeights');
+    expect(read()).not.toHaveProperty('nodeVisibility');
+    expect(fixture.patch).not.toHaveBeenCalled();
+    expect(fixture.save).not.toHaveBeenCalled();
+  });
   it('discards an extracted texture when the working revision changes before publication', async () => {
     const project = createAuthoringProject();
     project.assets.cabinet = {
@@ -206,7 +274,7 @@ describe('Model Asset Inspector', () => {
     expect(await screen.findByText('Image Asset: Grain Image')).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Bind image' }));
     expect(screen.getByDisplayValue('wood-image')).toBeDisabled();
-    await user.click(screen.getAllByRole('combobox')[2]!);
+    await user.click(screen.getByRole('combobox', { name: 'Image Asset' }));
     await user.click(
       within(screen.getByRole('listbox')).getByRole('option', { name: 'Paint Image' }),
     );

@@ -3399,7 +3399,7 @@ decode_editor_stage_preview_document_json(const nlohmann::json& document,
         exact_fields(document,
                      {"schema", "environment", "compositionContext", "compositions", "animations",
                       "layouts", "shaderMaterials", "sampleTimeMs", "motionTracks", "localization",
-                      "typography", "controllerResources", "stages"},
+                      "typography", "controllerResources", "stages", "previewInputs"},
                      diagnostics, "/");
     else
         exact_fields(document,
@@ -3421,9 +3421,13 @@ decode_editor_stage_preview_document_json(const nlohmann::json& document,
     TypedEditorStagePreviewDocument result;
     if (const auto* inputs = json_access::member(document, "previewInputs")) {
         const std::string path = "/previewInputs";
-        if (composition_preview || room_stack ||
-            !exact_fields(*inputs, {"modelLayers", "character"}, diagnostics, path) ||
-            inputs->size() != 1) {
+        if (room_stack ||
+            !exact_fields(*inputs, {"modelLayers", "modelTarget", "character"}, diagnostics,
+                          path) ||
+            (inputs->contains("character")
+                 ? composition_preview || inputs->size() != 1
+                 : inputs->size() != (inputs->contains("modelTarget") ? 2u : 1u)) ||
+            (composition_preview && !inputs->contains("modelTarget"))) {
             diagnostics.push_back(error("editor_preview.invalid_model_audition",
                                         "Invalid Model audition context.", path));
         } else if (const auto* character = json_access::member(*inputs, "character")) {
@@ -3483,6 +3487,26 @@ decode_editor_stage_preview_document_json(const nlohmann::json& document,
                                         "Invalid Model audition layers.", path));
         } else {
             auto& fades = result.model_preview_fades.emplace();
+            if (const auto* target = json_access::member(*inputs, "modelTarget")) {
+                StageNodePath nodes;
+                bool valid = target->is_array() && !target->empty() &&
+                             target->size() <= max_stage_node_depth;
+                if (valid)
+                    for (const auto& part : *target) {
+                        const auto* name = part.get_ptr<const std::string*>();
+                        auto id = StageNodeId::create(name ? *name : "");
+                        if (!id) {
+                            valid = false;
+                            break;
+                        }
+                        nodes.push_back(std::move(id).value());
+                    }
+                if (!valid)
+                    diagnostics.push_back(error("editor_preview.invalid_model_audition",
+                                                "Invalid Model audition target path.", path));
+                else
+                    fades.target = StageNodeAddress{{}, std::move(nodes)};
+            }
             for (const auto& layer : *layers) {
                 const auto read = [&](std::string_view key) -> std::optional<std::uint64_t> {
                     const auto* value = json_access::member(layer, key);
@@ -3492,7 +3516,7 @@ decode_editor_stage_preview_document_json(const nlohmann::json& document,
                 if (!exact_fields(layer, {"layer", "clip", "fadeMs"}, diagnostics, path) ||
                     !index || *index >= model_layer_count || !clip ||
                     *clip >= model_limits::clips || !fade || *fade > 10000 ||
-                    !fades
+                    !fades.layers
                          .emplace(std::pair{static_cast<std::uint8_t>(*index),
                                             static_cast<std::uint32_t>(*clip)},
                                   static_cast<std::uint32_t>(*fade))

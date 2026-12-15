@@ -124,10 +124,11 @@ describe.skipIf(!process.env.NOVELTEA_AUTHORING_NODE_ADDON)(
           fullStages,
           projectionRevision?: number,
           knownDiagnosticsId?: string,
+          includePrediction?: boolean,
         ) => {
           const result = await handoff
             .current()!
-            .validate(id, revision, fullStages, projectionRevision);
+            .validate(id, revision, fullStages, projectionRevision, undefined, includePrediction);
           return result.validationStatus === 'complete' &&
             knownDiagnosticsId &&
             result.diagnosticsId === knownDiagnosticsId

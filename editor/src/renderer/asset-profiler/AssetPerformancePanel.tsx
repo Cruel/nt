@@ -17,12 +17,9 @@ import { resolveProjectDiagnosticTarget } from '@/diagnostics/diagnostic-navigat
 import { createEditorFormatters } from '@/i18n/formatting';
 import { useProjectStore } from '@/project/project-store';
 import { PROJECT_SETTINGS_SAVE_UNIT_ID } from '@/project/save-unit-registry';
-import { compileAuthoringProjectValue } from '../../shared/authoring-compiler-lowering';
+import { useNativeFlowPrediction } from '@/project/native-project-diagnostics';
 import { parseAssetData } from '../../shared/project-schema/authoring-assets';
-import {
-  projectFlowPredictionIndexForTooling,
-  type FlowPredictionToolingPoint,
-} from '../../shared/flow-prediction-tooling';
+import type { FlowPredictionToolingPoint } from '../../shared/flow-prediction-tooling';
 import { type AuthoringProject } from '../../shared/project-schema/authoring-project';
 import { isAuthoringProjectView } from '../../shared/project-schema/authoring-project-view';
 import type {
@@ -317,12 +314,7 @@ function PredictionView() {
   const [draftAttachment, setDraftAttachment] = useState<PrefetchHintAttachment | null>(null);
   const [roomId, setRoomId] = useState('');
   const [roomScope, setRoomScope] = useState<'entry-path' | 'resident'>('entry-path');
-  const staticProjection = useMemo(() => {
-    if (!project) return null;
-    const compiled = compileAuthoringProjectValue(project);
-    if (!compiled.ok) return null;
-    return projectFlowPredictionIndexForTooling(compiled.project.flowPrediction);
-  }, [project]);
+  const staticProjection = useNativeFlowPrediction();
   const liveGeneration = profilerPayload?.activePrefetchGeneration ?? null;
   const targetRecords = useMemo(() => {
     if (!project) return [];

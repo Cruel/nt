@@ -6,30 +6,34 @@ import {
   WORKING_VALIDATION_MAX_REQUEST_BYTES,
   WORKING_VALIDATION_MAX_RESPONSE_BYTES,
   WORKING_VALIDATION_PROTOCOL_VERSION,
+  WORKING_VALIDATION_REQUEST_CONTINUATION,
   workingValidationAckSchema,
-  workingValidationRequest,
+  workingValidationRequestParts,
   type WorkingValidationAck,
   type WorkingValidationProjection,
+  type WorkingValidationOffer,
   type WorkingValidationRequest,
 } from '../../shared/working-validation-worker-contract';
 
 type Outcome =
   | { status: 'complete'; ack: WorkingValidationAck; projection: WorkingValidationProjection }
   | { status: 'superseded' };
-type ProjectionPreparation =
-  | WorkingValidationProjection
-  | (() => Promise<WorkingValidationProjection | null>);
+type ProjectionPreparation = (
+  baseProjectionId: string | null,
+) => Promise<WorkingValidationOffer | null>;
 type Job = {
   projection: ProjectionPreparation;
+  includePrediction: boolean;
   resolve: (result: Outcome) => void;
   reject: (error: Error) => void;
   superseded?: boolean;
+  cancelDispatched?: () => void;
 };
 type Connection = {
   child: ChildProcessWithoutNullStreams;
   exited: Promise<void>;
   exchange?: { resolve: (ack: WorkingValidationAck) => void; reject: (error: Error) => void };
-  acknowledged: WorkingValidationProjection | null;
+  acknowledged: string | null;
   retainedDiagnostics?: Pick<WorkingValidationAck, 'diagnosticsId' | 'diagnostics'>;
   failure?: Error;
   termination?: Promise<void>;
@@ -64,11 +68,15 @@ export class NativeWorkingValidationWorker {
     } = {},
   ) {}
 
-  validate(projection: ProjectionPreparation, immediate = false): Promise<Outcome> {
+  validate(
+    projection: ProjectionPreparation,
+    immediate = false,
+    includePrediction = false,
+  ): Promise<Outcome> {
     if (this.closed) return Promise.reject(new Error('Working validation Project closed.'));
     return new Promise((resolve, reject) => {
       this.pending?.resolve({ status: 'superseded' });
-      this.pending = { projection, resolve, reject };
+      this.pending = { projection, includePrediction, resolve, reject };
       if (this.settle) clearTimeout(this.settle);
       this.settle = undefined;
       if (immediate) this.pump();
@@ -88,17 +96,29 @@ export class NativeWorkingValidationWorker {
     this.pending = null;
   }
 
-  /** The authoring revision no longer needs this result. Do not leave a
-   * slow obsolete computation ahead of the next admitted validation. */
+  /** Promote a compatible pending generation without replacing its promise
+   * or resetting the acknowledged native base. */
+  prioritizePending(): void {
+    if (this.settle) clearTimeout(this.settle);
+    this.settle = undefined;
+    this.pump();
+  }
+
+  /** The authoring revision no longer needs this result. A dispatched
+   * generation may still be acknowledged; don't turn ordinary supersession
+   * into a lost synchronization or restart a healthy worker. */
   supersede(): void {
     this.cancelPending();
     const job = this.active;
     if (!job || job.superseded) return;
     job.superseded = true;
     job.resolve({ status: 'superseded' });
+    if (!this.closed) job.cancelDispatched?.();
     // A preparation still in the authoring queue cannot be interrupted;
     // its eventual return must not dispatch work for the superseded job.
-    if (this.connection?.exchange) void this.terminate(this.connection, false);
+    // A true worker failure or watchdog expiry still terminates the
+    // connection. Dispatched work cooperatively acknowledges the applied
+    // generation even when its remaining validation stages are skipped.
   }
 
   private pump(): void {
@@ -109,20 +129,8 @@ export class NativeWorkingValidationWorker {
     this.active = job;
     this.drain = Promise.resolve()
       .then(async () => {
-        // Preparing a complete native projection is itself potentially
-        // expensive. Only the actual scheduled pass should materialize it.
-        const projection =
-          typeof job.projection === 'function' ? await job.projection() : job.projection;
-        if (!projection || this.closed || job.superseded) {
-          job.resolve({ status: 'superseded' });
-          return;
-        }
-        const ack = await this.run(projection, job);
-        job.resolve(
-          this.closed || job.superseded || !ack
-            ? { status: 'superseded' }
-            : { status: 'complete', ack, projection },
-        );
+        const outcome = await this.run(job);
+        job.resolve(this.closed || job.superseded || !outcome ? { status: 'superseded' } : outcome);
       })
       .catch((error: unknown) => {
         if (!job.superseded) job.reject(error instanceof Error ? error : new Error(String(error)));
@@ -229,43 +237,89 @@ export class NativeWorkingValidationWorker {
 
   private async exchange(
     connection: Connection,
-    request: WorkingValidationRequest,
+    request: Exclude<WorkingValidationRequest, { type: 'validate' }> | Uint8Array[],
+    cancellation?: { job: Job; requestId: string },
   ): Promise<WorkingValidationAck> {
     if (connection.failure) throw connection.failure;
-    const payload = Buffer.from(JSON.stringify(request), 'utf8');
-    if (payload.length > WORKING_VALIDATION_MAX_REQUEST_BYTES)
-      throw new WorkingValidationError(
-        'editor.native-validation.payload-too-large',
-        'Working validation request exceeds the protocol size limit.',
-      );
-    const frame = Buffer.allocUnsafe(payload.length + 4);
-    frame.writeUInt32BE(payload.length);
-    payload.copy(frame, 4);
+    const parts = Array.isArray(request) ? request : [Buffer.from(JSON.stringify(request), 'utf8')];
     let watchdog: ReturnType<typeof setTimeout> | undefined;
     try {
       const ack = await new Promise<WorkingValidationAck>((resolve, reject) => {
-        connection.exchange = { resolve, reject };
+        const activeExchange = { resolve, reject };
+        connection.exchange = activeExchange;
         watchdog = setTimeout(
           () => reject(new Error('Working validation worker timed out.')),
           this.options.watchdogMs ?? 30_000,
         );
-        connection.child.stdin.write(frame, (error) => {
-          if (error) reject(error);
-        });
+        // Bound each write and respect pipe backpressure. A large logical
+        // request has no frame-sized Project limit. The same watchdog covers
+        // all chunks and the worker's response.
+        const send = async () => {
+          for (const [index, payload] of parts.entries()) {
+            for (let offset = 0; offset < payload.length;) {
+              if (connection.failure || connection.termination)
+                throw connection.failure ?? new Error('Working validation worker closed.');
+              const size = Math.min(WORKING_VALIDATION_MAX_REQUEST_BYTES, payload.length - offset);
+              const end = offset + size;
+              const frame = Buffer.allocUnsafe(4);
+              frame.writeUInt32BE(
+                size +
+                  (end < payload.length || index + 1 < parts.length
+                    ? WORKING_VALIDATION_REQUEST_CONTINUATION
+                    : 0),
+              );
+              await new Promise<void>((written, failed) => {
+                connection.child.stdin.cork();
+                connection.child.stdin.write(frame);
+                connection.child.stdin.write(payload.subarray(offset, end), (error) => {
+                  if (error) failed(error);
+                  else written();
+                });
+                connection.child.stdin.uncork();
+              });
+              offset = end;
+            }
+          }
+        };
+        void send()
+          .then(() => {
+            if (!cancellation || connection.exchange !== activeExchange) return;
+            const { job, requestId } = cancellation;
+            job.cancelDispatched = () => {
+              if (connection.exchange !== activeExchange || connection.termination || this.closed)
+                return;
+              job.cancelDispatched = undefined;
+              const payload = Buffer.from(
+                JSON.stringify({
+                  protocolVersion: WORKING_VALIDATION_PROTOCOL_VERSION,
+                  type: 'cancel',
+                  requestId,
+                }),
+              );
+              const header = Buffer.allocUnsafe(4);
+              header.writeUInt32BE(payload.length);
+              // The logical validation frame has been completely written. A
+              // cancellation cannot interleave with its continuation frames.
+              connection.child.stdin.write(Buffer.concat([header, payload]), (error) => {
+                if (error && connection.exchange === activeExchange) reject(error);
+              });
+            };
+            if (job.superseded) job.cancelDispatched();
+          })
+          .catch(reject);
       });
       if (connection.failure && ack.status !== 'error') throw connection.failure;
       return ack;
     } finally {
       if (watchdog) clearTimeout(watchdog);
+      if (cancellation) cancellation.job.cancelDispatched = undefined;
       connection.exchange = undefined;
     }
   }
 
-  private async run(
-    projection: WorkingValidationProjection,
-    job: Job,
-  ): Promise<WorkingValidationAck | null> {
+  private async run(job: Job): Promise<Outcome | null> {
     let connection = this.connection;
+    let transportUncertain = false;
     try {
       if (connection?.failure) {
         await this.terminate(connection, false);
@@ -275,6 +329,7 @@ export class NativeWorkingValidationWorker {
       if (job.superseded) return null;
       if (!connection) {
         connection = this.createConnection();
+        transportUncertain = true;
         const init = await this.exchange(connection, {
           protocolVersion: WORKING_VALIDATION_PROTOCOL_VERSION,
           type: 'init',
@@ -283,26 +338,59 @@ export class NativeWorkingValidationWorker {
         });
         if (init.status !== 'ok' || init.requestId !== '' || init.acknowledgedProjectionId !== null)
           throw new Error('Invalid working validation initialization acknowledgment.');
+        transportUncertain = false;
       }
       for (let attempt = 0; attempt < 2; attempt++) {
         if (this.closed) throw new Error('Working validation Project closed.');
         if (job.superseded) return null;
+        // Only prepare against the actual acknowledged base, after the
+        // connection and any pending coalescing are resolved.
+        const offer = await job.projection(connection.acknowledged);
+        if (!offer || this.closed || job.superseded) return null;
+        if (offer.baseProjectionId !== connection.acknowledged)
+          throw new Error('Native working generation base identity mismatch.');
+        if (offer.status === 'resync-required' && attempt === 0) {
+          connection.acknowledged = null;
+          connection.retainedDiagnostics = undefined;
+          continue;
+        }
+        if (offer.status !== 'ok' || !offer.semanticValid)
+          throw new Error('Native working generation is not admitted.');
         const id = String(++this.requestId);
+        transportUncertain = true;
         const ack = await this.exchange(
           connection,
-          workingValidationRequest(
+          workingValidationRequestParts(
             id,
-            projection,
-            connection.acknowledged,
+            offer,
             false,
             connection.retainedDiagnostics?.diagnosticsId ?? null,
+            job.includePrediction,
           ),
+          { job, requestId: id },
         );
         if (ack.requestId !== id)
           throw new Error('Working validation response request identity mismatch.');
+        if (ack.status === 'superseded') {
+          if (
+            !job.superseded ||
+            ack.acknowledgedProjectionId !== offer.projectionId ||
+            ack.diagnostics.length ||
+            ack.diagnosticsId ||
+            ack.prediction !== undefined ||
+            ack.diagnosticsUnchanged ||
+            ack.testCatalog !== undefined
+          )
+            throw new Error('Invalid working validation cancellation acknowledgment.');
+          connection.acknowledged = offer.projectionId;
+          connection.retainedDiagnostics = undefined;
+          transportUncertain = false;
+          return null;
+        }
         if (ack.status === 'resync-required' && attempt === 0) {
           connection.acknowledged = null;
           connection.retainedDiagnostics = undefined;
+          transportUncertain = false;
           continue;
         }
         if (ack.status === 'error') {
@@ -317,8 +405,10 @@ export class NativeWorkingValidationWorker {
               'Working source generation could not be validated.',
             );
         }
-        if (ack.status !== 'ok' || ack.acknowledgedProjectionId !== projection.projectionId)
+        if (ack.status !== 'ok' || ack.acknowledgedProjectionId !== offer.projectionId)
           throw new Error(ack.error ?? 'Working validation response projection identity mismatch.');
+        if (job.includePrediction !== (ack.prediction !== undefined))
+          throw new Error('Working validation prediction response mismatch.');
         if (ack.diagnosticsUnchanged) {
           const retained = connection.retainedDiagnostics;
           if (
@@ -332,12 +422,17 @@ export class NativeWorkingValidationWorker {
         connection.retainedDiagnostics = ack.diagnosticsId
           ? { diagnosticsId: ack.diagnosticsId, diagnostics: ack.diagnostics }
           : undefined;
-        connection.acknowledged = projection;
-        return ack;
+        connection.acknowledged = offer.projectionId;
+        transportUncertain = false;
+        const { payload: _payload, ...projection } = offer;
+        return { status: 'complete', ack, projection };
       }
       throw new Error('Working validation full resynchronization failed.');
     } catch (error) {
-      if (connection) await this.terminate(connection, false);
+      // A native source fence can reject a candidate before dispatch. The
+      // already acknowledged downstream generation remains usable in that
+      // case; only uncertain transport/worker state requires a restart.
+      if (connection && transportUncertain) await this.terminate(connection, false);
       throw error;
     }
   }
