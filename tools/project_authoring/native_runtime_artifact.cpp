@@ -1,4 +1,5 @@
 #include "native_runtime_artifact.hpp"
+#include "native_runtime_paths.hpp"
 #include "native_runtime_preparation_profile.hpp"
 
 #include "native_authoring_messages.hpp"
@@ -254,9 +255,7 @@ std::string physical_source_path(std::string_view root, const std::string& relat
         if (component == ".." || component == ".")
             throw std::runtime_error("Runtime package source contains traversal: '" + relative +
                                      "'.");
-    return root.empty() ? relative
-                        : (std::filesystem::path(std::u8string(root.begin(), root.end())) / path)
-                              .generic_string();
+    return root.empty() ? relative : runtime_path_to_utf8(runtime_path_from_utf8(root) / path);
 }
 
 // TypeScript's hashString operates on UTF-16 code units, not UTF-8 bytes.

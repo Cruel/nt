@@ -9,10 +9,11 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import {
   workingValidationAckSchema,
+  WORKING_VALIDATION_MAX_RESPONSE_BYTES,
   workingValidationOfferSchema,
   workingValidationRequestParts,
-  WORKING_VALIDATION_MAX_RESPONSE_BYTES,
 } from '../src/shared/working-validation-worker-contract.ts';
+import { WorkingValidationResponseFrames } from '../src/main/services/working-validation-response-frames.ts';
 
 const [cli, addon, fixture, python, generator] = process.argv.slice(2).map((p) => path.resolve(p));
 assert.ok(cli && addon && fixture && python && generator);
@@ -69,21 +70,13 @@ data:
   let stderr = '';
   worker.stderr.on('data', (chunk) => (stderr += chunk));
   async function* replies() {
-    let pending = Buffer.alloc(0);
+    const frames = new WorkingValidationResponseFrames(WORKING_VALIDATION_MAX_RESPONSE_BYTES);
     for await (const chunk of worker.stdout) {
-      pending = Buffer.concat([pending, chunk]);
-      while (pending.length >= 4) {
-        const size = pending.readUInt32BE();
-        assert.ok(size > 0 && size <= WORKING_VALIDATION_MAX_RESPONSE_BYTES);
-        if (pending.length < size + 4) break;
-        const response = workingValidationAckSchema.parse(
-          JSON.parse(pending.subarray(4, size + 4)),
-        );
-        pending = pending.subarray(size + 4);
-        yield response;
+      for (const { payload } of frames.push(chunk)) {
+        yield workingValidationAckSchema.parse(JSON.parse(payload));
       }
     }
-    assert.equal(pending.length, 0);
+    frames.finish();
   }
   const reply = replies();
   const writeFrame = (body) => {

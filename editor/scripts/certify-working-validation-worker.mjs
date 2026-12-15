@@ -7,6 +7,7 @@ import {
   mkdtemp,
   readFile,
   readdir,
+  realpath,
   rm,
   stat,
   truncate,
@@ -16,6 +17,7 @@ import { createHash } from 'node:crypto';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { WorkingValidationResponseFrames } from '../src/main/services/working-validation-response-frames.ts';
 import {
   fontMessageId,
   fontTranslation,
@@ -42,6 +44,14 @@ assert.ok(cli && addonPath && fixture, 'Expected CLI, addon, and Project fixture
 const require = createRequire(import.meta.url);
 const native = require(addonPath);
 const args = ['__editor-native', 'working-validation-worker'];
+function decodeResponses(stdout) {
+  const frames = new WorkingValidationResponseFrames(WORKING_VALIDATION_MAX_RESPONSE_BYTES);
+  const replies = Array.from(frames.push(stdout), ({ payload }) =>
+    workingValidationAckSchema.parse(JSON.parse(payload)),
+  );
+  frames.finish();
+  return replies;
+}
 const capture = (handle, revision, baseProjectionId) => {
   const offer = native.workingValidationGeneration(handle, revision, baseProjectionId);
   return workingValidationOfferSchema.parse({
@@ -81,19 +91,11 @@ function frames(body, chunkSize = WORKING_VALIDATION_MAX_REQUEST_BYTES) {
 }
 
 async function* responses(stdout, onProgress) {
-  let buffered = Buffer.alloc(0);
+  const frames = new WorkingValidationResponseFrames(WORKING_VALIDATION_MAX_RESPONSE_BYTES);
   let progress = [];
   for await (const chunk of stdout) {
-    buffered = Buffer.concat([buffered, chunk]);
-    while (buffered.length >= 4) {
-      const size = buffered.readUInt32BE();
-      assert.ok(
-        size > 0 && size <= WORKING_VALIDATION_MAX_RESPONSE_BYTES,
-        'Invalid response frame',
-      );
-      if (buffered.length < size + 4) break;
-      const message = JSON.parse(buffered.subarray(4, size + 4).toString());
-      buffered = buffered.subarray(size + 4);
+    for (const { payload } of frames.push(chunk)) {
+      const message = JSON.parse(payload.toString());
       if (message.type === 'testProgress') {
         const event = workingTestProgressSchema.parse(message);
         progress.push(event);
@@ -116,11 +118,13 @@ async function* responses(stdout, onProgress) {
       yield ack;
     }
   }
-  assert.equal(buffered.length, 0, 'Partial response frame');
+  frames.finish();
 }
 
-const temp = await mkdtemp(path.join(tmpdir(), 'nt-working-validation-'));
+const temp = await mkdtemp(path.join(tmpdir(), 'nt-working-validation-日本語-'));
 const root = path.join(temp, 'project');
+const artifactRoot = path.join(temp, 'préparation-世界');
+await mkdir(artifactRoot);
 await cp(fixture, root, { recursive: true });
 const staleStage = path.join(root, '.noveltea/cache/editor-working-shaders/staging/999999-0');
 await mkdir(staleStage, { recursive: true });
@@ -169,7 +173,10 @@ try {
   const serial = JSON.parse(native.validateWorking(handle, snapshot().workingRevision));
   assert.equal(detached.semanticValid, serial.semanticValid);
   assert.deepEqual(detached.diagnostics, serial.diagnostics);
-  child = spawn(cli, args, { stdio: ['pipe', 'pipe', 'pipe'] });
+  child = spawn(cli, args, {
+    stdio: ['pipe', 'pipe', 'pipe'],
+    env: { ...process.env, NOVELTEA_WORKING_RUNTIME_ROOT: artifactRoot },
+  });
   const exited = once(child, 'exit');
   const reply = responses(child.stdout);
   let stderr = '';
@@ -232,6 +239,18 @@ try {
     assert.equal(warm.work.noticeValidationRuns, 0);
     assert.equal(warm.work.dropMaskInspections, 0);
   }
+  // The actual native response writer must split a logical acknowledgment
+  // beyond 16 MiB without revoking the admitted projection or retained wire.
+  // An opaque echoed ID isolates framing from large-project compilation cost.
+  const largeResponseId = 'é'.repeat(WORKING_VALIDATION_MAX_RESPONSE_BYTES / 2) + '終';
+  const largeResponse = await send({
+    ...workingValidationRequest(largeResponseId, projection(), initial, true),
+    includePrediction: true,
+  });
+  assert.equal(largeResponse.status, 'ok');
+  assert.equal(largeResponse.requestId, largeResponseId);
+  assert.deepEqual(largeResponse.prediction, warm.prediction);
+  if (largeResponse.work) assert.equal(largeResponse.work.semanticCompilations, 0);
   const runtimePreparation = { shaderVariant: 'glsl-330', previewLocale: null };
   const play = async (id, target, base, options = runtimePreparation) => {
     const result = await send({
@@ -264,6 +283,10 @@ try {
     return { result, lease, manifest, bytes };
   };
   const savedPlay = await play('saved-play', projection(), initial);
+  assert.equal(
+    path.dirname(path.dirname(path.dirname(path.resolve(savedPlay.lease.root)))),
+    await realpath(artifactRoot),
+  );
   if (savedPlay.result.work) {
     const counters = savedPlay.result.work;
     assert.ok(counters.runtimeArtifactTotalMicros > 0);
@@ -749,9 +772,7 @@ try {
   oversized.writeUInt32BE(WORKING_VALIDATION_MAX_REQUEST_BYTES + 1);
   const overflow = spawnSync(cli, args, { input: oversized });
   assert.equal(overflow.status, 2);
-  const overflowAck = workingValidationAckSchema.parse(
-    JSON.parse(overflow.stdout.subarray(4).toString()),
-  );
+  const [overflowAck] = decodeResponses(overflow.stdout);
   assert.equal(overflowAck.status, 'error');
   assert.equal(overflowAck.error, 'editor.native-validation.payload-too-large');
   const truncated = spawnSync(cli, args, { input: Buffer.from([0, 0]) });
@@ -781,8 +802,7 @@ try {
     timeout: 30000,
   });
   assert.equal(large.status, 0, large.stderr.toString());
-  assert.equal(large.stdout.readUInt32BE(), large.stdout.length - 4);
-  assert.equal(workingValidationAckSchema.parse(JSON.parse(large.stdout.subarray(4))).status, 'ok');
+  assert.equal(decodeResponses(large.stdout)[0].status, 'ok');
   console.log('Working validation wire contract, projection resync, and label-only reuse passed.');
 } finally {
   if (child && child.exitCode === null && child.signalCode === null) {
@@ -973,16 +993,7 @@ if (spatialFixture) {
       timeout: 90000,
     });
     assert.equal(run.status, 0, run.stderr.toString());
-    const acks = [];
-    for (let offset = 0; offset < run.stdout.length;) {
-      const size = run.stdout.readUInt32BE(offset);
-      acks.push(
-        workingValidationAckSchema.parse(
-          JSON.parse(run.stdout.subarray(offset + 4, offset + 4 + size).toString()),
-        ),
-      );
-      offset += size + 4;
-    }
+    const acks = decodeResponses(run.stdout);
     assert.equal(acks.length, 21);
     for (const reply of acks) assert.equal(reply.status, 'ok', JSON.stringify(reply));
     const [
@@ -1149,10 +1160,7 @@ if (spatialFixture) {
         timeout: 90000,
       });
       assert.equal(cold.status, 0, cold.stderr.toString());
-      const offset = cold.stdout.readUInt32BE() + 4;
-      const fallback = workingValidationAckSchema.parse(
-        JSON.parse(cold.stdout.subarray(offset + 4).toString()),
-      );
+      const [, fallback] = decodeResponses(cold.stdout);
       assert.equal(fallback.status, 'ok', JSON.stringify(fallback));
       assert.deepEqual(fallback.diagnostics, hydrated.diagnostics);
       if (fallback.work) assert.ok(fallback.work.shaderCompileRuns > 0);

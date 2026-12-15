@@ -4,6 +4,7 @@
 #include "native_runtime_artifact.hpp"
 #include "native_runtime_asset_references.hpp"
 #include "native_runtime_physical.hpp"
+#include "native_runtime_paths.hpp"
 #include "native_runtime_preparation_profile.hpp"
 #include "pseudo_localization.hpp"
 #include <noveltea/core/player_bootstrap.hpp>
@@ -25,6 +26,8 @@ namespace noveltea::tooling {
 namespace {
 using Json = nlohmann::json;
 namespace fs = std::filesystem;
+using cli::runtime_path_from_utf8;
+using cli::runtime_path_to_utf8;
 using cli::runtime_preparation_count;
 using cli::RuntimePreparationMetric;
 using cli::RuntimePreparationTimer;
@@ -42,7 +45,7 @@ bool safe_runtime_path(const std::string& relative)
         relative.find('\0') != std::string::npos || relative.starts_with('/') ||
         relative.ends_with('/') || relative.find("//") != std::string::npos)
         return false;
-    const fs::path path(relative);
+    const auto path = runtime_path_from_utf8(relative);
     return path == path.lexically_normal() && !path.has_root_path() &&
            std::ranges::none_of(path, [](const auto& part) {
                return part == "." || part == ".." || part == ".noveltea";
@@ -236,11 +239,11 @@ Json WorkingRuntimeArtifacts::acquire(const std::shared_ptr<Entry>& entry)
     return {{"status", "prepared"},
             {"leaseId", lease},
             {"artifactId", root_.filename().string() + "-" + entry->path.filename().string()},
-            {"root", entry->path.generic_string()},
-            {"manifestPath", (entry->path / "manifest.json").generic_string()},
+            {"root", runtime_path_to_utf8(entry->path)},
+            {"manifestPath", runtime_path_to_utf8(entry->path / "manifest.json")},
             {"sourceFingerprint", entry->fingerprint},
             {"diagnosticCount", entry->diagnostic_count},
-            {"diagnosticsPath", (entry->path / "diagnostics.json").generic_string()},
+            {"diagnosticsPath", runtime_path_to_utf8(entry->path / "diagnostics.json")},
             {"diagnostics", entry->diagnostics}};
 }
 
@@ -281,8 +284,7 @@ Json WorkingRuntimeArtifacts::run_test(const std::string& lease, const Json& cat
     // descriptor crosses the framing boundary.
     const auto path = root_ / "test-response.json";
     write_bytes(path, report.dump());
-    const auto utf8 = path.generic_u8string();
-    return {{"status", "executed"}, {"responsePath", std::string(utf8.begin(), utf8.end())}};
+    return {{"status", "executed"}, {"responsePath", runtime_path_to_utf8(path)}};
 }
 
 void WorkingRuntimeArtifacts::discard_test_response() const noexcept
@@ -332,8 +334,9 @@ Json WorkingRuntimeArtifacts::prepare(const Inputs& inputs, const std::function<
                 RuntimePreparationMetric::runtimeArtifactAssemblyMicros);
             return cli::prepare_native_runtime_artifact(
                 project, compiled, cli::native_runtime_asset_references(inputs.project),
-                inputs.profile, inputs.effective_materials, inputs.project_root.generic_string(),
-                nullptr, fingerprint, inputs.preview_locale, &inputs.message_workflow);
+                inputs.profile, inputs.effective_materials,
+                runtime_path_to_utf8(inputs.project_root), nullptr, fingerprint,
+                inputs.preview_locale, &inputs.message_workflow);
         };
         Json assembled;
         if (inputs.preview_locale == authoring::pseudo_preview_locale) {
@@ -429,9 +432,9 @@ Json WorkingRuntimeArtifacts::prepare(const Inputs& inputs, const std::function<
             },
             &models_};
         timer.next(RuntimePreparationMetric::runtimeArtifactPhysicalMicros);
-        auto prepared = cli::prepare_native_runtime_physical(assembled.at("artifact"), admitted,
-                                                             inputs.project_root.generic_string(),
-                                                             stopped, &physical);
+        auto prepared = cli::prepare_native_runtime_physical(
+            assembled.at("artifact"), admitted, runtime_path_to_utf8(inputs.project_root), stopped,
+            &physical);
         if (prepared.value("status", "") != "prepared")
             return prepared;
         if (stopped())
@@ -463,7 +466,7 @@ Json WorkingRuntimeArtifacts::prepare(const Inputs& inputs, const std::function<
             if (!safe_runtime_path(relative) || !paths.insert(relative).second)
                 throw std::runtime_error("Invalid or duplicate native runtime resource path.");
             RuntimePreparationTimer link(RuntimePreparationMetric::runtimeArtifactLinkMicros);
-            const auto path = entry->path / "resources" / relative;
+            const auto path = entry->path / "resources" / runtime_path_from_utf8(relative);
             fs::create_directories(path.parent_path());
             std::error_code error;
             fs::create_hard_link(content->path, path, error);
@@ -487,7 +490,9 @@ Json WorkingRuntimeArtifacts::prepare(const Inputs& inputs, const std::function<
             if (content)
                 runtime_preparation_count(RuntimePreparationMetric::runtimeArtifactContentHits);
             else
-                content = pin(read_bytes(file.at("source").get<std::string>()), expected);
+                content =
+                    pin(read_bytes(runtime_path_from_utf8(file.at("source").get<std::string>())),
+                        expected);
             add(file.at("packagePath").get<std::string>(), content, expected);
         }
         for (const auto& text : options.at("textEntries")) {
@@ -511,10 +516,10 @@ Json WorkingRuntimeArtifacts::prepare(const Inputs& inputs, const std::function<
             if (content)
                 runtime_preparation_count(RuntimePreparationMetric::runtimeArtifactContentHits);
             else
-                content =
-                    pin(read_bytes(fs::path(options.at("shaderAssetRoot").get<std::string>()) /
-                                   relative),
-                        proof.sha256);
+                content = pin(read_bytes(runtime_path_from_utf8(
+                                             options.at("shaderAssetRoot").get<std::string>()) /
+                                         runtime_path_from_utf8(relative)),
+                              proof.sha256);
             if (content->size != proof.byte_size)
                 throw std::runtime_error("Native runtime shader size changed after preparation.");
             add(relative, content, proof.sha256);
