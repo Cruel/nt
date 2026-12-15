@@ -111,9 +111,10 @@ struct PreparationError : std::runtime_error {
 
 // Cache files are immutable, content-addressed and installed atomically.
 // The package receives the stable logical path, not the private cache path.
-fs::path stage_model_file(const fs::path& root, std::string_view bytes, const std::string& hash)
+fs::path stage_content_file(const fs::path& root, const std::string& directory,
+                            std::string_view bytes, const std::string& hash)
 {
-    const auto parent = root / ".noveltea/build/prepared-models";
+    const auto parent = root / ".noveltea/build" / directory;
     for (const auto& path : {root / ".noveltea", root / ".noveltea/build", parent})
         if (fs::is_symlink(fs::symlink_status(path)))
             throw PreparationError("model.staging_unsafe", "/artifact/fileEntries",
@@ -172,7 +173,8 @@ fs::path stage_model_file(const fs::path& root, std::string_view bytes, const st
 }
 
 void prepare_runtime_models(Json& artifact, const Json& project, const Json& revisions,
-                            const fs::path& root, const std::function<bool()>& cancelled)
+                            const fs::path& root, const std::function<bool()>& cancelled,
+                            const fs::path& output_root = {})
 {
     auto& entries = artifact.at("fileEntries");
     auto& package = artifact.at("packageOptions").at("fileEntries");
@@ -202,7 +204,9 @@ void prepare_runtime_models(Json& artifact, const Json& project, const Json& rev
             const std::string_view bytes(reinterpret_cast<const char*>(file.bytes.data()),
                                          file.bytes.size());
             const auto hash = sha256(bytes);
-            const auto source = stage_model_file(root, bytes, hash).generic_string();
+            const auto source = stage_content_file(output_root.empty() ? root : output_root,
+                                                   "prepared-models", bytes, hash)
+                                    .generic_string();
             Json physical{{"source", source},
                           {"packagePath", file.path},
                           {"storage", "stored"},
@@ -239,14 +243,32 @@ void prepare_runtime_models(Json& artifact, const Json& project, const Json& rev
 
 [[nodiscard]] std::string check_revision(const fs::path& root, const Json& revisions,
                                          const std::string& relative,
-                                         std::uintmax_t max_bytes = 256ull * 1024 * 1024)
+                                         std::uintmax_t max_bytes = 256ull * 1024 * 1024,
+                                         const WorkingRuntimePhysicalInputs* working = nullptr)
 {
     if (!revisions.contains(relative) || !revisions.at(relative).is_string())
         throw PreparationError("runtime-artifact.physical-source.unpinned", "/sourceRevisions",
                                "Project source was not admitted: '" + relative + "'.");
-    const auto bytes = read_bytes(checked_source(root, relative), max_bytes);
-    // Local admission identities may be XXH3-128 or legacy SHA-256. The
-    // package manifest still requires an independent cryptographic SHA-256.
+    if (!safe_relative(relative))
+        throw PreparationError("runtime-artifact.physical-source.unsafe", "/sourceRevisions",
+                               "Unsafe Project source path: '" + relative + "'.");
+    const auto overlay = working ? working->overlays.find(relative)
+                                 : std::map<std::string, std::string>::const_iterator{};
+    const bool has_overlay = working && overlay != working->overlays.end();
+    if (has_overlay && !relative.starts_with("scripts/") && !relative.starts_with("shaders/") &&
+        !relative.starts_with("records/layouts/"))
+        throw PreparationError("runtime-artifact.physical-source.unsafe", "/sourceRevisions",
+                               "Only loose text sources may be overlaid.");
+    if (working && !has_overlay && working->deletions.contains(relative))
+        throw PreparationError("runtime-artifact.physical-source.missing", "/sourceRevisions",
+                               "Deleted working source: '" + relative + "'.");
+    const auto bytes =
+        has_overlay ? overlay->second : read_bytes(checked_source(root, relative), max_bytes);
+    if (bytes.size() > max_bytes)
+        throw PreparationError("runtime-artifact.physical-source.limit", "/sourceRevisions",
+                               "Working source exceeds the preparation size limit.");
+    // Local admission identities use XXH3-128. The package manifest still
+    // requires an independent cryptographic SHA-256.
     if (!authoring::source_revision_matches(bytes, revisions.at(relative).get<std::string>()))
         throw PreparationError("runtime-artifact.physical-source.stale", "/sourceRevisions",
                                "Project source changed after admission: '" + relative + "'.");
@@ -258,7 +280,8 @@ void prepare_runtime_models(Json& artifact, const Json& project, const Json& rev
 // packaged as physical files. A new candidate or an unsafe traversal would
 // change include resolution and invalidate the compiled output.
 void check_absent_shader_dependency(const fs::path& root, const Json& revisions,
-                                    const std::string& relative)
+                                    const std::string& relative,
+                                    const WorkingRuntimePhysicalInputs* working)
 {
     if (!relative.starts_with("shaders/") || !safe_relative(relative))
         throw PreparationError("runtime-artifact.physical-source.unsafe", "/sourceRevisions",
@@ -270,6 +293,12 @@ void check_absent_shader_dependency(const fs::path& root, const Json& revisions,
     };
     if (revisions.contains(relative) && revisions.at(relative) != "absent")
         stale();
+    if (working) {
+        if (working->overlays.contains(relative))
+            stale();
+        if (working->deletions.contains(relative))
+            return;
+    }
     auto cursor = root;
     for (const auto& part : fs::path(relative)) {
         cursor /= part;
@@ -596,7 +625,8 @@ void compile_shader_metadata(Json& metadata, const Json& admitted, const fs::pat
                              const fs::path& cache_root, const fs::path& output_root,
                              const std::vector<std::string>& variants,
                              const std::function<bool()>& cancelled,
-                             const std::function<void(const std::string&)>& dependency)
+                             const std::function<void(const std::string&)>& dependency,
+                             const WorkingRuntimePhysicalInputs* working = nullptr)
 {
     const auto& effective = admitted.at("materialEffectiveInputs");
     {
@@ -605,6 +635,14 @@ void compile_shader_metadata(Json& metadata, const Json& admitted, const fs::pat
         options.project_root = root;
         options.output_root = output_root;
         options.cache_root = cache_root;
+        if (working) {
+            for (const auto& [path, bytes] : working->overlays)
+                if (path.starts_with("shaders/"))
+                    options.source_overlays.emplace(path, bytes);
+            for (const auto& path : working->deletions)
+                if (path.starts_with("shaders/") && !options.source_overlays.contains(path))
+                    options.deleted_sources.insert(path);
+        }
         options.variants = shader_compile_variants_from_names(variants, &variant_errors);
         if (!variant_errors.empty() || options.variants.size() != variants.size())
             throw PreparationError("runtime-artifact.shader-compiler.failed", "/shaders",
@@ -654,11 +692,11 @@ void compile_shader_metadata(Json& metadata, const Json& admitted, const fs::pat
                     const auto relative = revision.identity.substr(9);
                     if (revision.content_hash == "absent") {
                         check_absent_shader_dependency(root, admitted.at("sourceRevisions"),
-                                                       relative);
+                                                       relative, working);
                         continue;
                     }
-                    const auto actual =
-                        check_revision(root, admitted.at("sourceRevisions"), relative);
+                    const auto actual = check_revision(root, admitted.at("sourceRevisions"),
+                                                       relative, 256ull * 1024 * 1024, working);
                     if (actual != revision.content_hash)
                         throw PreparationError("runtime-artifact.shader-source-revision-stale",
                                                "/materials",
@@ -687,7 +725,8 @@ void compile_shader_metadata(Json& metadata, const Json& admitted, const fs::pat
 }
 
 void prepare_shaders(Json& artifact, const Json& admitted, const fs::path& root,
-                     const std::function<bool()>& cancelled)
+                     const std::function<bool()>& cancelled,
+                     const WorkingRuntimePhysicalInputs* working)
 {
     if (!artifact.contains("shaderMaterialMetadata"))
         return;
@@ -697,14 +736,19 @@ void prepare_shaders(Json& artifact, const Json& admitted, const fs::path& root,
     std::set<std::string> packaged_sources;
     for (const auto& entry : artifact.at("fileEntries"))
         packaged_sources.insert(entry.at("packagePath").get<std::string>());
+    const auto& output = working ? working->cache_root : root;
     if (profile.value("compileShadersBeforeExport", true))
         compile_shader_metadata(
-            metadata, admitted, root, root / ".noveltea/cache", root / ".noveltea/build", variants,
-            cancelled, [&](const std::string& relative) {
+            metadata, admitted, root, output / ".noveltea/cache", output / ".noveltea/build",
+            variants, cancelled,
+            [&](const std::string& relative) {
                 if (profile.value("stripShaderSources", true) ||
                     !packaged_sources.insert(relative).second)
                     return;
-                const auto source = checked_source(root, relative).generic_string();
+                const auto source = (working && working->overlays.contains(relative)
+                                         ? root / relative
+                                         : checked_source(root, relative))
+                                        .generic_string();
                 artifact["fileEntries"].push_back({{"source", source},
                                                    {"packagePath", relative},
                                                    {"storage", "auto"},
@@ -715,7 +759,8 @@ void prepare_shaders(Json& artifact, const Json& admitted, const fs::path& root,
                 artifact["manifestPreview"]["entryCount"] =
                     artifact["manifestPreview"]["entryCount"].get<std::size_t>() + 1;
                 artifact["manifestPreview"]["assetCount"] = artifact["fileEntries"].size();
-            });
+            },
+            working);
     std::set<std::string> required;
     for (const auto& [id, shader] : metadata.at("shaders").items()) {
         (void)id;
@@ -770,7 +815,8 @@ void prepare_shaders(Json& artifact, const Json& admitted, const fs::path& root,
     artifact["manifestPreview"]["entryCount"] =
         artifact["manifestPreview"]["entryCount"].get<std::size_t>() + binaries.size();
     if (!variants.empty())
-        artifact["packageOptions"]["shaderAssetRoot"] = (root / ".noveltea/build").generic_string();
+        artifact["packageOptions"]["shaderAssetRoot"] =
+            (output / ".noveltea/build").generic_string();
 }
 } // namespace
 
@@ -816,7 +862,8 @@ Json prepare_editor_models(const Json& request)
 
 Json prepare_native_runtime_physical(const Json& assembled, const Json& admitted,
                                      const std::string& project_root,
-                                     const std::function<bool()>& cancelled)
+                                     const std::function<bool()>& cancelled,
+                                     const WorkingRuntimePhysicalInputs* working)
 {
     Json diagnostics = Json::array();
     const auto stopped = [&]() { return cancelled && cancelled(); };
@@ -839,28 +886,46 @@ Json prepare_native_runtime_physical(const Json& assembled, const Json& admitted
                 "Physical preparation requires a complete pinned native Project.");
         const fs::path root =
             fs::canonical(fs::path(std::u8string(project_root.begin(), project_root.end())));
+        if (working &&
+            (!working->cache_root.is_absolute() || !fs::is_directory(working->cache_root) ||
+             fs::canonical(working->cache_root) != working->cache_root ||
+             working->cache_root == root))
+            throw PreparationError("runtime-artifact.physical-source.unsafe", "/artifact",
+                                   "Working preparation requires a separate private cache.");
+        const auto& output_root = working ? working->cache_root : root;
         Json artifact = assembled;
         const auto& revisions = admitted.at("sourceRevisions");
         for (const auto& entry : artifact.at("fileEntries")) {
             if (entry.at("kind") == "prepared-media")
                 continue;
             const auto relative = relative_source(root, entry.at("source").get<std::string>());
-            (void)check_revision(root, revisions, relative,
-                                 entry.at("kind") == "video" ? 512ull * 1024 * 1024
-                                                             : 256ull * 1024 * 1024);
+            (void)check_revision(
+                root, revisions, relative,
+                entry.at("kind") == "video" ? 512ull * 1024 * 1024 : 256ull * 1024 * 1024, working);
         }
         prepare_notices(artifact, admitted.at("project"), revisions, root);
         if (stopped())
             return cancelled_result();
-        prepare_shaders(artifact, admitted, root, cancelled);
+        prepare_shaders(artifact, admitted, root, cancelled, working);
         if (stopped())
             return cancelled_result();
-        prepare_runtime_models(artifact, admitted.at("project"), revisions, root, cancelled);
+        prepare_runtime_models(artifact, admitted.at("project"), revisions, root, cancelled,
+                               output_root);
         if (stopped())
             return cancelled_result();
-        prepare_native_runtime_media(artifact, admitted.at("project"), revisions, root, cancelled);
+        prepare_native_runtime_media(artifact, admitted.at("project"), revisions, root, cancelled,
+                                     working ? output_root : fs::path{});
         if (stopped())
             return cancelled_result();
+        const auto pin_overlay = [&](Json& entry, const std::string& relative) {
+            if (!working)
+                return;
+            const auto overlay = working->overlays.find(relative);
+            if (overlay != working->overlays.end())
+                entry["source"] = stage_content_file(output_root, "working-text", overlay->second,
+                                                     entry.at("expectedSha256").get<std::string>())
+                                      .generic_string();
+        };
         for (auto& entry : artifact.at("fileEntries")) {
             if (entry.at("kind") == "prepared-media" || entry.at("kind") == "model" ||
                 entry.at("kind") == "prepared-model-image")
@@ -868,14 +933,15 @@ Json prepare_native_runtime_physical(const Json& assembled, const Json& admitted
             const auto relative = relative_source(root, entry.at("source").get<std::string>());
             entry["expectedSha256"] = check_revision(
                 root, revisions, relative,
-                entry.at("kind") == "video" ? 512ull * 1024 * 1024 : 256ull * 1024 * 1024);
+                entry.at("kind") == "video" ? 512ull * 1024 * 1024 : 256ull * 1024 * 1024, working);
+            pin_overlay(entry, relative);
         }
         for (auto& entry : artifact.at("packageOptions").at("fileEntries")) {
             if (entry.at("packagePath")
                     .get<std::string>()
                     .starts_with("assets/.prepared-models/")) {
                 const auto source = fs::path(entry.at("source").get<std::string>());
-                if (source.parent_path() != root / ".noveltea/build/prepared-models" ||
+                if (source.parent_path() != output_root / ".noveltea/build/prepared-models" ||
                     fs::is_symlink(fs::symlink_status(source)) ||
                     sha256(read_bytes(source, core::prepared_model_max_artifact_bytes)) !=
                         entry.value("expectedSha256", std::string{}))
@@ -894,12 +960,13 @@ Json prepare_native_runtime_physical(const Json& assembled, const Json& admitted
             } else {
                 const auto relative = relative_source(root, entry.at("source").get<std::string>());
                 const auto revision =
-                    check_revision(root, revisions, relative, 512ull * 1024 * 1024);
+                    check_revision(root, revisions, relative, 512ull * 1024 * 1024, working);
                 if (entry.contains("expectedSha256") && entry.at("expectedSha256") != revision)
                     throw PreparationError("runtime-artifact.physical-source.stale",
                                            "/artifact/fileEntries",
                                            "Package source has a conflicting pinned revision.");
                 entry["expectedSha256"] = revision;
+                pin_overlay(entry, relative);
             }
         }
         if (stopped())

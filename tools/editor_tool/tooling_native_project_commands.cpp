@@ -11,6 +11,7 @@
 #include "tooling_native_project_asset.hpp"
 #include "tooling_native_project_model.hpp"
 #include "tooling_native_project_create.hpp"
+#include "../project_authoring/native_runtime_asset_references.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -73,47 +74,6 @@ Json provenance(const Json& effective, const Json* explicit_source)
 }
 
 Json failure(std::string error) { return {{"ok", false}, {"error", std::move(error)}}; }
-
-// The native-admitted Project owns the runtime Asset reference closure. The heavy
-// runtime worker must not rebuild an authoring dependency graph by rereading Lua or Layout sources.
-void collect_runtime_asset_references(const Json& value, const std::string& path,
-                                      std::set<std::string>& ids)
-{
-    if (value.is_array()) {
-        for (std::size_t i = 0; i < value.size(); ++i)
-            collect_runtime_asset_references(value[i], path + "/" + std::to_string(i), ids);
-        return;
-    }
-    if (!value.is_object())
-        return;
-    const auto reference = value.find("$ref");
-    if (reference != value.end() && reference->is_object() &&
-        reference->value("collection", Json{}) == "assets" && reference->contains("id") &&
-        reference->at("id").is_string())
-        ids.insert(reference->at("id").get<std::string>());
-    if (value.value("kind", Json{}) == "record" && value.value("collection", Json{}) == "assets" &&
-        value.contains("id") && value.at("id").is_string())
-        ids.insert(value.at("id").get<std::string>());
-    for (auto it = value.begin(); it != value.end(); ++it) {
-        const auto child_path = path + "/" + it.key();
-        // Tests and editor views are tooling-only and never contribute Runtime
-        // Package Asset reachability. The existing runtime compiler strips both.
-        if ((path.empty() && (it.key() == "tests" || it.key() == "editor")) ||
-            child_path.starts_with("/tests/") || child_path.starts_with("/editor/"))
-            continue;
-        // App icon and launch art are platform-assembly inputs, not gameplay
-        // Runtime Package dependencies. The existing platform stager reads
-        // them independently, so including them here changes .ntpkg contents.
-        if (child_path == "/settings/app/icon" || child_path == "/settings/app/launchImage")
-            continue;
-        // Localization-owned Assets are resolved by the separate export locale closure.
-        if (child_path.starts_with("/localization/assets/") ||
-            (child_path.starts_with("/localization/locales/") &&
-             child_path.find("/fontStack") != std::string::npos))
-            continue;
-        collect_runtime_asset_references(it.value(), child_path, ids);
-    }
-}
 
 bool mutating_request(const Json& request)
 {
@@ -515,20 +475,7 @@ Json operate(const Json& request)
             return {{"ok", false},
                     {"kind", "conflict"},
                     {"error", "Project sources changed during portable capture."}};
-        std::set<std::string> referenced_assets;
-        collect_runtime_asset_references(prepared_project, "", referenced_assets);
-        // Lua audio APIs select Music, Ambience and one-shot Assets by string ID.
-        // Those IDs are not typed $refs, so static reachability alone would
-        // prune playable audio and break a cold Runtime Package/Test run.
-        // Conservatively retain audio while still pruning unused static media.
-        if (prepared_project.contains("assets") && prepared_project.at("assets").is_object()) {
-            for (const auto& [id, record] : prepared_project.at("assets").items()) {
-                if (record.is_object() && record.contains("data") &&
-                    record.at("data").is_object() &&
-                    record.at("data").value("kind", std::string{}) == "audio")
-                    referenced_assets.insert(id);
-            }
-        }
+        const auto referenced_assets = noveltea::cli::native_runtime_asset_references(prepared_project);
         Json result{{"ok", true},
                     {"project", prepared_project},
                     {"sourceGeneration", preparation_generation},

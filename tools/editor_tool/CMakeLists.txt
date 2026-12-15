@@ -343,7 +343,7 @@ noveltea_apply_policy_warnings(noveltea_narrative)
 
 add_executable(noveltea-native-cli EXCLUDE_FROM_ALL
     native_cli.cpp native_cli_daemon.cpp native_cli_agent.cpp native_cli_media.cpp native_cli_comfyui.cpp
-    native_working_validation_worker.cpp
+    native_working_validation_worker.cpp native_working_runtime_artifacts.cpp
     native_cli_render.cpp
     native_cli_narrative_coverage.cpp
     native_cli_narrative_report.cpp

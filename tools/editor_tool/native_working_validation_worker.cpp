@@ -1,5 +1,6 @@
 #include "native_working_validation_worker.hpp"
 #include "native_cli_test_catalog.hpp"
+#include "native_working_runtime_artifacts.hpp"
 #include "tooling_native_project_downstream_validation.hpp"
 #include "tooling_native_project_bundle.hpp"
 #include "tooling_native_project_localization.hpp"
@@ -351,20 +352,41 @@ public:
             hydrate_working_stage_evidence(cache_, root_);
             return ack("", "ok", {});
         }
+        if (type == "releaseRuntimeArtifact" && !root_.empty()) {
+            if (request.size() != 4 || request.at("requestId").get<std::string>().empty() ||
+                request.at("leaseId").get<std::string>().empty())
+                throw std::runtime_error("Malformed runtime artifact release.");
+            auto response = ack(request.at("requestId").get<std::string>(), "ok", projection_id_);
+            response["releasedRuntimeArtifact"] =
+                artifacts_.release(request.at("leaseId").get<std::string>());
+            return response;
+        }
         if (type != "validate" || root_.empty())
             throw std::runtime_error("Worker requires initialization and a validation request.");
         const bool retain_diagnostics = request.contains("knownDiagnosticsId");
         const bool prediction_requested = request.value("includePrediction", false);
         const bool catalog_requested = request.value("includeTestCatalog", false);
+        const bool artifact_requested = request.contains("runtimePreparation");
         if (request.size() != 10 + request.contains("includeWorkCounters") + retain_diagnostics +
                                   request.contains("includePrediction") +
-                                  request.contains("includeTestCatalog") ||
+                                  request.contains("includeTestCatalog") + artifact_requested ||
             !request.contains("changes") ||
             (request.contains("includeWorkCounters") &&
              !request.at("includeWorkCounters").is_boolean()) ||
             (retain_diagnostics && !request.at("knownDiagnosticsId").is_null() &&
              !request.at("knownDiagnosticsId").is_string()))
             throw std::runtime_error("Malformed working validation request.");
+        if (artifact_requested) {
+            const auto& options = request.at("runtimePreparation");
+            if (!options.is_object() || options.size() != 2 || !options.contains("shaderVariant") ||
+                !options.at("shaderVariant").is_string() || !options.contains("previewLocale") ||
+                (!options.at("previewLocale").is_string() &&
+                 !options.at("previewLocale").is_null()))
+                throw std::runtime_error("Malformed working runtime preparation request.");
+            const auto variant = options.at("shaderVariant").get<std::string>();
+            if (variant != "glsl-330" && variant != "essl-300" && variant != "metal")
+                throw std::runtime_error("Unknown working runtime shader variant.");
+        }
         const auto id = request.at("requestId").get<std::string>();
         const auto& base = request.at("baseProjectionId");
         if (!base.is_null() && (!projection_id_ || base != Json(*projection_id_)))
@@ -472,6 +494,35 @@ public:
             result["work"]["testCatalogCompilations"] = reused ? 0 : 1;
             result["work"]["testCatalogReuses"] = reused ? 1 : 0;
         }
+        Json runtime_artifact;
+        if (artifact_requested) {
+            bool reused = false;
+            if (!entrypoint) {
+                runtime_artifact = WorkingRuntimeArtifacts::blocked(
+                    "runtime-package.entrypoint.required",
+                    "Choose a gameplay entrypoint before running or packaging the project.",
+                    "/entrypoint");
+            } else if (!result.value("valid", false) || !cache_.semantic_compilation_current ||
+                       !cache_.semantic_compilation) {
+                runtime_artifact = {{"status", "blocked"}, {"diagnostics", diagnostics}};
+            } else {
+                runtime_artifact = prepare_artifact(next, request.at("runtimePreparation"), epoch,
+                                                    cancelled, reused);
+            }
+            if (cancelled.load(std::memory_order_relaxed) ||
+                runtime_artifact.value("status", "") == "cancelled") {
+                if (runtime_artifact.value("status", "") == "prepared")
+                    (void)artifacts_.release(runtime_artifact.at("leaseId").get<std::string>());
+                projection_id_ = target;
+                watch_epoch_ = epoch;
+                retained_diagnostics_id_.reset();
+                retained_raw_diagnostics_.clear();
+                retained_location_evidence_.clear();
+                return ack(id, "superseded", projection_id_);
+            }
+            result["work"]["runtimeArtifactPreparations"] = reused ? 0 : 1;
+            result["work"]["runtimeArtifactReuses"] = reused ? 1 : 0;
+        }
         // Validate downstream evidence first, including external font and
         // compiler proofs. Only elide location work/transport if the caller
         // actually holds the previous batch and exact source identity agrees.
@@ -525,6 +576,8 @@ public:
         }
         if (catalog_requested)
             response["testCatalog"] = std::move(test_catalog);
+        if (artifact_requested)
+            response["runtimeArtifact"] = std::move(runtime_artifact);
         return response;
     }
 
@@ -548,6 +601,66 @@ public:
     }
 
 private:
+    Json prepare_artifact(const Projection& next, const Json& options, std::uint64_t epoch,
+                          const std::atomic_bool& cancelled, bool& reused)
+    {
+        const auto& compilation = *cache_.semantic_compilation;
+        const auto& project = next.project;
+        auto profile = project.at("export").at("runtime");
+        profile["shaderVariants"] = Json::array({options.at("shaderVariant")});
+        const auto& localization = project.at("localization");
+        const auto& requested = options.at("previewLocale");
+        std::string locale = localization.at("defaultLocale").get<std::string>();
+        if (requested.is_string()) {
+            const auto value = requested.get<std::string>();
+            if (value == "__noveltea_pseudo__")
+                return WorkingRuntimeArtifacts::blocked(
+                    "localization.preview.pseudo-unavailable",
+                    "Native pseudo-localized runtime preparation is not yet available.",
+                    "/localization");
+            if (localization.at("locales").contains(value))
+                locale = value;
+        }
+        auto& selection = profile.at("localization");
+        auto& locales = selection.at("locales");
+        if (std::ranges::find(locales, Json(locale)) == locales.end())
+            locales.push_back(locale);
+        selection["defaultLocale"] = locale;
+
+        // The semantic generation already carries admitted record identities.
+        // Raw YAML serialization (including an equivalent Save) is not a
+        // dependency of runtime bytes. Loose physical inputs still are.
+        SourceRevisions physical;
+        for (const auto& [path, revision] : next.revisions) {
+            const bool authored = path == "project.yaml" || path == "editor.yaml" ||
+                                  path == "typography.yaml" ||
+                                  (path.starts_with("records/") &&
+                                   (path.ends_with(".yaml") || path.ends_with(".yml"))) ||
+                                  path.starts_with("i18n/");
+            if (!authored)
+                physical.emplace(path, revision);
+        }
+        const Json identity{{"semantic", compilation.identity},
+                            {"semanticSources", compilation.physical_sources},
+                            {"shaders", compilation.shader_sources},
+                            {"reflection", compilation.shader_evidence},
+                            {"materials", compilation.material_inputs},
+                            {"physical", physical}};
+        const WorkingRuntimeArtifacts::Inputs inputs{root_,
+                                                     project,
+                                                     compilation.wire,
+                                                     compilation.material_inputs,
+                                                     next.revisions,
+                                                     next.overlays,
+                                                     next.deletions,
+                                                     identity,
+                                                     profile,
+                                                     locale,
+                                                     epoch};
+        return artifacts_.prepare(
+            inputs, [&] { return cancelled.load(std::memory_order_relaxed); }, reused);
+    }
+
     void locate_diagnostics(const Projection& projection, Json& findings,
                             LocationEvidence* evidence)
     {
@@ -720,6 +833,7 @@ private:
     fs::path root_;
     NativeDownstreamValidationCache cache_;
     noveltea::cli::RetainedTestCatalog test_catalog_;
+    WorkingRuntimeArtifacts artifacts_;
     Projection projection_;
     std::optional<std::string> projection_id_;
     std::uint64_t watch_epoch_ = 0;

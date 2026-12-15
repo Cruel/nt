@@ -1,4 +1,8 @@
 import { z } from 'zod';
+import type { ShaderVariant } from './shader-variants';
+
+// This contract is also loaded directly by Node's native TypeScript runner.
+const shaderVariantSchema = z.enum(['glsl-330', 'essl-300', 'metal'] satisfies ShaderVariant[]);
 
 export const WORKING_VALIDATION_PROTOCOL_VERSION = 1;
 // A logical request consists of one or more frames. The high bit indicates
@@ -47,6 +51,10 @@ export type WorkingValidationOffer = z.infer<typeof workingValidationOfferSchema
 export type AdmittedWorkingValidationOffer = Extract<WorkingValidationOffer, { status: 'ok' }>;
 
 const protocol = { protocolVersion: z.literal(WORKING_VALIDATION_PROTOCOL_VERSION) };
+export const workingRuntimePreparationSchema = z
+  .object({ shaderVariant: shaderVariantSchema, previewLocale: identity.nullable() })
+  .strict();
+export type WorkingRuntimePreparation = z.infer<typeof workingRuntimePreparationSchema>;
 
 export const workingValidationRequestSchema = z.discriminatedUnion('type', [
   z
@@ -71,6 +79,7 @@ export const workingValidationRequestSchema = z.discriminatedUnion('type', [
       includeWorkCounters: z.boolean().optional(),
       includePrediction: z.boolean().optional(),
       includeTestCatalog: z.boolean().optional(),
+      runtimePreparation: workingRuntimePreparationSchema.optional(),
       knownDiagnosticsId: identity.nullable().optional(),
       changes: z
         .object({
@@ -82,6 +91,14 @@ export const workingValidationRequestSchema = z.discriminatedUnion('type', [
     .strict(),
   z.object({ ...protocol, type: z.literal('shutdown') }).strict(),
   z.object({ ...protocol, type: z.literal('cancel'), requestId: identity }).strict(),
+  z
+    .object({
+      ...protocol,
+      type: z.literal('releaseRuntimeArtifact'),
+      requestId: identity,
+      leaseId: identity,
+    })
+    .strict(),
 ]);
 export type WorkingValidationRequest = z.infer<typeof workingValidationRequestSchema>;
 
@@ -98,6 +115,30 @@ export const workingValidationDiagnosticSchema = z
   .strict();
 export type WorkingValidationDiagnostic = z.infer<typeof workingValidationDiagnosticSchema>;
 
+const runtimeArtifactDiagnosticSchema = workingValidationDiagnosticSchema.extend({
+  category: z.string().optional(),
+  boundaries: z.array(z.enum(['authoring', 'runtime-package', 'platform-export'])).optional(),
+  ownerPaths: z.array(z.string()).optional(),
+});
+export const workingRuntimeArtifactSchema = z.discriminatedUnion('status', [
+  z
+    .object({
+      status: z.literal('prepared'),
+      leaseId: identity,
+      artifactId: identity,
+      root: identity,
+      manifestPath: identity,
+      sourceFingerprint: identity,
+      diagnostics: z.array(runtimeArtifactDiagnosticSchema),
+    })
+    .strict(),
+  z
+    .object({ status: z.literal('blocked'), diagnostics: z.array(runtimeArtifactDiagnosticSchema) })
+    .strict(),
+]);
+export type WorkingRuntimeArtifact = z.infer<typeof workingRuntimeArtifactSchema>;
+export type WorkingRuntimeArtifactLease = Extract<WorkingRuntimeArtifact, { status: 'prepared' }>;
+
 export const workingValidationAckSchema = z
   .object({
     ...protocol,
@@ -111,6 +152,8 @@ export const workingValidationAckSchema = z
     // directly. Main validates the complete compiled index before projection.
     prediction: z.record(z.string(), z.unknown()).nullable().optional(),
     testCatalog: z.record(z.string(), z.unknown()).optional(),
+    runtimeArtifact: workingRuntimeArtifactSchema.optional(),
+    releasedRuntimeArtifact: z.boolean().optional(),
     work: z.record(z.string(), revision).optional(),
     error: z.string().optional(),
   })
@@ -125,6 +168,7 @@ export function workingValidationRequestParts(
   includeWorkCounters = false,
   knownDiagnosticsId?: string | null,
   includePrediction = false,
+  runtimePreparation?: WorkingRuntimePreparation,
 ): Uint8Array[] {
   const envelope = {
     protocolVersion: WORKING_VALIDATION_PROTOCOL_VERSION,
@@ -139,6 +183,7 @@ export function workingValidationRequestParts(
     includeWorkCounters,
     ...(knownDiagnosticsId !== undefined ? { knownDiagnosticsId } : {}),
     ...(includePrediction ? { includePrediction: true } : {}),
+    ...(runtimePreparation ? { runtimePreparation } : {}),
   };
   const encoder = new TextEncoder();
   return [

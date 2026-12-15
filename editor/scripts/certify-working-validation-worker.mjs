@@ -199,6 +199,37 @@ try {
     assert.equal(warm.work.noticeValidationRuns, 0);
     assert.equal(warm.work.dropMaskInspections, 0);
   }
+  const runtimePreparation = { shaderVariant: 'glsl-330', previewLocale: null };
+  const play = async (id, target, base) => {
+    const result = await send({
+      ...workingValidationRequest(id, target, base, true),
+      runtimePreparation,
+    });
+    assert.equal(result.status, 'ok', JSON.stringify(result));
+    assert.equal(result.runtimeArtifact.status, 'prepared', JSON.stringify(result.runtimeArtifact));
+    const lease = result.runtimeArtifact;
+    const manifest = JSON.parse(await readFile(lease.manifestPath, 'utf8'));
+    const bytes = await readFile(path.join(lease.root, manifest.gameplayPath));
+    assert.equal(bytes.length, manifest.gameplayByteSize);
+    assert.equal(
+      'sha256:' + createHash('sha256').update(bytes).digest('hex'),
+      manifest.gameplaySha256,
+    );
+    assert.equal(JSON.parse(bytes).schema, 'noveltea.compiled.project');
+    assert.equal('compiledProject' in lease, false);
+    return { result, lease, manifest, bytes };
+  };
+  const savedPlay = await play('saved-play', projection(), initial);
+  const warmPlay = await play('warm-play', projection(), initial);
+  assert.notEqual(savedPlay.lease.leaseId, warmPlay.lease.leaseId);
+  if (unchanged.sourceWatchEpoch !== 0) {
+    assert.equal(savedPlay.lease.artifactId, warmPlay.lease.artifactId);
+    if (warmPlay.result.work) {
+      assert.equal(warmPlay.result.work.semanticCompilations, 0);
+      assert.equal(warmPlay.result.work.runtimeArtifactPreparations, 0);
+      assert.equal(warmPlay.result.work.runtimeArtifactReuses, 1);
+    }
+  }
   const mismatched = workingValidationRequest('wrong-base', unchanged, initial, true);
   mismatched.baseProjectionId = 'not-acknowledged';
   const rejected = await send(mismatched);
@@ -422,10 +453,30 @@ try {
   assert.equal(tombstone.sourcePath, 'project:/records/rooms/unrelated.yaml');
   assert.equal(tombstone.line, undefined);
   assert.equal(tombstone.column, undefined);
+  const dirtyPlay = await play('dirty-play', deleted, recoveredOffer);
+  assert.notEqual(dirtyPlay.lease.artifactId, savedPlay.lease.artifactId);
   assert.equal(
-    (await send(workingValidationRequest('deleted', deleted, recoveredOffer, true))).status,
-    'ok',
+    await readFile(path.join(dirtyPlay.lease.root, 'resources', scriptPath), 'utf8'),
+    '-- Unsaved source line\n' + script,
   );
+  assert.equal(
+    await readFile(path.join(savedPlay.lease.root, 'resources', scriptPath), 'utf8'),
+    script,
+  );
+  assert.deepEqual(
+    await readFile(path.join(savedPlay.lease.root, savedPlay.manifest.gameplayPath)),
+    savedPlay.bytes,
+  );
+  for (const { lease } of [savedPlay, warmPlay, dirtyPlay]) {
+    const released = await send({
+      protocolVersion: 1,
+      type: 'releaseRuntimeArtifact',
+      requestId: 'release-' + lease.leaseId,
+      leaseId: lease.leaseId,
+    });
+    assert.equal(released.releasedRuntimeArtifact, true);
+    assert.equal(released.acknowledgedProjectionId, deleted.projectionId);
+  }
   assert.equal(await readFile(room, 'utf8'), saved);
   assert.equal(await readFile(path.join(root, scriptPath), 'utf8'), script);
 

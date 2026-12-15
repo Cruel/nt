@@ -89,6 +89,29 @@ parallel cold shader compilation.
 The native working-validation seam is the production validation route:
 `noveltea __editor-native working-validation-worker` accepts only the current
 protocol v1 validate envelope with `changes: { replacements, removals }`.
+
+### Working runtime artifact preparation (#830, intermediate cutover)
+
+The worker also accepts an optional `runtimePreparation` demand on the same
+acknowledged validation envelope. Once the generation is valid and its retained
+semantic compilation is current, native runtime assembly and physical preparation
+produce a private artifact with canonical gameplay bytes, shader metadata and
+SHA-256-proved resource files. Dirty loose script and shader sources are resolved
+through the admitted overlay/deletion inventory, not saved or copied back into
+the Project. Native artifact leases are independent even when their underlying
+artifact is reused; `releaseRuntimeArtifact` relinquishes a particular lease.
+The store retains up to three unleased artifacts, with content shared by digest
+and retained by any remaining lease. The host serializes explicit preparation
+and release demands with downstream validation, without transferring compiled
+Project objects in worker responses.
+
+This is the native preparation and transport seam, not yet the production Play
+cutover. Play's scoped loopback delivery, renderer/WASM consumer migration,
+pseudo-localization, physical-cache reclamation and abnormal-exit cleanup remain
+to be completed before the new route replaces existing runtime preparation.
+
+### Working validation wire contract (continued)
+
 Both are keyed by canonical fragment paths: `/project/<manifest-field>`,
 `/project/<collection>/<record-id>`, independently keyed localization entries,
 and `/sourceRevisions/<path>`, `/overlays/<path>`, `/deletions/<path>`.

@@ -14,6 +14,8 @@ let more = false;
 let parts = [];
 let acknowledged = null;
 let slow = null;
+let leaseSequence = 0;
+const leases = new Set();
 function reply(request, status, projection, diagnostics = [], extra = {}) {
   const payload = Buffer.from(JSON.stringify({
     protocolVersion: 1, requestId: request.requestId ?? '',
@@ -67,6 +69,12 @@ process.stdin.on('data', (chunk) => {
       }
       continue;
     }
+    if (request.type === 'releaseRuntimeArtifact') {
+      reply(request, 'ok', acknowledged, [], {
+        releasedRuntimeArtifact: leases.delete(request.leaseId),
+      });
+      continue;
+    }
     if (request.targetProjectionId === 'crash') process.exit(11);
     if (request.targetProjectionId === 'hang') continue;
     if (request.targetProjectionId === 'slow') {
@@ -101,6 +109,20 @@ process.stdin.on('data', (chunk) => {
       continue;
     }
     acknowledged = request.targetProjectionId;
+    if (request.runtimePreparation) {
+      const leaseId = 'lease-' + (++leaseSequence);
+      leases.add(leaseId);
+      reply(request, 'ok', acknowledged, [{
+        code: 'test.request', path: '/', severity: 'info', message: JSON.stringify(request),
+      }], {
+        runtimeArtifact: {
+          status: 'prepared', leaseId, artifactId: 'artifact', root: '/native/artifact',
+          manifestPath: '/native/artifact/manifest.json', sourceFingerprint: 'digest',
+          diagnostics: [],
+        },
+      });
+      continue;
+    }
     if (acknowledged === 'large-request') {
       reply(request, 'ok', acknowledged, [{
         code: 'test.request', path: '/', severity: 'info',
@@ -182,6 +204,43 @@ async function request(
 }
 
 describe('persistent working validation transport', () => {
+  it('prioritizes explicit runtime requests and releases each independent lease', async () => {
+    const transport = worker();
+    const options = { shaderVariant: 'essl-300', previewLocale: null } as const;
+    try {
+      await request(transport.validate(projection('base', 1, 'old', 'old'), true));
+      const background = transport.validate(projection('background', 1, 'old', 'old'));
+      const first = transport.prepareRuntime(projection('play', 1, 'old', 'old'), options);
+      const second = transport.prepareRuntime(projection('play', 1, 'old', 'old'), options);
+      transport.supersedeValidation();
+      expect(await background).toEqual({ status: 'superseded' });
+      const a = await first;
+      const b = await second;
+      if (
+        a.status !== 'complete' ||
+        b.status !== 'complete' ||
+        a.ack.runtimeArtifact?.status !== 'prepared' ||
+        b.ack.runtimeArtifact?.status !== 'prepared'
+      )
+        throw new Error('Expected two runtime artifact leases.');
+      expect(JSON.parse(a.ack.diagnostics[0]!.message)).toMatchObject({
+        baseProjectionId: 'base',
+        runtimePreparation: options,
+        changes: { replacements: {}, removals: [] },
+      });
+      expect(JSON.parse(b.ack.diagnostics[0]!.message)).toMatchObject({
+        baseProjectionId: 'play',
+        changes: { replacements: {}, removals: [] },
+      });
+      expect(a.ack.runtimeArtifact.leaseId).not.toBe(b.ack.runtimeArtifact.leaseId);
+      expect(await transport.releaseRuntimeArtifact(a.ack.runtimeArtifact.leaseId)).toBe(true);
+      expect(await transport.releaseRuntimeArtifact(a.ack.runtimeArtifact.leaseId)).toBe(false);
+      expect(await transport.releaseRuntimeArtifact(b.ack.runtimeArtifact.leaseId)).toBe(true);
+    } finally {
+      await transport.close();
+    }
+  });
+
   it('only materializes the latest settled projection', async () => {
     const transport = worker();
     const prepared: string[] = [];

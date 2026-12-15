@@ -4,6 +4,8 @@
 
 #include <functional>
 #include <filesystem>
+#include <map>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -23,12 +25,21 @@ void prepare_native_shader_metadata(nlohmann::json& metadata, const nlohmann::js
 
 [[nodiscard]] nlohmann::json prepare_editor_models(const nlohmann::json& request);
 
+// Working preparation must never publish into the saved CLI's build/cache
+// namespace. The caller owns this private cache and the admitted source view.
+struct WorkingRuntimePhysicalInputs {
+    std::filesystem::path cache_root;
+    const std::map<std::string, std::string>& overlays;
+    const std::set<std::string>& deletions;
+};
+
 // Physical preparation is deliberately separate from pure artifact assembly.
 // The caller owns the admitted Project generation and must prove it remains
 // current before and after this operation, including before publication.
 [[nodiscard]] nlohmann::json
 prepare_native_runtime_physical(const nlohmann::json& artifact, const nlohmann::json& admitted,
                                 const std::string& project_root,
-                                const std::function<bool()>& cancelled = {});
+                                const std::function<bool()>& cancelled = {},
+                                const WorkingRuntimePhysicalInputs* working = nullptr);
 
 } // namespace noveltea::cli

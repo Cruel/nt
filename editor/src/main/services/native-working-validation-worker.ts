@@ -13,6 +13,7 @@ import {
   type WorkingValidationProjection,
   type WorkingValidationOffer,
   type WorkingValidationRequest,
+  type WorkingRuntimePreparation,
 } from '../../shared/working-validation-worker-contract';
 
 type Outcome =
@@ -24,6 +25,7 @@ type ProjectionPreparation = (
 type Job = {
   projection: ProjectionPreparation;
   includePrediction: boolean;
+  runtimePreparation?: WorkingRuntimePreparation;
   resolve: (result: Outcome) => void;
   reject: (error: Error) => void;
   superseded?: boolean;
@@ -35,8 +37,15 @@ type Connection = {
   exchange?: { resolve: (ack: WorkingValidationAck) => void; reject: (error: Error) => void };
   acknowledged: string | null;
   retainedDiagnostics?: Pick<WorkingValidationAck, 'diagnosticsId' | 'diagnostics'>;
+  leases: Set<string>;
   failure?: Error;
   termination?: Promise<void>;
+};
+type Release = {
+  connection: Connection;
+  leaseId: string;
+  resolve: (released: boolean) => void;
+  reject: (error: Error) => void;
 };
 
 function delay(ms: number): Promise<void> {
@@ -46,12 +55,15 @@ function delay(ms: number): Promise<void> {
   });
 }
 
-/** One session owns one child and at most one running and one queued projection. */
+/** One session owns one child, one coalesced speculative validation, and
+ * demand-ordered explicit artifact operations. Only one exchange is active. */
 export class NativeWorkingValidationWorker {
   private connection: Connection | null = null;
   private running = false;
   private active: Job | null = null;
   private pending: Job | null = null;
+  private readonly explicit: Job[] = [];
+  private readonly releases: Release[] = [];
   private settle: ReturnType<typeof setTimeout> | undefined;
   private closed = false;
   private drain: Promise<void> = Promise.resolve();
@@ -63,6 +75,7 @@ export class NativeWorkingValidationWorker {
     private readonly options: {
       executable?: string;
       watchdogMs?: number;
+      runtimeWatchdogMs?: number;
       settleMs?: number;
       args?: string[];
     } = {},
@@ -89,6 +102,33 @@ export class NativeWorkingValidationWorker {
     });
   }
 
+  prepareRuntime(
+    projection: ProjectionPreparation,
+    runtimePreparation: WorkingRuntimePreparation,
+  ): Promise<Outcome> {
+    if (this.closed) return Promise.reject(new Error('Working validation Project closed.'));
+    return new Promise((resolve, reject) => {
+      this.explicit.push({
+        projection,
+        runtimePreparation,
+        includePrediction: false,
+        resolve,
+        reject,
+      });
+      this.pump();
+    });
+  }
+
+  releaseRuntimeArtifact(leaseId: string): Promise<boolean> {
+    const connection = this.connection;
+    if (this.closed || !connection || !connection.leases.has(leaseId))
+      return Promise.resolve(false);
+    return new Promise((resolve, reject) => {
+      this.releases.push({ connection, leaseId, resolve, reject });
+      this.pump();
+    });
+  }
+
   cancelPending(): void {
     if (this.settle) clearTimeout(this.settle);
     this.settle = undefined;
@@ -109,6 +149,18 @@ export class NativeWorkingValidationWorker {
    * into a lost synchronization or restart a healthy worker. */
   supersede(): void {
     this.cancelPending();
+    for (const job of this.explicit.splice(0)) job.resolve({ status: 'superseded' });
+    this.supersedeActive();
+  }
+
+  /** A speculative refresh must not cancel explicit work for an otherwise
+   * current authoring generation. Real edits still call supersede(). */
+  supersedeValidation(): void {
+    this.cancelPending();
+    if (!this.active?.runtimePreparation) this.supersedeActive();
+  }
+
+  private supersedeActive(): void {
     const job = this.active;
     if (!job || job.superseded) return;
     job.superseded = true;
@@ -122,14 +174,35 @@ export class NativeWorkingValidationWorker {
   }
 
   private pump(): void {
-    if (this.running || this.closed || this.settle || !this.pending) return;
-    const job = this.pending;
-    this.pending = null;
+    if (this.running || this.closed) return;
+    const release = this.releases.shift();
+    if (release) {
+      this.running = true;
+      this.drain = this.releaseOnConnection(release.connection, release.leaseId)
+        .then(release.resolve)
+        .catch(release.reject)
+        .finally(() => {
+          this.running = false;
+          this.pump();
+        });
+      return;
+    }
+    const job = this.explicit.shift() ?? (this.settle ? null : this.pending);
+    if (!job) return;
+    if (job === this.pending) this.pending = null;
     this.running = true;
     this.active = job;
     this.drain = Promise.resolve()
       .then(async () => {
         const outcome = await this.run(job);
+        if (
+          (this.closed || job.superseded) &&
+          outcome?.ack.runtimeArtifact?.status === 'prepared'
+        ) {
+          const connection = this.connection;
+          if (connection)
+            await this.releaseOnConnection(connection, outcome.ack.runtimeArtifact.leaseId);
+        }
         job.resolve(this.closed || job.superseded || !outcome ? { status: 'superseded' } : outcome);
       })
       .catch((error: unknown) => {
@@ -164,6 +237,7 @@ export class NativeWorkingValidationWorker {
         exited = resolve;
       }),
       acknowledged: null,
+      leases: new Set(),
     };
     // A response may be megabytes long and arrive in many small pipe
     // chunks. Allocate the bounded frame once instead of copying its entire
@@ -249,7 +323,9 @@ export class NativeWorkingValidationWorker {
         connection.exchange = activeExchange;
         watchdog = setTimeout(
           () => reject(new Error('Working validation worker timed out.')),
-          this.options.watchdogMs ?? 30_000,
+          cancellation?.job.runtimePreparation
+            ? (this.options.runtimeWatchdogMs ?? this.options.watchdogMs ?? 300_000)
+            : (this.options.watchdogMs ?? 30_000),
         );
         // Bound each write and respect pipe backpressure. A large logical
         // request has no frame-sized Project limit. The same watchdog covers
@@ -317,7 +393,7 @@ export class NativeWorkingValidationWorker {
     }
   }
 
-  private async run(job: Job): Promise<Outcome | null> {
+  private async run(job: Job): Promise<Extract<Outcome, { status: 'complete' }> | null> {
     let connection = this.connection;
     let transportUncertain = false;
     try {
@@ -366,6 +442,7 @@ export class NativeWorkingValidationWorker {
             false,
             connection.retainedDiagnostics?.diagnosticsId ?? null,
             job.includePrediction,
+            job.runtimePreparation,
           ),
           { job, requestId: id },
         );
@@ -379,7 +456,9 @@ export class NativeWorkingValidationWorker {
             ack.diagnosticsId ||
             ack.prediction !== undefined ||
             ack.diagnosticsUnchanged ||
-            ack.testCatalog !== undefined
+            ack.testCatalog !== undefined ||
+            ack.runtimeArtifact !== undefined ||
+            ack.releasedRuntimeArtifact !== undefined
           )
             throw new Error('Invalid working validation cancellation acknowledgment.');
           connection.acknowledged = offer.projectionId;
@@ -409,6 +488,16 @@ export class NativeWorkingValidationWorker {
           throw new Error(ack.error ?? 'Working validation response projection identity mismatch.');
         if (job.includePrediction !== (ack.prediction !== undefined))
           throw new Error('Working validation prediction response mismatch.');
+        if (
+          Boolean(job.runtimePreparation) !== (ack.runtimeArtifact !== undefined) ||
+          ack.releasedRuntimeArtifact !== undefined
+        )
+          throw new Error('Working runtime preparation response mismatch.');
+        if (ack.runtimeArtifact?.status === 'prepared') {
+          if (connection.leases.has(ack.runtimeArtifact.leaseId))
+            throw new Error('Duplicate native runtime artifact lease.');
+          connection.leases.add(ack.runtimeArtifact.leaseId);
+        }
         if (ack.diagnosticsUnchanged) {
           const retained = connection.retainedDiagnostics;
           if (
@@ -437,6 +526,33 @@ export class NativeWorkingValidationWorker {
     }
   }
 
+  private async releaseOnConnection(connection: Connection, leaseId: string): Promise<boolean> {
+    if (!connection.leases.delete(leaseId) || connection.failure || connection.termination)
+      return false;
+    try {
+      const requestId = String(++this.requestId);
+      const ack = await this.exchange(connection, {
+        protocolVersion: WORKING_VALIDATION_PROTOCOL_VERSION,
+        type: 'releaseRuntimeArtifact',
+        requestId,
+        leaseId,
+      });
+      if (
+        ack.requestId !== requestId ||
+        ack.status !== 'ok' ||
+        ack.acknowledgedProjectionId !== connection.acknowledged ||
+        ack.releasedRuntimeArtifact !== true ||
+        ack.diagnostics.length ||
+        ack.runtimeArtifact !== undefined
+      )
+        throw new Error('Working runtime artifact release response mismatch.');
+      return true;
+    } catch (error) {
+      await this.terminate(connection, false);
+      throw error;
+    }
+  }
+
   private terminate(connection: Connection, graceful: boolean): Promise<void> {
     if (!connection.termination) {
       connection.termination = (async () => {
@@ -460,6 +576,7 @@ export class NativeWorkingValidationWorker {
   async close(): Promise<void> {
     this.closed = true;
     this.supersede();
+    for (const release of this.releases.splice(0)) release.resolve(false);
     if (this.connection) await this.terminate(this.connection, true);
     await this.drain;
   }

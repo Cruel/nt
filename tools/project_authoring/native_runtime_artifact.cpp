@@ -402,7 +402,9 @@ void normalize_diagnostics(Json& diagnostics)
 Json prepare_native_runtime_artifact(const Json& project, const Json& compiled_project,
                                      const Json& referenced_asset_ids, const Json& profile,
                                      const Json& effective_materials,
-                                     const std::string& project_root, const Json& recovery)
+                                     const std::string& project_root, const Json& recovery,
+                                     const std::string& retained_identity,
+                                     const std::string& preview_locale)
 {
     Json diagnostics = Json::array();
     const auto blocked = [&]() {
@@ -446,7 +448,8 @@ Json prepare_native_runtime_artifact(const Json& project, const Json& compiled_p
                 diagnostics.push_back(diagnostic(
                     "localization.export.duplicate_locale", "error", "/export/localization/locales",
                     "Export locale selections must not contain duplicates."));
-            if (!object(defined_locales, locale).value("supported", false))
+            if (!object(defined_locales, locale).value("supported", false) &&
+                !(locale == preview_locale && defined_locales.contains(locale)))
                 diagnostics.push_back(diagnostic("localization.export.locale_not_supported",
                                                  "error", "/export/localization/locales",
                                                  "Export locale '" + locale +
@@ -988,7 +991,9 @@ Json prepare_native_runtime_artifact(const Json& project, const Json& compiled_p
             return blocked();
         normalize_diagnostics(diagnostics);
         Json artifact{{"schema", "noveltea.prepared-runtime-artifact"},
-                      {"sourceFingerprint", fingerprint(project, profile, recovery)},
+                      {"sourceFingerprint", retained_identity.empty()
+                                                ? fingerprint(project, profile, recovery)
+                                                : retained_identity},
                       {"profile", profile},
                       {"compiledProject", wire},
                       {"gameplayJson", wire.dump()},

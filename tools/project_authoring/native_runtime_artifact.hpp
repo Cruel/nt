@@ -14,6 +14,7 @@ namespace noveltea::cli {
     const nlohmann::json& project, const nlohmann::json& compiled_project,
     const nlohmann::json& referenced_asset_ids, const nlohmann::json& profile,
     const nlohmann::json& effective_materials, const std::string& project_root = {},
-    const nlohmann::json& recovery = nullptr);
+    const nlohmann::json& recovery = nullptr, const std::string& retained_identity = {},
+    const std::string& preview_locale = {});
 
 } // namespace noveltea::cli
