@@ -2647,6 +2647,7 @@
     "summary": "⟦{{passed}} passed · {{failed}} failed · {{blocked}} blocked · {{error}} error⟧",
     "runAll": "⟦Run All⟧",
     "running": "⟦Running…⟧",
+    "runningProgress": "⟦Running… {{completed}}/{{total}}⟧",
     "open": "⟦Open⟧",
     "report": "⟦Report⟧",
     "run": "⟦Run⟧",

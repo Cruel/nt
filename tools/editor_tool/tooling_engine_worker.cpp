@@ -741,7 +741,10 @@ nlohmann::json run_ui_test(const nlohmann::json& request,
                                                       diagnostics_json(decoded.error()));
         prepared_media = std::move(*decoded.value_if());
     }
-    auto input = make_running_game_input(project_json, shader_materials, "en",
+    const auto locale = json_access::value_or(request, "useCompiledDefaultLocale", false)
+                            ? decoded_project.value_if()->localization().default_locale
+                            : std::string("en");
+    auto input = make_running_game_input(project_json, shader_materials, locale,
                                          std::move(shader_variants), std::move(prepared_media));
     if (!input)
         return compiled_project_admission_failure("Compiled runtime load failed.",

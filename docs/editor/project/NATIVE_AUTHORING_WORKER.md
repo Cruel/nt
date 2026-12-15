@@ -128,6 +128,36 @@ lease descriptors contain a count and six-item Play diagnostic projection
 to tooling via the private diagnostics file. Blocked preparations keep their
 full diagnostic batch.
 
+### Authored Test execution (#833)
+
+Test readiness, Run Test and Run Suite demand `testOperation` on the same
+acknowledged native working generation. The native Test catalog is lowered
+independently of gameplay; a Test-only edit replaces that catalog without
+invalidating compatible compiled gameplay or prepared resource bytes. Test
+preparation uses the authored runtime export locale and shader selection, not
+the preview-only locale. Readiness checks the catalog and artifact admission
+without executing playback. Execution takes a private native artifact lease,
+mounts only its pinned resource tree (including dirty script and UI sources),
+and dispatches to the native semantic runner or private engine UI worker. The
+lease is released before returning readiness or the playback report. Complete
+reports and traces are read from a connection-private result file, which main
+removes before publication, avoiding the bounded validation response frame. No
+compiled gameplay or Test catalog crosses Electron for these operations.
+Results are fenced against the current working revision and source observation;
+cancelled jobs acknowledge the applied projection without publishing results.
+Concurrent identical Test requests join one in-flight operation for the same
+revision and source observation; later executions run anew. Cancelled reports
+are discarded by their native owner instead of accumulating unpublished files.
+The UI runner is interrupted and reaped when cancellation reaches its parent.
+Execution streams bounded `testProgress` frames with request identity, completed
+count, total count and current Test ID. They do not acknowledge a generation
+or contain reports; the final acknowledgment still owns the result. Main
+rejects malformed progress sequences, suppresses obsolete progress, and
+refreshes the execution watchdog on valid progress. Renderer events carry the
+Project session and working revision. The legacy full-Project Test catalog
+and direct-spec Electron IPC routes are removed; standalone CLI tooling
+commands retain their existing contracts.
+
 ### Working validation wire contract (continued)
 
 Both are keyed by canonical fragment paths: `/project/<manifest-field>`,
@@ -208,8 +238,8 @@ it to the display projection and fences publication against the source generatio
 is transferred for ordinary diagnostics-only validation. Test catalog identity is independent
 of gameplay. The internal `includeTestCatalog` demand lowers only admitted Test fragments and
 Test-scoped error evidence using the CLI's Test catalog lowerer; no Test execution or runtime
-artifact preparation occurs. The editor Test consumer and its admission diagnostics wiring
-belong to the subsequent Test slice. Only progressive pending events cross
+artifact preparation occurs. Production Test operations use the native catalog
+internally as described above. Only progressive pending events cross
 the notification channel; complete results are delivered once by the invoke response. The main-process controller
 owns the subprocess and publishes pending and terminal validation status with session, working
 revision and renderer projection identity. The existing validation request awaits a terminal

@@ -336,7 +336,8 @@ void apply_fragment(Projection& next, SemanticChanges& semantic, std::set<std::s
 
 class Worker {
 public:
-    Json handle(const Json& request, const std::atomic_bool& cancelled)
+    Json handle(const Json& request, const std::atomic_bool& cancelled,
+                const ProtocolOutput& output)
     {
         if (!request.is_object() || request.at("protocolVersion") != 1)
             throw std::runtime_error("Unsupported working validation protocol.");
@@ -370,18 +371,31 @@ public:
         const bool retain_diagnostics = request.contains("knownDiagnosticsId");
         const bool prediction_requested = request.value("includePrediction", false);
         const bool catalog_requested = request.value("includeTestCatalog", false);
+        const bool test_requested = request.contains("testOperation");
         const bool artifact_requested = request.contains("runtimePreparation");
         const bool assessment_requested = request.contains("exportAssessment");
         if (request.size() != 10 + request.contains("includeWorkCounters") + retain_diagnostics +
                                   request.contains("includePrediction") +
                                   request.contains("includeTestCatalog") + artifact_requested +
-                                  assessment_requested ||
-            (artifact_requested && assessment_requested) || !request.contains("changes") ||
+                                  test_requested + assessment_requested ||
+            (assessment_requested && (artifact_requested || test_requested)) ||
+            !request.contains("changes") ||
             (request.contains("includeWorkCounters") &&
              !request.at("includeWorkCounters").is_boolean()) ||
             (retain_diagnostics && !request.at("knownDiagnosticsId").is_null() &&
              !request.at("knownDiagnosticsId").is_string()))
             throw std::runtime_error("Malformed working validation request.");
+        if (test_requested) {
+            const auto& options = request.at("testOperation");
+            if (artifact_requested || catalog_requested || prediction_requested ||
+                !options.is_object() || options.size() != 2 || !options.contains("testId") ||
+                (!options.at("testId").is_null() &&
+                 (!options.at("testId").is_string() ||
+                  options.at("testId").get_ref<const std::string&>().empty())) ||
+                !options.contains("execute") || !options.at("execute").is_boolean() ||
+                (options.at("testId").is_null() && !options.at("execute").get<bool>()))
+                throw std::runtime_error("Malformed working Test operation.");
+        }
         if (artifact_requested) {
             const auto& options = request.at("runtimePreparation");
             if (!options.is_object() || options.size() != 2 || !options.contains("shaderVariant") ||
@@ -490,8 +504,8 @@ public:
         auto diagnostics = result.contains("downstreamDiagnostics")
                                ? std::move(result.at("downstreamDiagnostics"))
                                : Json::array();
-        Json test_catalog;
-        if (catalog_requested) {
+        const Json* test_catalog = nullptr;
+        if (catalog_requested || test_requested) {
             noveltea::cli::RetainedTestCatalog::Identity identity;
             for (auto it = next.fragment_identities.lower_bound("/project/tests/");
                  it != next.fragment_identities.end() && it->first.starts_with("/project/tests/");
@@ -502,12 +516,32 @@ public:
                 it != next.fragment_identities.end())
                 identity.insert(*it);
             bool reused = false;
-            test_catalog = test_catalog_.get(next.project, identity, diagnostics, reused);
+            test_catalog = &test_catalog_.get(next.project, identity, diagnostics, reused);
             result["work"]["testCatalogCompilations"] = reused ? 0 : 1;
             result["work"]["testCatalogReuses"] = reused ? 1 : 0;
         }
         Json runtime_artifact;
-        if (artifact_requested) {
+        Json test_result;
+        if (test_requested) {
+            const auto& test_id = request.at("testOperation").at("testId");
+            if (!test_id.is_null()) {
+                const auto& entries = test_catalog->at("entries");
+                const auto found = std::ranges::find_if(
+                    entries, [&](const auto& entry) { return entry.at("id") == test_id; });
+                if (found == entries.end()) {
+                    test_result = {{"status", "blocked"},
+                                   {"diagnostics",
+                                    Json::array({{{"code", "native.test.spec"},
+                                                  {"severity", "error"},
+                                                  {"path", "/tests/" + test_id.get<std::string>()},
+                                                  {"message", "Test record does not exist."}}})}};
+                } else if (found->at("status") == "blocked") {
+                    test_result = {{"status", "blocked"},
+                                   {"diagnostics", found->at("diagnostics")}};
+                }
+            }
+        }
+        if (artifact_requested || (test_requested && test_result.is_null())) {
             cli::RuntimePreparationProfile profile;
             const bool profile_requested = request.value("includeWorkCounters", false);
             cli::RuntimePreparationProfileScope profile_scope(profile_requested ? &profile
@@ -524,8 +558,9 @@ public:
                        !cache_.semantic_compilation) {
                 runtime_artifact = {{"status", "blocked"}, {"diagnostics", diagnostics}};
             } else {
-                runtime_artifact = prepare_artifact(next, request.at("runtimePreparation"), epoch,
-                                                    cancelled, reused);
+                runtime_artifact = prepare_artifact(
+                    next, artifact_requested ? request.at("runtimePreparation") : Json(), epoch,
+                    cancelled, reused);
             }
             if (cancelled.load(std::memory_order_relaxed) ||
                 runtime_artifact.value("status", "") == "cancelled") {
@@ -543,6 +578,52 @@ public:
             artifact_timer.finish();
             if (profile_requested)
                 profile.append(result["work"]);
+            if (test_requested) {
+                if (runtime_artifact.at("status") == "blocked") {
+                    test_result = {{"status", "blocked"},
+                                   {"diagnostics", runtime_artifact.at("diagnostics")}};
+                } else {
+                    const auto lease = runtime_artifact.at("leaseId").get<std::string>();
+                    try {
+                        if (request.at("testOperation").at("execute").get<bool>()) {
+                            test_result = artifacts_.run_test(
+                                lease, *test_catalog, request.at("testOperation").at("testId"),
+                                [&] { return cancelled.load(std::memory_order_relaxed); },
+                                [&](std::size_t completed, std::size_t total,
+                                    std::string_view test) {
+                                    if (cancelled.load(std::memory_order_relaxed))
+                                        return;
+                                    const Json event{
+                                        {"protocolVersion", 1},
+                                        {"type", "testProgress"},
+                                        {"requestId", id},
+                                        {"completed", completed},
+                                        {"total", total},
+                                        {"testId", test.empty() ? Json() : Json(test)}};
+                                    if (output.write(event) != ProtocolOutput::WriteResult::Written)
+                                        throw std::runtime_error("Cannot write Test progress.");
+                                });
+                            result["work"]["testExecutions"] = 1;
+                        } else {
+                            test_result = {{"status", "ready"}};
+                            result["work"]["testExecutions"] = 0;
+                        }
+                    } catch (...) {
+                        (void)artifacts_.release(lease);
+                        throw;
+                    }
+                    (void)artifacts_.release(lease);
+                }
+            }
+        }
+        if (test_requested && cancelled.load(std::memory_order_relaxed)) {
+            artifacts_.discard_test_response();
+            projection_id_ = target;
+            watch_epoch_ = epoch;
+            retained_diagnostics_id_.reset();
+            retained_raw_diagnostics_.clear();
+            retained_location_evidence_.clear();
+            return ack(id, "superseded", projection_id_);
         }
         Json export_assessment;
         if (assessment_requested) {
@@ -617,11 +698,13 @@ public:
                     cache_.semantic_compilation->wire.value("flowPrediction", Json());
         }
         if (catalog_requested)
-            response["testCatalog"] = std::move(test_catalog);
+            response["testCatalog"] = *test_catalog;
         if (artifact_requested)
             response["runtimeArtifact"] = std::move(runtime_artifact);
         if (assessment_requested)
             response["exportAssessment"] = std::move(export_assessment);
+        if (test_requested)
+            response["testResult"] = std::move(test_result);
         return response;
     }
 
@@ -691,11 +774,15 @@ private:
         const auto& compilation = *cache_.semantic_compilation;
         const auto& project = next.project;
         auto profile = project.at("export").at("runtime");
-        profile["shaderVariants"] = Json::array({options.at("shaderVariant")});
         const auto& localization = project.at("localization");
-        const auto& requested = options.at("previewLocale");
-        std::string locale = localization.at("defaultLocale").get<std::string>();
+        const bool play = !options.is_null();
+        const auto requested = play ? options.at("previewLocale") : Json();
+        std::string locale =
+            play ? localization.at("defaultLocale").get<std::string>()
+                 : profile.at("localization").at("defaultLocale").get<std::string>();
         bool pseudo = false;
+        if (play)
+            profile["shaderVariants"] = Json::array({options.at("shaderVariant")});
         if (requested.is_string()) {
             const auto value = requested.get<std::string>();
             if (value == authoring::pseudo_preview_locale) {
@@ -1065,7 +1152,7 @@ int run_working_validation_worker()
         const auto& request = queued->value;
         Json response;
         try {
-            response = worker.handle(request, *queued->cancelled);
+            response = worker.handle(request, *queued->cancelled, output);
         } catch (const authoring::WorkingValidationSourceGenerationUnproved& error) {
             response = worker.failed(request, error.code);
         } catch (const std::exception& error) {

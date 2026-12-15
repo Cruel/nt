@@ -96,8 +96,6 @@ import {
   removePlayerTemplateArgumentsSchema,
   resolvePlayerTemplateArgumentsSchema,
   restoreProjectAssetFilesArgumentsSchema,
-  runPlaybackSpecArgumentsSchema,
-  runUiPlaybackSpecArgumentsSchema,
   saveProjectCopyAsArgumentsSchema,
   saveProjectEditorMetadataArgumentsSchema,
   saveUserExportConfigArgumentsSchema,
@@ -181,7 +179,6 @@ import { publishNativeRuntimePreview } from './main/services/native-runtime-prev
 import { createNativeWorkingSourceExitGuard } from './main/services/native-working-source-exit-guard';
 import { createNativeEditorQuitDrain } from './main/services/native-editor-quit-drain';
 import { saveNativeProjectCopyAs } from './main/services/native-project-copy-service';
-import { runPlaybackSpec, runUiPlaybackSpec } from './main/services/native-runtime-tool-service';
 import { compileShaders } from './main/services/native-shader-compiler-service';
 import {
   importProjectAttachmentFiles,
@@ -427,7 +424,13 @@ function createNativeEditorController(): NativeEditorSessionController {
     bridge,
     new NativeAuthoringWorkingProject(bridge),
     undefined,
-    { reconcileThroughRenderer: true },
+    {
+      reconcileThroughRenderer: true,
+      publishTestProgress: (event) => {
+        if (mainWindow && !mainWindow.isDestroyed() && !mainWindow.webContents.isDestroyed())
+          mainWindow.webContents.send(IPC_CHANNELS.NATIVE_PROJECT_TEST_PROGRESS, event);
+      },
+    },
   );
   nativeEditorObservers.set(
     controller,
@@ -447,20 +450,6 @@ const nativeEditorHandoff = new NativeEditorProjectHandoff(
   activeProjectSessions,
   createNativeEditorController,
 );
-const nativeTestCatalogArgumentsSchema = {
-  parse(arguments_: unknown[]): [unknown] {
-    // Renderer display values are never another authoritative TypeScript
-    // Project. Validate only the IPC envelope, not its record data.
-    if (
-      arguments_.length !== 1 ||
-      !arguments_[0] ||
-      typeof arguments_[0] !== 'object' ||
-      Array.isArray(arguments_[0])
-    )
-      throw new Error('Native Test catalog request must carry one view-only object.');
-    return [null];
-  },
-};
 let nativeEditorShutdownDrain: Promise<void> = Promise.resolve();
 async function closeNativeEditorHandoff(): Promise<void> {
   const controller = nativeEditorHandoff?.current();
@@ -1816,7 +1805,7 @@ void app.whenReady().then(async () => {
 
   guardedIpc.handle(
     IPC_CHANNELS.NATIVE_PROJECT_RELEASE_RUNTIME,
-    (args) => nativeProjectReleaseRuntimeArgumentsSchema.parse(args),
+    (arguments_) => nativeProjectReleaseRuntimeArgumentsSchema.parse(arguments_),
     (projectSessionId, artifactHandle) =>
       enginePreviewServer.releaseRuntimeArtifact(artifactHandle, projectSessionId),
   );
@@ -1898,43 +1887,6 @@ void app.whenReady().then(async () => {
         allowLocalizationWarnings,
         authorize,
       );
-    },
-  );
-
-  guardedIpc.handle(
-    IPC_CHANNELS.LIST_PLAYBACK_TESTS,
-    (arguments_) => nativeTestCatalogArgumentsSchema.parse(arguments_),
-    async (_project) => {
-      const sessionId = activeProjectSessions.currentSessionId();
-      const controller = nativeEditorHandoff?.current() ?? nativeEditorAdmission;
-      if (!sessionId || !controller?.isAdmitted(sessionId))
-        throw new Error('Native Test catalog requires an admitted Project.');
-      const native = await controller.currentWorkingProject(sessionId);
-      return {
-        ok: true,
-        tests: Object.entries(native.tests).map(([id, record]) => ({
-          id,
-          steps: record.data.steps.length,
-        })),
-        diagnostics: [],
-      };
-    },
-  );
-
-  guardedIpc.handle(
-    IPC_CHANNELS.RUN_PLAYBACK_SPEC,
-    (arguments_) => runPlaybackSpecArgumentsSchema.parse(arguments_),
-    (project, spec) => runPlaybackSpec(project, spec),
-  );
-
-  guardedIpc.handle(
-    IPC_CHANNELS.RUN_UI_PLAYBACK_SPEC,
-    (arguments_) => runUiPlaybackSpecArgumentsSchema.parse(arguments_),
-    (projectSessionId, project, spec, shaderMaterialMetadata) => {
-      const projectRoot = projectSessionId
-        ? activeProjectSessions.requireActiveProjectRoot(projectSessionId)
-        : null;
-      return runUiPlaybackSpec(project, spec, projectRoot, shaderMaterialMetadata);
     },
   );
 

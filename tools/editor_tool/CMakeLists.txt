@@ -763,7 +763,8 @@ if(BUILD_TESTING)
                 "${CMAKE_SOURCE_DIR}/editor/scripts/certify-working-validation-worker.mjs"
                 "$<TARGET_FILE:noveltea-native-cli>" "$<TARGET_FILE:noveltea-authoring-node>"
                 "${CMAKE_SOURCE_DIR}/editor/src/renderer/test/fixtures/project-compiler-cli/minimal-project"
-                "${CMAKE_SOURCE_DIR}/tests/projects/spatial-reference-a")
+                "${CMAKE_SOURCE_DIR}/tests/projects/spatial-reference-a"
+                "${CMAKE_SOURCE_DIR}/tests/projects/spatial-reference-f")
         set_tests_properties(native_cli_working_validation_worker PROPERTIES TIMEOUT 180)
     endif()
     add_test(NAME native_cli_platform_commands

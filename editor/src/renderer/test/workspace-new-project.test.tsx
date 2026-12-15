@@ -114,7 +114,6 @@ beforeEach(() => {
     projectFilePath: null,
     project: null,
     diagnostics: [],
-    playbackTests: [],
     timeline: [],
     statusMessage: 'Preview disconnected',
   });

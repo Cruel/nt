@@ -1,6 +1,6 @@
 import { admitNativeRendererCommandFixture } from '../test-support/native-acknowledged-command-fixture';
 import { beforeEach, describe, expect, it, vi } from 'vite-plus/test';
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { TestSuiteEditor } from '@/editors/tests/TestSuiteEditor';
 import { useBottomPanelStore } from '@/workbench/bottom-panel-store';
 import { usePendingInputStore } from '@/workbench/pending-input-store';
@@ -35,8 +35,13 @@ beforeEach(() => {
     configurable: true,
     value: vi.fn(),
   });
-  vi.mocked(window.noveltea.runPlaybackSuite).mockReset();
-  vi.mocked(window.noveltea.runPlaybackTest).mockClear();
+  Object.defineProperty(window.noveltea, 'nativeProjectRunTest', {
+    configurable: true,
+    value: vi.fn(),
+  });
+  vi.mocked(window.noveltea.onNativeProjectTestProgress)
+    .mockReset()
+    .mockReturnValue(() => {});
 });
 
 describe('TestSuiteEditor', () => {
@@ -91,7 +96,7 @@ describe('TestSuiteEditor', () => {
 
     await waitFor(() => expect(runPlaybackSuite).toHaveBeenCalledOnce());
     expect(runPlaybackSuite).toHaveBeenCalledWith('project-session', 0);
-    expect(vi.mocked(window.noveltea.runPlaybackTest)).not.toHaveBeenCalled();
+    expect(vi.mocked(window.noveltea.nativeProjectRunTest)).not.toHaveBeenCalled();
 
     expect(
       await screen.findByText('1 passed · 1 failed · 1 blocked · 1 error'),
@@ -102,6 +107,42 @@ describe('TestSuiteEditor', () => {
     expect(within(screen.getByTestId('suite-test-gamma')).getByText('Passed')).toBeInTheDocument();
     expect(screen.getByText('Beta is not ready.')).toBeInTheDocument();
     expect(screen.getByText('Runtime unavailable.')).toBeInTheDocument();
+  });
+
+  it('shows native current-generation progress while the suite is running', async () => {
+    const project = projectWithTests();
+    admitNativeRendererCommandFixture(project, 'project-session');
+    let publish!: (event: import('../../shared/editor-tooling').NativeTestProgress) => void;
+    vi.mocked(window.noveltea.onNativeProjectTestProgress).mockImplementation((callback) => {
+      publish = callback;
+      return () => {};
+    });
+    let finish!: (value: import('../../shared/editor-tooling').PlaybackReportResponse) => void;
+    vi.mocked(window.noveltea.nativeProjectRunSuite).mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        }),
+    );
+    render(<TestSuiteEditor tab={{} as never} />);
+    await screen.findByTestId('suite-test-alpha');
+    fireEvent.click(screen.getByRole('button', { name: 'Run All' }));
+    await waitFor(() => expect(finish).toBeTypeOf('function'));
+    const event = {
+      projectSessionId: 'project-session',
+      workingRevision: 0,
+      requestedTestId: null,
+      testId: 'beta',
+      completed: 1,
+      total: 4,
+    };
+    act(() => publish({ ...event, workingRevision: 99 }));
+    expect(screen.queryByRole('button', { name: 'Running… 1/4' })).not.toBeInTheDocument();
+    act(() => publish(event));
+    expect(screen.getByRole('button', { name: 'Running… 1/4' })).toBeDisabled();
+    expect(within(screen.getByTestId('suite-test-beta')).getByText('Running…')).toBeInTheDocument();
+    await act(async () => finish({ ok: true, diagnostics: [] }));
+    expect(screen.getByRole('button', { name: 'Run All' })).toBeEnabled();
   });
 
   it('opens an executed suite entry in the existing playback report panel', async () => {

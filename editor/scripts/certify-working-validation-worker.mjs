@@ -28,12 +28,14 @@ import {
   WORKING_VALIDATION_MAX_RESPONSE_BYTES,
   WORKING_VALIDATION_REQUEST_CONTINUATION,
   workingValidationAckSchema,
+  workingTestResponseSchema,
+  workingTestProgressSchema,
   workingValidationOfferSchema,
   workingValidationRequestParts,
   workingValidationRequestSchema,
 } from '../src/shared/working-validation-worker-contract.ts';
 
-const [cli, addonPath, fixture, spatialFixture] = process.argv
+const [cli, addonPath, fixture, spatialFixture, uiFixture] = process.argv
   .slice(2)
   .map((value) => path.resolve(value));
 assert.ok(cli && addonPath && fixture, 'Expected CLI, addon, and Project fixture paths.');
@@ -78,8 +80,9 @@ function frames(body, chunkSize = WORKING_VALIDATION_MAX_REQUEST_BYTES) {
   return Buffer.concat(chunks);
 }
 
-async function* responses(stdout) {
+async function* responses(stdout, onProgress) {
   let buffered = Buffer.alloc(0);
+  let progress = [];
   for await (const chunk of stdout) {
     buffered = Buffer.concat([buffered, chunk]);
     while (buffered.length >= 4) {
@@ -89,8 +92,28 @@ async function* responses(stdout) {
         'Invalid response frame',
       );
       if (buffered.length < size + 4) break;
-      yield workingValidationAckSchema.parse(JSON.parse(buffered.subarray(4, size + 4).toString()));
+      const message = JSON.parse(buffered.subarray(4, size + 4).toString());
       buffered = buffered.subarray(size + 4);
+      if (message.type === 'testProgress') {
+        const event = workingTestProgressSchema.parse(message);
+        progress.push(event);
+        onProgress?.(event);
+        continue;
+      }
+      const ack = workingValidationAckSchema.parse(message);
+      if (progress.length) {
+        assert.ok(progress.every((event) => event.requestId === ack.requestId));
+        ack.progress = progress;
+        progress = [];
+      }
+      if (ack.testResult?.status === 'executed') {
+        const responsePath = ack.testResult.responsePath;
+        ack.testResult.response = workingTestResponseSchema.parse(
+          JSON.parse(await readFile(responsePath, 'utf8')),
+        );
+        await rm(responsePath);
+      }
+      yield ack;
     }
   }
   assert.equal(buffered.length, 0, 'Partial response frame');
@@ -362,8 +385,79 @@ try {
   const catalog = await demand('first-test-catalog', dirty);
   assert.equal(catalog.reply.testCatalog.schema, 'noveltea.runtime-test-catalog');
   if (catalog.reply.work) assert.equal(catalog.reply.work.testCatalogCompilations, 1);
+  const testOperation = async (id, testId, execute) => {
+    const base = acknowledged;
+    const target = projection();
+    const reply = await send({
+      ...workingValidationRequest(id, target, base, true),
+      testOperation: { testId, execute },
+    });
+    assert.equal(reply.status, 'ok', JSON.stringify(reply));
+    assert.equal(reply.runtimeArtifact, undefined);
+    assert.equal(reply.testCatalog, undefined);
+    if (reply.work) assert.equal(reply.work.semanticCompilations, 0, id);
+    return { target, reply };
+  };
+  const readiness = await testOperation('test-readiness', 'probe-smoke', false);
+  assert.deepEqual(readiness.reply.testResult, { status: 'ready' });
+  const missing = await testOperation('missing-test', 'nonexistent', false);
+  assert.equal(missing.reply.testResult.status, 'blocked');
+  assert.match(missing.reply.testResult.diagnostics[0].message, /does not exist/);
+  const savedRun = await testOperation('saved-test-execution', 'probe-smoke', true);
+  assert.equal(savedRun.reply.testResult.status, 'executed');
+  assert.equal(
+    savedRun.reply.testResult.response.ok,
+    true,
+    JSON.stringify(savedRun.reply.testResult),
+  );
+  assert.equal(savedRun.reply.testResult.response.report.passed, true);
+  assert.deepEqual(
+    savedRun.reply.progress.map(({ completed, total, testId }) => ({ completed, total, testId })),
+    [
+      { completed: 0, total: 1, testId: 'probe-smoke' },
+      { completed: 1, total: 1, testId: null },
+    ],
+  );
+  if (savedRun.reply.work) {
+    assert.equal(savedRun.reply.work.runtimeArtifactPreparations, 0);
+    assert.equal(savedRun.reply.work.testCatalogCompilations, 0);
+  }
+  const testPath = path.join(root, 'records/tests/probe-smoke.yaml');
+  const savedTestBytes = await readFile(testPath, 'utf8');
+  patch([
+    {
+      operation: 'replace',
+      path: '/tests/probe-smoke/data/steps/0/expectations/0/currentRoom/roomId',
+      value: 'unrelated',
+    },
+  ]);
+  const dirtyRun = await testOperation('dirty-test-execution', 'probe-smoke', true);
+  assert.equal(dirtyRun.reply.testResult.status, 'executed');
+  assert.equal(dirtyRun.reply.testResult.response.ok, true);
+  assert.equal(dirtyRun.reply.testResult.response.report.passed, false);
+  assert.equal(await readFile(testPath, 'utf8'), savedTestBytes);
+  if (dirtyRun.reply.work) {
+    assert.equal(dirtyRun.reply.work.runtimeArtifactPreparations, 0);
+    assert.equal(dirtyRun.reply.work.testCatalogCompilations, 1);
+  }
+  const suiteRun = await testOperation('dirty-test-suite', null, true);
+  assert.equal(suiteRun.reply.testResult.status, 'executed');
+  assert.equal(suiteRun.reply.testResult.response.ok, true);
+  assert.equal(suiteRun.reply.testResult.response.success, false);
+  assert.equal(
+    suiteRun.reply.progress.at(-1).completed,
+    suiteRun.reply.testResult.response.report.counts.total,
+  );
+  if (suiteRun.reply.work) assert.equal(suiteRun.reply.work.runtimeArtifactPreparations, 0);
+  patch([
+    {
+      operation: 'replace',
+      path: '/tests/probe-smoke/data/steps/0/expectations/0/currentRoom/roomId',
+      value: 'start',
+    },
+  ]);
   patch([{ operation: 'replace', path: '/tests/probe-smoke/data/steps/0/enabled', value: false }]);
-  const changedTest = await demand('test-only-edit', catalog.target);
+  const changedTest = await demand('test-only-edit', suiteRun.target);
   assert.notDeepEqual(changedTest.reply.testCatalog, catalog.reply.testCatalog);
   if (changedTest.reply.work) assert.equal(changedTest.reply.work.testCatalogCompilations, 1);
   const savedTest = JSON.parse(
@@ -1072,6 +1166,105 @@ if (spatialFixture) {
     );
   } finally {
     if (spatialHandle) native.close(spatialHandle);
+    await rm(scratch, { recursive: true, force: true });
+  }
+}
+
+if (uiFixture) {
+  const scratch = await mkdtemp(path.join(tmpdir(), 'nt-working-ui-test-'));
+  const projectRoot = path.join(scratch, 'project');
+  let uiHandle;
+  let uiWorker;
+  try {
+    await cp(uiFixture, projectRoot, { recursive: true });
+    uiHandle = native.open(projectRoot);
+    const revision = () => JSON.parse(native.snapshot(uiHandle)).workingRevision;
+    uiWorker = spawn(cli, args, { stdio: ['pipe', 'pipe', 'pipe'] });
+    const exited = once(uiWorker, 'exit');
+    let cancelledDuringExecution = false;
+    const replies = responses(uiWorker.stdout, (event) => {
+      if (event.requestId === 'cancel-ui-test' && event.testId === 'ui-probe') {
+        cancelledDuringExecution = true;
+        uiWorker.stdin.write(
+          frame({ protocolVersion: 1, type: 'cancel', requestId: event.requestId }),
+        );
+      }
+    });
+    let stderr = '';
+    uiWorker.stderr.on('data', (chunk) => (stderr += chunk));
+    const send = async (request) => {
+      uiWorker.stdin.write(frame(request));
+      const { value, done } = await replies.next();
+      assert.equal(done, false, stderr);
+      assert.equal(value.status, 'ok', JSON.stringify(value));
+      return value;
+    };
+    await send({ protocolVersion: 1, type: 'init', projectRoot, sessionId: 'ui-witness' });
+    let base = null;
+    const run = async (id, passed) => {
+      const target = capture(uiHandle, revision(), base?.projectionId ?? null);
+      const result = await send({
+        ...workingValidationRequest(id, target, base, true),
+        testOperation: { testId: 'ui-probe', execute: true },
+      });
+      assert.equal(result.testResult.status, 'executed', JSON.stringify(result));
+      assert.equal(result.testResult.response.ok, true, JSON.stringify(result.testResult));
+      assert.equal(
+        result.testResult.response.report.passed,
+        passed,
+        JSON.stringify(result.testResult),
+      );
+      base = target;
+      return result;
+    };
+    await run('saved-ui-test', true);
+    const luaPath = 'records/layouts/ui-probe/layout.lua';
+    const lua = await readFile(path.join(projectRoot, luaPath), 'utf8');
+    const dirtyLua = JSON.parse(
+      native.stageTextSource(uiHandle, revision(), luaPath, lua.replace('+ 1', '+ 2')),
+    );
+    assert.equal(dirtyLua.accepted, true, JSON.stringify(dirtyLua));
+    await run('dirty-ui-lua', false);
+    const changed = JSON.parse(
+      native.patch(
+        uiHandle,
+        revision(),
+        JSON.stringify([
+          {
+            operation: 'replace',
+            path: '/tests/ui-probe/data/steps/2/expectations/0/property/value',
+            value: 2,
+          },
+        ]),
+      ),
+    );
+    assert.equal(changed.accepted, true, JSON.stringify(changed));
+    const repaired = await run('dirty-ui-test', true);
+    if (repaired.work) {
+      assert.equal(repaired.work.semanticCompilations, 0);
+      assert.equal(repaired.work.runtimeArtifactPreparations, 0);
+    }
+    assert.equal(await readFile(path.join(projectRoot, luaPath), 'utf8'), lua);
+    const cancelledTarget = capture(uiHandle, revision(), base.projectionId);
+    uiWorker.stdin.write(
+      frame({
+        ...workingValidationRequest('cancel-ui-test', cancelledTarget, base, true),
+        testOperation: { testId: 'ui-probe', execute: true },
+      }),
+    );
+    const cancelled = (await replies.next()).value;
+    assert.equal(cancelledDuringExecution, true);
+    assert.equal(cancelled.status, 'superseded', JSON.stringify(cancelled));
+    assert.equal(cancelled.acknowledgedProjectionId, cancelledTarget.projectionId);
+    assert.equal(cancelled.testResult, undefined);
+    base = cancelledTarget;
+    await run('after-cancelled-ui-test', true);
+    uiWorker.stdin.end(frame({ protocolVersion: 1, type: 'shutdown' }));
+    assert.equal((await exited)[0], 0);
+    console.log('Retained UI Test execution used dirty Lua and Test-only edits.');
+  } finally {
+    uiWorker?.kill();
+    if (uiHandle) native.close(uiHandle);
     await rm(scratch, { recursive: true, force: true });
   }
 }

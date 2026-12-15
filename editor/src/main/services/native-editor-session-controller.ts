@@ -13,10 +13,6 @@ import type { NativeAuthoringWorkingProject } from './native-authoring-working-p
 import type { ActiveProjectSessionService } from './active-project-session-service';
 import type { JsonPatchOperation } from '../../renderer/project/json-patch';
 import {
-  NativeWorkingRuntimePreparationCache,
-  runNativeWorkingTest,
-} from './native-authoring-runtime-preparation';
-import {
   prepareNativeFocusedWorking,
   type PreparedFocusedWorking,
 } from './native-focused-preview-preparation';
@@ -24,11 +20,11 @@ import type { EnginePreviewServer } from '../engine-preview-server';
 import type { ShaderVariant } from '../../shared/shader-variants';
 import type {
   PlaybackReportResponse,
+  NativeTestProgress,
   NativeRecoveredInvalidDrafts,
   NativeProjectValidationResponse,
   NativeValidationStatus,
 } from '../../shared/editor-tooling';
-import { buildRuntimeTestCatalog } from '../../shared/runtime-test-catalog';
 import { invokeNovelTeaNativeOperation } from '../../shared/noveltea-cli-subprocess';
 import {
   modelAssetInspectionSchema,
@@ -70,6 +66,11 @@ import type {
   WorkingValidationDiagnostic,
   WorkingValidationProjection,
   WorkingRuntimeArtifactLease,
+  WorkingRuntimePreparation,
+  WorkingTestOperation,
+  WorkingTestResult,
+  WorkingTestResponse,
+  WorkingValidationAck,
 } from '../../shared/working-validation-worker-contract';
 import {
   NativeWorkingSourcePublisher,
@@ -105,7 +106,6 @@ export class NativeEditorSessionController {
   private activeId: string | null = null;
   private generation = 0;
   private readonly unsubscribeFailure: () => void;
-  private readonly runtimeCache = new NativeWorkingRuntimePreparationCache();
   private checkpointWrites: Promise<void> = Promise.resolve();
   private recoveredProject: AuthoringProject | null = null;
   private recoveryFailure: string | null = null;
@@ -113,6 +113,14 @@ export class NativeEditorSessionController {
   private readonly modelTextureClaims = new Set<string>();
   private readonly workingSourcePublisher: NativeWorkingSourcePublisher;
   private validationWorker: NativeWorkingValidationWorker | null = null;
+  private readonly testFlights = new Map<
+    string,
+    Promise<
+      | Exclude<WorkingTestResult, { status: 'executed' }>
+      | { status: 'executed'; response: WorkingTestResponse }
+      | { status: 'blocked'; diagnostics: NativeProjectValidationResponse['diagnostics'] }
+    >
+  >();
   private validationSequence = 0;
   private validationFlight: {
     sessionId: string;
@@ -190,7 +198,10 @@ export class NativeEditorSessionController {
       NativeDirtyCheckpointStore,
       'readResult' | 'write'
     > = new NativeDirtyCheckpointStore(),
-    private readonly validationOptions: { reconcileThroughRenderer?: boolean } = {},
+    private readonly validationOptions: {
+      reconcileThroughRenderer?: boolean;
+      publishTestProgress?: (event: NativeTestProgress) => void;
+    } = {},
   ) {
     this.workingSourcePublisher = new NativeWorkingSourcePublisher(
       200,
@@ -674,15 +685,8 @@ export class NativeEditorSessionController {
       this.publicationDrain,
       drainPublication,
       validationDrain,
-    ]).then(async () => {
+    ]).then(() => {
       this.bridge.close();
-      // Teardown cannot leave an untracked cache deletion racing a caller
-      // removing the Project after close()/waitForShutdown() resolves.
-      try {
-        await this.runtimeCache.clear();
-      } catch (error) {
-        console.error('Failed to release native Project runtime cache:', error);
-      }
     });
   }
 
@@ -2218,6 +2222,43 @@ export class NativeEditorSessionController {
       }
     | { status: 'blocked'; diagnostics: NativeProjectValidationResponse['diagnostics'] }
   > {
+    const result = await this.requestRetainedWorking(projectSessionId, expectedRevision, {
+      runtime: { shaderVariant, previewLocale },
+    });
+    if (result.status === 'blocked') return result;
+    const artifact = result.ack.runtimeArtifact;
+    if (!artifact) throw new Error('Native runtime preparation did not return an artifact result.');
+    if (artifact.status === 'blocked')
+      return {
+        status: 'blocked',
+        diagnostics: classifyProjectValidationDiagnostics(
+          [...result.diagnostics, ...artifact.diagnostics],
+          { producer: 'runtime-export' },
+        ),
+      };
+    return {
+      status: 'prepared',
+      lease: artifact,
+      release: result.release,
+      assertPublicationCurrent: result.assertPublicationCurrent,
+    };
+  }
+
+  private async requestRetainedWorking(
+    projectSessionId: string,
+    expectedRevision: number,
+    operation: { runtime: WorkingRuntimePreparation } | { test: WorkingTestOperation },
+  ): Promise<
+    | {
+        status: 'complete';
+        ack: WorkingValidationAck;
+        testResponse?: WorkingTestResponse;
+        diagnostics: WorkingValidationDiagnostic[];
+        release: () => Promise<boolean>;
+        assertPublicationCurrent: () => Promise<void>;
+      }
+    | { status: 'blocked'; diagnostics: NativeProjectValidationResponse['diagnostics'] }
+  > {
     if (!this.isAdmitted(projectSessionId))
       throw new Error('Native Project is not admitted for this editor session.');
     const generation = this.generation;
@@ -2249,6 +2290,7 @@ export class NativeEditorSessionController {
     const validated = await this.working.validateWorking();
     assertCurrent();
     await this.fenceValidationObservation(physicalSequence, validated.semanticValid);
+    assertCurrent();
     if (!validated.semanticValid) return blocked(validated.diagnostics);
     if (!validated.entrypointConfigured)
       return blocked([
@@ -2261,31 +2303,40 @@ export class NativeEditorSessionController {
       ]);
     this.validationWorker ??= new NativeWorkingValidationWorker(root, projectSessionId);
     const worker = this.validationWorker;
-    const downstream = await worker.prepareRuntime(
-      async (base) => {
-        if (!current()) return null;
-        const projection = await projectionFor(base);
-        if (!current() || projection.workingRevision !== expectedRevision) return null;
-        if (projection.status === 'resync-required') return projection;
-        if (
-          projection.status !== 'ok' ||
-          !projection.semanticValid ||
-          !projection.entrypointConfigured
-        )
-          throw workingValidationSourceConflict(
-            'Working runtime sources changed during projection.',
-          );
-        await this.fenceValidationObservation(physicalSequence, true);
-        return current() ? projection : null;
-      },
-      { shaderVariant, previewLocale },
-    );
+    const prepareProjection = async (base: string | null) => {
+      if (!current()) return null;
+      const projection = await projectionFor(base);
+      if (!current() || projection.workingRevision !== expectedRevision) return null;
+      if (projection.status === 'resync-required') return projection;
+      if (
+        projection.status !== 'ok' ||
+        !projection.semanticValid ||
+        !projection.entrypointConfigured
+      )
+        throw workingValidationSourceConflict('Working runtime sources changed during projection.');
+      await this.fenceValidationObservation(physicalSequence, true);
+      return current() ? projection : null;
+    };
+    const downstream = await ('runtime' in operation
+      ? worker.prepareRuntime(prepareProjection, operation.runtime)
+      : operation.test.execute
+        ? worker.requestTest(prepareProjection, operation.test, (progress) => {
+            if (!current() || physicalSequence !== this.validationPhysicalSequence) return;
+            this.validationOptions.publishTestProgress?.({
+              projectSessionId,
+              workingRevision: expectedRevision,
+              requestedTestId: operation.test.testId,
+              testId: progress.testId,
+              completed: progress.completed,
+              total: progress.total,
+            });
+          })
+        : worker.requestTest(prepareProjection, operation.test));
     if (downstream.status !== 'complete')
       throw new Error('Native runtime preparation was superseded.');
     const artifact = downstream.ack.runtimeArtifact;
-    if (!artifact) throw new Error('Native runtime preparation did not return an artifact result.');
     const release = () =>
-      artifact.status === 'prepared'
+      artifact?.status === 'prepared'
         ? worker.releaseRuntimeArtifact(artifact.leaseId)
         : Promise.resolve(false);
     try {
@@ -2293,13 +2344,19 @@ export class NativeEditorSessionController {
       const stage1 = await locate(downstream.projection, validated.diagnostics);
       await this.fenceValidationObservation(physicalSequence, true);
       assertCurrent();
-      if (artifact.status === 'blocked') return blocked([...stage1, ...artifact.diagnostics]);
       const assertPublicationCurrent = async () => {
         assertCurrent();
         await this.fenceValidationObservation(physicalSequence, true);
         assertCurrent();
       };
-      return { status: 'prepared', lease: artifact, release, assertPublicationCurrent };
+      return {
+        status: 'complete',
+        ack: downstream.ack,
+        testResponse: downstream.testResponse,
+        diagnostics: stage1,
+        release,
+        assertPublicationCurrent,
+      };
     } catch (error) {
       await release();
       throw error;
@@ -2311,53 +2368,21 @@ export class NativeEditorSessionController {
     expectedRevision: number,
     testId: string,
   ): Promise<import('../../shared/project-schema/test-playback-projection').TestRunReadiness> {
-    if (!this.isAdmitted(projectSessionId))
-      throw new Error('Native Project is not admitted for this editor session.');
-    const generation = this.generation;
-    const root = this.authority.requireActiveProjectRoot(projectSessionId);
     if (this.working.workingRevision() !== expectedRevision)
       throw new Error('Stale native Test readiness revision.');
-    const prepared = await this.working.prepareCompleteWorking(testId);
-    const result = await this.runtimeCache.prepare({
-      prepared,
-      projectRoot: root,
+    const result = await this.requestTestOperation(projectSessionId, expectedRevision, {
       testId,
-      sourceRevisionFor: this.sourceRevisionFor(),
+      execute: false,
     });
-    let readiness: import('../../shared/project-schema/test-playback-projection').TestRunReadiness;
-    try {
-      if (
-        generation !== this.generation ||
-        !this.isAdmitted(projectSessionId) ||
-        this.working.workingRevision() !== expectedRevision
-      )
-        throw new Error('Native Test readiness was superseded.');
-      readiness =
-        result.status === 'blocked'
-          ? {
-              runnable: false,
-              reason: 'not-runnable-project-compilation-failed',
-              diagnostics: result.diagnostics.map((diagnostic) => ({
-                code: 'native.test.prepare',
-                severity: 'error' as const,
-                path: diagnostic.path,
-                message: diagnostic.message,
-              })),
-            }
-          : { runnable: true, reason: 'runnable', diagnostics: [] };
-    } finally {
-      if (result.status === 'prepared') await result.dispose();
-    }
-    // Disposing the caller's runtime lease is asynchronous. A Project switch,
-    // worker failure or further edit during disposal must not publish a stale
-    // runnable status back to an editor tab that has already changed.
-    if (
-      generation !== this.generation ||
-      !this.isAdmitted(projectSessionId) ||
-      this.working.workingRevision() !== expectedRevision
-    )
-      throw new Error('Native Test readiness was superseded during lease release.');
-    return readiness;
+    if (result.status === 'blocked')
+      return {
+        runnable: false,
+        reason: 'not-runnable-project-compilation-failed',
+        diagnostics: result.diagnostics,
+      };
+    if (result.status !== 'ready')
+      throw new Error('Native Test readiness returned an execution result.');
+    return { runnable: true, reason: 'runnable', diagnostics: [] };
   }
 
   async runTest(
@@ -2365,118 +2390,83 @@ export class NativeEditorSessionController {
     expectedRevision: number,
     testId: string,
   ): Promise<PlaybackReportResponse> {
-    if (!this.isAdmitted(projectSessionId))
-      throw new Error('Native Project is not admitted for this editor session.');
-    const generation = this.generation;
-    const root = this.authority.requireActiveProjectRoot(projectSessionId);
     if (this.working.workingRevision() !== expectedRevision)
       throw new Error('Stale native Test execution revision.');
-    const prepared = await this.working.prepareCompleteWorking(testId);
-    const result = await this.runtimeCache.prepare({
-      prepared,
-      projectRoot: root,
-      sourceRevisionFor: this.sourceRevisionFor(),
-      testId,
-    });
-    try {
-      if (
-        generation !== this.generation ||
-        !this.isAdmitted(projectSessionId) ||
-        this.working.workingRevision() !== expectedRevision
-      )
-        throw new Error('Native Test preparation was superseded.');
-      if (result.status === 'blocked')
-        return {
-          ok: false,
-          success: false,
-          diagnostics: result.diagnostics.map((diagnostic) => ({
-            code: 'native.test.prepare',
-            severity: 'error' as const,
-            category: 'Native authored Test',
-            path: diagnostic.path,
-            message: diagnostic.message,
-          })),
-        };
-      const outcome = await runNativeWorkingTest(result, root);
-      if (
-        generation !== this.generation ||
-        !this.isAdmitted(projectSessionId) ||
-        this.working.workingRevision() !== expectedRevision
-      )
-        throw new Error('Native Test result was superseded by a Project edit.');
-      if (
-        !outcome ||
-        typeof outcome !== 'object' ||
-        !('ok' in outcome) ||
-        typeof outcome.ok !== 'boolean'
-      )
-        throw new Error('Native Test runner returned an invalid response.');
-      return outcome as PlaybackReportResponse;
-    } finally {
-      if (result.status === 'prepared') await result.dispose();
-    }
+    return this.executeTestOperation(projectSessionId, expectedRevision, testId);
   }
 
   async runSuite(
     projectSessionId: string,
     expectedRevision: number,
   ): Promise<PlaybackReportResponse> {
-    if (!this.isAdmitted(projectSessionId))
-      throw new Error('Native Project is not admitted for this editor session.');
-    const generation = this.generation;
-    const root = this.authority.requireActiveProjectRoot(projectSessionId);
     if (this.working.workingRevision() !== expectedRevision)
       throw new Error('Stale native Test-suite execution revision.');
-    const prepared = await this.working.prepareCompleteWorking();
-    const result = await this.runtimeCache.prepare({
-      prepared,
-      projectRoot: root,
-      sourceRevisionFor: this.sourceRevisionFor(),
-      testSuite: true,
-    });
+    return this.executeTestOperation(projectSessionId, expectedRevision, null);
+  }
+
+  private async requestTestOperation(
+    projectSessionId: string,
+    expectedRevision: number,
+    test: WorkingTestOperation,
+  ) {
+    if (!this.isAdmitted(projectSessionId))
+      throw new Error('Native Project is not admitted for this editor session.');
+    // Join only concurrent requests for the same admitted generation, source
+    // observation and operation. A completed execution is never cached.
+    const key = JSON.stringify([
+      projectSessionId,
+      this.generation,
+      expectedRevision,
+      this.validationPhysicalSequence,
+      test.testId,
+      test.execute,
+    ]);
+    const active = this.testFlights.get(key);
+    if (active) return active;
+    const flight = this.performTestOperation(projectSessionId, expectedRevision, test);
+    this.testFlights.set(key, flight);
     try {
-      if (
-        generation !== this.generation ||
-        !this.isAdmitted(projectSessionId) ||
-        this.working.workingRevision() !== expectedRevision
-      )
-        throw new Error('Native Test suite preparation was superseded.');
-      if (result.status === 'blocked')
-        return {
-          ok: false,
-          success: false,
-          diagnostics: result.diagnostics.map((diagnostic) => ({
-            code: 'native.test-suite.prepare',
-            severity: 'error' as const,
-            category: 'Native authored Tests',
-            path: diagnostic.path,
-            message: diagnostic.message,
-          })),
-        };
-      const outcome = await invokeNovelTeaNativeOperation('run-test-suite', {
-        project: result.artifact.compiledProject,
-        catalog: buildRuntimeTestCatalog(projectFromNativeCompletePreparation(prepared)),
-        projectRoot: root,
-        shaderMaterialMetadata: result.artifact.shaderMaterialMetadata ?? null,
-        shaderVariants: result.artifact.packageOptions.shaderVariants,
-      });
-      if (
-        generation !== this.generation ||
-        !this.isAdmitted(projectSessionId) ||
-        this.working.workingRevision() !== expectedRevision
-      )
-        throw new Error('Native Test-suite result was superseded by a Project edit.');
-      if (
-        !outcome ||
-        typeof outcome !== 'object' ||
-        !('ok' in outcome) ||
-        typeof outcome.ok !== 'boolean'
-      )
-        throw new Error('Native Test-suite runner returned an invalid response.');
-      return outcome as PlaybackReportResponse;
+      return await flight;
     } finally {
-      if (result.status === 'prepared') await result.dispose();
+      if (this.testFlights.get(key) === flight) this.testFlights.delete(key);
     }
+  }
+
+  private async performTestOperation(
+    projectSessionId: string,
+    expectedRevision: number,
+    test: WorkingTestOperation,
+  ) {
+    const result = await this.requestRetainedWorking(projectSessionId, expectedRevision, {
+      test,
+    });
+    if (result.status === 'blocked') return result;
+    const testResult = result.ack.testResult;
+    if (!testResult) throw new Error('Native Test operation did not return a result.');
+    // The worker has already released its private lease. Fence again after
+    // all native execution and release work, including source reconciliation.
+    await result.assertPublicationCurrent();
+    if (testResult.status === 'executed') {
+      if (!result.testResponse) throw new Error('Native Test operation did not return a report.');
+      return { status: 'executed' as const, response: result.testResponse };
+    }
+    return testResult;
+  }
+
+  private async executeTestOperation(
+    projectSessionId: string,
+    expectedRevision: number,
+    testId: string | null,
+  ): Promise<PlaybackReportResponse> {
+    const result = await this.requestTestOperation(projectSessionId, expectedRevision, {
+      testId,
+      execute: true,
+    });
+    if (result.status === 'blocked')
+      return { ok: false, success: false, diagnostics: result.diagnostics };
+    if (result.status !== 'executed')
+      throw new Error('Native Test execution returned a readiness result.');
+    return result.response;
   }
 
   dispose(): void {
@@ -2494,7 +2484,6 @@ export class NativeEditorSessionController {
     // close. The worker can still write .noveltea/cache while terminating;
     // callers deleting/reusing the Project must wait for its actual exit.
     await this.bridge.closeAndWait?.();
-    await this.runtimeCache.clear();
   }
 
   async disposeAndWait(): Promise<void> {

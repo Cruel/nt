@@ -12,6 +12,7 @@ import { useWorkbenchStore } from '@/workbench/workbench-store';
 import { useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { isAuthoringProjectView } from '../../../shared/project-schema/authoring-project-view';
+import type { NativeTestProgress } from '../../../shared/editor-tooling';
 import type { TestRunReadiness } from '../../../shared/project-schema/test-playback-projection';
 
 type SuiteStatus = 'passed' | 'failed' | 'blocked' | 'error';
@@ -113,6 +114,24 @@ export function TestSuiteEditor(_props: WorkbenchEditorProps) {
   >([]);
   const [suiteReport, setSuiteReport] = useState<SuiteReport | null>(null);
   const [runningSuite, setRunningSuite] = useState(false);
+  const [observedProgress, setProgress] = useState<NativeTestProgress | null>(null);
+  const revision = useCommandStore((state) => state.nativeWorkingRevision);
+  const progress =
+    observedProgress?.workingRevision === revision &&
+    observedProgress?.projectSessionId === projectSessionId
+      ? observedProgress
+      : null;
+  useEffect(() => {
+    if (!runningSuite) return;
+    return window.noveltea.onNativeProjectTestProgress((event) => {
+      if (
+        event.projectSessionId === projectSessionId &&
+        event.workingRevision === useCommandStore.getState().nativeWorkingRevision &&
+        event.requestedTestId === null
+      )
+        setProgress(event);
+    });
+  }, [runningSuite, projectSessionId]);
 
   useEffect(() => {
     let current = true;
@@ -181,6 +200,7 @@ export function TestSuiteEditor(_props: WorkbenchEditorProps) {
   }
 
   async function runAll() {
+    setProgress(null);
     setRunningSuite(true);
     try {
       if (useCommandStore.getState().nativeWorkingRevision !== null)
@@ -202,6 +222,7 @@ export function TestSuiteEditor(_props: WorkbenchEditorProps) {
       setStatusMessage(error instanceof Error ? error.message : 'Native Test suite failed.');
     } finally {
       setRunningSuite(false);
+      setProgress(null);
     }
   }
 
@@ -224,7 +245,11 @@ export function TestSuiteEditor(_props: WorkbenchEditorProps) {
           ) : null}
         </div>
         <Button size="sm" onClick={() => void runAll()} disabled={runningSuite}>
-          {runningSuite ? t('tests.running') : t('tests.runAll')}
+          {runningSuite
+            ? progress
+              ? t('tests.runningProgress', { completed: progress.completed, total: progress.total })
+              : t('tests.running')
+            : t('tests.runAll')}
         </Button>
       </div>
       <div className="mt-4 space-y-2">
@@ -241,7 +266,9 @@ export function TestSuiteEditor(_props: WorkbenchEditorProps) {
               <div className="min-w-0 flex-1">
                 <div className="flex items-center gap-2">
                   <span className="truncate font-medium">{test.label}</span>
-                  {suiteEntry ? (
+                  {runningSuite && progress?.testId === test.id ? (
+                    <Badge variant="secondary">{t('tests.running')}</Badge>
+                  ) : suiteEntry ? (
                     <Badge variant={suiteBadgeVariant(suiteEntry.status)}>
                       {t(`tests.statuses.${suiteEntry.status}`)}
                     </Badge>

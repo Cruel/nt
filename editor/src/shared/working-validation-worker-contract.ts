@@ -59,6 +59,11 @@ export const workingExportAssessmentRequestSchema = z
   .object({ profileId: identity.nullable() })
   .strict();
 export type WorkingExportAssessmentRequest = z.infer<typeof workingExportAssessmentRequestSchema>;
+export const workingTestOperationSchema = z
+  .object({ testId: identity.nullable(), execute: z.boolean() })
+  .strict()
+  .refine((operation) => operation.testId !== null || operation.execute);
+export type WorkingTestOperation = z.infer<typeof workingTestOperationSchema>;
 
 export const workingValidationRequestSchema = z.discriminatedUnion('type', [
   z
@@ -85,6 +90,7 @@ export const workingValidationRequestSchema = z.discriminatedUnion('type', [
       includeTestCatalog: z.boolean().optional(),
       runtimePreparation: workingRuntimePreparationSchema.optional(),
       exportAssessment: workingExportAssessmentRequestSchema.optional(),
+      testOperation: workingTestOperationSchema.optional(),
       knownDiagnosticsId: identity.nullable().optional(),
       changes: z
         .object({
@@ -175,6 +181,48 @@ export const workingExportAssessmentSchema = z.discriminatedUnion('status', [
     .object({ status: z.literal('blocked'), diagnostics: z.array(runtimeArtifactDiagnosticSchema) })
     .strict(),
 ]);
+const testDiagnosticSchema = runtimeArtifactDiagnosticSchema.extend({
+  code: z.string().optional(),
+});
+export const workingTestResponseSchema = z
+  .object({
+    ok: z.boolean(),
+    success: z.boolean().optional(),
+    report: z.unknown().optional(),
+    error: z.string().optional(),
+    diagnostics: z.array(testDiagnosticSchema).default([]),
+    compiledProjectAdmissionRejected: z.literal(true).optional(),
+  })
+  .strict();
+export type WorkingTestResponse = z.infer<typeof workingTestResponseSchema>;
+const workingTestResultSchema = z.discriminatedUnion('status', [
+  z.object({ status: z.literal('ready') }).strict(),
+  z.object({ status: z.literal('blocked'), diagnostics: z.array(testDiagnosticSchema) }).strict(),
+  z
+    .object({
+      status: z.literal('executed'),
+      responsePath: identity,
+    })
+    .strict(),
+]);
+export type WorkingTestResult = z.infer<typeof workingTestResultSchema>;
+
+export const workingTestProgressSchema = z
+  .object({
+    ...protocol,
+    type: z.literal('testProgress'),
+    requestId: identity,
+    completed: revision,
+    total: revision,
+    testId: identity.nullable(),
+  })
+  .strict()
+  .refine((progress) =>
+    progress.testId === null
+      ? progress.completed === progress.total
+      : progress.completed < progress.total,
+  );
+export type WorkingTestProgress = z.infer<typeof workingTestProgressSchema>;
 
 export const workingValidationAckSchema = z
   .object({
@@ -191,6 +239,7 @@ export const workingValidationAckSchema = z
     testCatalog: z.record(z.string(), z.unknown()).optional(),
     runtimeArtifact: workingRuntimeArtifactSchema.optional(),
     exportAssessment: workingExportAssessmentSchema.optional(),
+    testResult: workingTestResultSchema.optional(),
     releasedRuntimeArtifact: z.boolean().optional(),
     work: z.record(z.string(), revision).optional(),
     error: z.string().optional(),
@@ -207,6 +256,7 @@ export function workingValidationRequestParts(
   knownDiagnosticsId?: string | null,
   includePrediction = false,
   runtimePreparation?: WorkingRuntimePreparation,
+  testOperation?: WorkingTestOperation,
   exportAssessment?: WorkingExportAssessmentRequest,
 ): Uint8Array[] {
   const envelope = {
@@ -224,6 +274,7 @@ export function workingValidationRequestParts(
     ...(includePrediction ? { includePrediction: true } : {}),
     ...(runtimePreparation ? { runtimePreparation } : {}),
     ...(exportAssessment ? { exportAssessment } : {}),
+    ...(testOperation ? { testOperation } : {}),
   };
   const encoder = new TextEncoder();
   return [

@@ -568,13 +568,15 @@ public:
         m_sources.insert_or_assign(std::move(logical_path), std::move(source));
     }
 
-    [[nodiscard]] bool mount_project_root(const std::filesystem::path& root)
+    [[nodiscard]] bool mount_project_root(const std::filesystem::path& root,
+                                          bool immutable_resources = false)
     {
         std::error_code error;
         const auto canonical = std::filesystem::weakly_canonical(root, error);
         if (error || canonical.empty() || !std::filesystem::is_directory(canonical, error) || error)
             return false;
         m_project_root = canonical;
+        m_immutable_resources = immutable_resources;
         return true;
     }
 
@@ -586,7 +588,7 @@ public:
             return Result<std::string, noveltea::runtime::ScriptSourceError>::success(
                 found->second);
 
-        if (logical_path.starts_with("project:/assets/.prepared-models/"))
+        if (!m_immutable_resources && logical_path.starts_with("project:/assets/.prepared-models/"))
             return Result<std::string, noveltea::runtime::ScriptSourceError>::failure(
                 {"Pinned Prepared Model source is unavailable: " + std::string(logical_path)});
 
@@ -618,6 +620,7 @@ public:
 private:
     std::unordered_map<std::string, std::string> m_sources;
     std::optional<std::filesystem::path> m_project_root;
+    bool m_immutable_resources = false;
 };
 
 Result<std::unique_ptr<noveltea::runtime::RunningGame>, Diagnostics>
@@ -890,8 +893,13 @@ bool diagnostics_have_errors(const Diagnostics& diagnostics)
     });
 }
 
-nlohmann::json run_compiled_playback(const nlohmann::json& request)
+nlohmann::json run_compiled_playback(const nlohmann::json& request,
+                                     bool immutable_resources = false,
+                                     const std::function<bool()>& cancelled = {})
 {
+    const auto stopped = [&] { return cancelled && cancelled(); };
+    if (stopped())
+        return fail("Runtime Test cancelled.");
     nlohmann::json error_response;
     auto project = compiled_project_from_request(request, error_response);
     if (!project)
@@ -923,7 +931,7 @@ nlohmann::json run_compiled_playback(const nlohmann::json& request)
             return fail("Runtime Test projectRoot must be a string or null.");
         const auto candidate =
             filesystem_path_from_utf8(json_access::get_or<std::string>(*root, {}));
-        if (!sources.mount_project_root(candidate))
+        if (!sources.mount_project_root(candidate, immutable_resources))
             return fail("Runtime Test project root is unavailable.");
         std::error_code error;
         project_root = std::filesystem::canonical(candidate, error);
@@ -1005,8 +1013,11 @@ nlohmann::json run_compiled_playback(const nlohmann::json& request)
                 compiled_diagnostics_to_json(decoded.error()));
         prepared_media = std::move(*decoded.value_if());
     }
+    const auto locale = immutable_resources
+                            ? project->at("localization").at("defaultLocale").get<std::string>()
+                            : std::string("en");
     auto input =
-        make_headless_running_game_input(*project, std::move(shader_material_metadata), "en",
+        make_headless_running_game_input(*project, std::move(shader_material_metadata), locale,
                                          std::move(shader_variants), std::move(prepared_media));
     if (!input)
         return compiled_project_admission_failure("Compiled runtime load failed.",
@@ -1049,6 +1060,8 @@ nlohmann::json run_compiled_playback(const nlohmann::json& request)
     // for its own assertions, rather than observing later seeds retroactively.
     std::vector<PlayerProfileState> prestart_profiles;
     for (const auto& step : typed_spec->steps) {
+        if (stopped())
+            return fail("Runtime Test cancelled.");
         const auto* seed = std::get_if<ProfileStateSeed>(&step.input);
         const auto* voice = std::get_if<editor::TypedPlaybackVoiceLocaleInput>(&step.input);
         if (!seed && !voice)
@@ -1138,6 +1151,8 @@ nlohmann::json run_compiled_playback(const nlohmann::json& request)
 
     for (std::size_t step_number = prestart_profiles.size(); step_number < typed_spec->steps.size();
          ++step_number) {
+        if (stopped())
+            return fail("Runtime Test cancelled.");
         const auto& step = typed_spec->steps[step_number];
         if (std::holds_alternative<editor::TypedPlaybackUiClickInput>(step.input))
             return fail("UI click playback input requires run-ui-test.");
@@ -1566,7 +1581,8 @@ struct UiTestRunnerProcessResult {
 UiTestRunnerProcessResult run_ui_test_runner_process(const std::filesystem::path& runner,
                                                      const std::filesystem::path& input_path,
                                                      const std::filesystem::path& response_path,
-                                                     const std::filesystem::path& output_path)
+                                                     const std::filesystem::path& output_path,
+                                                     const std::function<bool()>& cancelled)
 {
     constexpr auto timeout = std::chrono::seconds(120);
 #if defined(_WIN32)
@@ -1600,14 +1616,18 @@ UiTestRunnerProcessResult run_ui_test_runner_process(const std::filesystem::path
                           std::error_code(code, std::system_category()).message()};
     }
     CloseHandle(output);
-    const auto wait =
-        WaitForSingleObject(process.hProcess, static_cast<DWORD>(timeout.count() * 1000));
+    const auto deadline = std::chrono::steady_clock::now() + timeout;
+    auto wait = WaitForSingleObject(process.hProcess, 10);
+    while (wait == WAIT_TIMEOUT && !(cancelled && cancelled()) &&
+           std::chrono::steady_clock::now() < deadline)
+        wait = WaitForSingleObject(process.hProcess, 10);
     if (wait == WAIT_TIMEOUT) {
         (void)TerminateProcess(process.hProcess, 124);
         (void)WaitForSingleObject(process.hProcess, INFINITE);
         CloseHandle(process.hThread);
         CloseHandle(process.hProcess);
-        return {.status = 124, .detail = "timed out after 120 seconds"};
+        return {.status = 124,
+                .detail = cancelled && cancelled() ? "cancelled" : "timed out after 120 seconds"};
     }
     DWORD exit_code = 0;
     const bool exited = wait == WAIT_OBJECT_0 && GetExitCodeProcess(process.hProcess, &exit_code);
@@ -1675,10 +1695,12 @@ UiTestRunnerProcessResult run_ui_test_runner_process(const std::filesystem::path
                     .detail = "waitpid failed: " +
                               std::error_code(code, std::generic_category()).message()};
         }
-        if (std::chrono::steady_clock::now() >= deadline) {
+        if ((cancelled && cancelled()) || std::chrono::steady_clock::now() >= deadline) {
             (void)kill(process, SIGKILL);
             while (waitpid(process, &status, 0) < 0 && errno == EINTR) {}
-            return {.status = 124, .detail = "timed out after 120 seconds"};
+            return {.status = 124,
+                    .detail =
+                        cancelled && cancelled() ? "cancelled" : "timed out after 120 seconds"};
         }
         std::this_thread::sleep_for(std::chrono::milliseconds(10));
     }
@@ -1692,8 +1714,11 @@ UiTestRunnerProcessResult run_ui_test_runner_process(const std::filesystem::path
 #endif
 }
 
-nlohmann::json run_external_ui_playback(const nlohmann::json& request)
+nlohmann::json run_external_ui_playback(const nlohmann::json& request,
+                                        const std::function<bool()>& cancelled = {})
 {
+    if (cancelled && cancelled())
+        return fail("Runtime Test cancelled.");
     const auto runner = engine_worker_path();
     if (!runner)
         return fail("Runtime UI Test runner is unavailable.");
@@ -1727,7 +1752,11 @@ nlohmann::json run_external_ui_playback(const nlohmann::json& request)
 #endif
     const auto output_path = root / "runner.log";
     const auto process =
-        run_ui_test_runner_process(*runner, input_path, response_path, output_path);
+        run_ui_test_runner_process(*runner, input_path, response_path, output_path, cancelled);
+    if (cancelled && cancelled()) {
+        std::filesystem::remove_all(root, error);
+        return fail("Runtime Test cancelled.");
+    }
     const auto response_text = read_file(response_path);
     if (!response_text) {
         auto message = "Runtime UI Test runner did not produce a response (status " +
@@ -1806,7 +1835,9 @@ nlohmann::json suite_error_diagnostics(const nlohmann::json& response, std::stri
                                             std::string("Native test execution failed."))}}});
 }
 
-nlohmann::json run_test_suite(const nlohmann::json& request)
+nlohmann::json run_test_suite_impl(const nlohmann::json& request, bool immutable_resources = false,
+                                   const std::function<bool()>& cancelled = {},
+                                   const noveltea::tooling::RetainedTestProgress& progress = {})
 {
     nlohmann::json error_response;
     auto project = compiled_project_from_request(request, error_response);
@@ -1854,7 +1885,8 @@ nlohmann::json run_test_suite(const nlohmann::json& request)
             preflight_request["preparedModelEntries"] = *models;
         if (auto variants = request.find("shaderVariants"); variants != request.end())
             preflight_request["shaderVariants"] = *variants;
-        const auto preflight = run_compiled_playback(preflight_request);
+        const auto preflight =
+            run_compiled_playback(preflight_request, immutable_resources, cancelled);
         if (!json_access::value_or(preflight, "ok", false))
             return preflight;
         const auto preflight_report = preflight.find("report");
@@ -1868,10 +1900,14 @@ nlohmann::json run_test_suite(const nlohmann::json& request)
     std::string previous_id;
     std::size_t passed = 0, failed = 0, blocked = 0, errors = 0;
     for (const auto& entry : entries) {
+        if (cancelled && cancelled())
+            return fail("Runtime Test cancelled.");
         const auto id = json_access::value_or(entry, "id", std::string{});
         if (id.empty() || id == previous_id)
             return fail("Lowered test catalog contains invalid or duplicate test IDs.");
         previous_id = id;
+        if (progress)
+            progress(report_entries.size(), entries.size(), id);
         const auto status = json_access::value_or(entry, "status", std::string{});
         if (status == "blocked") {
             auto diagnostics = json_access::value_or(entry, "diagnostics", nlohmann::json::array());
@@ -1907,8 +1943,12 @@ nlohmann::json run_test_suite(const nlohmann::json& request)
             single_request["preparedModelEntries"] = *models;
         if (auto variants = request.find("shaderVariants"); variants != request.end())
             single_request["shaderVariants"] = *variants;
-        const auto response = runner == "runtime-ui" ? run_external_ui_playback(single_request)
-                                                     : run_compiled_playback(single_request);
+        if (immutable_resources)
+            single_request["useCompiledDefaultLocale"] = true;
+        const auto response =
+            runner == "runtime-ui"
+                ? run_external_ui_playback(single_request, cancelled)
+                : run_compiled_playback(single_request, immutable_resources, cancelled);
         if (!json_access::value_or(response, "ok", false) || !response.contains("report")) {
             report_entries.push_back({{"id", id},
                                       {"runner", runner},
@@ -1935,6 +1975,8 @@ nlohmann::json run_test_suite(const nlohmann::json& request)
     }
 
     const auto total = entries.size();
+    if (progress)
+        progress(total, total, {});
     return ok({{"success", failed == 0 && errors == 0},
                {"report",
                 {{"schema", "noveltea.test-suite-report"},
@@ -1954,7 +1996,7 @@ nlohmann::json run_command(std::string_view command, const nlohmann::json& reque
     }
 
     if (command == "run-test-suite") {
-        return run_test_suite(request);
+        return run_test_suite_impl(request);
     }
 
     if (command == "run-ui-test") {
@@ -2127,6 +2169,59 @@ NativeOperationResult run_test_suite(std::string_view request_json)
 NativeOperationResult run_ui_test(std::string_view request_json)
 {
     return invoke_json_operation("run-ui-test", request_json);
+}
+
+nlohmann::json run_retained_artifact_test(const std::filesystem::path& artifact_root,
+                                          const nlohmann::json& shader_variants,
+                                          const nlohmann::json& catalog,
+                                          const nlohmann::json& test_id,
+                                          const std::function<bool()>& cancelled,
+                                          const RetainedTestProgress& progress)
+{
+    const auto gameplay = read_file(artifact_root / "gameplay.json");
+    if (!gameplay)
+        return fail("Retained compiled Project is unavailable.");
+    const auto resources = artifact_root / "resources";
+    nlohmann::json request{{"project", nlohmann::json::parse(*gameplay, nullptr, false)},
+                           {"projectRoot", filesystem_path_to_utf8(resources)},
+                           {"shaderVariants", shader_variants}};
+    if (request.at("project").is_discarded())
+        return fail("Retained compiled Project is malformed.");
+    if (std::filesystem::exists(artifact_root / "shader-materials.json")) {
+        const auto metadata = read_file(artifact_root / "shader-materials.json");
+        if (!metadata)
+            return fail("Retained shader metadata is unavailable.");
+        request["shaderMaterialMetadata"] = nlohmann::json::parse(*metadata, nullptr, false);
+        if (!request.at("shaderMaterialMetadata").is_object())
+            return fail("Retained shader metadata is malformed.");
+    }
+    const auto media_path = resources / "assets/.prepared-media/manifest.json";
+    if (std::filesystem::exists(media_path)) {
+        const auto media = read_file(media_path);
+        if (!media)
+            return fail("Retained prepared media is unavailable.");
+        request["preparedMediaManifest"] = *media;
+    }
+    if (test_id.is_null()) {
+        request["catalog"] = catalog;
+        return run_test_suite_impl(request, true, cancelled, progress);
+    }
+    const auto& entries = catalog.at("entries");
+    const auto found = std::find_if(entries.begin(), entries.end(),
+                                    [&](const auto& entry) { return entry.at("id") == test_id; });
+    if (found == entries.end() || found->at("status") != "runnable")
+        return fail("Retained Test is not runnable.");
+    request["spec"] = found->at("spec");
+    if (progress)
+        progress(0, 1, found->at("id").get_ref<const std::string&>());
+    if (found->at("runner") == "runtime-ui")
+        request["useCompiledDefaultLocale"] = true;
+    auto response = found->at("runner") == "runtime-ui"
+                        ? run_external_ui_playback(request, cancelled)
+                        : run_compiled_playback(request, true, cancelled);
+    if (progress && !(cancelled && cancelled()))
+        progress(1, 1, {});
+    return response;
 }
 
 NativeOperationResult export_package(std::string_view request_json)

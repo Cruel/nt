@@ -256,6 +256,14 @@ const api: NovelTeaElectronApi = {
     ),
   nativeProjectRunTest: (projectSessionId, expectedRevision, testId) =>
     invokeGuarded(IPC_CHANNELS.NATIVE_PROJECT_RUN_TEST, projectSessionId, expectedRevision, testId),
+  onNativeProjectTestProgress: (callback) => {
+    const listener = (
+      _event: Electron.IpcRendererEvent,
+      progress: import('./shared/editor-tooling').NativeTestProgress,
+    ) => callback(progress);
+    ipcRenderer.on(IPC_CHANNELS.NATIVE_PROJECT_TEST_PROGRESS, listener);
+    return () => ipcRenderer.removeListener(IPC_CHANNELS.NATIVE_PROJECT_TEST_PROGRESS, listener);
+  },
   nativeProjectRunSuite: (projectSessionId, expectedRevision) =>
     invokeGuarded(IPC_CHANNELS.NATIVE_PROJECT_RUN_SUITE, projectSessionId, expectedRevision),
   nativeProjectPrepareExport: (projectSessionId, expectedRevision, mode, profileId) =>
@@ -284,47 +292,6 @@ const api: NovelTeaElectronApi = {
     project: unknown,
     authority: EditorValidationAuthority,
   ) => ipcRenderer.invoke(IPC_CHANNELS.VALIDATE_PROJECT, projectSessionId, project, authority),
-  listPlaybackTests: (project: unknown) =>
-    ipcRenderer.invoke(IPC_CHANNELS.LIST_PLAYBACK_TESTS, project),
-  runPlaybackTest: (
-    projectSessionId: string | null,
-    project: unknown,
-    testId: string,
-    recoveryFingerprint?: unknown,
-  ) =>
-    ipcRenderer.invoke(
-      IPC_CHANNELS.RUN_PLAYBACK_TEST,
-      projectSessionId,
-      project,
-      testId,
-      recoveryFingerprint,
-    ),
-  runPlaybackSuite: (
-    projectSessionId: string | null,
-    project: unknown,
-    recoveryFingerprint?: unknown,
-  ) =>
-    ipcRenderer.invoke(
-      IPC_CHANNELS.RUN_PLAYBACK_SUITE,
-      projectSessionId,
-      project,
-      recoveryFingerprint,
-    ),
-  runPlaybackSpec: (project: unknown, spec: unknown) =>
-    ipcRenderer.invoke(IPC_CHANNELS.RUN_PLAYBACK_SPEC, project, spec),
-  runUiPlaybackSpec: (
-    projectSessionId: string | null,
-    project: unknown,
-    spec: unknown,
-    shaderMaterialMetadata: unknown,
-  ) =>
-    ipcRenderer.invoke(
-      IPC_CHANNELS.RUN_UI_PLAYBACK_SPEC,
-      projectSessionId,
-      project,
-      spec,
-      shaderMaterialMetadata,
-    ),
   exportProjectToPlatform: (projectSessionId: string, request) =>
     ipcRenderer.invoke(IPC_CHANNELS.EXPORT_PROJECT_TO_PLATFORM, projectSessionId, request),
   onPlatformExportProgress: (callback) => {
