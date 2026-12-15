@@ -74,7 +74,7 @@ use GCC `-Og -g0` rather than `-O0`: generated authoring schema
 projection and semantic validation become excessively slow without optimization, while `-Og`
 retains gcov counters. DWARF debug symbols are disabled explicitly because gcov uses its own
 line mappings; this reduces compiler memory and artifact size at the expense of debugger detail.
-The CI native producer limits CMake build concurrency to two jobs and logs host memory, swap,
+The CI native producer limits CMake build concurrency to four jobs and logs host memory, swap,
 cgroup memory counters and free disk space every 30 seconds during both native builds.
 As with other compiler-optimized coverage builds,
 individual line/branch placement can differ from `-O0`; compare reports only under the same flags.

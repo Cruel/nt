@@ -95,7 +95,7 @@ jobs:
     needs: shader-assets
     timeout-minutes: 120
     env:
-      CMAKE_BUILD_PARALLEL_LEVEL: "2"
+      CMAKE_BUILD_PARALLEL_LEVEL: "4"
     outputs:
       test-build-id: ${{ steps.test-build.outputs.artifact-id }}
       cli-id: ${{ steps.native-cli.outputs.artifact-id }}
