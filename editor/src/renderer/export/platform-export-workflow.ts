@@ -148,8 +148,6 @@ export async function runProjectPlatformExportWorkflow(
         projectPath: _projectPath,
         projectRoot: _projectRoot,
         project: _project,
-        preparedRuntimeArtifact: _artifact,
-        runtimeOptions: _runtimeOptions,
         ...ipcRequest
       } = request;
       try {

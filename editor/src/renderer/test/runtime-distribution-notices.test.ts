@@ -1,73 +1,127 @@
 import { createHash } from 'node:crypto';
-import { describe, expect, it } from 'vite-plus/test';
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { afterEach, describe, expect } from 'vite-plus/test';
 import { createAuthoringProject } from '../../shared/project-schema/authoring-project';
 import { assetDataFromImportMetadata } from '../../shared/project-schema/authoring-assets';
-import { collectRuntimeDistributionNotices } from '../../shared/runtime-distribution-notices';
-import type { RuntimeArtifactPathAdapter } from '../../shared/runtime-artifact-preparation';
+import { defaultRoomData } from '../../shared/project-schema/authoring-rooms';
+import { defaultExportProfile } from '../../shared/project-schema/authoring-export';
+import { compileNativeFixture, invokeNativeCompiler, nativeIt } from './native-compiler-fixture';
 
 const digest = (text: string) =>
   `sha256:${createHash('sha256').update(text).digest('hex')}` as const;
+const roots: string[] = [];
+afterEach(() => {
+  for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
+});
+
+type PhysicalResult = {
+  status: string;
+  diagnostics?: { code: string; message: string }[];
+  artifact?: {
+    packageOptions: {
+      fileEntries: { packagePath: string; expectedSha256: string }[];
+      textEntries: { packagePath: string; text: string }[];
+    };
+  };
+};
 
 function fixture(contents: Record<string, string>) {
+  const root = mkdtempSync(path.join(tmpdir(), 'nt-native-notices-'));
+  roots.push(root);
   const project = createAuthoringProject({ name: 'Notices', version: '1.0.0', author: 'Tester' });
+  project.rooms.start = { id: 'start', label: 'Start', data: defaultRoomData('Start') };
+  project.entrypoint = { kind: 'room', id: 'start' };
   project.settings.distributionNotices = [
     { path: 'support/licenses/global.md', displayName: 'Project notice' },
   ];
+  const sourceRevisions: Record<string, string> = {};
+  const write = (relative: string, text: string) => {
+    mkdirSync(path.dirname(path.join(root, relative)), { recursive: true });
+    writeFileSync(path.join(root, relative), text);
+    sourceRevisions[relative] = invokeNativeCompiler<string>('--source-revision', undefined, [
+      path.join(root, relative),
+    ]);
+  };
   for (const id of ['included', 'excluded']) {
+    const relative = `assets/images/${id}.png`;
     const data = assetDataFromImportMetadata({
       kind: 'image',
-      projectRelativePath: `assets/images/${id}.png`,
+      projectRelativePath: relative,
       extension: '.png',
       imageMetadata: { width: 2, height: 2, hasAlpha: false, orientation: 1 },
     });
     data.attachments = [{ path: `support/licenses/${id}.txt`, purpose: 'distribution-notice' }];
     project.assets[id] = { id, label: id, data };
+    write(relative, 'fixture image bytes');
   }
-  const paths: RuntimeArtifactPathAdapter = {
-    resolveProjectSource: (root, source) => `${root}/${source}`,
-    shaderAssetRoot: () => undefined,
-    readProjectTextSources: async (_root, entries) =>
-      entries.map(({ assetId, projectRelativePath }) =>
-        Object.hasOwn(contents, projectRelativePath)
-          ? {
-              status: 'ready' as const,
-              assetId,
-              projectRelativePath,
-              contentHash: digest(contents[projectRelativePath]!),
-              text: contents[projectRelativePath]!,
-            }
-          : { status: 'unavailable' as const, assetId },
-      ),
+  for (const [relative, text] of Object.entries(contents)) write(relative, text);
+  const compiledProject = compileNativeFixture(project);
+  const prepare = (ids: string[]) => {
+    const assembly = invokeNativeCompiler<{
+      status: string;
+      artifact: unknown;
+      diagnostics: unknown[];
+    }>('--assemble-admitted-stdin', {
+      project,
+      compiledProject,
+      referencedAssetIds: ids,
+      profile: defaultExportProfile(project),
+      materialEffectiveInputs: {},
+      projectRoot: root,
+    });
+    expect(assembly.status, JSON.stringify(assembly.diagnostics)).toBe('prepared');
+    return invokeNativeCompiler<PhysicalResult>('--prepare-physical-stdin', {
+      artifact: assembly.artifact,
+      project,
+      projectRoot: root,
+      sourceRevisions,
+      materialEffectiveInputs: {},
+    });
   };
-  return { project, paths };
+  return { project, prepare, write };
 }
 
-describe('Project distribution notice inventory', () => {
-  it('selects the packaged physical Asset closure, includes Project-wide notices and preserves distinct paths', async () => {
+function notices(result: PhysicalResult) {
+  expect(result.status, JSON.stringify(result.diagnostics)).toBe('prepared');
+  return result.artifact!.packageOptions.fileEntries.filter((entry) =>
+    entry.packagePath.startsWith('licenses/'),
+  );
+}
+function blocked(result: PhysicalResult) {
+  expect(result.status, JSON.stringify(result)).toBe('blocked');
+  expect(result.artifact).toBeUndefined();
+  expect(
+    result.diagnostics?.some(
+      (item) =>
+        item.code.startsWith('runtime-artifact.physical-source.') ||
+        item.code === 'runtime-package.distribution-notice.invalid',
+    ),
+  ).toBe(true);
+}
+
+describe('native Project distribution notice inventory', () => {
+  nativeIt('selects the physical Asset closure and preserves distinct paths and bytes', () => {
     const contents = {
       'support/licenses/global.md': '# literal markdown\r\n',
       'support/licenses/included.txt': 'identical',
       'support/licenses/excluded.txt': 'identical',
     };
-    const { project, paths } = fixture(contents);
+    const { project, prepare } = fixture(contents);
     project.assets.included!.data.attachments!.push({
       path: 'support/licenses/global.md',
       purpose: 'distribution-notice',
     });
-    const result = await collectRuntimeDistributionNotices(
-      project,
-      new Set(['included']),
-      '/game',
-      paths,
-    );
-    expect(result.fileEntries.map(({ packagePath }) => packagePath)).toEqual([
+    const result = prepare(['included']);
+    expect(notices(result).map(({ packagePath }) => packagePath)).toEqual([
       'licenses/support/licenses/global.md',
       'licenses/support/licenses/included.txt',
     ]);
-    expect(result.fileEntries.every((entry) => entry.expectedSha256.startsWith('sha256:'))).toBe(
-      true,
-    );
-    expect(JSON.parse(result.textEntry.text).notices).toEqual([
+    const index = result.artifact!.packageOptions.textEntries.find(
+      (item) => item.packagePath === 'licenses/index.json',
+    )!;
+    expect(JSON.parse(index.text).notices).toEqual([
       {
         path: 'licenses/support/licenses/global.md',
         source: 'support/licenses/global.md',
@@ -82,73 +136,54 @@ describe('Project distribution notice inventory', () => {
       },
     ]);
     project.settings.distributionNotices.push({ path: 'support/licenses/included.txt' });
-    const both = await collectRuntimeDistributionNotices(
-      project,
-      new Set(['included', 'excluded']),
-      '/game',
-      paths,
-    );
-    expect(both.fileEntries.map((entry) => entry.packagePath)).toEqual([
+    const both = notices(prepare(['included', 'excluded']));
+    expect(both.map((entry) => entry.packagePath)).toEqual([
       'licenses/support/licenses/excluded.txt',
       'licenses/support/licenses/global.md',
       'licenses/support/licenses/included.txt',
     ]);
-    expect(both.fileEntries[0]!.expectedSha256).toBe(both.fileEntries[2]!.expectedSha256);
+    expect(both[0]!.expectedSha256).toBe(both[2]!.expectedSha256);
   });
 
-  it('rejects conflicting explicit names and never depends on a discarded Asset notice', async () => {
-    const { project, paths } = fixture({ 'support/licenses/global.md': 'notice' });
-    await expect(
-      collectRuntimeDistributionNotices(project, new Set(), '/game', paths),
-    ).resolves.toMatchObject({
-      fileEntries: [
-        expect.objectContaining({ packagePath: 'licenses/support/licenses/global.md' }),
-      ],
-    });
-    project.assets.included!.data.attachments = [
-      {
-        path: 'support/licenses/global.md',
-        purpose: 'distribution-notice',
-        displayName: 'Conflicting name',
-      },
-    ];
-    await expect(
-      collectRuntimeDistributionNotices(project, new Set(['included']), '/game', paths),
-    ).rejects.toThrow(/Conflicting/);
-  });
+  nativeIt(
+    'rejects conflicting explicit names without depending on a discarded Asset notice',
+    () => {
+      const { project, prepare } = fixture({ 'support/licenses/global.md': 'notice' });
+      expect(notices(prepare([])).map((entry) => entry.packagePath)).toEqual([
+        'licenses/support/licenses/global.md',
+      ]);
+      project.assets.included!.data.attachments = [
+        {
+          path: 'support/licenses/global.md',
+          purpose: 'distribution-notice',
+          displayName: 'Conflicting name',
+        },
+      ];
+      const result = prepare(['included']);
+      blocked(result);
+      expect(result.diagnostics?.[0]?.message).toMatch(/Conflicting/);
+    },
+  );
 
-  it('blocks missing, unsafe, oversized, and control-containing applicable files', async () => {
-    const contents: Record<string, string> = { 'support/licenses/global.md': 'valid' };
-    const { project, paths } = fixture(contents);
-    await expect(
-      collectRuntimeDistributionNotices(project, new Set(['included']), '/game', paths),
-    ).rejects.toThrow(/missing/);
+  nativeIt('blocks missing, unsafe, oversized, control-containing and empty notices', () => {
+    const { project, prepare, write } = fixture({ 'support/licenses/global.md': 'valid' });
+    blocked(prepare(['included']));
     project.settings.distributionNotices = [{ path: '../escaped.txt' }];
-    await expect(
-      collectRuntimeDistributionNotices(project, new Set(), '/game', paths),
-    ).rejects.toThrow();
+    blocked(prepare([]));
     project.settings.distributionNotices = [{ path: 'support/licenses/global.md' }];
-    contents['support/licenses/global.md'] = 'x'.repeat(1024 * 1024 + 1);
-    await expect(
-      collectRuntimeDistributionNotices(project, new Set(), '/game', paths),
-    ).rejects.toThrow(/too large/);
-    contents['support/licenses/global.md'] = 'hi\u0000there';
-    await expect(
-      collectRuntimeDistributionNotices(project, new Set(), '/game', paths),
-    ).rejects.toThrow(/controls/);
-    contents['support/licenses/global.md'] = '';
-    await expect(
-      collectRuntimeDistributionNotices(project, new Set(), '/game', paths),
-    ).rejects.toThrow(/empty/);
+    for (const text of ['x'.repeat(1024 * 1024 + 1), 'hi\u0000there', '']) {
+      write('support/licenses/global.md', text);
+      blocked(prepare([]));
+    }
   });
 
-  it('rejects an index larger than the canonical runtime notice limit', async () => {
-    const { project, paths } = fixture({});
+  nativeIt('rejects an index larger than the canonical runtime notice limit', () => {
+    const { project, prepare } = fixture({});
     project.settings.distributionNotices = Array.from({ length: 513 }, (_, index) => ({
       path: `support/licenses/notice-${index}.txt`,
     }));
-    await expect(
-      collectRuntimeDistributionNotices(project, new Set(), '/game', paths),
-    ).rejects.toThrow(/512-entry/);
+    const result = prepare([]);
+    blocked(result);
+    expect(result.diagnostics?.[0]?.message).toMatch(/512-entry/);
   });
 });

@@ -1,5 +1,5 @@
 import { collectManagedLuaLocalizationSources } from './managed-lua-localization-sources';
-import { collectRmlLocalizationSources } from './authoring-rml-localization-lowering';
+import { collectRmlLocalizationSources } from './managed-rml-localization-sources';
 import { analyzeManagedLuaLocalization } from './authoring-source-downstream';
 import { buildJsonPointer } from './json-pointer';
 import { localizationTrackingFingerprint } from './localization-source-tracking';

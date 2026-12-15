@@ -146,13 +146,11 @@ for (const [label, text] of Object.entries({
 const toolFiles = (await listFiles(path.join(outputRoot, 'tools'))).filter((filePath) =>
   filePath.endsWith('.mjs'),
 );
-const sharpRuntimeToolChunks = new Set([
+for (const forbidden of [
+  'project-compile.mjs',
   'runtime-artifact-preparation.mjs',
   'platform-deployment.mjs',
   'platform-image-sharp-service.mjs',
-]);
-for (const forbidden of [
-  'project-compile.mjs',
   'materialize-platform-export-fixture.mjs',
   'generate-compiled-project-goldens.mjs',
 ]) {
@@ -162,9 +160,7 @@ for (const forbidden of [
 for (const toolFile of toolFiles) {
   const text = await fs.readFile(toolFile, 'utf8');
   const label = path.relative(editorRoot, toolFile);
-  const allowedPackages = new Set(
-    sharpRuntimeToolChunks.has(path.basename(toolFile)) ? ['sharp'] : [],
-  );
+  const allowedPackages = new Set();
   assertNoForbiddenRuntimeImport(label, text);
   assertRuntimeImports(label, text, allowedPackages, 'esm');
 }

@@ -6,7 +6,7 @@ import type {
 import { structuredMessages } from './authoring-structured-messages';
 import { collectManagedLuaLocalizationSources } from './managed-lua-localization-sources';
 import type { AuthoringLuaSourceDescriptor } from './authoring-source-contracts';
-import { collectRmlLocalizationSources } from './authoring-rml-localization-lowering';
+import { collectRmlLocalizationSources } from './managed-rml-localization-sources';
 import {
   localizationSourceKey,
   resolveLocalizationSourceIdentity,

@@ -954,12 +954,16 @@ if(BUILD_TESTING)
             src/renderer/test/archetype-semantics.test.ts
             src/renderer/test/asset-operations.test.ts
             src/renderer/test/authoring-scenes.test.ts
+            src/renderer/test/authoring-message-lowering.test.ts
+            src/renderer/test/authoring-localization-reconcile.test.ts
+            src/renderer/test/authoring-localized-assets.test.ts
             src/renderer/test/authoring-spatial.test.ts
             src/renderer/test/compiled-project-wire.test.ts
             src/renderer/test/hotspot-semantic-validation.test.ts
             src/renderer/test/narrative-authoring-references.test.ts
             src/renderer/test/platform-export-acceptance-fixture.test.ts
             src/renderer/test/preview-locale.test.ts
+            src/renderer/test/runtime-distribution-notices.test.ts
             src/renderer/test/shared-contracts-characterization.test.ts)
     set_tests_properties(native_compiler_editor_fixture_certification PROPERTIES
         WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}/editor"

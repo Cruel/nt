@@ -16,10 +16,10 @@ const executable = process.env.NOVELTEA_COMPILER_CERTIFY;
 export const nativeCompilerAvailable = Boolean(executable);
 export const nativeIt = it.skipIf(!nativeCompilerAvailable);
 
-export function invokeNativeCompiler<T>(operation: string, value: unknown): T {
+export function invokeNativeCompiler<T>(operation: string, value: unknown, args: string[] = []): T {
   if (!executable)
     throw new Error('NOVELTEA_COMPILER_CERTIFY is required for native compiler tests.');
-  const result = spawnSync(executable, [operation], {
+  const result = spawnSync(executable, [operation, ...args], {
     input: JSON.stringify(value),
     encoding: 'utf8',
     maxBuffer: 32 * 1024 * 1024,

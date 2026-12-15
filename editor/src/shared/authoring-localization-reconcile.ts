@@ -1,7 +1,7 @@
 import { synchronizeLocalizationMessageTracking } from './authoring-localization-sync';
 import type { AuthoringLuaSourceDescriptor } from './authoring-source-contracts';
 import { collectManagedLuaLocalizationSources } from './managed-lua-localization-sources';
-import { collectRmlLocalizationSources } from './authoring-rml-localization-lowering';
+import { collectRmlLocalizationSources } from './managed-rml-localization-sources';
 import {
   localizationSourceKey,
   localizationTrackingFingerprint,

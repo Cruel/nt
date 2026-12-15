@@ -123,10 +123,12 @@ Key implementation areas:
 
 ```text
 editor/src/shared/project-schema/authoring-project.ts
-editor/src/shared/project-schema/authoring-validation.ts
-editor/src/shared/project-schema/authoring-compiler.ts
-editor/src/shared/compiled-artifact-publication.ts
-editor/src/shared/runtime-artifact-preparation.ts
+tools/project_authoring/semantic_graph.cpp
+tools/project_authoring/native_compiled_project.cpp
+tools/project_authoring/native_runtime_artifact.cpp
+tools/project_authoring/native_runtime_physical.cpp
+tools/editor_tool/native_working_runtime_artifacts.cpp
+tools/editor_tool/native_cli.cpp
 editor/src/renderer/project/project-store.ts
 editor/src/renderer/project/entity-operations.ts
 engine/include/noveltea/core/compiled_project.hpp

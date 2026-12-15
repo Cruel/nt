@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import {
   readFileSync,
+  readdirSync,
   existsSync,
   statSync,
   mkdtempSync,
@@ -38,10 +39,12 @@ const candidates = [
 const retired = [
   /(?:^|\/)authoring-compiler\.ts$/u,
   /(?:^|\/)authoring-compiler-(?:dialogue-interaction-|scene-room-|shared-)?lowering\.ts$/u,
-  /(?:^|\/)authoring-(?:condition|lua-localization|message)-lowering\.ts$/u,
+  /(?:^|\/)authoring-(?:condition|lua-localization|rml-localization|message)-lowering\.ts$/u,
   /(?:^|\/)export-localization-closure\.ts$/u,
   /(?:^|\/)flow-prediction-index-compiler\.ts$/u,
   /(?:^|\/)runtime-artifact-preparation\.ts$/u,
+  /(?:^|\/)(?:node-)?runtime-artifact-adapters\.ts$/u,
+  /(?:^|\/)runtime-distribution-notices\.ts$/u,
   /(?:^|\/)runtime-(?:build-cache|test-catalog)\.ts$/u,
   /(?:^|\/)test-playback-projection\.ts$/u,
   /(?:^|\/)test-support\/legacy-platform-export\//u,
@@ -143,6 +146,26 @@ void test('native candidate editor and CLI contain no retired Project or compile
     );
     assert.deepEqual(forbiddenEdges(chain, sourceRoot), [], root);
   }
+});
+
+void test('retired compiler and preparation implementations are physically absent', () => {
+  const deleted = retired.filter((pattern) => !pattern.source.includes('test-support'));
+  const pending = [sourceRoot];
+  const forbidden = [];
+  while (pending.length > 0) {
+    const directory = pending.pop();
+    for (const entry of readdirSync(directory, { withFileTypes: true })) {
+      const file = path.join(directory, entry.name);
+      if (entry.isDirectory()) pending.push(file);
+      else if (entry.isFile()) {
+        const relative = path.relative(sourceRoot, file).replaceAll('\\', '/');
+        // This fail-closed guard is a retirement assertion, not an authority.
+        if (relative === 'shared/project-workspace/legacy-project-authority-guard.ts') continue;
+        if (deleted.some((pattern) => pattern.test(relative))) forbidden.push(relative);
+      }
+    }
+  }
+  assert.deepEqual(forbidden, []);
 });
 
 void test('provenance guard detects a retired authority behind an indirect adapter', () => {

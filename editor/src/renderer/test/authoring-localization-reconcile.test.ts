@@ -4,7 +4,7 @@ import {
   planLocalizationReconciliation,
 } from '../../shared/authoring-localization-reconcile';
 import { synchronizeLocalizationMessageTracking } from '../../shared/authoring-localization-sync';
-import { packageMessageIds } from '../../shared/authoring-message-lowering';
+import { nativeCompilerAvailable, nativeMessageIds } from './native-compiler-fixture';
 import {
   createLocalizationTranslation,
   localizationMessageWorkflowViews,
@@ -106,7 +106,8 @@ describe('localization reconciliation', () => {
         fr: { text: 'Original traduit', review: 'reviewed' },
       },
     });
-    expect(packageMessageIds(applied.project).has(messageId)).toBe(false);
+    if (nativeCompilerAvailable)
+      expect(nativeMessageIds(applied.project).has(messageId)).toBe(false);
   });
 
   it('can relink later source work to an Orphaned Message and restore its translations', () => {

@@ -103,15 +103,42 @@ lowering modules. All 42 focused localization tests, all 16 closure guard tests,
 editor typechecking and independently built renderer/Electron production closure
 passed (Node 24.16.0; workspace requests 24.18.0).
 
-The remaining retired compiler, localization and runtime artifact implementations
-still have test-only consumers in the legacy export orchestration/adapter and
-localization reference tests. Their physical deletion remains pending migration
-of those witnesses; no production path may import them.
+## Physical compiler and preparation retirement
+
+The compiler lowering modules, Flow Prediction compiler, TypeScript Save Contract
+calculator, runtime artifact preparation and its Node/renderer adapters, export
+localization closure, and legacy export orchestration have been physically deleted.
+The renderer retains compiled-wire validation, editing and localization source
+tracking, bounded native assessment/result types, and transport. The former full
+prepared-runtime-artifact request is rejected at the IPC boundary. A source guard
+now also checks physical absence, in addition to production import/bundle closure.
+
+The migrated localization fixtures compile and assemble with the native executable:
+Message ordering and identity, orphan handling, locale/voice selection, and RML
+system Message IDs. Distribution-notice coverage exercises actual native artifact
+preparation and package-file selection, with real source revision evidence. Media
+tool resolution and shader absence tests exercise their surviving editor services.
+The former mock export orchestration suite is superseded by native platform command
+certification (including publication failure, stale source, cancellation, signing,
+and archive verification), native cache publication, and the editor IPC/export
+service tests. The remaining platform staging fixtures still supply release CI
+smoke receipts, including real desktop launch evidence; those implementations
+must not be deleted until the native release witnesses replace that evidence.
+
+Post-deletion verification: 286 editor tests passed across 24 suites, with two
+focused-preview tests skipped because their separate executable was not configured;
+17 closure guard tests passed, editor typechecking and native formatting/policy
+checks passed. Linux Debug CTest: native CLI platform commands 99.65 s, runtime
+cache publication 5.97 s, expanded editor compiler fixtures 19.19 s (3/3 passed).
+Fresh renderer and Electron production builds, emitted native production closure,
+and bundle policy also passed. The host Node version remains 24.16.0 rather than
+the requested 24.18.0. These are focused regression results, not the full V2
+qualification.
 
 ## Outstanding V2 work
 
-Physical deletion of the remaining semantic test implementations and migration of
-their tests; optimized
+Replacement of the remaining release-only legacy platform staging fixtures and
+their smoke-evidence producers; optimized
 compiler corpus certification; actual editor Play/Test/export integration and
 lifecycle/failure witnesses; applicable web/platform runs; and comparative
 performance certification against the #828 baseline and #829 budgets. Record

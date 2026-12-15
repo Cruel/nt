@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vite-plus/test';
-import { compileNativeFixture, nativeIt } from './native-compiler-fixture';
-import { lowerRmlLocalization } from '../../shared/authoring-rml-localization-lowering';
+import { compileNativeFixture, nativeIt, nativeCompilerAvailable } from './native-compiler-fixture';
 import { effectivePreviewLocale, projectWithPreviewLocale } from '../../shared/preview-locale';
 import {
   PSEUDO_PREVIEW_LOCALE,
@@ -22,20 +21,24 @@ const MESSAGE_ID = '11111111-1111-4111-8111-111111111111';
 const PATTERN_MESSAGE_ID = '22222222-2222-4222-8222-222222222222';
 
 describe('Preview Locale', () => {
-  it.each([
+  it.skipIf(!nativeCompilerAvailable).each([
     ['noveltea.text_log.jump', 44],
     ['noveltea.shell.rollback', 45],
     ['noveltea.shell.quickload', 48],
     ['noveltea.vn.hide', 93],
   ] as const)('resolves %s without project translations', (key, offset) => {
-    const result = lowerRmlLocalization(
-      createAuthoringProject(),
-      'dialogue',
-      `<button><nt-tr key="${key}"/></button>`,
-      new Map(),
-    );
-    expect(result.diagnostics).toEqual([]);
-    expect(result.text).toContain(`message="${0xffff0000 + offset}"`);
+    const project = createAuthoringProject();
+    project.rooms.start = { id: 'start', label: 'Start', data: defaultRoomData('Start') };
+    project.entrypoint = { kind: 'room', id: 'start' };
+    const layout = defaultLayoutData('Dialogue', 'document');
+    layout.rml.sourceText = `<rml><head></head><body><button><nt-tr key="${key}"/></button></body></rml>`;
+    project.layouts.dialogue = { id: 'dialogue', label: 'Dialogue', data: layout };
+    const rml = compileNativeFixture(project).resources.layouts.find(
+      (item) => item.id === 'dialogue',
+    )?.rml;
+    expect(rml?.kind).toBe('inline');
+    if (rml?.kind !== 'inline') throw new Error('Expected inline native RML.');
+    expect(rml.text).toContain(`message="${0xffff0000 + offset}"`);
   });
 
   it('overrides runtime preview default without mutating the authored Project Default', () => {
