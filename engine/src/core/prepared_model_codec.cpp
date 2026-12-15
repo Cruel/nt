@@ -561,8 +561,8 @@ bool valid_vrm(const PreparedModel& model, std::size_t trs_clips)
                     return false;
                 seen[*clip.model_clip] = true;
                 if (!model.clips.empty()) {
-                    const auto sections = inspect_model_clip(
-                        model.clips[*clip.model_clip], model.nodes.size(), std::span(model.meshes));
+                    const auto sections = inspect_model_clip(model.clips[*clip.model_clip],
+                                                             model.nodes.size(), &model);
                     if (!sections || sections->animation.empty() ||
                         sections->duration != clip.duration)
                         return false;

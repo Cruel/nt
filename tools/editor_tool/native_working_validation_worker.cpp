@@ -754,12 +754,12 @@ private:
         const auto& artifact = prepared.at("artifact");
         const auto& manifest = artifact.at("manifestPreview");
         const auto& localization = artifact.at("localization");
-        const auto compiled = core::decode_compiled_project(artifact.at("compiledProject"),
-                                                            "export-assessment");
+        const auto compiled =
+            core::decode_compiled_project(artifact.at("compiledProject"), "export-assessment");
         if (!compiled)
-            return WorkingRuntimeArtifacts::blocked(
-                "runtime-artifact.compiled.invalid", "The compiled export wire is invalid.",
-                "/compiledProject");
+            return WorkingRuntimeArtifacts::blocked("runtime-artifact.compiled.invalid",
+                                                    "The compiled export wire is invalid.",
+                                                    "/compiledProject");
         return {{"status", "prepared"},
                 {"diagnostics", artifact.at("diagnostics")},
                 {"summary",
