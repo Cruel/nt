@@ -505,7 +505,7 @@ describe.skipIf(!process.env.NOVELTEA_AUTHORING_NODE_ADDON)(
             ]),
           });
         } else {
-          expect(testReport).toMatchObject({ ok: true, success: true });
+          expect(testReport).toMatchObject({ ok: true, report: { passed: true } });
         }
         expect((await handoff.current()!.prepareCleanExport(reopenedId)).project.name).toBe(
           'IPC native edit',

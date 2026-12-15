@@ -644,7 +644,8 @@ Json cache_input_paths(const std::filesystem::path& root, bool tests,
         const auto base = root / directory;
         std::error_code error;
         const auto status = std::filesystem::symlink_status(base, error);
-        if (error == std::errc::no_such_file_or_directory)
+        if (error == std::errc::no_such_file_or_directory ||
+            (!error && status.type() == std::filesystem::file_type::not_found))
             continue;
         if (error || !std::filesystem::is_directory(status) || std::filesystem::is_symlink(status))
             throw std::runtime_error("Unsafe runtime source discovery directory: " +
@@ -762,11 +763,12 @@ Json probe_saved_platform_artifact(const std::filesystem::path& root, const Json
     return nullptr;
 }
 
-void retain_saved_platform_artifact(const std::filesystem::path& root, const Json& admitted,
-                                    const Json& artifact, const std::function<bool()>& cancelled)
+std::string retain_saved_platform_artifact(const std::filesystem::path& root, const Json& admitted,
+                                           const Json& artifact,
+                                           const std::function<bool()>& cancelled)
 {
     if (compiler_identity.empty() || (cancelled && cancelled()))
-        return;
+        return {};
     // This is a best-effort acceleration of the *next* export, never an
     // authority for this transaction. A cache failure cannot prevent a
     // freshly proved artifact from being staged.
@@ -775,7 +777,7 @@ void retain_saved_platform_artifact(const std::filesystem::path& root, const Jso
         const auto test_paths = cache_input_paths(root, true);
         const auto diagnostics = project_diagnostics(admitted);
         const auto catalog = lower_test_catalog(admitted.at("project"), diagnostics);
-        (void)invoke_native_json(
+        const auto result = invoke_native_json(
             noveltea_tooling_publish_runtime_cache_json,
             {{"projectRoot", path_text(root)},
              {"compilerIdentity", compiler_identity},
@@ -791,9 +793,13 @@ void retain_saved_platform_artifact(const std::filesystem::path& root, const Jso
              {"editorPlatform",
               !same_runtime_profile(artifact.at("profile"), admitted.at("profile"))},
              {"cancelled", cancelled && cancelled()}});
-    } catch (const std::exception&) {
+        if (!result.value("published", false))
+            return result.value("reason", "native-publication-failed");
+    } catch (const std::exception& error) {
         // The normal publication proof is still mandatory.
+        return error.what();
     }
+    return {};
 }
 
 RuntimeBuild load_runtime(const std::filesystem::path& root, bool force = false,
@@ -3944,9 +3950,14 @@ int run(const std::vector<std::string>& argv, const std::filesystem::path& edito
                         return {{"ok", false},
                                 {"code", "WORKSPACE_REVISION_CONFLICT"},
                                 {"error", "Platform physical inputs changed after packaging."}};
-                    if (args.editor_export && !reused)
-                        retain_saved_platform_artifact(selected, admitted, artifact,
-                                                       platform_tools.cancelled);
+                    if (args.editor_export && !reused) {
+                        const auto reason = retain_saved_platform_artifact(
+                            selected, admitted, artifact, platform_tools.cancelled);
+                        if (!reason.empty() && platform_tools.progress)
+                            platform_tools.progress("writing-package",
+                                                    "Saved runtime cache publication skipped: " +
+                                                        reason);
+                    }
                     return {{"ok", true},
                             {"artifact", artifact},
                             {"diagnostics", written.value("diagnostics", Json::array())}};
