@@ -1,4 +1,5 @@
 #include "native_working_runtime_artifacts.hpp"
+#include "tooling_native.hpp"
 
 #include "native_runtime_artifact.hpp"
 #include "native_runtime_asset_references.hpp"
@@ -130,6 +131,7 @@ struct WorkingRuntimeArtifacts::Entry {
     std::uint64_t epoch;
     std::string fingerprint;
     Json diagnostics;
+    Json shader_variants;
     std::size_t diagnostic_count = 0;
     std::vector<std::shared_ptr<Content>> pins;
     ~Entry() { remove_tree(path); }
@@ -261,6 +263,24 @@ bool WorkingRuntimeArtifacts::release(const std::string& lease)
     const auto removed = leases_.erase(lease) != 0;
     evict();
     return removed;
+}
+
+Json WorkingRuntimeArtifacts::run_test(const std::string& lease, const Json& catalog,
+                                      const Json& test_id,
+                                      const std::function<bool()>& cancelled) const
+{
+    const auto entry = leases_.find(lease);
+    if (entry == leases_.end())
+        throw std::runtime_error("Unknown retained Test artifact lease.");
+    const auto report = run_retained_artifact_test(entry->second->path,
+                                                    entry->second->shader_variants, catalog,
+                                                    test_id, cancelled);
+    // A suite can contain many complete traces. Keep those bytes out of the
+    // bounded validation acknowledgment; only a connection-private result
+    // descriptor crosses the framing boundary.
+    const auto path = root_ / "test-response.json";
+    write_bytes(path, report.dump());
+    return {{"status", "executed"}, {"responsePath", path.generic_string()}};
 }
 
 Json WorkingRuntimeArtifacts::prepare(const Inputs& inputs, const std::function<bool()>& cancelled,
@@ -446,6 +466,7 @@ Json WorkingRuntimeArtifacts::prepare(const Inputs& inputs, const std::function<
                 {{"runtimePath", relative}, {"sha256", expected}, {"byteSize", content->size}});
         };
         const auto& options = artifact.at("packageOptions");
+        entry->shader_variants = options.at("shaderVariants");
         for (const auto& file : options.at("fileEntries")) {
             if (stopped())
                 return cancelled_result();

@@ -49,6 +49,8 @@ list(APPEND approved_header_paths
     "tools/editor_tool/native_cli_render_protocol.hpp"
     "tools/editor_tool/engine_worker_render.hpp"
     "tools/editor_tool/native_cli_test_catalog.hpp"
+    # Host-only retained runtime artifact and authored Test transport.
+    "tools/editor_tool/native_working_runtime_artifacts.hpp"
     # Host CLI command result transport and exact validation-result reuse.
     # These declarations are private to the host tooling targets; they do not
     # introduce JSON into the shipped engine or gameplay model.
@@ -129,6 +131,7 @@ set(approved_source_paths
     "tools/editor_tool/tooling_filesystem.cpp"
     "tools/editor_tool/tooling_image.cpp"
     "tools/editor_tool/tooling_native.cpp"
+    "tools/editor_tool/native_working_runtime_artifacts.cpp"
     "tools/editor_tool/tooling_native_dispatch.cpp"
     "tools/editor_tool/tooling_runtime_cache.cpp"
     "tools/editor_tool/tooling_engine_worker.cpp"

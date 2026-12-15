@@ -22,6 +22,12 @@ struct NativeOperationResult {
 [[nodiscard]] NativeOperationResult run_headless_test(std::string_view request_json);
 [[nodiscard]] NativeOperationResult run_test_suite(std::string_view request_json);
 [[nodiscard]] NativeOperationResult run_ui_test(std::string_view request_json);
+// Only the retained artifact owner may supply this immutable resource tree.
+// Keep the public standalone runner request contract unchanged.
+[[nodiscard]] nlohmann::json run_retained_artifact_test(
+    const std::filesystem::path& artifact_root, const nlohmann::json& shader_variants,
+    const nlohmann::json& catalog, const nlohmann::json& test_id,
+    const std::function<bool()>& cancelled);
 [[nodiscard]] NativeOperationResult export_package(std::string_view request_json);
 [[nodiscard]] NativeOperationResult validate_font_coverage(std::string_view request_json);
 // Resident-only proof from the native Project watcher. Not exposed to the JSON

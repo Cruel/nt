@@ -1,7 +1,7 @@
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { constants, setPriority, tmpdir } from 'node:os';
 import { mkdtempSync, realpathSync, rmSync } from 'node:fs';
-import { rm } from 'node:fs/promises';
+import { readFile, rm, realpath } from 'node:fs/promises';
 import path from 'node:path';
 import { resolveNovelTeaCliPath } from '../../shared/noveltea-cli-subprocess';
 import { WorkingValidationError } from './working-validation-error';
@@ -12,15 +12,23 @@ import {
   WORKING_VALIDATION_REQUEST_CONTINUATION,
   workingValidationAckSchema,
   workingValidationRequestParts,
+  workingTestResponseSchema,
   type WorkingValidationAck,
   type WorkingValidationProjection,
   type WorkingValidationOffer,
   type WorkingValidationRequest,
   type WorkingRuntimePreparation,
+  type WorkingTestOperation,
+  type WorkingTestResponse,
 } from '../../shared/working-validation-worker-contract';
 
 type Outcome =
-  | { status: 'complete'; ack: WorkingValidationAck; projection: WorkingValidationProjection }
+  | {
+      status: 'complete';
+      ack: WorkingValidationAck;
+      projection: WorkingValidationProjection;
+      testResponse?: WorkingTestResponse;
+    }
   | { status: 'superseded' };
 type ProjectionPreparation = (
   baseProjectionId: string | null,
@@ -29,6 +37,7 @@ type Job = {
   projection: ProjectionPreparation;
   includePrediction: boolean;
   runtimePreparation?: WorkingRuntimePreparation;
+  testOperation?: WorkingTestOperation;
   resolve: (result: Outcome) => void;
   reject: (error: Error) => void;
   superseded?: boolean;
@@ -123,6 +132,17 @@ export class NativeWorkingValidationWorker {
     });
   }
 
+  requestTest(
+    projection: ProjectionPreparation,
+    testOperation: WorkingTestOperation,
+  ): Promise<Outcome> {
+    if (this.closed) return Promise.reject(new Error('Working validation Project closed.'));
+    return new Promise((resolve, reject) => {
+      this.explicit.push({ projection, testOperation, includePrediction: false, resolve, reject });
+      this.pump();
+    });
+  }
+
   releaseRuntimeArtifact(leaseId: string): Promise<boolean> {
     const connection = this.connection;
     if (this.closed || !connection || !connection.leases.has(leaseId))
@@ -161,7 +181,7 @@ export class NativeWorkingValidationWorker {
    * current authoring generation. Real edits still call supersede(). */
   supersedeValidation(): void {
     this.cancelPending();
-    if (!this.active?.runtimePreparation) this.supersedeActive();
+    if (!this.active?.runtimePreparation && !this.active?.testOperation) this.supersedeActive();
   }
 
   private supersedeActive(): void {
@@ -340,7 +360,7 @@ export class NativeWorkingValidationWorker {
         connection.exchange = activeExchange;
         watchdog = setTimeout(
           () => reject(new Error('Working validation worker timed out.')),
-          cancellation?.job.runtimePreparation
+          cancellation?.job.runtimePreparation || cancellation?.job.testOperation
             ? (this.options.runtimeWatchdogMs ?? this.options.watchdogMs ?? 300_000)
             : (this.options.watchdogMs ?? 30_000),
         );
@@ -460,6 +480,7 @@ export class NativeWorkingValidationWorker {
             connection.retainedDiagnostics?.diagnosticsId ?? null,
             job.includePrediction,
             job.runtimePreparation,
+            job.testOperation,
           ),
           { job, requestId: id },
         );
@@ -475,6 +496,7 @@ export class NativeWorkingValidationWorker {
             ack.diagnosticsUnchanged ||
             ack.testCatalog !== undefined ||
             ack.runtimeArtifact !== undefined ||
+            ack.testResult !== undefined ||
             ack.releasedRuntimeArtifact !== undefined
           )
             throw new Error('Invalid working validation cancellation acknowledgment.');
@@ -507,6 +529,10 @@ export class NativeWorkingValidationWorker {
           throw new Error('Working validation prediction response mismatch.');
         if (
           Boolean(job.runtimePreparation) !== (ack.runtimeArtifact !== undefined) ||
+          Boolean(job.testOperation) !== (ack.testResult !== undefined) ||
+          (job.testOperation?.execute === true && ack.testResult?.status === 'ready') ||
+          (job.testOperation?.execute === false && ack.testResult?.status === 'executed') ||
+          ack.testCatalog !== undefined ||
           ack.releasedRuntimeArtifact !== undefined
         )
           throw new Error('Working runtime preparation response mismatch.');
@@ -538,13 +564,33 @@ export class NativeWorkingValidationWorker {
             throw new Error('Working validation diagnostic identity mismatch.');
           ack.diagnostics = retained.diagnostics;
         }
+        let testResponse: WorkingTestResponse | undefined;
+        if (ack.testResult?.status === 'executed') {
+          const responsePath = await realpath(ack.testResult.responsePath);
+          const relative = path.relative(connection.artifactRoot, responsePath);
+          if (
+            relative.split(path.sep).length !== 2 ||
+            relative.startsWith('..' + path.sep) ||
+            path.isAbsolute(relative) ||
+            path.basename(responsePath) !== 'test-response.json'
+          )
+            throw new Error('Native Test response escaped its worker-owned root.');
+          try {
+            if (!job.superseded)
+              testResponse = workingTestResponseSchema.parse(
+                JSON.parse(await readFile(responsePath, 'utf8')),
+              );
+          } finally {
+            await rm(responsePath, { force: true });
+          }
+        }
         connection.retainedDiagnostics = ack.diagnosticsId
           ? { diagnosticsId: ack.diagnosticsId, diagnostics: ack.diagnostics }
           : undefined;
         connection.acknowledged = offer.projectionId;
         transportUncertain = false;
         const { payload: _payload, ...projection } = offer;
-        return { status: 'complete', ack, projection };
+        return { status: 'complete', ack, projection, testResponse };
       }
       throw new Error('Working validation full resynchronization failed.');
     } catch (error) {
@@ -573,7 +619,8 @@ export class NativeWorkingValidationWorker {
         ack.acknowledgedProjectionId !== connection.acknowledged ||
         ack.releasedRuntimeArtifact !== true ||
         ack.diagnostics.length ||
-        ack.runtimeArtifact !== undefined
+        ack.runtimeArtifact !== undefined ||
+        ack.testResult !== undefined
       )
         throw new Error('Working runtime artifact release response mismatch.');
       return true;
@@ -611,8 +658,10 @@ export class NativeWorkingValidationWorker {
   }
 
   async close(): Promise<void> {
-    this.closed = true;
+    // Signal a dispatched Test/validation before closing stdin, so a private
+    // engine runner can be reaped by its owning native process.
     this.supersede();
+    this.closed = true;
     for (const release of this.releases.splice(0)) release.resolve(false);
     if (this.connection) await this.terminate(this.connection, true);
     await this.drain;

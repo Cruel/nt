@@ -42,6 +42,10 @@ public:
     [[nodiscard]] nlohmann::json prepare(const Inputs& inputs,
                                          const std::function<bool()>& cancelled, bool& reused);
     [[nodiscard]] bool release(const std::string& lease);
+    [[nodiscard]] nlohmann::json run_test(const std::string& lease,
+                                          const nlohmann::json& catalog,
+                                          const nlohmann::json& test_id,
+                                          const std::function<bool()>& cancelled) const;
     [[nodiscard]] static nlohmann::json blocked(std::string code, std::string message,
                                                 std::string path = "/");
 
