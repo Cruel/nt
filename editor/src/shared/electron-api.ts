@@ -239,15 +239,12 @@ interface NovelTeaElectronApiContract {
     expectedRevision: number,
     mode: 'runtime' | 'platform',
     profileId?: string,
-  ): Promise<
-    | import('./runtime-artifact-preparation').PrepareRuntimeArtifactResult
-    | { status: 'needs-save'; dirtyOwners: string[] }
-    | { status: 'superseded' }
-  >;
+  ): Promise<import('./native-export-assessment').NativeExportAssessmentResult>;
   nativeProjectExportPackage(
     projectSessionId: string,
     expectedRevision: number,
     outputPath: string,
+    allowLocalizationWarnings: boolean,
   ): Promise<PackageExportResponse>;
   validateProject(
     projectSessionId: string,
@@ -273,22 +270,9 @@ interface NovelTeaElectronApiContract {
     spec: unknown,
     shaderMaterialMetadata: unknown,
   ): Promise<PlaybackReportResponse>;
-  exportPackage(
-    projectSessionId: string,
-    project: unknown,
-    outputPath: string,
-    options: import('./project-schema/prepared-runtime-artifact').PreparedRuntimePackageOptions,
-  ): Promise<PackageExportResponse>;
-  stagePlatformExport(
-    projectSessionId: string,
-    request: import('./project-schema/platform-export-contracts').PlatformStageRequest,
-  ): Promise<import('./project-schema/platform-export-contracts').PlatformStageResult>;
   exportProjectToPlatform(
     projectSessionId: string,
-    request: Omit<
-      import('./project-schema/platform-export-contracts').ProjectPlatformExportRequest,
-      'projectPath' | 'projectRoot'
-    >,
+    request: import('./project-schema/platform-export-contracts').NativeProjectPlatformExportRequest,
   ): Promise<import('./project-schema/platform-export-contracts').PlatformStageResult>;
   onPlatformExportProgress(
     callback: (

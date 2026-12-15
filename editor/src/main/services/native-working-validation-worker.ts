@@ -17,6 +17,7 @@ import {
   type WorkingValidationOffer,
   type WorkingValidationRequest,
   type WorkingRuntimePreparation,
+  type WorkingExportAssessmentRequest,
 } from '../../shared/working-validation-worker-contract';
 
 type Outcome =
@@ -29,6 +30,7 @@ type Job = {
   projection: ProjectionPreparation;
   includePrediction: boolean;
   runtimePreparation?: WorkingRuntimePreparation;
+  exportAssessment?: WorkingExportAssessmentRequest;
   resolve: (result: Outcome) => void;
   reject: (error: Error) => void;
   superseded?: boolean;
@@ -123,6 +125,23 @@ export class NativeWorkingValidationWorker {
     });
   }
 
+  assessExport(
+    projection: ProjectionPreparation,
+    exportAssessment: WorkingExportAssessmentRequest,
+  ): Promise<Outcome> {
+    if (this.closed) return Promise.reject(new Error('Working validation Project closed.'));
+    return new Promise((resolve, reject) => {
+      this.explicit.push({
+        projection,
+        exportAssessment,
+        includePrediction: false,
+        resolve,
+        reject,
+      });
+      this.pump();
+    });
+  }
+
   releaseRuntimeArtifact(leaseId: string): Promise<boolean> {
     const connection = this.connection;
     if (this.closed || !connection || !connection.leases.has(leaseId))
@@ -161,7 +180,7 @@ export class NativeWorkingValidationWorker {
    * current authoring generation. Real edits still call supersede(). */
   supersedeValidation(): void {
     this.cancelPending();
-    if (!this.active?.runtimePreparation) this.supersedeActive();
+    if (!this.active?.runtimePreparation && !this.active?.exportAssessment) this.supersedeActive();
   }
 
   private supersedeActive(): void {
@@ -340,7 +359,7 @@ export class NativeWorkingValidationWorker {
         connection.exchange = activeExchange;
         watchdog = setTimeout(
           () => reject(new Error('Working validation worker timed out.')),
-          cancellation?.job.runtimePreparation
+          cancellation?.job.runtimePreparation || cancellation?.job.exportAssessment
             ? (this.options.runtimeWatchdogMs ?? this.options.watchdogMs ?? 300_000)
             : (this.options.watchdogMs ?? 30_000),
         );
@@ -460,6 +479,7 @@ export class NativeWorkingValidationWorker {
             connection.retainedDiagnostics?.diagnosticsId ?? null,
             job.includePrediction,
             job.runtimePreparation,
+            job.exportAssessment,
           ),
           { job, requestId: id },
         );
@@ -475,6 +495,7 @@ export class NativeWorkingValidationWorker {
             ack.diagnosticsUnchanged ||
             ack.testCatalog !== undefined ||
             ack.runtimeArtifact !== undefined ||
+            ack.exportAssessment !== undefined ||
             ack.releasedRuntimeArtifact !== undefined
           )
             throw new Error('Invalid working validation cancellation acknowledgment.');
@@ -507,6 +528,7 @@ export class NativeWorkingValidationWorker {
           throw new Error('Working validation prediction response mismatch.');
         if (
           Boolean(job.runtimePreparation) !== (ack.runtimeArtifact !== undefined) ||
+          Boolean(job.exportAssessment) !== (ack.exportAssessment !== undefined) ||
           ack.releasedRuntimeArtifact !== undefined
         )
           throw new Error('Working runtime preparation response mismatch.');
@@ -573,7 +595,8 @@ export class NativeWorkingValidationWorker {
         ack.acknowledgedProjectionId !== connection.acknowledged ||
         ack.releasedRuntimeArtifact !== true ||
         ack.diagnostics.length ||
-        ack.runtimeArtifact !== undefined
+        ack.runtimeArtifact !== undefined ||
+        ack.exportAssessment !== undefined
       )
         throw new Error('Working runtime artifact release response mismatch.');
       return true;

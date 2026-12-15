@@ -1,3 +1,4 @@
+import { useCommandStore } from '@/commands/command-store';
 import { useProjectStore } from '@/project/project-store';
 import { useWorkspaceStore } from '@/stores/workspace-store';
 import { useBottomPanelStore } from '@/workbench/bottom-panel-store';
@@ -10,7 +11,6 @@ import { projectSettingsFromProject } from '../../shared/project-schema/authorin
 import { editorProjectStateSchema } from '../../shared/project-schema/editor-project-state';
 import type {
   PlatformExportProfile,
-  PlatformStageRequest,
   PlatformStageResult,
   ProjectPlatformExportRequest,
 } from '../../shared/project-schema/platform-export-contracts';
@@ -24,10 +24,6 @@ import {
   usePackageExportStore,
   type PackageExportWorkflowResult,
 } from './package-export-store';
-import {
-  runPackageExportWorkflow,
-  type RunPackageExportWorkflowOptions,
-} from './package-export-workflow';
 
 function platformStageDiagnostics(result: PlatformStageResult) {
   return collectProjectValidationDiagnostics(
@@ -39,60 +35,6 @@ function platformStageDiagnostics(result: PlatformStageResult) {
       { producer: 'platform-export' },
     ),
   );
-}
-
-/** Stages an already validated and written runtime package. The package export workflow must run first. */
-export async function runPlatformStageWorkflow(
-  request: PlatformStageRequest,
-): Promise<PlatformStageResult> {
-  const store = usePackageExportStore.getState();
-  const workspace = useWorkspaceStore.getState();
-  store.start();
-  store.setStage('writing-package');
-  workspace.setStatusMessage(`Staging ${request.profile.label}`);
-  const projectSessionId = useProjectStore.getState().projectSessionId;
-  const staged = projectSessionId
-    ? await window.noveltea.stagePlatformExport(projectSessionId, request)
-    : {
-        ok: false,
-        success: false,
-        cancelled: false,
-        operationId: request.operationId,
-        diagnostics: [
-          createPlatformExportValidationDiagnostic({
-            code: 'platform-export.active-project-session-required',
-            severity: 'error',
-            path: '/project',
-            message: 'Platform staging requires the active saved Project session.',
-          }),
-        ],
-      };
-  const result: PackageExportWorkflowResult = {
-    ...emptyPackageExportResult(staged.success ? 'complete' : 'failed'),
-    ok: staged.ok,
-    success: staged.success,
-    profile: null,
-    outputPath: staged.outputDirectory ?? request.outputDirectory,
-    platformProfile: request.profile,
-    diagnostics: platformStageDiagnostics(staged),
-    platformStageResult: staged,
-  };
-  store.finish(result);
-  workspace.setLastExportResult(result);
-  workspace.setStatusMessage(
-    staged.cancelled
-      ? 'Platform staging cancelled'
-      : staged.success
-        ? `Staged ${request.profile.label}`
-        : 'Platform staging failed',
-  );
-  workspace.addTimelineEntry({
-    source: 'export',
-    message: staged.success ? `Staged ${request.profile.label}` : 'Platform staging failed',
-    detail: result,
-  });
-  useBottomPanelStore.getState().setActivePanelId('package-export');
-  return staged;
 }
 
 export function cancelPlatformStageWorkflow(operationId: string) {
@@ -194,11 +136,21 @@ export async function runProjectPlatformExportWorkflow(
       const projectSessionId = useProjectStore.getState().projectSessionId;
       if (!projectSessionId)
         throw new Error('Native platform export requires an active Project session.');
-      const { projectPath: _projectPath, projectRoot: _projectRoot, ...ipcRequest } = request;
+      const expectedRevision = useCommandStore.getState().nativeWorkingRevision;
+      const {
+        projectPath: _projectPath,
+        projectRoot: _projectRoot,
+        project: _project,
+        preparedRuntimeArtifact: _artifact,
+        runtimeOptions: _runtimeOptions,
+        ...ipcRequest
+      } = request;
       try {
+        if (expectedRevision === null)
+          throw new Error('Native platform export requires a current Project revision.');
         staged = await window.noveltea.exportProjectToPlatform(projectSessionId, {
           ...ipcRequest,
-          preparedRuntimeArtifact: undefined,
+          expectedRevision,
         });
       } catch (error) {
         staged = {
@@ -220,7 +172,7 @@ export async function runProjectPlatformExportWorkflow(
   } finally {
     removeProgressListener();
   }
-  if (staged.success && request.project) {
+  if (staged.success && !request.checkOnly && request.project) {
     const metadataDiagnostic = await recordSuccessfulExportIdentity(
       request.project as AuthoringProject,
       profile,
@@ -264,28 +216,4 @@ export async function runProjectPlatformExportWorkflow(
   });
   useBottomPanelStore.getState().setActivePanelId('package-export');
   return staged;
-}
-
-/** Complete UI orchestration: all authoring/runtime/shader blockers run before platform staging. */
-export async function runPlatformExportWorkflow(
-  packageOptions: Omit<RunPackageExportWorkflowOptions, 'outputPath'>,
-  request: PlatformStageRequest,
-): Promise<PlatformStageResult> {
-  const packaged = await runPackageExportWorkflow({
-    ...packageOptions,
-    outputPath: request.packagePath,
-  });
-  if (!packaged.success)
-    return {
-      ok: false,
-      success: false,
-      cancelled: false,
-      operationId: request.operationId,
-      diagnostics: classifyProjectValidationDiagnostics(packaged.diagnostics, {
-        producer: 'runtime-export',
-      }),
-    };
-  return runPlatformStageWorkflow({
-    ...request,
-  });
 }

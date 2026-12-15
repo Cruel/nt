@@ -269,27 +269,12 @@ Object.defineProperty(window, 'noveltea', {
       report: { id: 'smoke', passed: true, observations: [], trace: [] },
       diagnostics: [],
     }),
-    exportPackage: vi.fn().mockResolvedValue({
-      ok: true,
-      success: true,
-      diagnostics: [],
-      byteCount: 1,
-      manifest: { format: 'noveltea.runtime-package', entries: [] },
-      checksums: {},
-    }),
-    nativeProjectPrepareExport: vi.fn().mockResolvedValue({ status: 'cancelled', diagnostics: [] }),
+    nativeProjectPrepareExport: vi.fn().mockResolvedValue({ status: 'cancelled' }),
     nativeProjectExportPackage: vi.fn().mockResolvedValue({
       ok: true,
       success: true,
       diagnostics: [],
       byteCount: 1,
-    }),
-    stagePlatformExport: vi.fn().mockResolvedValue({
-      ok: true,
-      success: true,
-      cancelled: false,
-      operationId: 'mock',
-      diagnostics: [],
     }),
     exportProjectToPlatform: vi.fn().mockResolvedValue({
       ok: true,

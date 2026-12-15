@@ -6,6 +6,25 @@
 
 namespace noveltea::cli {
 
+// One profile projection for saved platform preflight, staging, and editor readiness.
+template<typename Json>
+[[nodiscard]] Json platform_runtime_profile(Json runtime, const Json& platform,
+                                            bool include_unused_assets = false,
+                                            bool include_shader_sources = false)
+{
+    const auto target = platform.value("target", std::string{});
+    runtime["shaderVariants"] = Json::array({target == "web" || target == "android" ? "essl-300"
+                                             : target == "macos"                    ? "metal"
+                                                                                    : "glsl-330"});
+    runtime["localization"] = platform.at("localization");
+    runtime["excludeUnusedAssets"] =
+        include_unused_assets ? false : platform.value("excludeUnusedAssets", true);
+    runtime["includeShaderSources"] =
+        include_shader_sources || platform.value("includeShaderSources", false);
+    runtime["stripShaderSources"] = !runtime.at("includeShaderSources").template get<bool>();
+    return runtime;
+}
+
 struct NativeMessageWorkflowEvidence;
 // Assemble an artifact from exactly one native-admitted Project and its freshly
 // compiled wire. No filesystem reads, shader compilation or cache publication

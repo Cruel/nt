@@ -55,6 +55,10 @@ export const workingRuntimePreparationSchema = z
   .object({ shaderVariant: shaderVariantSchema, previewLocale: identity.nullable() })
   .strict();
 export type WorkingRuntimePreparation = z.infer<typeof workingRuntimePreparationSchema>;
+export const workingExportAssessmentRequestSchema = z
+  .object({ profileId: identity.nullable() })
+  .strict();
+export type WorkingExportAssessmentRequest = z.infer<typeof workingExportAssessmentRequestSchema>;
 
 export const workingValidationRequestSchema = z.discriminatedUnion('type', [
   z
@@ -80,6 +84,7 @@ export const workingValidationRequestSchema = z.discriminatedUnion('type', [
       includePrediction: z.boolean().optional(),
       includeTestCatalog: z.boolean().optional(),
       runtimePreparation: workingRuntimePreparationSchema.optional(),
+      exportAssessment: workingExportAssessmentRequestSchema.optional(),
       knownDiagnosticsId: identity.nullable().optional(),
       changes: z
         .object({
@@ -141,6 +146,36 @@ export const workingRuntimeArtifactSchema = z.discriminatedUnion('status', [
 export type WorkingRuntimeArtifact = z.infer<typeof workingRuntimeArtifactSchema>;
 export type WorkingRuntimeArtifactLease = Extract<WorkingRuntimeArtifact, { status: 'prepared' }>;
 
+const exportSummarySchema = z
+  .object({
+    sourceFingerprint: identity,
+    manifestPreview: z
+      .object({ projectName: z.string(), projectVersion: z.string(), entryCount: revision })
+      .strict(),
+    fileCount: revision,
+    excludedUnusedAssetCount: revision,
+    localization: z
+      .object({
+        includedLocales: z.array(z.string()),
+        sourceFallback: z.object({ messageCount: revision, assetCount: revision }).strict(),
+      })
+      .strict(),
+  })
+  .strict();
+export type NativeExportSummary = z.infer<typeof exportSummarySchema>;
+export const workingExportAssessmentSchema = z.discriminatedUnion('status', [
+  z
+    .object({
+      status: z.literal('prepared'),
+      summary: exportSummarySchema,
+      diagnostics: z.array(runtimeArtifactDiagnosticSchema),
+    })
+    .strict(),
+  z
+    .object({ status: z.literal('blocked'), diagnostics: z.array(runtimeArtifactDiagnosticSchema) })
+    .strict(),
+]);
+
 export const workingValidationAckSchema = z
   .object({
     ...protocol,
@@ -155,6 +190,7 @@ export const workingValidationAckSchema = z
     prediction: z.record(z.string(), z.unknown()).nullable().optional(),
     testCatalog: z.record(z.string(), z.unknown()).optional(),
     runtimeArtifact: workingRuntimeArtifactSchema.optional(),
+    exportAssessment: workingExportAssessmentSchema.optional(),
     releasedRuntimeArtifact: z.boolean().optional(),
     work: z.record(z.string(), revision).optional(),
     error: z.string().optional(),
@@ -171,6 +207,7 @@ export function workingValidationRequestParts(
   knownDiagnosticsId?: string | null,
   includePrediction = false,
   runtimePreparation?: WorkingRuntimePreparation,
+  exportAssessment?: WorkingExportAssessmentRequest,
 ): Uint8Array[] {
   const envelope = {
     protocolVersion: WORKING_VALIDATION_PROTOCOL_VERSION,
@@ -186,6 +223,7 @@ export function workingValidationRequestParts(
     ...(knownDiagnosticsId !== undefined ? { knownDiagnosticsId } : {}),
     ...(includePrediction ? { includePrediction: true } : {}),
     ...(runtimePreparation ? { runtimePreparation } : {}),
+    ...(exportAssessment ? { exportAssessment } : {}),
   };
   const encoder = new TextEncoder();
   return [

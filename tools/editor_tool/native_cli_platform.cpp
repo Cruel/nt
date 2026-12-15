@@ -3,6 +3,7 @@
 #include "native_cli_platform_stage.hpp"
 #include "native_cli_comfyui.hpp"
 #include "native_compiled_project.hpp"
+#include "native_runtime_artifact.hpp"
 
 #include <noveltea/core/compiled_project_codec.hpp>
 
@@ -1703,21 +1704,12 @@ PlatformCliResult export_preflight(const std::vector<std::string>& command, cons
         if (!export_tools.check_runtime)
             return fail("CLI_INTERNAL", "/", "Native preflight runtime validation unavailable.",
                         70);
-        Json native_profile = admitted.at("profile");
-        native_profile["shaderVariants"] = Json::array(
-            {profile->value("target", "") == "web" || profile->value("target", "") == "android"
-                 ? "essl-300"
-             : profile->value("target", "") == "macos" ? "metal"
-                                                       : "glsl-330"});
-        native_profile["localization"] = profile->at("localization");
-        native_profile["excludeUnusedAssets"] =
-            options.include_unused_assets ? false : profile->value("excludeUnusedAssets", true);
-        native_profile["includeShaderSources"] =
-            options.include_shader_sources || profile->value("includeShaderSources", false);
-        native_profile["stripShaderSources"] =
-            !native_profile.at("includeShaderSources").get<bool>();
+        const auto native_profile =
+            platform_runtime_profile(admitted.at("profile"), *profile,
+                                     options.include_unused_assets, options.include_shader_sources);
         const auto checked = export_tools.check_runtime(admitted, native_profile);
-        if (!source_proof().value("ok", false))
+        if ((export_tools.editor_source_current && !export_tools.editor_source_current()) ||
+            !source_proof().value("ok", false))
             return fail("WORKSPACE_REVISION_CONFLICT", "/output",
                         "Project changed during read-only platform preflight.", 5);
         if (!checked.value("ok", false)) {
@@ -1754,9 +1746,12 @@ PlatformCliResult export_preflight(const std::vector<std::string>& command, cons
             admitted, *profile, resolved->descriptor,
             template_root(fields(*resolved).at("id").get<std::string>()), icon_source, output,
             options.force, options.allow_localization_warnings, options.include_unused_assets,
-            options.include_shader_sources, settings, *publication_lock, export_tools,
-            [&]() { return source_proof().value("ok", false); });
-        if (published.envelope.value("success", false)) {
+            options.include_shader_sources, settings, *publication_lock, export_tools, [&]() {
+                return (!export_tools.editor_source_current ||
+                        export_tools.editor_source_current()) &&
+                       source_proof().value("ok", false);
+            });
+        if (published.envelope.value("success", false) && !export_tools.editor_source_current) {
             try {
                 if (!record_export_identity(root, local_identity, application_id, save_namespace))
                     published.envelope["diagnostics"].push_back(

@@ -1375,6 +1375,11 @@ export interface ProjectPlatformExportRequest {
   };
 }
 
+export type NativeProjectPlatformExportRequest = Omit<
+  ProjectPlatformExportRequest,
+  'projectPath' | 'projectRoot' | 'project' | 'preparedRuntimeArtifact' | 'runtimeOptions'
+> & { expectedRevision: number };
+
 const projectPlatformExportRequestSchema = z
   .object({
     projectPath: z.string().min(1).optional(),

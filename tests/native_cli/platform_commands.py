@@ -870,6 +870,41 @@ else:
         for path in files:
             assert packed.read(path) == (verified_output / path).read_bytes()
     initial_archive_sha = sha((root / 'verified-web.zip').read_bytes())
+    # Exercise the editor's private authorization handshake against the same
+    # native service, including refusal at the final publication boundary.
+    def editor_export(*args, reject_after=None):
+        command = [str(installed), '__editor-export', '--no-daemon', '--json',
+                   *map(str, args)]
+        with subprocess.Popen(command, cwd=root, env=environment, stdin=subprocess.PIPE,
+                              stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                              text=True, bufsize=1) as process:
+            authorizations = 0
+            result = None
+            for line in process.stdout:
+                message = json.loads(line)
+                if message.get('editorExport') == 'authorize-publication':
+                    authorizations += 1
+                    response = 'reject' if authorizations == reject_after else 'publish'
+                    process.stdin.write(response + '\n')
+                    process.stdin.flush()
+                elif message.get('editorExport') != 'progress':
+                    result = message
+            assert process.wait(timeout=90) == result['exitCode'], process.stderr.read()
+            return result, authorizations
+
+    editor_checked, checks = editor_export(
+        *verified_request, '--check', '--force', '--allow-untrusted-template')
+    assert editor_checked['success'] and checks == 1, editor_checked
+    editor_published, checks = editor_export(
+        *verified_request, '--force', '--allow-untrusted-template')
+    assert editor_published['success'] and checks >= 2, editor_published
+    assert sha((root / 'verified-web.zip').read_bytes()) == initial_archive_sha
+    editor_rejected, refused = editor_export(
+        *verified_request, '--force', '--allow-untrusted-template', reject_after=checks)
+    assert not editor_rejected['success'] and refused == checks, editor_rejected
+    assert sha((root / 'verified-web.zip').read_bytes()) == initial_archive_sha
+    assert all(sha((verified_output / path).read_bytes()) == entry['sha256']
+               for path, entry in files.items())
     assert run(*verified_request, '--allow-untrusted-template', code=4)[
         'diagnostics'][0]['code'] == 'platform-output-exists'
     assert run(*verified_request, '--allow-untrusted-template', '--force')['success']

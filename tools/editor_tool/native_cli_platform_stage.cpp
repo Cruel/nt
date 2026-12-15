@@ -1,5 +1,6 @@
 #include "native_cli_platform_stage.hpp"
 #include "native_cli_paths.hpp"
+#include "native_runtime_artifact.hpp"
 
 #include "native_cli_macho.hpp"
 #include "native_cli_web_shell.hpp"
@@ -957,15 +958,8 @@ PlatformCliResult stage_web_export(const Json& admission, const Json& profile,
         Staging cleanup(entries, journal_path(destination));
         fs::create_directory(entries.front().stage);
         const auto& stage = entries.front().stage;
-        Json native_profile = admission.at("profile");
-        native_profile["shaderVariants"] = Json::array({"essl-300"});
-        native_profile["localization"] = profile.at("localization");
-        native_profile["excludeUnusedAssets"] =
-            include_unused_assets ? false : profile.value("excludeUnusedAssets", true);
-        native_profile["includeShaderSources"] =
-            include_shader_sources || profile.value("includeShaderSources", false);
-        native_profile["stripShaderSources"] =
-            !native_profile.at("includeShaderSources").get<bool>();
+        const auto native_profile = platform_runtime_profile(
+            admission.at("profile"), profile, include_unused_assets, include_shader_sources);
         if (tools.progress)
             tools.progress("writing-package", "Preparing native Web runtime package (essl-300)");
         const auto packaged =
@@ -1437,15 +1431,8 @@ PlatformCliResult stage_linux_export(const Json& admission, const Json& profile,
         fs::create_directory(entries.front().stage);
         const auto& stage = entries.front().stage;
 
-        Json native_profile = admission.at("profile");
-        native_profile["shaderVariants"] = Json::array({"glsl-330"});
-        native_profile["localization"] = profile.at("localization");
-        native_profile["excludeUnusedAssets"] =
-            include_unused_assets ? false : profile.value("excludeUnusedAssets", true);
-        native_profile["includeShaderSources"] =
-            include_shader_sources || profile.value("includeShaderSources", false);
-        native_profile["stripShaderSources"] =
-            !native_profile.at("includeShaderSources").get<bool>();
+        const auto native_profile = platform_runtime_profile(
+            admission.at("profile"), profile, include_unused_assets, include_shader_sources);
         if (tools.progress)
             tools.progress("writing-package", "Preparing Linux runtime package (glsl-330)");
         const auto packaged =
@@ -2062,15 +2049,8 @@ PlatformCliResult stage_macos_export(const Json& admission, const Json& profile,
         // transaction suffix. Move into the journal-owned path only at commit.
         const auto stage = entries.front().stage / destination.filename();
         fs::create_directory(stage);
-        Json native_profile = admission.at("profile");
-        native_profile["shaderVariants"] = Json::array({"metal"});
-        native_profile["localization"] = profile.at("localization");
-        native_profile["excludeUnusedAssets"] =
-            include_unused_assets ? false : profile.value("excludeUnusedAssets", true);
-        native_profile["includeShaderSources"] =
-            include_shader_sources || profile.value("includeShaderSources", false);
-        native_profile["stripShaderSources"] =
-            !native_profile.at("includeShaderSources").get<bool>();
+        const auto native_profile = platform_runtime_profile(
+            admission.at("profile"), profile, include_unused_assets, include_shader_sources);
         if (!source_current())
             return failure("WORKSPACE_REVISION_CONFLICT", "macOS sources changed.", 5);
         if (tools.progress)
@@ -3005,15 +2985,8 @@ PlatformCliResult stage_android_export(const Json& admission, const Json& profil
                 "android-toolchain-version",
                 "Java or the pinned Gradle wrapper cannot execute; check JDK/SDK configuration.");
 
-        Json native_profile = admission.at("profile");
-        native_profile["shaderVariants"] = Json::array({"essl-300"});
-        native_profile["localization"] = profile.at("localization");
-        native_profile["excludeUnusedAssets"] =
-            include_unused_assets ? false : profile.value("excludeUnusedAssets", true);
-        native_profile["includeShaderSources"] =
-            include_shader_sources || profile.value("includeShaderSources", false);
-        native_profile["stripShaderSources"] =
-            !native_profile.at("includeShaderSources").get<bool>();
+        const auto native_profile = platform_runtime_profile(
+            admission.at("profile"), profile, include_unused_assets, include_shader_sources);
         if (tools.progress)
             tools.progress("writing-package", "Preparing Android essl-300 runtime package");
         const auto bootstrap = generated / "assets/noveltea/bootstrap";
@@ -3853,15 +3826,8 @@ PlatformCliResult stage_native_platform_export(
         fs::create_directory(entries[0].stage);
         const auto& stage = entries[0].stage;
 
-        Json native_profile = admission.at("profile");
-        native_profile["shaderVariants"] = Json::array({"glsl-330"});
-        native_profile["localization"] = profile.at("localization");
-        native_profile["excludeUnusedAssets"] =
-            include_unused_assets ? false : profile.value("excludeUnusedAssets", true);
-        native_profile["includeShaderSources"] =
-            include_shader_sources || profile.value("includeShaderSources", false);
-        native_profile["stripShaderSources"] =
-            !native_profile.at("includeShaderSources").get<bool>();
+        const auto native_profile = platform_runtime_profile(
+            admission.at("profile"), profile, include_unused_assets, include_shader_sources);
         const auto package_path = stage / "game.ntpkg";
         if (tools.progress)
             tools.progress("writing-package", "Preparing and writing game.ntpkg");

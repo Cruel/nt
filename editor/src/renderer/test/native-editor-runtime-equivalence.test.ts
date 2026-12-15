@@ -14,12 +14,8 @@ import { NativeAuthoringWorkingProject } from '../../main/services/native-author
 import { NativeEditorSessionController } from '../../main/services/native-editor-session-controller';
 import { NativeEditorProjectHandoff } from '../../main/services/native-editor-project-handoff';
 import { createNativeEditorProject } from '../../main/services/native-editor-project-create';
-import { exportPackage } from '../../main/services/native-runtime-tool-service';
 import { compiledProjectWireSchema } from '../../shared/project-schema/compiled-project';
-import {
-  exportNativeEditorPackage,
-  prepareNativeEditorExportAssessment,
-} from '../../main/services/native-editor-export-service';
+import { exportSavedRuntimePackage } from '../../main/services/native-saved-export';
 
 vi.mock('electron', () => ({
   app: { isPackaged: false, getAppPath: () => process.cwd() },
@@ -257,27 +253,56 @@ describe.skipIf(!process.env.NOVELTEA_AUTHORING_NODE_ADDON)(
           report: { id: 'native-smoke', passed: true },
         });
         expect((await native.prepareCleanExport(id)).project.id).toBe('native-run');
-        const nativePreflight = await prepareNativeEditorExportAssessment(
-          native,
+        const nativePreflight = await native.assessCleanExport(
           id,
           opened.nativeWorkingRevision!,
-          root,
-          'runtime',
+          null,
         );
         expect(nativePreflight.status).toBe('prepared');
+        expect(nativePreflight).toMatchObject({
+          assessment: { manifestPreview: { projectName: 'Native Run' } },
+        });
+        expect(nativePreflight).not.toHaveProperty('artifact');
+        expect(nativePreflight).not.toHaveProperty('assessment.compiledProject');
         const nativePackagePath = path.join(parent, 'native-editor-export.ntpkg');
-        const nativePackage = await exportNativeEditorPackage(
-          native,
-          id,
+        const authorize = await native.prepareCleanExportFence(id, opened.nativeWorkingRevision!);
+        const nativePackage = await exportSavedRuntimePackage(
           root,
           nativePackagePath,
-          {
-            publish: exportPackage,
-          },
-          opened.nativeWorkingRevision!,
+          true,
+          authorize,
         );
-        expect(nativePackage).toMatchObject({ success: true });
-        expect((await readFile(nativePackagePath)).length).toBeGreaterThan(0);
+        expect(nativePackage).toMatchObject({
+          success: true,
+          manifest: expect.any(Object),
+          checksums: expect.any(Object),
+        });
+        const original = await readFile(nativePackagePath);
+        expect(original.length).toBeGreaterThan(0);
+        const standalonePath = path.join(parent, 'standalone.ntpkg');
+        const standalone = spawnSync(
+          resolveNovelTeaCliPath(),
+          [
+            '--json',
+            '--no-daemon',
+            '--project',
+            root,
+            'package',
+            'export',
+            '--output',
+            standalonePath,
+            '--allow-localization-warnings',
+          ],
+          { encoding: 'utf8' },
+        );
+        expect(standalone.status, standalone.stdout + standalone.stderr).toBe(0);
+        expect(JSON.parse(standalone.stdout).native.checksums).toEqual(nativePackage.checksums);
+        await expect(
+          exportSavedRuntimePackage(root, nativePackagePath, true, async () => {
+            throw new Error('superseded export');
+          }),
+        ).rejects.toThrow('superseded export');
+        expect(await readFile(nativePackagePath)).toEqual(original);
         const warm = await native.prepareRuntime(id, opened.nativeWorkingRevision!, 'glsl-330');
         expect(warm.status).toBe('prepared');
         if (warm.status === 'prepared') {
@@ -376,7 +401,9 @@ describe.skipIf(!process.env.NOVELTEA_AUTHORING_NODE_ADDON)(
           ok: true,
           report: { id: 'native-smoke', passed: true },
         });
-        await expect(native.prepareCleanExportAdmission(id)).rejects.toThrow(/Save or resolve/);
+        await expect(native.prepareCleanExportFence(id, dirtyRevision)).rejects.toThrow(
+          /Save or resolve/,
+        );
         await expect(
           native.prepareRuntime(id, opened.nativeWorkingRevision!, 'glsl-330'),
         ).rejects.toThrow(/Stale native runtime preparation revision/);

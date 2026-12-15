@@ -97,9 +97,20 @@ struct Arguments {
     bool no_daemon = false;
     bool help = false;
     bool version = false;
+    bool editor_export = false;
     std::string project;
     std::vector<std::string> command;
 };
+
+// The editor's native ProjectSession owns working-source authority. A saved
+// CLI export must not activate its staged output after that session changes.
+// This private, process-local handshake is independent of public CLI stdin.
+bool editor_export_source_current()
+{
+    std::cout << "{\"editorExport\":\"authorize-publication\"}\n" << std::flush;
+    std::string decision;
+    return std::getline(std::cin, decision) && decision == "publish";
+}
 
 Arguments parse(const std::vector<std::string>& args)
 {
@@ -1537,6 +1548,9 @@ int package_from_native_runtime(const Arguments& args)
     if (!unchanged())
         return fail(5, "WORKSPACE_REVISION_CONFLICT",
                     "Runtime inputs changed before package publication.", cache_fields);
+    if (args.editor_export && (!editor_export_source_current() || !unchanged()))
+        return fail(5, "WORKSPACE_REVISION_CONFLICT",
+                    "Editor Project changed before package publication.", cache_fields);
     const auto latest_status = std::filesystem::symlink_status(target);
     if (std::filesystem::exists(latest_status) &&
         (!std::filesystem::is_regular_file(latest_status) ||
@@ -2768,11 +2782,12 @@ int localization(const Arguments& args)
                           root_text, project_diagnostics(applied));
 }
 
-int run(const std::vector<std::string>& argv)
+int run(const std::vector<std::string>& argv, bool editor_export = false)
 {
     Arguments args;
     try {
         args = parse(argv);
+        args.editor_export = editor_export;
     } catch (const std::invalid_argument& error) {
         return usage(std::find(argv.begin(), argv.end(), "--json") != argv.end(), error.what());
     }
@@ -3648,6 +3663,17 @@ int run(const std::vector<std::string>& argv)
                 return platform_interrupt_requested != 0 ||
                        native_disposable_cancellation_requested();
             };
+            if (args.editor_export) {
+                platform_tools.editor_source_current = editor_export_source_current;
+                platform_tools.progress = [](const std::string& stage, const std::string& message) {
+                    std::cout << Json{{"editorExport", "progress"},
+                                      {"stage", stage},
+                                      {"message", message}}
+                                     .dump()
+                              << '\n'
+                              << std::flush;
+                };
+            }
             platform_tools.check_runtime = [&](const Json& admitted,
                                                const Json& native_profile) -> Json {
                 try {
@@ -4012,6 +4038,18 @@ int main(int argc, char** argv)
             return noveltea::tooling::run_working_validation_worker();
         if (args.size() == 2 && args[0] == "__editor-native")
             return run_editor_native_operation(args[1]);
+        if (!args.empty() && args[0] == "__editor-export") {
+            args.erase(args.begin());
+            const auto parsed = noveltea::cli::parse(args);
+            if (!parsed.json || !parsed.no_daemon || parsed.project.empty() ||
+                parsed.command.size() < 2 ||
+                (parsed.command[0] != "package" && parsed.command[0] != "platform") ||
+                parsed.command[1] != "export" || parsed.help || parsed.version)
+                return noveltea::cli::failure(true, 2, "CLI_USAGE", "/",
+                                              "Invalid private editor export command.",
+                                              "Invalid private editor export command.");
+            return noveltea::cli::run(args, true);
+        }
         if (!args.empty() && args[0] == "__render-preparation")
             return args.size() == 2 ? noveltea::cli::run_native_render_preparation(
                                           noveltea::cli::native_path_from_utf8(args[1]))

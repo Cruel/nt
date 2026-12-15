@@ -49,7 +49,12 @@ import { projectSourceUsages } from './project-source-usage-reader';
 import { diffJsonDocuments } from '../../renderer/project/project-external-reconciliation';
 import { jsonValuesEqual, type JsonValue } from '../../renderer/project/json-value';
 import { nativeAssetContentHashes, verifyNativeSourceBytes } from './native-authoring-source-proof';
-import { classifyProjectValidationDiagnostics } from '../../shared/project-schema/project-diagnostic-projection';
+import {
+  classifyProjectValidationDiagnostics,
+  collectProjectValidationDiagnostics,
+  projectValidationBlocksBoundary,
+} from '../../shared/project-schema/project-diagnostic-projection';
+import type { NativeExportAssessmentResult } from '../../shared/native-export-assessment';
 import { NativeWorkingValidationWorker } from './native-working-validation-worker';
 import { projectFlowPredictionIndexForTooling } from '../../shared/flow-prediction-tooling';
 import { flowPredictionIndexSchema } from '../../shared/project-schema/compiled-project';
@@ -1913,6 +1918,117 @@ export class NativeEditorSessionController {
         ...Object.keys(dirty.pendingFields).map(patchOwner),
       ]),
     ].sort();
+  }
+
+  /** A saved native CLI operation reads physical sources itself. Pin the
+   * interactive session and its source observation without materializing a
+   * complete Project in JavaScript or authorizing a dirty working generation. */
+  async prepareCleanExportFence(projectSessionId: string, expectedRevision: number) {
+    if (!this.working.observeValidationSources || !this.bridge.subscribe)
+      throw new Error('Native export source observation is unavailable.');
+    const generation = this.generation;
+    const assertClean = () => {
+      if (generation !== this.generation)
+        throw new Error(
+          'Native Project sources changed during export; retry with current sources.',
+        );
+      if (this.pendingExportOwners(projectSessionId, expectedRevision).length)
+        throw new Error('Save or resolve all dirty Project and source files before exporting.');
+      if (this.working.dirtyCheckpoint().batches.length)
+        throw new Error('Save or resolve all dirty Project and source files before exporting.');
+    };
+    assertClean();
+    await this.reconcileValidationSources(projectSessionId, undefined, expectedRevision);
+    assertClean();
+    const physicalSequence = this.validationPhysicalSequence;
+    const assertPublicationCurrent = async () => {
+      assertClean();
+      await this.fenceValidationObservation(physicalSequence, true);
+      assertClean();
+    };
+    await assertPublicationCurrent();
+    return assertPublicationCurrent;
+  }
+
+  /** Non-publishing projection from the same retained native compilation as
+   * validation and Play. Only the profile selector and compact summary travel. */
+  async assessCleanExport(
+    projectSessionId: string,
+    expectedRevision: number,
+    profileId: string | null,
+  ): Promise<NativeExportAssessmentResult> {
+    const assertCurrent = await this.prepareCleanExportFence(projectSessionId, expectedRevision);
+    if (!this.working.workingValidationProjection || !this.working.locateWorkingDiagnostics)
+      throw new Error('Native export assessment is unavailable.');
+    const validated = await this.working.validateWorking();
+    await assertCurrent();
+    const finish = (
+      status: 'prepared' | 'blocked',
+      findings: Parameters<typeof classifyProjectValidationDiagnostics>[0],
+      summary?: import('../../shared/working-validation-worker-contract').NativeExportSummary,
+    ): NativeExportAssessmentResult => {
+      const diagnostics = collectProjectValidationDiagnostics(
+        classifyProjectValidationDiagnostics(findings, { producer: 'runtime-export' }),
+      );
+      const runtimeDiagnostics = diagnostics.filter((item) =>
+        item.boundaries.includes('runtime-package'),
+      );
+      const runtimeBlockers = runtimeDiagnostics.filter((item) =>
+        projectValidationBlocksBoundary(item, 'runtime-package'),
+      );
+      if (status === 'blocked' && runtimeBlockers.length === 0) {
+        const blocker = classifyProjectValidationDiagnostics(
+          [
+            {
+              code: 'native.export.assessment.blocked',
+              severity: 'error',
+              path: '/export',
+              message: 'Native runtime export assessment did not admit this Project.',
+            },
+          ],
+          { producer: 'runtime-export' },
+        )[0];
+        diagnostics.push(blocker);
+        runtimeDiagnostics.push(blocker);
+        runtimeBlockers.push(blocker);
+      }
+      return {
+        status,
+        assessment: {
+          sourceFingerprint: '',
+          ...summary,
+          diagnostics,
+          runtimeDiagnostics,
+          runtimeBlockers,
+        },
+      };
+    };
+    if (!validated.semanticValid) return finish('blocked', validated.diagnostics);
+    const root = this.authority.requireActiveProjectRoot(projectSessionId);
+    this.validationWorker ??= new NativeWorkingValidationWorker(root, projectSessionId);
+    const projectionFor = this.working.workingValidationProjection.bind(this.working);
+    const outcome = await this.validationWorker.assessExport(
+      async (base) => {
+        await assertCurrent();
+        const projection = await projectionFor(base);
+        await assertCurrent();
+        return projection.workingRevision === expectedRevision ? projection : null;
+      },
+      { profileId },
+    );
+    if (outcome.status !== 'complete') return { status: 'superseded' };
+    const assessment = outcome.ack.exportAssessment;
+    if (!assessment) throw new Error('Native export assessment response missing.');
+    const stage1 = await this.working.locateWorkingDiagnostics(
+      outcome.projection,
+      validated.diagnostics,
+    );
+    await assertCurrent();
+    return finish(
+      assessment.status,
+      [...stage1, ...outcome.ack.diagnostics, ...assessment.diagnostics],
+      assessment.status === 'prepared' ? assessment.summary : undefined,
+    );
   }
 
   /** Export uses admitted, *saved* native source, never a renderer document or

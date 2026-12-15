@@ -77,8 +77,6 @@ export const IPC_CHANNELS = {
   RUN_PLAYBACK_SUITE: 'noveltea:run-playback-suite',
   RUN_PLAYBACK_SPEC: 'noveltea:run-playback-spec',
   RUN_UI_PLAYBACK_SPEC: 'noveltea:run-ui-playback-spec',
-  EXPORT_PACKAGE: 'noveltea:export-package',
-  STAGE_PLATFORM_EXPORT: 'noveltea:stage-platform-export',
   EXPORT_PROJECT_TO_PLATFORM: 'noveltea:export-project-to-platform',
   PLATFORM_EXPORT_PROGRESS_EVENT: 'noveltea:platform-export-progress-event',
   CANCEL_PLATFORM_EXPORT: 'noveltea:cancel-platform-export',

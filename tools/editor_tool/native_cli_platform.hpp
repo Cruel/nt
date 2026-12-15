@@ -39,6 +39,8 @@ struct PlatformExportTools {
     std::function<std::optional<std::string>(const std::string&, const std::vector<std::string>&,
                                              const std::filesystem::path&)>
         inspect_command;
+    // Only the editor's private saved-export invocation supplies this fence.
+    std::function<bool()> editor_source_current;
 };
 
 // Direct CLI adapter for Project-scoped profiles and the machine-local

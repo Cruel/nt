@@ -148,7 +148,7 @@ beforeEach(() => {
         });
         return {
           status: assessment.ready ? 'prepared' : 'blocked',
-          assessment,
+          assessment: { ...assessment, fileCount: assessment.fileEntries.length },
           diagnostics: assessment.diagnostics,
         };
       },
@@ -168,7 +168,7 @@ beforeEach(() => {
   vi.mocked(window.noveltea.selectPackageOutputPath).mockResolvedValue(
     '/project/custom/dialog-export.ntpkg',
   );
-  vi.mocked(window.noveltea.exportPackage).mockResolvedValue({
+  vi.mocked(window.noveltea.nativeProjectExportPackage).mockResolvedValue({
     ok: true,
     success: true,
     diagnostics: [],
@@ -686,14 +686,12 @@ describe('PackageExportDialog', () => {
         expect.stringContaining('localization quality warning(s)'),
       ),
     );
-    expect(window.noveltea.exportPackage).not.toHaveBeenCalled();
 
     confirm.mockReturnValue(true);
     fireEvent.click(screen.getByRole('button', { name: 'Export' }));
     await waitFor(() =>
       expect(window.noveltea.nativeProjectExportPackage).toHaveBeenCalledTimes(1),
     );
-    expect(window.noveltea.exportPackage).not.toHaveBeenCalled();
     confirm.mockRestore();
   });
 
