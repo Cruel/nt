@@ -54,6 +54,10 @@ const retiredAuthority = new Set([
   'src/shared/runtime-test-catalog.ts',
   'src/shared/project-schema/test-playback-projection.ts',
   'src/main/services/android-artifact-inspection-service.ts',
+  'src/main/services/opaque-video-preparation-service.ts',
+  'src/main/services/transparent-video-tracer.ts',
+  'src/main/services/animated-webp-alpha-encoder.ts',
+  'src/main/services/alpha-ffmpeg-stream.ts',
   'scripts/noveltea.ts',
   'scripts/compile-project.ts',
   'scripts/materialize-platform-export-fixture.ts',
@@ -64,6 +68,7 @@ const retiredAuthority = new Set([
 const isRetiredSource = (module) =>
   module.startsWith('src/cli/') ||
   module.startsWith('src/test-support/legacy-platform-export/') ||
+  module.startsWith('src/test-support/media-qualification/') ||
   retiredAuthority.has(module);
 
 const bundledExtensions = new Set(['.js', '.mjs', '.cjs']);

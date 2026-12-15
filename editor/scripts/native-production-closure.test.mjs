@@ -108,6 +108,7 @@ void test('retired editor validation and runtime cache cannot hide in a main bun
           '../../src/shared/runtime-test-catalog.ts',
           '../../src/shared/project-schema/test-playback-projection.ts',
           '../../src/test-support/legacy-platform-export/platform-staging-service.ts',
+          '../../src/test-support/media-qualification/transparent-video-tracer.ts',
         ],
         mappings: '',
       }),
@@ -141,6 +142,7 @@ void test('retired editor validation and runtime cache cannot hide in a main bun
       'runtime-test-catalog.ts',
       'test-playback-projection.ts',
       'platform-staging-service.ts',
+      'transparent-video-tracer.ts',
     ])
       assert.match(failures, new RegExp(`main/main\\.cjs.*${module.replaceAll('.', '\\.')}`));
   });

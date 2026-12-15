@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vite-plus/test';
 import { installedMediaTool } from '../../main/services/media-preparation-service';
-import { prepareProductionVideoMotion } from '../../main/services/transparent-video-tracer';
+import { prepareProductionVideoMotion } from '../../test-support/media-qualification/transparent-video-tracer';
 
 describe('runtime video media-tool discovery', () => {
   it('accepts an explicit absolute override without resolving a virtual scriptc executable', async () => {

@@ -365,4 +365,130 @@ and an 8,645-byte addon result. These demonstrate that the underlying scaling
 issue persists in optimized builds and is owned by #838. The preceding Debug
 sample is not a matched A/B isolation of #835; neither result measures actual
 renderer input latency. The other optimized workloads and actual browser/WASM
-and editor responsiveness witnesses remain outstanding.
+and editor responsiveness witnesses are covered by the subsequent final
+certification below.
+
+### Final optimized workload and runtime evidence
+
+Same post-#835 Release binaries, host and benchmark script as above. Five
+warm repetitions; cold, patch, repair and Save are single observations.
+Timings in milliseconds (warm values are medians):
+
+| State | Feature Lab | 500 records / 10 MB | 5,000 records / 10 MB | 500 records / 50 MB sparse |
+| --- | ---: | ---: | ---: | ---: |
+| Open | 220.82 | 777.11 | 3,121.94 | 2,556.70 |
+| Cold saved | 1,411.37 | 3,569.09 | 11,109.19 | 5,473.48 |
+| Warm saved | 8.20 | 12.63 | 65.70 | 9.46 |
+| Warm saved prediction | 13.21 | 41.77 | 417.96 | 20.00 |
+| Single text patch | 265.17 | 688.41 | 3,385.24 | 1,669.00 |
+| Dirty validation | 190.72 | 1,920.63 | 5,251.29 | 698.43 |
+| Warm dirty | 11.09 | 15.04 | 75.22 | 11.73 |
+| Warm dirty prediction | 14.98 | 47.15 | 442.32 | 22.47 |
+| Invalid speaker patch | 57.32 | 432.25 | 2,324.98 | 1,190.87 |
+| Repair patch | 58.92 | 429.18 | 2,478.01 | 1,202.67 |
+| Repair validation | 63.17 | 24.53 | 98.56 | 25.09 |
+| Scoped Save | 74.32 | 89.87 | 96.83 | 95.11 |
+| Equivalent post-Save validation | 14.94 | 25.08 | 108.93 | 21.57 |
+| Peak addon RSS (bytes) | 182,489,088 | 516,435,968 | 1,014,800,384 | 1,433,423,872 |
+| Peak worker RSS (bytes) | 117,129,216 | 1,231,020,032 | 1,637,584,896 | 802,631,680 |
+| Initial worker request bytes | 1,512,234 | 12,118,396 | 18,358,902 | 51,761,232 |
+| Ordinary text-edit request bytes | 3,717 | 95,977 | 2,167 | 2,167 |
+
+The original dense 5,000-record/50 MB fixture (50,934,873 added text
+bytes) still fails admission: `contract.limit` (native certification
+traversal limit), 6,561 diagnostics, zero worker transfer. Open took
+5,146.90 ms and rejected admission took 6,330.47 ms. No limit was raised.
+The existing separately named single-locale sparse-markup workload adds
+50,013,402 text bytes and completes the whole sequence, including an initial
+transfer exceeding 32 MiB. This proves large valid transport, not successful
+admission of the original dense fixture. All completed workloads satisfy
+the structural projection, transfer, retention and warm compilation checks.
+Feature Lab is inside the #829 provisional warm budgets; #828 did not
+establish valid large-project latency thresholds. Release and historical
+Debug results are not a matched build-mode A/B. The remaining expensive
+patch/dirty operations and scaling are #838's responsibility.
+
+Feature Lab Play (same Release binaries): cold 2,574.20 ms; warm median
+9.91 ms; first pseudo-locale 237.59 ms; warm pseudo-locale median 8.68 ms;
+manifest name patch 143.60 ms; dirty Play 394.87 ms; equivalent Save Play
+21.05 ms. Peak addon/worker RSS 174,891,008 / 170,094,592 bytes. Initial
+transfer 1,512,304 bytes, dirty update 40,031 bytes; warm descriptor 5,307
+bytes. Pseudo-locale generated no shader compilation or FFmpeg calls and
+hit the existing media cache. Dirty Play compiled once and reused media
+and shaders; equivalent Save reused the artifact without semantic or
+physical preparation. The complete raw logs are `post-835-release-*.jsonl`
+and corresponding `.profile` in the report directory above.
+
+### Web runtime and final authority audit
+
+Built source-matched `web-editor-preview` with the Release host CLI and
+Emscripten; export inventory passed (18 exports). WASM SHA-256
+`39d7f7ac636a7456139d71f800eb354600f4d3380a38b6d4934d03448de768d7`.
+The actual Chromium/SwiftShader witness (`NOVELTEA_PLAY_WASM_WITNESS=1`,
+`native-editor-runtime-equivalence.test.ts`) passed. Independent saved and
+dirty instances loaded the compiled Project and verified native artifact
+resource bytes against manifest hashes in WASM FS. The editor CI job now
+explicitly runs this witness using the downloaded source-matched preview.
+Raw logs: `post-835-web-preview.log`, `post-835-wasm-play.log`.
+
+Removed the unused TypeScript opaque-video preparation IPC and production
+encoder/tracer path. The editor retains only authorized video source timing
+inspection, distinct from runtime preparation. Independent media encoder
+and decoder qualification helpers remain test-only; source and production
+closure prohibit them from becoming a second runtime authority. Native
+physical preparation supplies actual opaque/alpha runtime artifacts. Typecheck,
+renderer/Electron builds, production closure, bundle policy and 69 media/IPC
+tests passed (two optional tests skipped). See `post-835-media-ipc.log`
+and `post-835-editor-build.log`. No schema or protocol version changes.
+
+### Actual Electron editing and Save
+
+Ran the assembled Electron renderer through Xvfb and Chrome DevTools input
+events on a copied Feature Lab with the Release addon and native worker.
+The witness caught a real Save/reconciliation defect: sparse manifest YAML
+replaced the normalized renderer `bootstrapModule` reference, causing the
+settings editor to crash. The projection now consumes native normalized
+working and baseline manifest values, as it already does for records; a
+regression test covers shorthand references and omitted settings defaults.
+The repaired real editor witness passed. Native validation follows current
+revision acknowledgments rather than treating a superseded request as a
+valid result. Both samples typed 18 characters and saved the exact text.
+
+| Input measure (ms) | Idle | Runtime preparation outstanding |
+| --- | ---: | ---: |
+| Input-to-next-frame-after-React-commit p50 | 2.83 | 10.76 |
+| Input-to-next-frame-after-React-commit p95/max | 9.67 | 12.05 |
+| Coalesced flush-to-native-ack (one sample) | 123.82 | 121.15 |
+| Real input events overlapping preparation | 0 | 17 |
+
+The concurrent preparation was correctly rejected as superseded by the
+newer edit; Save persisted both exact strings. This is an actual renderer
+paint-readiness proxy, not a physical display/input latency measurement.
+There is no matched #828 pre-cutover renderer frame distribution, so the
+within-run idle comparison demonstrates responsive editing under load but
+does not establish a statistical pre/post regression bound. Absolute
+internal authoring patch/validation scaling remains assigned to #838.
+Raw witness: `post-835-editor-responsiveness-fixed.log`; prior failed probe
+logs are retained, including the actual renderer exception before repair.
+
+### Final regression disposition
+
+After relinking the source-matched Release certification executable, all six
+selected native CTests passed (32.17 s elapsed): compiled Project, runtime
+artifact, semantic prediction, physical preparation, working validation
+worker and cache-writer/editor interop. The final editor regression run
+passed 161 tests across eight files, including real session/candidate IPC,
+worker, graph, manifest projection, scoped Save and Project Settings.
+Source/bundle closure, workflow tests and editor typecheck passed. Earlier
+Debug and optimized witnesses remain recorded above; the final renderer
+fix does not change native binaries or their ABI. Final logs are
+`post-835-final-native-regression.log` and `post-835-final-editor-regression.log`.
+
+Local certification covers native Linux and the actual Web/WASM preview;
+separate web-debug and Windows/macOS/Android release qualification were
+not rerun locally. Reuse the earlier platform contract/fixture evidence
+and leave platform execution and release qualification to the existing CI
+and V3 owners. The original dense 50 MB rejection and missing historical
+matched renderer distribution are explicit limitations, not performance
+passes; the valid sparse 50 MB transport and current interactive witness
+provide the available representative integration evidence.

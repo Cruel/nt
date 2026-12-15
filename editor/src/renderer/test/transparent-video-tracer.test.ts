@@ -9,7 +9,7 @@ import {
   prepareProductionVideoMotion,
   traceTransparentVideo,
   type NativeAlphaEncodeResult,
-} from '../../main/services/transparent-video-tracer';
+} from '../../test-support/media-qualification/transparent-video-tracer';
 import {
   invokeNovelTeaNativeOperation,
   resolveNovelTeaCliPath,

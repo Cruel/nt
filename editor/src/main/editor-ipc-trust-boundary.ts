@@ -45,10 +45,7 @@ import { completeDesktopProjectImportRequestSchema } from '../shared/project-imp
 import { TERMINAL_LIMITS } from '../shared/terminal';
 import { REPAIR_HARNESSES, validRepairModelId } from '../shared/repair-harness';
 import { shaderVariantSchema } from '../shared/shader-variants';
-import {
-  opaqueVideoPreparationRequestSchema,
-  videoSourceTimingRequestSchema,
-} from '../shared/prepared-media';
+import { videoSourceTimingRequestSchema } from '../shared/prepared-media';
 import type { ToolingActivityRecord } from '../shared/tooling-activity';
 
 const PACKAGED_EDITOR_DOCUMENT = 'noveltea-editor://app/index.html';
@@ -1036,17 +1033,6 @@ export const probeVideoTimelineArgumentsSchema = z.tuple([
     message: 'Video source path must be a safe project-relative Asset path.',
     path: ['sourcePath'],
   }),
-]);
-
-export const prepareOpaqueVideoArgumentsSchema = z.tuple([
-  projectSessionIdSchema,
-  opaqueVideoPreparationRequestSchema.refine(
-    (request) => isSafeProjectAssetPath(request.sourcePath),
-    {
-      message: 'Video source path must be a safe project-relative Asset path.',
-      path: ['sourcePath'],
-    },
-  ),
 ]);
 
 const boundedExportStringSchema = z.string().min(1).max(MAX_EXPORT_ARGUMENT_LENGTH);

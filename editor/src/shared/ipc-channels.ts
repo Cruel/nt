@@ -87,7 +87,6 @@ export const IPC_CHANNELS = {
   LOAD_USER_PREFERENCES: 'noveltea:load-user-preferences',
   SAVE_USER_PREFERENCES: 'noveltea:save-user-preferences',
   COMPILE_SHADERS: 'noveltea:compile-shaders',
-  PREPARE_OPAQUE_VIDEO: 'noveltea:prepare-opaque-video',
   PROBE_VIDEO_TIMELINE: 'noveltea:probe-video-timeline',
   SAVE_PROJECT_CONTENT: 'noveltea:save-project-content',
   SAVE_PROJECT_EDITOR_METADATA: 'noveltea:save-project-editor-metadata',

@@ -80,7 +80,6 @@ import {
   closeRepairCandidateArgumentsSchema,
   openProjectAttachmentFileArgumentsSchema,
   organizeUntrackedProjectAssetArgumentsSchema,
-  prepareOpaqueVideoArgumentsSchema,
   previewExportedPackageArgumentsSchema,
   previewSessionArgumentsSchema,
   builtinPreviewSessionArgumentsSchema,
@@ -204,10 +203,7 @@ import {
   readProjectAudioWaveformBytes,
 } from './main/services/project-audio-waveform-service';
 import { readEngineShaderSource } from './main/services/project-source-planning-helpers';
-import {
-  prepareProjectOpaqueVideo,
-  probeProjectVideoTimeline,
-} from './main/services/project-video-preparation-service';
+import { probeProjectVideoTimeline } from './main/services/project-video-preparation-service';
 import { downloadPlayerTemplateForRelease } from './main/services/template-download-service';
 import {
   configureTemplateRegistryRoot,
@@ -1966,13 +1962,6 @@ void app.whenReady().then(async () => {
     (arguments_) => probeVideoTimelineArgumentsSchema.parse(arguments_),
     (projectSessionId, request) =>
       probeProjectVideoTimeline(activeProjectSessions, projectSessionId, request),
-  );
-
-  guardedIpc.handle(
-    IPC_CHANNELS.PREPARE_OPAQUE_VIDEO,
-    (arguments_) => prepareOpaqueVideoArgumentsSchema.parse(arguments_),
-    (projectSessionId, request) =>
-      prepareProjectOpaqueVideo(activeProjectSessions, projectSessionId, request),
   );
 
   guardedIpc.handle(

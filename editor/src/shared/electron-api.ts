@@ -303,10 +303,6 @@ interface NovelTeaElectronApiContract {
     projectSessionId: string,
     request: import('./prepared-media').VideoSourceTimingRequest,
   ): Promise<import('./prepared-media').VideoSourceTimingResult>;
-  prepareOpaqueVideo(
-    projectSessionId: string,
-    request: import('./prepared-media').OpaqueVideoPreparationRequest,
-  ): Promise<import('./prepared-media').OpaqueVideoPreparationResult>;
   saveProjectContent(
     projectSessionId: string,
     request: import('./editor-tooling').ProjectContentSaveRequest,

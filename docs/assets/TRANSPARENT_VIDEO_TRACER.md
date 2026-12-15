@@ -9,7 +9,13 @@ and remaining qualification limits.
 
 ## Implemented evidence
 
-- `editor/src/main/services/transparent-video-tracer.ts` invokes the **production**
+The following implementation history predates #832's native cutover. Current
+editor and CLI runtime preparation is native (`native_runtime_media.cpp`,
+`tooling_alpha_encoder.cpp`); the former TypeScript tracer and encoder helpers
+now live under `editor/src/test-support/media-qualification/` only, for independent
+media/decoder qualification. They are not runtime or editor preparation owners.
+
+- The historical `transparent-video-tracer.ts` invoked the then-production
   `prepareOpaqueVideoMotion` for source-timed VP9 color. For alpha, FFmpeg
   explicitly selects the libvpx VP8/VP9 decoder for WebM, checks the **decoded
   pre-conversion pixel format** for alpha rather than trusting WebM metadata,

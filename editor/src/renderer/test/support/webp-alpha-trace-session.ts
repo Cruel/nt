@@ -1,6 +1,6 @@
 /** Test-only Sharp reference decoder for independent alpha-hit verification. */
 import sharp from 'sharp';
-import type { AlphaHold } from '../../../main/services/transparent-video-tracer';
+import type { AlphaHold } from '../../../test-support/media-qualification/transparent-video-tracer';
 
 export class WebpAlphaTraceSession {
   private page = -1;

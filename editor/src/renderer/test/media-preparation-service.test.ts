@@ -13,11 +13,11 @@ import {
   prepareOpaqueVideoMotion,
   probeOpaqueVideoTimeline,
   runVideoMediaToolProcess,
-} from '../../main/services/opaque-video-preparation-service';
+} from '../../test-support/media-qualification/opaque-video-preparation-service';
 import { opaqueVideoPreparationResultSchema } from '../../shared/prepared-media';
 import { targetFpsDuplicatesSource } from '../../shared/video-fps-duplicates';
 import { videoCanvasNotice } from '../../shared/native-video-playback-limits';
-import { prepareProjectOpaqueVideo } from '../../main/services/project-video-preparation-service';
+import { probeProjectVideoTimeline } from '../../main/services/project-video-preparation-service';
 import { ActiveProjectSessionService } from '../../main/services/active-project-session-service';
 import { admitNativeTestProject } from './native-admitted-project-fixture';
 import { createAuthoringProject } from '../../shared/project-schema/authoring-project';
@@ -625,10 +625,10 @@ describe('private media preparation tool', () => {
       };
       const tool = { executable: '/unused/ffmpeg', bundled: false };
       await expect(
-        prepareProjectOpaqueVideo(sessions, session, { ...request, assetId: 'unknown' }, tool, run),
+        probeProjectVideoTimeline(sessions, session, { ...request, assetId: 'unknown' }, tool, run),
       ).rejects.toThrow();
       await expect(
-        prepareProjectOpaqueVideo(
+        probeProjectVideoTimeline(
           sessions,
           session,
           { ...request, sourcePath: 'assets/video/private.mov' },
@@ -636,32 +636,26 @@ describe('private media preparation tool', () => {
           run,
         ),
       ).rejects.toThrow('match');
-      const result = await prepareProjectOpaqueVideo(
+      const result = await probeProjectVideoTimeline(
         sessions,
         session,
         request,
         tool,
         (_exe, args) => {
-          if (args.at(-1) === '-')
+          if (args.at(-1) === '-') {
+            expect(readFileSync(args[args.indexOf('-i') + 1]!)).toEqual(bytes);
             return {
               stdout: '',
-              stderr: '[Parsed_showinfo_0] n: 0 pts_time:0 duration_time:0.0333333\n',
-            };
-          if (args.at(-1)?.endsWith('.webm')) {
-            expect(readFileSync(args[args.indexOf('-i') + 1]!)).toEqual(bytes);
-            writeFileSync(args.at(-1)!, 'browser video');
-            return {
-              stdout: 'frame=1\nprogress=end\n',
               stderr: '[Parsed_showinfo_0] n: 0 pts_time:0 duration_time:0.0333333\n',
             };
           }
           return run(_exe, args);
         },
       );
-      expect(result.frameDurationsMs).toEqual([33]);
+      expect(result).toEqual({ sampleTimesMs: [0], endpointMs: 33 });
       sessions.closeActiveProject();
       await expect(
-        prepareProjectOpaqueVideo(sessions, session, request, tool, run),
+        probeProjectVideoTimeline(sessions, session, request, tool, run),
       ).rejects.toThrow();
     } finally {
       await rm(root, { recursive: true, force: true });

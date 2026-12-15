@@ -49,6 +49,7 @@ const retired = [
   /(?:^|\/)test-playback-projection\.ts$/u,
   /(?:^|\/)test-support\/legacy-platform-export\//u,
   /(?:^|\/)android-artifact-inspection-service\.ts$/u,
+  /(?:^|\/)main\/services\/(?:opaque-video-preparation-service|transparent-video-tracer|animated-webp-alpha-encoder|alpha-ffmpeg-stream)\.ts$/u,
   /(?:^|\/)authoring-source-analysis\.ts$/u,
   /(?:^|\/)authoring-dependency-graph\.ts$/u,
   /(?:^|\/)authoring-validation\.ts$/u,
@@ -121,7 +122,8 @@ function provenance(root) {
 function forbiddenEdges(paths, rootDir) {
   return [...paths.entries()].flatMap(([file, chain]) => {
     const relative = path.relative(rootDir, file).replaceAll('\\', '/');
-    return retired.some((pattern) => pattern.test(relative))
+    return retired.some((pattern) => pattern.test(relative)) ||
+      relative.startsWith('test-support/media-qualification/')
       ? [chain.map((entry) => path.relative(rootDir, entry)).join(' -> ')]
       : [];
   });

@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { mkdtemp, open, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { MediaToolRunner } from './media-preparation-service';
+import type { MediaToolRunner } from '../../main/services/media-preparation-service';
 
 export interface EncodedAlphaHold {
   startMs: number;

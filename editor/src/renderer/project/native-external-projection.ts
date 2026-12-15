@@ -193,14 +193,23 @@ export function projectNativeExternalResult(input: {
     // focused previews require its normalized native effective value instead;
     // replacing a Room with source would erase its inferred data.kind.
     const recordOwner = isAuthoringCollectionKey(owner.split('/')[0] ?? '');
-    const effective = recordOwner
-      ? (state?.normalized ?? state?.editableDraft ?? state?.source)
-      : state?.source;
+    // The physical manifest likewise contains YAML shorthand references and
+    // omitted defaults. Save/reconciliation must not replace the renderer's
+    // effective bootstrapModule or settings with that sparse source.
+    const effective =
+      recordOwner || owner === 'project'
+        ? (state?.normalized ?? state?.editableDraft ?? state?.source)
+        : state?.source;
     // Native owns both effective values. A dirty source's baseline can be
     // sparse YAML, which is not a valid effective renderer record.
-    const baseline = recordOwner
-      ? (state?.normalizedBaseline ?? (state?.dirty === false ? state.normalized : null))
-      : state?.baseline;
+    const baseline =
+      owner === 'project'
+        ? (state?.normalizedBaseline ??
+          (state?.dirty === false ? state.normalized : null) ??
+          state?.baseline)
+        : recordOwner
+          ? (state?.normalizedBaseline ?? (state?.dirty === false ? state.normalized : null))
+          : state?.baseline;
     if (recordOwner && state?.baseline != null && baseline == null)
       throw new Error(`Native ${owner} reconciliation omitted its normalized saved baseline.`);
     saved = applySource(saved, owner, baseline);

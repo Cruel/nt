@@ -1,7 +1,7 @@
 /**
  * Private lossless animated-WebP alpha preparation and #408 integration tracing.
- * The production export adapter reuses these verified alpha bytes; the native
- * player reads the same private sidecar through its WebP alpha session.
+ * Independent media/decoder qualification only. Native authoring owns current
+ * runtime preparation; no production entrypoint may import this helper.
  */
 import { createHash } from 'node:crypto';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
@@ -17,8 +17,11 @@ import type {
   OpaqueVideoPreparationRequest,
   OpaqueVideoPreparationResult,
 } from '../../shared/prepared-media-contracts';
-import type { MediaTool, MediaToolRunner } from './media-preparation-service';
-import { installedMediaTool, runMediaPreparation } from './media-preparation-service';
+import type { MediaTool, MediaToolRunner } from '../../main/services/media-preparation-service';
+import {
+  installedMediaTool,
+  runMediaPreparation,
+} from '../../main/services/media-preparation-service';
 import {
   frameDurations,
   prepareOpaqueVideoMotion,
