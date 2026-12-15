@@ -823,7 +823,8 @@ Json validate(std::string_view request_text)
             [&](const Json& project) {
                 return native_project_localization_view(
                     {{"locale", project.at("localization").at("sourceLocale")},
-                     {"allowSourceLocale", true}},
+                     {"allowSourceLocale", true},
+                     {"forFontCoverage", true}},
                     *state.session, true);
             },
             [&](const Json& admitted) {
@@ -856,7 +857,7 @@ Json validate(std::string_view request_text)
             [&](const std::string& path, const std::string& revision) {
                 return layout_comment_independent_revision(*state.session, path, revision);
             }};
-        const noveltea::tooling::NativeDownstreamValidationOptions options{
+        noveltea::tooling::NativeDownstreamValidationOptions options{
             request.value("includeFontCoverageInputs", false),
             request.value("compactValidationResponse", false),
             result.at("compiledEligible").get<bool>(),
@@ -866,6 +867,8 @@ Json validate(std::string_view request_text)
             {semantic_work.rechecked_records, semantic_work.rechecked_contributions,
              semantic_work.reference_indexed_records, semantic_work.localization_rebuilds,
              semantic_work.global_stage_executions, semantic_work.global_stage_reuses}};
+        options.emit_font_coverage_inputs =
+            options.include_external_stages && !request.value("compactValidationResponse", false);
         if (!noveltea::tooling::validate_native_downstream(state.stages, source, options, result,
                                                            work_counts, physical_stages)) {
             state.session.reset();

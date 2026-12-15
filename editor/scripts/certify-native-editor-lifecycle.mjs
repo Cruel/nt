@@ -3,7 +3,7 @@
  * Usage: node editor/scripts/certify-native-editor-lifecycle.mjs
  */
 import { spawn } from 'node:child_process';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { cp, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -75,6 +75,12 @@ try {
   let nextId = 1;
   socket.addEventListener('message', (message) => {
     const reply = JSON.parse(message.data);
+    if (reply.method === 'Runtime.exceptionThrown') {
+      console.error('Renderer exception:', JSON.stringify(reply.params.exceptionDetails));
+    }
+    if (reply.method === 'Runtime.consoleAPICalled' && reply.params.type === 'error') {
+      console.error('Renderer console error:', JSON.stringify(reply.params.args));
+    }
     if (!pending.has(reply.id)) return;
     const resolve = pending.get(reply.id);
     pending.delete(reply.id);
@@ -96,6 +102,7 @@ try {
       throw new Error(`Renderer evaluation failed: ${JSON.stringify(response)}`);
     return response.result.result.value;
   };
+  await send('Runtime.enable', {});
   let ready = false;
   let lastProbe;
   for (let attempt = 0; attempt < 40; attempt++) {
@@ -281,6 +288,197 @@ try {
   const uiText = await evaluate(`document.body.innerText.slice(0, 700)`);
   if (uiText.includes('Unable to open Project'))
     throw new Error(`The GUI smoke displayed an unexpected Project Open failure: ${uiText}`);
+  // Optional integration witness on the actual Feature Lab editing surface.
+  // Do not equate addon acknowledgment duration with renderer paint readiness.
+  if (process.env.NOVELTEA_EDITOR_RESPONSIVENESS_WITNESS === '1') {
+    const fixture = path.join(temp, 'feature-lab');
+    await cp(path.join(repository, 'tests/projects/feature-lab'), fixture, {
+      recursive: true,
+      filter: (file) => !file.split(path.sep).includes('.noveltea'),
+    });
+    const waitFor = async (expression, description) => {
+      for (let attempt = 0; attempt < 300; attempt++) {
+        if (await evaluate(expression)) return;
+        await pause(100);
+      }
+      throw new Error(
+        `Responsiveness witness timed out: ${description}; ${JSON.stringify(await evaluate(`({text:document.body.innerText.slice(0,1600),validation:window.__certificationValidation?.validationStatus,title:document.querySelector('#project-title')?.value})`))}`,
+      );
+    };
+    await evaluate(`(() => {
+      window.__certificationValidation = null;
+      window.__certificationUnsubscribe = window.noveltea.onNativeProjectValidation(result => {
+        window.__certificationValidation = result;
+      });
+      window.dispatchEvent(new CustomEvent('noveltea-workspace-toolbar-command', {
+        detail: {command:'open-project',projectPath:${JSON.stringify(fixture)}}
+      }));
+      return true;
+    })()`);
+    await waitFor(
+      "document.body.innerText.includes('FEATURE LAB') && document.body.innerText.includes('Project loaded')",
+      'Feature Lab UI admission',
+    );
+    // The admission progress event precedes React's workspace installation.
+    // Opening a settings tab is idempotent; retry only that UI command until
+    // the admitted workspace has mounted its input, never a native mutation.
+    for (let attempt = 0; attempt < 20; attempt++) {
+      if (await evaluate("document.querySelector('#project-title')?.value === 'Feature Lab'"))
+        break;
+      await evaluate(
+        `window.dispatchEvent(new CustomEvent('noveltea-workspace-toolbar-command', {detail:'project-settings'})); true`,
+      );
+      await pause(250);
+    }
+    await waitFor(
+      "document.querySelector('#project-title')?.value === 'Feature Lab'",
+      'real Project Settings field',
+    );
+    await evaluate(
+      `window.__certificationValidation = null; window.dispatchEvent(new CustomEvent('noveltea-workspace-toolbar-command', {detail:'validate'})); true`,
+    );
+    const awaitValidation = async (priorRevision = -1) => {
+      for (let attempt = 0; attempt < 5; attempt++) {
+        await waitFor(
+          `window.__certificationValidation?.workingRevision > ${priorRevision}`,
+          'native validation progress for the admitted revision',
+        );
+        const complete = await evaluate(`(async () => {
+        const {projectSessionId,workingRevision} = window.__certificationValidation;
+        try {
+        const response = await window.noveltea.nativeProjectValidate(projectSessionId,workingRevision,true);
+        if (response.validationStatus === 'complete' && response.compiledEligible)
+          window.__certificationValidation = response;
+        return {status: response.validationStatus,eligible:response.compiledEligible,revision:response.workingRevision};
+        } catch (error) {
+          if (!String(error).includes('Stale native validation working revision')) throw error;
+          return {status:'stale',revision:workingRevision};
+        }
+      })()`);
+        if (complete.status === 'complete' && complete.eligible) return complete.revision;
+        if (complete.status !== 'stale' && complete.status !== 'superseded')
+          throw new Error(`Feature Lab validation failed: ${JSON.stringify(complete)}`);
+        priorRevision = Math.max(priorRevision, complete.revision);
+        await pause(250);
+        await evaluate(
+          `window.dispatchEvent(new CustomEvent('noveltea-workspace-toolbar-command', {detail:'validate'})); true`,
+        );
+      }
+      throw new Error('Feature Lab validation repeatedly superseded by newer revisions');
+    };
+    let validatedRevision = await awaitValidation();
+    const summary = (samples) => {
+      const sorted = [...samples].sort((a, b) => a - b);
+      const percentile = (p) => sorted[Math.max(0, Math.ceil(p * sorted.length) - 1)] ?? null;
+      return {
+        count: sorted.length,
+        p50: percentile(0.5),
+        p95: percentile(0.95),
+        max: sorted.at(-1) ?? null,
+      };
+    };
+    const sample = async (underLoad) => {
+      // Save/Validate can select the Problems panel instead of the settings
+      // tab. Re-select the real editing surface before the next sample.
+      for (let attempt = 0; attempt < 20; attempt++) {
+        if (await evaluate("Boolean(document.querySelector('#project-title'))")) break;
+        await evaluate(
+          `window.dispatchEvent(new CustomEvent('noveltea-workspace-toolbar-command', {detail:'project-settings'})); true`,
+        );
+        await pause(250);
+      }
+      await waitFor(
+        "Boolean(document.querySelector('#project-title'))",
+        'Project Settings field for input sample',
+      );
+      const before = await evaluate(`(() => {
+        const input = document.querySelector('#project-title');
+        performance.clearMeasures('noveltea.project-edit.input-to-paint-ready');
+        performance.clearMeasures('noveltea.project-edit.flush-to-native-ack');
+        input.focus();
+        input.setSelectionRange(input.value.length,input.value.length);
+        window.__certificationOverlap = 0;
+        window.__certificationInput = () => {
+          if (window.__certificationPreparing) window.__certificationOverlap++;
+        };
+        input.addEventListener('input', window.__certificationInput);
+        if (${underLoad}) {
+          const {projectSessionId,workingRevision} = window.__certificationValidation;
+          window.__certificationPreparing = true;
+          window.__certificationPreparation = window.noveltea.nativeProjectPrepareRuntime(
+            projectSessionId,workingRevision,'essl-300',null
+          ).then(async reply => {
+            if (reply.status === 'prepared') await window.noveltea.nativeProjectReleaseRuntime(projectSessionId,reply.artifactHandle);
+            return reply.status;
+          }).catch(error => 'rejected: '+String(error)).finally(() => {
+            window.__certificationPreparing = false;
+          });
+        }
+        return input.value;
+      })()`);
+      const text = underLoad ? ' load832abcdefghij' : ' idle832abcdefghij';
+      for (const character of text) {
+        const response = await send('Input.insertText', { text: character });
+        if (response.error) throw new Error(JSON.stringify(response.error));
+        await pause(30);
+      }
+      const expected = before + text;
+      await waitFor(
+        `document.querySelector('#project-title')?.value === ${JSON.stringify(expected)} && performance.getEntriesByName('noveltea.project-edit.flush-to-native-ack').some(entry => entry.detail?.path === '/project/name' && entry.detail?.ok !== false)`,
+        'exact typed value and native acknowledgment',
+      );
+      const sample = await evaluate(`(async () => {
+        await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+        const input = document.querySelector('#project-title');
+        input.removeEventListener('input',window.__certificationInput);
+        const measures = phase => performance.getEntriesByName('noveltea.project-edit.'+phase)
+          .filter(entry => entry.detail?.path === '/project/name').map(entry => entry.duration);
+        return {
+          input:measures('input-to-paint-ready'), acknowledgment:measures('flush-to-native-ack'),
+          overlap:window.__certificationOverlap, exact:input.value === ${JSON.stringify(expected)},
+          preparation:${underLoad} ? await window.__certificationPreparation : null,
+        };
+      })()`);
+      if (
+        !sample.exact ||
+        sample.input.length !== text.length ||
+        !sample.acknowledgment.length ||
+        (underLoad && !sample.overlap)
+      )
+        throw new Error(`Incomplete real-input witness: ${JSON.stringify(sample)}`);
+      // Flush the final coalesced edit through normal UI Save All before the
+      // next operation; the source readback is independent of DOM presentation.
+      await evaluate(
+        `window.dispatchEvent(new CustomEvent('noveltea-workspace-toolbar-command', {detail:'save-all'})); true`,
+      );
+      let persisted = false;
+      for (let attempt = 0; attempt < 300; attempt++) {
+        persisted = (await readFile(path.join(fixture, 'project.yaml'), 'utf8')).includes(expected);
+        if (persisted) break;
+        await pause(100);
+      }
+      if (!persisted) throw new Error('Native Save All did not persist exact typed value.');
+      await evaluate(
+        `window.dispatchEvent(new CustomEvent('noveltea-workspace-toolbar-command', {detail:'validate'})); true`,
+      );
+      validatedRevision = await awaitValidation(validatedRevision);
+      return {
+        ...sample,
+        input: summary(sample.input),
+        acknowledgment: summary(sample.acknowledgment),
+        persisted,
+      };
+    };
+    const idle = await sample(false);
+    const concurrent = await sample(true);
+    await evaluate('window.__certificationUnsubscribe(); true');
+    result.responsiveness = {
+      measurement: 'next-frame-after-React-commit-proxy',
+      display: 'Xvfb software',
+      idle,
+      concurrent,
+    };
+  }
   process.stdout.write(
     `Native editor Electron/Xvfb smoke passed: ${JSON.stringify({
       ...result,

@@ -360,12 +360,23 @@ RuntimePresentationDispatchResult RuntimePresentationBridge::flush()
                                             "operation allocator"});
                             return;
                         }
+                        if (!crossing.audio_owner) {
+                            result.diagnostics.push_back(
+                                {.code = "presentation.gesture_audio_owner_missing",
+                                 .message = "Character Gesture audio cue has no runtime Owner"});
+                            return;
+                        }
+                        if (!m_published_snapshot ||
+                            std::ranges::find(m_published_snapshot->active_audio_owners,
+                                              *crossing.audio_owner) ==
+                                m_published_snapshot->active_audio_owners.end())
+                            return;
                         core::AudioOperation audio{
                             .id = m_allocate_audio_id(),
                             .action = core::compiled::AudioAction::Play,
                             .purpose = core::compiled::AudioPurpose::SoundEffect,
                             .pause_policy = core::compiled::AudioPausePolicy::Gameplay,
-                            .audio_owner = std::nullopt,
+                            .audio_owner = crossing.audio_owner,
                             .asset = cue.asset,
                             .fade = std::chrono::milliseconds{0},
                             .gain = cue.gain,
@@ -375,7 +386,9 @@ RuntimePresentationDispatchResult RuntimePresentationBridge::flush()
                             .completion = std::nullopt,
                             .target = core::NewAudioPlaybackTarget{},
                             .causality = core::compiled::AudioCausality::Disposable,
-                            .synchronized = true,
+                            // The crossing synchronizes the onset to the
+                            // Gesture. It is not a causal audio barrier.
+                            .synchronized = false,
                             .skip_behavior = core::compiled::AudioSkipBehavior::Suppress,
                         };
                         auto accepted = accept(audio);

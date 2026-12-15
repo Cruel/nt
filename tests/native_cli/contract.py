@@ -137,7 +137,7 @@ with tempfile.TemporaryDirectory(prefix='noveltea-native-cli-') as temporary:
     }
     render_commands = {'render status', 'render model', 'render stage', 'render composition',
                        'render animation', 'render layout', 'render room', 'render text-style',
-                       'render material'}
+                       'render material', 'render character'}
     claimed_platform = {'comfyui run', 'platform profiles', 'platform export',
                         'platform template list', 'platform template inspect',
                         'platform template install', 'platform template remove',

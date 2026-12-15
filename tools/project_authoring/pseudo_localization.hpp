@@ -9,6 +9,7 @@
 namespace noveltea::authoring {
 
 inline constexpr std::string_view pseudo_preview_locale = "__noveltea_pseudo__";
+[[nodiscard]] std::string pseudo_runtime_locale(std::string_view source_locale);
 
 struct PseudoLocalizedText {
     std::string text;

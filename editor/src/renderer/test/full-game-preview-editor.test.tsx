@@ -1,5 +1,5 @@
 import { admitNativeRendererCommandFixture } from '../test-support/native-acknowledged-command-fixture';
-import { createHash } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test';
 import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -147,41 +147,9 @@ beforeEach(() => {
       }
       return {
         status: 'prepared' as const,
-        previewAssets: [
-          {
-            sourcePath: '__runtime-prepared/0123456789abcdef0123456789abcdef/0',
-            runtimePath: 'images/demo.png',
-          },
-        ],
-        artifact: {
-          compiledProject: {
-            schema: 'noveltea.compiled.project',
-            entrypoint:
-              document?.entrypoint && typeof document.entrypoint === 'object'
-                ? {
-                    kind: 'room',
-                    room: { kind: 'room', id: (document.entrypoint as { id: string }).id },
-                  }
-                : null,
-            definitions: {
-              rooms: Object.values((document?.rooms as Record<string, unknown> | undefined) ?? {}),
-            },
-          },
-          fileEntries: [],
-          requiredShaderBinaryPaths: [],
-          packageOptions: {
-            textEntries: [
-              {
-                packagePath: 'assets/.prepared-media/manifest.json',
-                text: '{"schema":"noveltea.private.prepared-media","version":1,"motions":[]}',
-              },
-            ],
-            shaderAssetRoot: null,
-          },
-          sourceFingerprint: fingerprint,
-          shaderMaterialMetadata: null,
-          diagnostics: [],
-        },
+        artifactHandle: randomBytes(16).toString('hex'),
+        sourceFingerprint: fingerprint,
+        diagnostics: [],
       };
     }),
   });
@@ -537,7 +505,7 @@ describe('FullGamePreviewEditor', () => {
           null,
         ),
       );
-      expect(window.noveltea.prepareEditorRuntime).not.toHaveBeenCalled();
+      expect('prepareEditorRuntime' in window.noveltea).toBe(false);
     } finally {
       Reflect.deleteProperty(window.noveltea, 'nativeProjectPrepareRuntime');
     }
@@ -722,23 +690,13 @@ describe('FullGamePreviewEditor', () => {
     await waitFor(() =>
       expect(latestRequest(editorPort, 'runtime-load-compiled-project')).toBeDefined(),
     );
-    const request = latestRequest(editorPort, 'runtime-load-compiled-project') as
-      | { compiledProject?: unknown; assets?: unknown; preparedMediaManifestText?: string }
-      | undefined;
-    expect(request?.compiledProject).toMatchObject({
-      schema: 'noveltea.compiled.project',
-      definitions: { rooms: [expect.objectContaining({ id: 'foyer' })] },
-      entrypoint: { kind: 'room', room: { kind: 'room', id: 'foyer' } },
+    const request = latestRequest(editorPort, 'runtime-load-compiled-project');
+    expect(request).toEqual({
+      version: 1,
+      type: 'runtime-load-compiled-project',
+      requestId: expect.any(String),
+      artifactHandle: expect.stringMatching(/^[a-f0-9]{32}$/u),
     });
-    expect(request?.assets).toEqual([
-      {
-        sourcePath: '__runtime-prepared/0123456789abcdef0123456789abcdef/0',
-        runtimePath: 'images/demo.png',
-      },
-    ]);
-    expect(request?.preparedMediaManifestText).toBe(
-      '{"schema":"noveltea.private.prepared-media","version":1,"motions":[]}',
-    );
     await resolveLatest(editorPort, previewPort, 'runtime-load-compiled-project');
     await waitFor(() =>
       expect(latestRequest(editorPort, 'runtime-request-debug-snapshot')).toBeDefined(),
@@ -794,6 +752,46 @@ describe('FullGamePreviewEditor', () => {
     expect(
       screen.queryByText('Project changed since this Play session was loaded.'),
     ).not.toBeInTheDocument();
+  });
+
+  it('does not revoke a superseded artifact until its in-flight widget load settles', async () => {
+    const project = projectWithEntrypoint();
+    admitNativeRendererCommandFixture(project);
+    const { editorPort, previewPort } = await renderConnectedPreview();
+    await waitFor(() =>
+      expect(latestRequest(editorPort, 'runtime-load-compiled-project')).toBeDefined(),
+    );
+    const first = latestRequest(editorPort, 'runtime-load-compiled-project') as {
+      requestId: string;
+      artifactHandle: string;
+    };
+    const edited = cloneProject(project);
+    edited.project = { ...edited.project, name: 'Edit during transfer' };
+    await act(async () => {
+      admitNativeRendererCommandFixture(edited);
+      useProjectStore.setState({ projectSessionId: '11111111-1111-4111-8111-111111111111' });
+    });
+    await waitFor(() =>
+      expect(window.noveltea.nativeProjectPrepareRuntime).toHaveBeenCalledTimes(2),
+    );
+    expect(window.noveltea.nativeProjectReleaseRuntime).not.toHaveBeenCalledWith(
+      '11111111-1111-4111-8111-111111111111',
+      first.artifactHandle,
+    );
+    await act(async () => {
+      previewPort.postMessage({
+        version: 1,
+        type: 'command-result',
+        requestId: first.requestId,
+        ok: true,
+      });
+    });
+    await waitFor(() =>
+      expect(window.noveltea.nativeProjectReleaseRuntime).toHaveBeenCalledWith(
+        '11111111-1111-4111-8111-111111111111',
+        first.artifactHandle,
+      ),
+    );
   });
 
   it('explicitly reloads the latest runtime project and clears stale state', async () => {

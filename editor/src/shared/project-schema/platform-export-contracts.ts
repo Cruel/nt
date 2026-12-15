@@ -2,10 +2,6 @@ import { z } from 'zod';
 import { nativeCheck, nativeOperation } from './native-schema-operations';
 import { exportLocalizationPolicySchema } from './authoring-export';
 import { COMPILED_PROJECT_FORMAT_VERSION } from './compiled-project';
-import {
-  preparedRuntimeArtifactSchema,
-  type PreparedRuntimeArtifact,
-} from './prepared-runtime-artifact';
 import type { ProjectValidationDiagnostic } from './project-diagnostic-projection';
 import { MAX_REFERENCE_RESOLUTION_DIMENSION } from './project-display-contract';
 
@@ -1194,68 +1190,6 @@ export interface PlatformExportManifest {
   deployment: PlatformDeploymentModel;
   files: StagedFileEntry[];
 }
-export interface PlatformStageRequest {
-  operationId: string;
-  profile: PlatformExportProfile;
-  assetMemoryPolicies?: AssetMemoryPolicyDefinition[];
-  templateToken: string;
-  outputDirectory: string;
-  packagePath: string;
-  iconSourcePath?: string;
-  systemAssetsRoot?: string;
-  runtimePackageEvidence: {
-    sourceFingerprint: string;
-    packageSha256: string;
-  };
-  identity: {
-    displayName: string;
-    shortName?: string;
-    applicationId: string;
-    saveNamespace: string;
-    versionName: string;
-    defaultLocale?: string;
-    themeColor?: string;
-    backgroundColor?: string;
-    webManifestId?: string;
-    linuxDesktopId?: string;
-    macosCategory?: string;
-    macosMicrophoneUsageDescription?: string;
-    androidVersionCode?: number;
-    androidAllowBackup?: boolean;
-    androidIsGame?: boolean;
-    localized?: Record<string, { displayName?: string; shortName?: string; description?: string }>;
-  };
-  display: z.infer<typeof normalizedPlatformDisplayMetadataSchema>;
-  runtimeDisplay: z.infer<typeof playerDisplayMetadataSchema>;
-  accessibility: z.infer<typeof playerAccessibilityMetadataSchema>;
-  capabilities?: ExportCapability[];
-  playerRuntimeApiVersion: typeof PLAYER_RUNTIME_API_VERSION;
-  host?: { platform: 'windows' | 'linux' | 'macos'; availableTools: string[] };
-  // Signing inputs are deliberately request-local.  They are sourced from editor
-  // secure settings or CI and must never be persisted in a project profile.
-  windowsSigning?: {
-    command: string;
-    args: string[];
-    verifyCommand?: string;
-    verifyArgs?: string[];
-  };
-  linuxAppImageTool?: string;
-  macosSigning?: { identity: string; entitlementsPath?: string };
-  macosNotarization?: { command: string; args: string[] };
-  macosDmg?: { command: string; args: string[] };
-  androidToolchain?: {
-    androidSdk?: string;
-    androidNdk?: string;
-    javaHome?: string;
-    cmake?: string;
-  };
-  androidSigning?: {
-    keystorePath: string;
-    keyAlias: string;
-    storePassword: string;
-    keyPassword: string;
-  };
-}
 
 export interface PlatformStageResult {
   ok: boolean;
@@ -1361,11 +1295,6 @@ export interface ProjectPlatformExportRequest {
   allowIdentityChange?: boolean;
   allowLocalizationWarnings?: boolean;
   sign?: boolean;
-  runtimeOptions?: {
-    excludeUnusedAssets?: boolean;
-    includeShaderSources?: boolean;
-  };
-  preparedRuntimeArtifact?: PreparedRuntimeArtifact;
   localState?: {
     androidSdk?: string;
     androidNdk?: string;
@@ -1375,76 +1304,10 @@ export interface ProjectPlatformExportRequest {
   };
 }
 
-const projectPlatformExportRequestSchema = z
-  .object({
-    projectPath: z.string().min(1).optional(),
-    project: z.unknown().optional(),
-    projectRoot: z.string().min(1).optional(),
-    profileId: z.string().min(1),
-    outputDirectory: z.string().min(1),
-    operationId: z.string().min(1).optional(),
-    templateToken: z.string().min(1).optional(),
-    checkOnly: z.boolean().optional(),
-    force: z.boolean().optional(),
-    allowUntrustedTemplate: z.boolean().optional(),
-    allowIdentityChange: z.boolean().optional(),
-    allowLocalizationWarnings: z.boolean().optional(),
-    sign: z.boolean().optional(),
-    runtimeOptions: z
-      .object({
-        excludeUnusedAssets: z.boolean().optional(),
-        includeShaderSources: z.boolean().optional(),
-      })
-      .strict()
-      .optional(),
-    preparedRuntimeArtifact: preparedRuntimeArtifactSchema.optional(),
-    localState: z
-      .object({
-        androidSdk: z.string().optional(),
-        androidNdk: z.string().optional(),
-        javaHome: z.string().optional(),
-        cmake: z.string().optional(),
-        signing: z
-          .object({
-            windows: z
-              .object({
-                command: z.string().min(1),
-                args: z.array(z.string()),
-                verifyCommand: z.string().min(1),
-                verifyArgs: z.array(z.string()),
-              })
-              .strict()
-              .optional(),
-            macos: z
-              .object({
-                identity: z.string().min(1),
-                entitlementsPath: z.string().optional(),
-                notarizationCommand: z.string().optional(),
-                notarizationArgs: z.array(z.string()).optional(),
-              })
-              .strict()
-              .optional(),
-            android: z
-              .object({
-                keystorePath: z.string().min(1),
-                keyAlias: z.string().min(1),
-                storePasswordReference: signingSecretReferenceSchema,
-                keyPasswordReference: signingSecretReferenceSchema,
-              })
-              .strict()
-              .optional(),
-          })
-          .strict()
-          .optional(),
-      })
-      .strict()
-      .optional(),
-  })
-  .strict()
-  .refine((value) => Boolean(value.projectPath || (value.project && value.projectRoot)), {
-    message: 'A project path or an in-memory project with projectRoot is required.',
-    path: ['project'],
-  });
+export type NativeProjectPlatformExportRequest = Omit<
+  ProjectPlatformExportRequest,
+  'projectPath' | 'projectRoot' | 'project'
+> & { expectedRevision: number };
 
 export type PlatformExportProgressStage =
   | 'validating'
@@ -1469,8 +1332,6 @@ export const parseTemplateDescriptor = (value: unknown): TemplateDescriptor =>
   templateDescriptorSchema.parse(value);
 export const parsePlatformExportProfile = (value: unknown): PlatformExportProfile =>
   platformExportProfileSchema.parse(value);
-export const parseProjectPlatformExportRequest = (value: unknown): ProjectPlatformExportRequest =>
-  projectPlatformExportRequestSchema.parse(value) as ProjectPlatformExportRequest;
 export const parseEditorExportLocalState = (value: unknown): EditorExportLocalState =>
   editorExportLocalStateSchema.parse(value);
 export const parseUserExportConfig = (value: unknown): UserExportConfig =>

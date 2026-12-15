@@ -4,11 +4,14 @@
 
 #include <cstddef>
 #include <filesystem>
+#include <functional>
 #include <map>
 #include <memory>
 #include <optional>
 #include <set>
+#include <stdexcept>
 #include <string>
+#include <vector>
 
 namespace noveltea::tooling {
 
@@ -48,9 +51,12 @@ public:
     nlohmann::json validate(const std::filesystem::path& project_root,
                             const nlohmann::json& material_programs,
                             const std::map<std::string, std::string>& source_revisions, Work& work,
-                            const WorkingShaderSources* working = nullptr);
+                            const WorkingShaderSources* working = nullptr,
+                            const std::function<void()>& checkpoint = {},
+                            const std::vector<std::string>* variants = nullptr);
     nlohmann::json reflected_materials(const nlohmann::json& compiled,
-                                       const nlohmann::json& effective_materials, Work& work);
+                                       const nlohmann::json& effective_materials, Work& work,
+                                       const std::function<void()>& checkpoint = {});
     // Resident-only fast path. A persisted ledger never imports this evidence.
     std::optional<Stage> reuse_certified_stage(
         const std::filesystem::path& root, const nlohmann::json& material_programs,
@@ -96,5 +102,20 @@ private:
 // validation; the latter caches individual Material contributions.
 nlohmann::json material_reflection_diagnostics(const nlohmann::json& compiled,
                                                const nlohmann::json& effective_materials);
+
+// The saved runtime path uses the same semantic Model channel evidence as
+// working validation. Preset-only Projects need no additional shader work.
+// This is not physical artifact preparation or an export-profile projection.
+class RuntimeSemanticShaderFailure : public std::runtime_error {
+public:
+    using std::runtime_error::runtime_error;
+    [[nodiscard]] nlohmann::json diagnostics() const;
+};
+
+[[nodiscard]] nlohmann::json
+compile_pinned_runtime_semantics(const nlohmann::json& project, const nlohmann::json& revisions,
+                                 const nlohmann::json& effective_materials,
+                                 const nlohmann::json& profile, const std::filesystem::path& root,
+                                 const std::function<void()>& checkpoint = {});
 
 } // namespace noveltea::tooling

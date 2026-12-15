@@ -262,56 +262,153 @@ std::string diagnostic_message(const core::Diagnostics& diagnostics)
     return result;
 }
 
+Json audition_initial_clips(const Json& value, bool allow_clock = false)
+{
+    if (!value.is_array() || value.size() > core::model_limits::clips)
+        throw Failure(4, "Invalid Model audition layers.");
+    auto clips = Json::array();
+    for (auto layer : value) {
+        if (!layer.is_object() || !layer.contains("clip") || !layer.at("clip").is_string() ||
+            layer.at("clip").get_ref<const std::string&>().empty() ||
+            layer.at("clip").get_ref<const std::string&>().size() > 1024 ||
+            !layer.contains("layer") || !layer.at("layer").is_number_integer() ||
+            layer.at("layer").get<double>() < 0 ||
+            layer.at("layer").get<double>() >= core::model_layer_count)
+            throw Failure(4, "Invalid Model audition layer.");
+        for (const auto& [field, sample] : layer.items()) {
+            if (field == "clip" || field == "layer")
+                continue;
+            if (field == "mode" && (sample == "override" || sample == "additive"))
+                continue;
+            if (allow_clock && field == "clock" && (sample == "gameplay" || sample == "ambient"))
+                continue;
+            if (field == "loopMode" &&
+                (sample == "once" || sample == "loop" || sample == "ping-pong"))
+                continue;
+            if (field == "weight" && sample.is_number() && sample.get<double>() >= 0 &&
+                sample.get<double>() <= 1)
+                continue;
+            if (field == "rate" && sample.is_number() && sample.get<double>() > 0 &&
+                sample.get<double>() <= 64)
+                continue;
+            if (field == "paused" && sample.is_boolean())
+                continue;
+            if (field == "mask" && sample.is_array() &&
+                sample.size() <= core::model_limits::scene_nodes &&
+                std::ranges::all_of(sample, [](const auto& node) {
+                    return node.is_string() &&
+                           !node.template get_ref<const std::string&>().empty() &&
+                           node.template get_ref<const std::string&>().size() <= 1024;
+                }))
+                continue;
+            if (field == "fadeMs" && sample.is_number_integer() && sample.get<double>() >= 0 &&
+                sample.get<double>() <= 10000)
+                continue;
+            throw Failure(4, "Invalid Model audition layer field: " + field);
+        }
+        layer.erase("fadeMs");
+        clips.push_back(std::move(layer));
+    }
+    return clips;
+}
+
 struct Staging {
     fs::path sources;
     fs::path resources;
     Json revisions = Json::object();
     Json source_digests = Json::object();
+    std::map<std::string, std::size_t> source_sizes;
     Json manifest = Json::array();
     std::size_t source_bytes = 0;
     std::size_t resource_bytes = 0;
     std::map<std::string, std::string> resource_paths;
 
-    void stage_source(const std::string& path, std::string_view bytes)
+    void stage_source(const std::string& path, std::string_view bytes,
+                      std::string_view verified_revision = {})
     {
         if (bytes.size() > Limits{}.max_resource_bytes ||
             bytes.size() > Limits{}.max_total_resource_bytes - source_bytes)
             throw Failure(4, "Focused source snapshot exceeds byte limit.");
         write_bytes(sources, path, bytes);
         source_bytes += bytes.size();
-        revisions[path] = authoring::exact_source_revision(bytes);
+        source_sizes[path] = bytes.size();
+        revisions[path] = verified_revision.empty() ? authoring::exact_source_revision(bytes)
+                                                    : std::string(verified_revision);
         source_digests[path] = digest(bytes);
+    }
+
+    void record_resource_manifest(const std::string& path, std::size_t size, std::string hash,
+                                  Json entry)
+    {
+        resource_bytes += size;
+        entry["logicalPath"] = "project:/" + path;
+        entry["contentHash"] = std::move(hash);
+        entry["byteSize"] = size;
+        manifest.push_back(std::move(entry));
+    }
+
+    void reserve_resource_slot(const std::string& path, std::size_t size, const Json& entry,
+                               std::size_t max_bytes = Limits{}.max_resource_bytes)
+    {
+        if (size > max_bytes || size > Limits{}.max_resource_bytes ||
+            size > Limits{}.max_total_resource_bytes - resource_bytes ||
+            manifest.size() >= Limits{}.max_resources)
+            throw Failure(4, "Focused resource manifest exceeds size limit.");
+        const auto identity = entry.at("resourceId").get<std::string>();
+        if (!resource_paths.emplace(path, identity).second)
+            throw Failure(4, "Conflicting focused logical resource path: " + path);
     }
 
     void stage_resource(const std::string& path, std::string_view bytes, Json entry)
     {
-        if (bytes.size() > Limits{}.max_resource_bytes ||
-            bytes.size() > Limits{}.max_total_resource_bytes - resource_bytes ||
-            manifest.size() >= Limits{}.max_resources)
-            throw Failure(4, "Focused resource manifest exceeds size limit.");
-        const auto hash = digest(bytes);
-        const auto identity = entry.at("resourceId").get<std::string>();
-        if (!resource_paths.emplace(path, identity).second)
-            throw Failure(4, "Conflicting focused logical resource path: " + path);
+        reserve_resource_slot(path, bytes.size(), entry);
+        auto hash = digest(bytes);
         write_bytes(resources, path, bytes);
-        resource_bytes += bytes.size();
-        entry["logicalPath"] = "project:/" + path;
-        entry["contentHash"] = hash;
-        entry["byteSize"] = bytes.size();
-        manifest.push_back(std::move(entry));
+        record_resource_manifest(path, bytes.size(), std::move(hash), std::move(entry));
+    }
+
+    // Reuse already-staged private source bytes and SHA-256 without re-reading
+    // or re-hashing large assets such as fonts or textures.
+    void stage_resource_from_staged_source(const std::string& path, const std::string& source_path,
+                                           Json entry,
+                                           std::size_t max_bytes = Limits{}.max_resource_bytes)
+    {
+        const auto size_it = source_sizes.find(source_path);
+        const auto digest_it = source_digests.find(source_path);
+        if (size_it == source_sizes.end() || digest_it == source_digests.end() ||
+            !digest_it->is_string() || digest_it->get_ref<const std::string&>() == "absent") {
+            const auto bytes = read_bounded(checked_path(sources, source_path), max_bytes, 4);
+            stage_resource(path, bytes, std::move(entry));
+            return;
+        }
+        const auto size = size_it->second;
+        reserve_resource_slot(path, size, entry, max_bytes);
+        const auto src = checked_path(sources, source_path);
+        const auto dst = checked_path(resources, path);
+        if (fs::exists(dst))
+            throw Failure(4, "Conflicting focused resource path: " + path);
+        fs::create_directories(dst.parent_path());
+        std::error_code ec;
+        fs::create_hard_link(src, dst, ec);
+        if (ec) {
+            ec.clear();
+            fs::copy_file(src, dst, ec);
+            if (ec)
+                throw Failure(6, "Cannot stage private focused resource: " + path);
+        }
+        record_resource_manifest(path, size, digest_it->get_ref<const std::string&>(),
+                                 std::move(entry));
     }
 };
 } // namespace
 
-bool verify_focused_source_revisions(
-    const authoring::ProjectSession::FocusedWorkingPreparation& snapshot,
-    const fs::path& project_root, const std::function<bool()>& cancelled)
+bool verify_focused_source_revision_map(const std::map<std::string, std::string>& source_revisions,
+                                        const fs::path& project_root,
+                                        const std::function<bool()>& cancelled)
 {
     try {
-        if (!snapshot.accepted || !snapshot.graph_generation)
-            return false;
         const auto root = fs::canonical(project_root);
-        for (const auto& [path, revision] : snapshot.source_revisions) {
+        for (const auto& [path, revision] : source_revisions) {
             check_cancelled(cancelled);
             (void)read_pinned(root, path, revision);
         }
@@ -319,6 +416,29 @@ bool verify_focused_source_revisions(
     } catch (const std::exception&) {
         return false;
     }
+}
+
+std::optional<std::string> read_pinned_source_revision_if_present(const fs::path& canonical_root,
+                                                                  std::string_view relative_path)
+{
+    try {
+        const auto file = checked_path(canonical_root, relative_path);
+        if (!fs::exists(file))
+            return std::string("absent");
+        const auto bytes = read_bounded(file, Limits{}.max_resource_bytes, 5);
+        return authoring::exact_source_revision(bytes);
+    } catch (const std::exception&) {
+        return std::nullopt;
+    }
+}
+
+bool verify_focused_source_revisions(
+    const authoring::ProjectSession::FocusedWorkingPreparation& snapshot,
+    const fs::path& project_root, const std::function<bool()>& cancelled)
+{
+    if (!snapshot.accepted || !snapshot.graph_generation)
+        return false;
+    return verify_focused_source_revision_map(snapshot.source_revisions, project_root, cancelled);
 }
 
 FocusedPreparationResult
@@ -485,7 +605,7 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
                      shader != snapshot.shader_overlays.end())
                 staging.stage_source(path, shader->second);
             else if (revision != "absent")
-                staging.stage_source(path, bytes);
+                staging.stage_source(path, bytes, revision);
             else
                 staging.source_digests[path] = "absent";
         }
@@ -775,53 +895,7 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
                             value.size() > core::model_limits::clips)
                             throw Failure(
                                 4, "Invalid Model audition layers or conflicting clip ordinal.");
-                        auto clips = Json::array();
-                        for (auto layer : value) {
-                            if (!layer.is_object() || !layer.contains("clip") ||
-                                !layer.at("clip").is_string() ||
-                                layer.at("clip").get_ref<const std::string&>().empty() ||
-                                layer.at("clip").get_ref<const std::string&>().size() > 1024 ||
-                                !layer.contains("layer") ||
-                                !layer.at("layer").is_number_integer() ||
-                                layer.at("layer").get<double>() < 0 ||
-                                layer.at("layer").get<double>() >= core::model_layer_count)
-                                throw Failure(4, "Invalid Model audition layer.");
-                            for (const auto& [field, sample] : layer.items()) {
-                                if (field == "clip" || field == "layer")
-                                    continue;
-                                if (field == "mode" &&
-                                    (sample == "override" || sample == "additive"))
-                                    continue;
-                                if (field == "loopMode" &&
-                                    (sample == "once" || sample == "loop" || sample == "ping-pong"))
-                                    continue;
-                                if (field == "weight" && sample.is_number() &&
-                                    sample.get<double>() >= 0 && sample.get<double>() <= 1)
-                                    continue;
-                                if (field == "rate" && sample.is_number() &&
-                                    sample.get<double>() > 0 && sample.get<double>() <= 64)
-                                    continue;
-                                if (field == "paused" && sample.is_boolean())
-                                    continue;
-                                if (field == "mask" && sample.is_array() &&
-                                    sample.size() <= core::model_limits::scene_nodes &&
-                                    std::ranges::all_of(sample, [](const auto& node) {
-                                        return node.is_string() &&
-                                               !node.template get_ref<const std::string&>()
-                                                    .empty() &&
-                                               node.template get_ref<const std::string&>().size() <=
-                                                   1024;
-                                    }))
-                                    continue;
-                                if (field == "fadeMs" && sample.is_number_integer() &&
-                                    sample.get<double>() >= 0 && sample.get<double>() <= 10000)
-                                    continue;
-                                throw Failure(4, "Invalid Model audition layer field: " + field);
-                            }
-                            layer.erase("fadeMs");
-                            clips.push_back(std::move(layer));
-                        }
-                        attachment["clips"] = std::move(clips);
+                        attachment["clips"] = audition_initial_clips(value);
                     } else
                         throw Failure(4, "Unexpected Model audition input: " + key);
                 }
@@ -890,7 +964,8 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
             }
             audition_path += "/model";
             if (!audition.at("assetId").is_string() || !audition.at("sourceRevision").is_string() ||
-                !audition.at("clip").is_string())
+                (audition.contains("clip") && !audition.at("clip").is_string()) ||
+                (audition.contains("clip") == audition.contains("layers")))
                 throw Failure(4, "Invalid Model audition selectors.");
             const auto asset = audition.at("assetId").get<std::string>();
             const auto& assets = project.at("assets");
@@ -910,8 +985,12 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
                 if (attachment.at("asset").at("$ref").at("id") !=
                     options.model_audition.at("assetId"))
                     throw Failure(4, "Model audition occurrence changed.");
-                authored["clips"] = Json::array(
-                    {{{"clip", options.model_audition.at("clip")}, {"loopMode", "once"}}});
+                if (options.model_audition.contains("layers"))
+                    authored["clips"] =
+                        audition_initial_clips(options.model_audition.at("layers"), true);
+                else
+                    authored["clips"] = Json::array(
+                        {{{"clip", options.model_audition.at("clip")}, {"loopMode", "once"}}});
                 audition_found = true;
             }
             // The normal pinned lowerer validates the selected clip against
@@ -922,9 +1001,15 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
             if (standalone_model && model_clip &&
                 path == "/stages/" + local_id + "/data/nodes/@object/model")
                 lowered["clips"] = Json::array({{{"clip", *model_clip}, {"loopMode", "once"}}});
+            const Json* audition_layers = nullptr;
             if (standalone_model && options.model_preview_inputs.contains("layers") &&
-                path == "/stages/" + local_id + "/data/nodes/@object/model") {
-                const auto& layers = options.model_preview_inputs.at("layers");
+                path == "/stages/" + local_id + "/data/nodes/@object/model")
+                audition_layers = &options.model_preview_inputs.at("layers");
+            else if (!audition_path.empty() && path == audition_path &&
+                     options.model_audition.contains("layers"))
+                audition_layers = &options.model_audition.at("layers");
+            if (audition_layers) {
+                const auto& layers = *audition_layers;
                 const auto clips = lowered.value("clips", Json::array());
                 if (clips.size() != layers.size())
                     throw Failure(4, "Model audition layers were not fully resolved.");
@@ -943,16 +1028,44 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
         infer_stage_controller_resources(spatial, resources.at("scripts"), controller_source_reader,
                                          project.value("inputActions", Json::object()));
         lower_controller_model_catalogs(resources["assets"], spatial, model_lowerer);
+        Json room_model_catalog;
+        std::optional<FocusedRoomSemantics> room_semantics;
+        if (room && interactive && !character) {
+            room_semantics = lower_focused_room_semantics(project, options.id, locale);
+            std::set<std::string> characters, assets;
+            for (const auto& cast : room_semantics->world.at("cast"))
+                if (cast.at("visual").value("kind", "") == "model-3d")
+                    characters.insert(cast.at("characterId").get<std::string>());
+            if (!characters.empty()) {
+                room_model_catalog = {{"characters", Json::array()}, {"assets", Json::array()}};
+                for (const auto& id : characters) {
+                    auto definition = lower_focused_character_definition(project, messages, id);
+                    for (const auto& profile : definition.at("profiles"))
+                        if (profile.value("kind", "") == "model-3d")
+                            assets.insert(profile.at("asset").at("id").get<std::string>());
+                    room_model_catalog["characters"].push_back(std::move(definition));
+                }
+                for (auto& asset : resources["assets"]) {
+                    const auto id = asset.at("id").get<std::string>();
+                    if (!assets.contains(id))
+                        continue;
+                    if (!asset.contains("modelSpawn"))
+                        asset["modelSpawn"] = model_lowerer(
+                            Json{{"asset", {{"$ref", {{"collection", "assets"}, {"id", id}}}}},
+                                 {"_controllerSpawnCatalog", true}},
+                            "/assets/" + id + "/data");
+                    room_model_catalog["assets"].push_back(asset);
+                }
+            }
+        }
         const auto typed_catalog = core::editor::decode_focused_resource_catalog_text(
             Json{{"assets", resources.at("assets")}, {"layouts", layouts}}.dump());
         if (!typed_catalog)
             throw Failure(4, diagnostic_message(typed_catalog.error()));
         Json initial_room_project;
-        std::optional<FocusedRoomSemantics> room_semantics;
         std::optional<FocusedRoomExecution> room_execution;
         std::optional<Json> room_lua_project;
         if (room && interactive && !character) {
-            room_semantics = lower_focused_room_semantics(project, options.id, locale);
             if (!messages.rewritten_sources.empty())
                 room_lua_project = lower_focused_room_managed_lua(project, messages, locale);
             room_execution = lower_focused_room_execution(
@@ -1267,12 +1380,12 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
             const auto companion_rcss = companion_base + "rcss";
             if (!interactive && staging.revisions.contains(companion_rcss) &&
                 !staging.resource_paths.contains(companion_rcss)) {
-                const auto bytes = read_bounded(checked_path(staging.sources, companion_rcss),
-                                                Limits{}.max_source_bytes, 4);
-                staging.stage_resource(companion_rcss, bytes,
-                                       {{"resourceId", "source:" + companion_rcss},
-                                        {"sourceKind", "project-source"},
-                                        {"kind", "rcss"}});
+                staging.stage_resource_from_staged_source(
+                    companion_rcss, companion_rcss,
+                    {{"resourceId", "source:" + companion_rcss},
+                     {"sourceKind", "project-source"},
+                     {"kind", "rcss"}},
+                    Limits{}.max_source_bytes);
             }
             auto layout_environment = environment;
             layout_environment["profile"]["scalePolicy"] = layout.at("scalePolicy");
@@ -1320,12 +1433,11 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
         for (const auto& path : script_paths) {
             if (!staging.revisions.contains(path))
                 throw Failure(4, "Unpinned focused Layout script: " + path);
-            const auto bytes =
-                read_bounded(checked_path(staging.sources, path), Limits{}.max_source_bytes, 4);
-            staging.stage_resource(path, bytes,
-                                   {{"resourceId", "source:" + path},
-                                    {"sourceKind", "project-source"},
-                                    {"kind", "lua"}});
+            staging.stage_resource_from_staged_source(path, path,
+                                                      {{"resourceId", "source:" + path},
+                                                       {"sourceKind", "project-source"},
+                                                       {"kind", "lua"}},
+                                                      Limits{}.max_source_bytes);
         }
         if (spatial.contains("stages")) {
             auto& stages = spatial.at("stages");
@@ -1352,6 +1464,9 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
             data["inlineStageRoom"] = snapshot.inline_stage_origin->room;
         if (standalone_model && !options.model_preview_inputs.is_null())
             data["previewInputs"] = {{"modelLayers", std::move(model_preview_fades)}};
+        else if (!audition_path.empty() && options.model_audition.contains("layers"))
+            data["previewInputs"] = {{"modelLayers", std::move(model_preview_fades)},
+                                     {"modelTarget", options.model_audition.at("nodePath")}};
         if (project.contains("typography"))
             data["typography"] = lower_typography(project.at("typography"));
         if (text_style && interactive && options.text_playback)
@@ -1624,9 +1739,7 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
                 if (explicit_region_masks.contains(id))
                     entry["retainRegionMaskCoverage"] = true;
             }
-            const auto bytes = read_bounded(checked_path(staging.sources, physical_path),
-                                            Limits{}.max_resource_bytes, 4);
-            staging.stage_resource(path, bytes, std::move(entry));
+            staging.stage_resource_from_staged_source(path, physical_path, std::move(entry));
         }
         for (const auto& [id, material] : materials.at("materials").items()) {
             auto& dependencies = catalog[checked_id<core::MaterialId>(id)];
@@ -1882,6 +1995,8 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
                                {"layouts", mounted_layouts},
                                {"cursors", cursors},
                                {"shaderMaterials", materials}};
+            if (!room_model_catalog.is_null())
+                room_document["modelCharacterCatalog"] = std::move(room_model_catalog);
             if (spatial.contains("roomStageMounts") &&
                 spatial.at("roomStageMounts").contains(options.id)) {
                 Json stack = Json::object();
@@ -2103,7 +2218,8 @@ nlohmann::json prepare_editor_focused_working(std::string_view request_text)
             options.model_audition = object(inputs, "modelAudition");
             if (options.model_audition.size() != 4 ||
                 !options.model_audition.contains("nodePath") ||
-                !options.model_audition.contains("clip") ||
+                (options.model_audition.contains("clip") ==
+                 options.model_audition.contains("layers")) ||
                 !options.model_audition.contains("assetId") ||
                 !options.model_audition.contains("sourceRevision"))
                 throw Failure(4, "Invalid Model audition request.");

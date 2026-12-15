@@ -13,7 +13,7 @@ import {
 import type {
   NativeAlphaEncodeRequest,
   NativeAlphaEncodeResult,
-} from '../../main/services/transparent-video-tracer';
+} from '../../test-support/media-qualification/transparent-video-tracer';
 
 const ffmpeg = process.env.NOVELTEA_FFMPEG;
 const available =

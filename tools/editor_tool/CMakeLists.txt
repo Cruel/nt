@@ -343,7 +343,7 @@ noveltea_apply_policy_warnings(noveltea_narrative)
 
 add_executable(noveltea-native-cli EXCLUDE_FROM_ALL
     native_cli.cpp native_cli_daemon.cpp native_cli_agent.cpp native_cli_media.cpp native_cli_comfyui.cpp
-    native_working_validation_worker.cpp
+    native_working_validation_worker.cpp native_working_runtime_artifacts.cpp
     native_cli_render.cpp
     native_cli_narrative_coverage.cpp
     native_cli_narrative_report.cpp
@@ -676,6 +676,17 @@ if(BUILD_TESTING)
            NOVELTEA_NATIVE_CLI_COMPILER_IDENTITY AND CMAKE_SYSTEM_NAME STREQUAL "Linux" AND
            CMAKE_BUILD_TYPE STREQUAL "Debug")
             list(APPEND _model_reference_player_options --player "$<TARGET_FILE:noveltea-player>")
+            find_program(NOVELTEA_ANIMATED_MODEL_XVFB_RUN xvfb-run)
+            if(NOVELTEA_ANIMATED_MODEL_XVFB_RUN)
+                add_test(NAME animated_model_reference_player
+                    COMMAND "${NOVELTEA_ANIMATED_MODEL_XVFB_RUN}" -a "${Python3_EXECUTABLE}"
+                        "${CMAKE_SOURCE_DIR}/tests/native_cli/animated_model_reference_player.py"
+                        --cli "$<TARGET_FILE:noveltea-native-cli>"
+                        --player "$<TARGET_FILE:noveltea-player>"
+                        --output-root "${CMAKE_BINARY_DIR}/reports/animated-model-reference")
+                set_tests_properties(animated_model_reference_player PROPERTIES
+                    LABELS "gpu;presentation;model;player" TIMEOUT 600)
+            endif()
         endif()
         add_test(NAME native_cli_model_reference
             COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tests/native_cli/model_reference.py"
@@ -752,13 +763,16 @@ if(BUILD_TESTING)
                 "${CMAKE_SOURCE_DIR}/editor/scripts/certify-working-validation-worker.mjs"
                 "$<TARGET_FILE:noveltea-native-cli>" "$<TARGET_FILE:noveltea-authoring-node>"
                 "${CMAKE_SOURCE_DIR}/editor/src/renderer/test/fixtures/project-compiler-cli/minimal-project"
-                "${CMAKE_SOURCE_DIR}/tests/projects/spatial-reference-a")
+                "${CMAKE_SOURCE_DIR}/tests/projects/spatial-reference-a"
+                "${CMAKE_SOURCE_DIR}/tests/projects/spatial-reference-f")
         set_tests_properties(native_cli_working_validation_worker PROPERTIES TIMEOUT 180)
     endif()
     add_test(NAME native_cli_platform_commands
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tests/native_cli/platform_commands.py"
             "$<TARGET_FILE:noveltea-native-cli>" "${CMAKE_SOURCE_DIR}"
             "$<TARGET_FILE:noveltea-cli-windows-pe-certify>")
+    set_tests_properties(native_cli_platform_commands PROPERTIES
+        ENVIRONMENT "NOVELTEA_TEST_COMPILER_IDENTITY=${NOVELTEA_NATIVE_CLI_COMPILER_IDENTITY}")
     add_test(NAME native_cli_agent_tools
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tests/native_cli/agent_tools.py"
             "$<TARGET_FILE:noveltea-native-cli>" "${CMAKE_SOURCE_DIR}")
@@ -856,6 +870,13 @@ if(BUILD_TESTING)
                 --media-only --ffmpeg "${NOVELTEA_NATIVE_CLI_CERTIFY_FFMPEG}")
         set_tests_properties(native_cli_focused_stage_video PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300)
     endif()
+    add_executable(noveltea-native-test-catalog-certify
+        native_cli_test_catalog_certify.cpp native_cli_test_catalog.cpp)
+    target_link_libraries(noveltea-native-test-catalog-certify PRIVATE nlohmann_json::nlohmann_json)
+    target_compile_definitions(noveltea-native-test-catalog-certify PRIVATE
+        ${NOVELTEA_NLOHMANN_JSON_COMPILE_DEFINITIONS})
+    add_test(NAME native_cli_test_catalog_certification
+        COMMAND "$<TARGET_FILE:noveltea-native-test-catalog-certify>")
     add_executable(noveltea-runtime-cache-publish-certify
         tooling_runtime_cache_publish_certify.cpp)
     target_link_libraries(noveltea-runtime-cache-publish-certify PRIVATE
@@ -918,11 +939,49 @@ if(BUILD_TESTING)
             "${CMAKE_SOURCE_DIR}/tests/native_cli/dependency_mutation_certification.py"
             "$<TARGET_FILE:noveltea-native-cli>" "${CMAKE_SOURCE_DIR}" 2)
     set_tests_properties(native_cli_dependency_mutation_coverage PROPERTIES TIMEOUT 300)
-    add_test(NAME native_compiled_project_parity
-        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tests/native_cli/compiled_project_parity.py"
+    add_test(NAME native_semantic_prediction
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tests/native_cli/native_semantic_prediction.py"
             "$<TARGET_FILE:noveltea-runtime-cache-publish-certify>" "${CMAKE_SOURCE_DIR}")
-    add_test(NAME native_runtime_artifact_parity
-        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tests/native_cli/runtime_artifact_parity.py"
+    add_test(NAME native_compiled_project_certification
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tests/native_cli/compiled_project_certification.py"
+            "$<TARGET_FILE:noveltea-runtime-cache-publish-certify>" "${CMAKE_SOURCE_DIR}")
+    # Editor fixture constructors and wire-schema checks are test clients of
+    # the native compiler, not a second semantic implementation. The native
+    # executable is mandatory for this registration.
+    add_test(NAME native_compiler_editor_fixture_certification
+        COMMAND "${NOVELTEA_NATIVE_NODE_EXECUTABLE}"
+            "${CMAKE_SOURCE_DIR}/editor/node_modules/vite-plus/bin/vp" test run --testTimeout=30000
+            src/renderer/test/archetype-semantics.test.ts
+            src/renderer/test/asset-operations.test.ts
+            src/renderer/test/authoring-scenes.test.ts
+            src/renderer/test/authoring-message-lowering.test.ts
+            src/renderer/test/authoring-localization-reconcile.test.ts
+            src/renderer/test/authoring-localized-assets.test.ts
+            src/renderer/test/authoring-spatial.test.ts
+            src/renderer/test/compiled-project-wire.test.ts
+            src/renderer/test/hotspot-semantic-validation.test.ts
+            src/renderer/test/narrative-authoring-references.test.ts
+            src/renderer/test/platform-export-acceptance-fixture.test.ts
+            src/renderer/test/preview-locale.test.ts
+            src/renderer/test/runtime-distribution-notices.test.ts
+            src/renderer/test/shared-contracts-characterization.test.ts)
+    set_tests_properties(native_compiler_editor_fixture_certification PROPERTIES
+        WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}/editor"
+        ENVIRONMENT "NOVELTEA_COMPILER_CERTIFY=$<TARGET_FILE:noveltea-runtime-cache-publish-certify>"
+        TIMEOUT 180)
+    if(TARGET noveltea-room-map-certify)
+        add_test(NAME native_compiler_map_fixture_certification
+            COMMAND "${NOVELTEA_NATIVE_NODE_EXECUTABLE}"
+                "${CMAKE_SOURCE_DIR}/editor/node_modules/vite-plus/bin/vp" test run --testTimeout=30000
+                src/renderer/test/native-room-map-parity.test.ts
+                -t "persists ID-keyed nested Map edits")
+        set_tests_properties(native_compiler_map_fixture_certification PROPERTIES
+            WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}/editor"
+            ENVIRONMENT "NOVELTEA_COMPILER_CERTIFY=$<TARGET_FILE:noveltea-runtime-cache-publish-certify>;NOVELTEA_ROOM_MAP_CERTIFY=$<TARGET_FILE:noveltea-room-map-certify>"
+            TIMEOUT 180)
+    endif()
+    add_test(NAME native_runtime_artifact_certification
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tests/native_cli/runtime_artifact_certification.py"
             "$<TARGET_FILE:noveltea-runtime-cache-publish-certify>" "${CMAKE_SOURCE_DIR}")
     add_test(NAME native_runtime_physical
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tests/native_cli/runtime_physical.py"

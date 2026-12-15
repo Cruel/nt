@@ -22,10 +22,10 @@ compiler_cache="$root/ccache"
   export CCACHE_DIR="$work/cache"
   unset CCACHE_BASEDIR CCACHE_MAXSIZE CCACHE_CONFIGPATH
   printf 'int f(int x) { return x + 1; }\n' > probe.cpp
-  "$compiler_cache" g++ --coverage -fprofile-update=atomic -Og -g -c probe.cpp -o probe.o
+  "$compiler_cache" g++ --coverage -fprofile-update=atomic -Og -g0 -c probe.cpp -o probe.o
   sha256sum probe.o probe.gcno > expected.sha256
   rm probe.o probe.gcno
-  "$compiler_cache" g++ --coverage -fprofile-update=atomic -Og -g -c probe.cpp -o probe.o
+  "$compiler_cache" g++ --coverage -fprofile-update=atomic -Og -g0 -c probe.cpp -o probe.o
   sha256sum --check expected.sha256
   "$compiler_cache" --print-stats | awk '
     $1 == "cache_miss" { misses = $2 }

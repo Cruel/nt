@@ -248,7 +248,7 @@ Primary editor/shared files:
 editor/src/shared/project-schema/authoring-material-presets.ts
 editor/src/shared/project-schema/authoring-materials.ts
 editor/src/shared/project-schema/shader-material-project.ts
-editor/src/shared/runtime-artifact-preparation.ts
+tools/project_authoring/native_runtime_artifact.cpp
 editor/src/renderer/editors/materials/MaterialEditor.tsx
 editor/src/renderer/shaders/shader-compile-store.ts
 ```

@@ -4,13 +4,11 @@ import { DEFAULT_EDITOR_LANGUAGE, editorI18n, initEditorI18n } from '@/i18n';
 import { createAuthoringProject } from '../../shared/project-schema/authoring-project';
 import { NOVELTEA_VERSION } from '../../shared/product-version';
 import type { ReadProjectTextSourcesRequest } from '../../shared/project-text-sources';
-import { configureSharpPlatformImageService } from '../../main/services/platform-image-sharp-service';
 import {
   emptyEditorProjectState,
   stripEditorProjectState,
 } from '../../shared/project-schema/editor-project-state';
 
-configureSharpPlatformImageService();
 await initEditorI18n({ language: DEFAULT_EDITOR_LANGUAGE });
 
 beforeEach(() => {
@@ -242,58 +240,14 @@ Object.defineProperty(window, 'noveltea', {
           ? '#include "bgfx_shader.sh"\nvoid main() { gl_Position = mul(u_modelViewProj, vec4(1.0)); }\n'
           : null,
       ),
-    listPlaybackTests: vi
-      .fn()
-      .mockResolvedValue({ ok: true, tests: [{ id: 'smoke', steps: 1 }], diagnostics: [] }),
-    prepareEditorRuntime: vi.fn().mockResolvedValue({
-      status: 'session-local',
-      buildContext: { kind: 'canonical' },
-      reason: 'project-content-dirty',
-    }),
-    runPlaybackTest: vi
-      .fn()
-      .mockResolvedValue({ ok: true, report: { id: 'smoke', passed: true }, diagnostics: [] }),
-    runPlaybackSuite: vi.fn().mockResolvedValue({
-      ok: true,
-      success: true,
-      report: {
-        schema: 'noveltea.test-suite-report',
-        counts: { total: 0, passed: 0, failed: 0, blocked: 0, error: 0 },
-        entries: [],
-      },
-      diagnostics: [],
-    }),
-    runPlaybackSpec: vi.fn().mockResolvedValue({
-      ok: true,
-      report: { id: 'smoke', passed: true, observations: [] },
-      diagnostics: [],
-    }),
-    runUiPlaybackSpec: vi.fn().mockResolvedValue({
-      ok: true,
-      report: { id: 'smoke', passed: true, observations: [], trace: [] },
-      diagnostics: [],
-    }),
-    exportPackage: vi.fn().mockResolvedValue({
-      ok: true,
-      success: true,
-      diagnostics: [],
-      byteCount: 1,
-      manifest: { format: 'noveltea.runtime-package', entries: [] },
-      checksums: {},
-    }),
-    nativeProjectPrepareExport: vi.fn().mockResolvedValue({ status: 'cancelled', diagnostics: [] }),
+    onNativeProjectTestProgress: vi.fn().mockReturnValue(() => {}),
+    nativeProjectReleaseRuntime: vi.fn().mockResolvedValue(true),
+    nativeProjectPrepareExport: vi.fn().mockResolvedValue({ status: 'cancelled' }),
     nativeProjectExportPackage: vi.fn().mockResolvedValue({
       ok: true,
       success: true,
       diagnostics: [],
       byteCount: 1,
-    }),
-    stagePlatformExport: vi.fn().mockResolvedValue({
-      ok: true,
-      success: true,
-      cancelled: false,
-      operationId: 'mock',
-      diagnostics: [],
     }),
     exportProjectToPlatform: vi.fn().mockResolvedValue({
       ok: true,
@@ -322,7 +276,6 @@ Object.defineProperty(window, 'noveltea', {
     compileShaders: vi
       .fn()
       .mockResolvedValue({ ok: true, success: true, diagnostics: [], outputs: [] }),
-    prepareOpaqueVideo: vi.fn().mockRejectedValue(new Error('No prepared-video test fixture.')),
     probeVideoTimeline: vi.fn().mockRejectedValue(new Error('No video timeline test fixture.')),
     saveProjectContent: vi.fn().mockResolvedValue({
       ok: true,

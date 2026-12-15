@@ -1,47 +1,22 @@
 import { describe, expect, it } from 'vite-plus/test';
-import { createAuthoringProject } from '../../shared/project-schema/authoring-project';
-import { defaultRoomData } from '../../shared/project-schema/authoring-rooms';
-import { runtimeExportProfileForPlatform } from '../../shared/project-schema/authoring-export';
-import { prepareRuntimeAssessmentForTest } from './runtime-artifact-test-helpers';
+import {
+  blockedNativeExportAssessmentFixture,
+  nativeExportAssessmentFixture,
+} from './native-export-assessment-fixture';
 import {
   defaultPlatformExportProfile,
   type ExportPlatform,
 } from '../../shared/project-schema/platform-export-contracts';
-import { createPlatformExportValidationDiagnostic } from '../../shared/project-schema/project-diagnostic-projection';
+import {
+  createPlatformExportValidationDiagnostic,
+  createProjectValidationDiagnostic,
+} from '../../shared/project-schema/project-diagnostic-projection';
 import { evaluatePlatformExportReadiness } from '@/export/platform-export-readiness';
 
-function project() {
-  const value = createAuthoringProject({ name: 'Readiness Matrix' });
-  const room = defaultRoomData('Room');
-  room.description.source = { kind: 'inline', text: 'Ready.' };
-  value.rooms.room = { id: 'room', label: 'Room', data: room };
-  value.entrypoint = { kind: 'room', id: 'room' };
-  value.assets.icon = {
-    id: 'icon',
-    label: 'Icon',
-    data: {
-      kind: 'image',
-      source: { type: 'project-file', path: 'assets/icon.png' },
-      aliases: [],
-      imageMetadata: { width: 512, height: 512, hasAlpha: true, orientation: 1 },
-    },
-  };
-  value.settings.app = {
-    ...(value.settings.app as Record<string, unknown>),
-    icon: { $ref: { collection: 'assets', id: 'icon' } },
-  } as never;
-  return value;
-}
-
 async function readiness(target: ExportPlatform) {
-  const value = project();
   const profile = defaultPlatformExportProfile(target);
-  const built = await prepareRuntimeAssessmentForTest(value, {
-    projectRoot: '/project',
-    profile: runtimeExportProfileForPlatform(value, target),
-  });
+  const built = nativeExportAssessmentFixture();
   return {
-    value,
     profile,
     built,
     result: evaluatePlatformExportReadiness({
@@ -65,12 +40,16 @@ describe('platform export readiness', () => {
   it.each(['linux', 'web', 'android'] as const)(
     'keeps runtime and common identity blockers in every %s target matrix row',
     async (target) => {
-      const { value, profile } = await readiness(target);
-      value.entrypoint = null;
-      const runtime = await prepareRuntimeAssessmentForTest(value, {
-        projectRoot: '/project',
-        profile: runtimeExportProfileForPlatform(value, target),
-      });
+      const { profile } = await readiness(target);
+      const runtime = blockedNativeExportAssessmentFixture(
+        createProjectValidationDiagnostic({
+          severity: 'error',
+          code: 'COMPILER_ENTRYPOINT_REQUIRED',
+          path: '/entrypoint',
+          message: 'A Room, Scene, or Dialogue entrypoint is required for compiled gameplay.',
+          boundaries: ['runtime-package', 'platform-export'],
+        }),
+      );
       const result = evaluatePlatformExportReadiness({
         runtimeExport: runtime,
         commonIdentity: {

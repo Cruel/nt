@@ -24,26 +24,6 @@ export function prepareFocusedWorkingArtifact(
   return invokeNovelTeaNativeOperation('prepare-focused-working', payload);
 }
 
-// These operations consume compiled runtime inputs; Project admission belongs
-// to the caller's native session, not to this downstream tool transport.
-export function runPlaybackSpec(project: unknown, spec: unknown) {
-  return invokeNovelTeaNativeOperation('run-test', { project, spec });
-}
-
-export function runUiPlaybackSpec(
-  project: unknown,
-  spec: unknown,
-  projectRoot: string | null = null,
-  shaderMaterialMetadata: unknown = null,
-) {
-  return invokeNovelTeaNativeOperation('run-ui-test', {
-    project,
-    spec,
-    projectRoot,
-    shaderMaterialMetadata,
-  });
-}
-
 export async function compiledProjectFeatures(project: unknown): Promise<string[]> {
   const response = (await invokeNovelTeaNativeOperation('compiled-project-features', {
     project,

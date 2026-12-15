@@ -1,48 +1,15 @@
-import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import path from 'node:path';
+import { readFile, stat } from 'node:fs/promises';
 import { describe, expect, it, vi } from 'vite-plus/test';
-import { createAuthoringProject } from '../../shared/project-schema/authoring-project';
-import type { PrepareRuntimeArtifactOptions } from '../../shared/runtime-artifact-preparation';
-import type { NativeCleanExportAdmission } from '../../main/services/native-editor-session-controller';
 import {
-  exportNativeEditorPackage,
+  cancelSavedPlatformExport,
+  exportSavedPlatform,
+  exportSavedRuntimePackage,
   isSupersededExportAssessmentError,
-  prepareNativeEditorExportAssessment,
-  type NativeEditorPackageTools,
-} from '../../main/services/native-editor-export-service';
+  type invokeSavedNativeExport,
+} from '../../main/services/native-saved-export';
 
-function sourceAdmission(): NativeCleanExportAdmission {
-  return {
-    project: createAuthoringProject({ name: 'Native export' }),
-    diagnostics: [],
-    runtimeAssetReferences: ['included'],
-    workingRevision: 3,
-    sourceRevisions: { 'project.yaml': 'sha256:' + 'a'.repeat(64) },
-  };
-}
-
-function tools() {
-  const prepare = vi.fn(async (_input: PrepareRuntimeArtifactOptions) => ({
-    status: 'prepared' as const,
-    artifact: {
-      compiledProject: { schema: 'test-compiled', value: 'native' },
-      packageOptions: { includeShaderSources: true },
-    },
-  }));
-  const publish = vi.fn(async (_project: unknown, output: string) => {
-    await writeFile(output, 'native compiled output');
-    return { ok: true, success: true, diagnostics: [] };
-  });
-  return {
-    prepare,
-    publish,
-    options: { prepare: prepare as unknown as NativeEditorPackageTools['prepare'], publish },
-  };
-}
-
-describe('native editor package export admission', () => {
-  it('classifies only transient preflight races as superseded, not actual export failures', () => {
+describe('native editor saved export transport', () => {
+  it('classifies transient preflight races separately from actual failures', () => {
     expect(
       isSupersededExportAssessmentError(new Error('Stale native Project export revision.')),
     ).toBe(true);
@@ -51,109 +18,105 @@ describe('native editor package export admission', () => {
         new Error('Native Project sources changed during export; retry with current sources.'),
       ),
     ).toBe(true);
+    expect(isSupersededExportAssessmentError(new Error('Invalid export profile.'))).toBe(false);
+  });
+
+  it('passes the package destination and explicit localization acknowledgement to native', async () => {
+    const fence = vi.fn(async () => {});
+    const invoke = vi.fn<typeof invokeSavedNativeExport>(async (_root, _args, authorize) => {
+      await authorize();
+      return { success: true, exitCode: 0, diagnostics: [] };
+    });
     expect(
-      isSupersededExportAssessmentError(
-        new Error('Save or resolve all dirty Project and source files before exporting.'),
-      ),
-    ).toBe(true);
-    expect(isSupersededExportAssessmentError(new Error('Disk write failed'))).toBe(false);
-    expect(isSupersededExportAssessmentError(new Error('Invalid native Project source'))).toBe(
-      false,
+      await exportSavedRuntimePackage('/project', '/out.ntpkg', true, fence, invoke),
+    ).toMatchObject({ success: true });
+    expect(invoke).toHaveBeenCalledWith(
+      '/project',
+      ['package', 'export', '--output', '/out.ntpkg', '--allow-localization-warnings'],
+      fence,
     );
+    expect(fence).toHaveBeenCalledOnce();
   });
 
-  it('rejects stale export assessment before compiling from an obsolete revision', async () => {
-    const owner = { prepareCleanExportAdmission: vi.fn(async () => sourceAdmission()) };
-    await expect(
-      prepareNativeEditorExportAssessment(owner, 'session', 2, '/project', 'runtime'),
-    ).rejects.toThrow('Stale native Project export revision.');
-    expect(owner.prepareCleanExportAdmission).toHaveBeenCalledOnce();
-  });
-
-  it('publishes admitted compiled output atomically and never requests TypeScript Project validation', async () => {
-    const root = await mkdtemp(path.join(tmpdir(), 'native-export-test-'));
-    try {
-      const admission = sourceAdmission();
-      const owner = { prepareCleanExportAdmission: vi.fn(async () => admission) };
-      const output = path.join(root, 'game.ntpkg');
-      const test = tools();
-      expect(
-        await exportNativeEditorPackage(owner, 'session', root, output, test.options),
-      ).toMatchObject({
-        success: true,
+  it('passes platform options, uses a private temporary config and forwards progress', async () => {
+    const fence = vi.fn(async () => {});
+    const progress = vi.fn();
+    let config = '';
+    const invoke = vi.fn<typeof invokeSavedNativeExport>(async (root, args, authorize, options) => {
+      expect(root).toBe('/project');
+      expect(args).toEqual(
+        expect.arrayContaining([
+          '--profile',
+          'web',
+          '--template',
+          'web@release',
+          '--check',
+          '--force',
+          '--allow-localization-warnings',
+        ]),
+      );
+      config = args[args.indexOf('--config') + 1]!;
+      expect(JSON.parse(await readFile(config, 'utf8'))).toEqual({
+        format: 'noveltea.editor-export-local-state',
+        toolchains: { javaHome: '/jdk' },
       });
-      expect(await readFile(output, 'utf8')).toBe('native compiled output');
-      expect(test.prepare).toHaveBeenCalledWith(
-        expect.objectContaining({
-          project: admission.project,
-          admittedAuthoringDiagnostics: [],
-          admittedRuntimeAssetReferences: ['included'],
-          intent: 'runtime-package-export',
-        }),
-      );
-      expect(test.prepare.mock.calls[0]?.[0].profile.outputPath).toBe('');
-      expect(owner.prepareCleanExportAdmission).toHaveBeenCalledTimes(3);
-      expect((await readdir(root)).filter((file) => file.startsWith('.noveltea-package-'))).toEqual(
-        [],
-      );
-    } finally {
-      await rm(root, { recursive: true, force: true });
-    }
+      await authorize();
+      options?.onProgress?.('packaging', 'Packaging');
+      return { success: true, exitCode: 0, diagnostics: [] };
+    });
+    const result = await exportSavedPlatform(
+      'session',
+      '/project',
+      {
+        expectedRevision: 4,
+        operationId: 'check',
+        profileId: 'web',
+        outputDirectory: '/output',
+        templateToken: 'web/release',
+        checkOnly: true,
+        force: true,
+        allowLocalizationWarnings: true,
+        localState: { javaHome: '/jdk' },
+      },
+      async () => fence,
+      progress,
+      invoke,
+    );
+    expect(result).toMatchObject({ success: true, operationId: 'check' });
+    expect(progress).toHaveBeenCalledWith({
+      operationId: 'check',
+      stage: 'finalizing',
+      message: 'Packaging',
+    });
+    await expect(stat(config)).rejects.toMatchObject({ code: 'ENOENT' });
   });
 
-  it('does not overwrite the last good archive when sources drift during publication', async () => {
-    const root = await mkdtemp(path.join(tmpdir(), 'native-export-drift-'));
-    try {
-      const admission = sourceAdmission();
-      const changed = {
-        ...admission,
-        sourceRevisions: { 'project.yaml': 'sha256:' + 'b'.repeat(64) },
-      };
-      const owner = {
-        prepareCleanExportAdmission: vi
-          .fn()
-          .mockResolvedValueOnce(admission)
-          .mockResolvedValueOnce(admission)
-          .mockResolvedValueOnce(changed),
-      };
-      const output = path.join(root, 'game.ntpkg');
-      await writeFile(output, 'previous successful export');
-      const test = tools();
-      await expect(
-        exportNativeEditorPackage(owner, 'session', root, output, test.options),
-      ).rejects.toThrow(/sources changed/);
-      expect(test.publish).toHaveBeenCalledOnce();
-      expect(await readFile(output, 'utf8')).toBe('previous successful export');
-      expect((await readdir(root)).filter((file) => file.startsWith('.noveltea-package-'))).toEqual(
-        [],
-      );
-    } finally {
-      await rm(root, { recursive: true, force: true });
-    }
-  });
-
-  it('rejects dirty or invalid admission without invoking the downstream compiler or writer', async () => {
-    const root = await mkdtemp(path.join(tmpdir(), 'native-export-block-'));
-    try {
-      const owner = {
-        prepareCleanExportAdmission: vi.fn(async () => {
-          throw new Error('Save or resolve all dirty Project and source files before exporting.');
-        }),
-      };
-      const test = tools();
-      await expect(
-        exportNativeEditorPackage(
-          owner,
-          'session',
-          root,
-          path.join(root, 'game.ntpkg'),
-          test.options,
-        ),
-      ).rejects.toThrow('Save or resolve');
-      expect(test.prepare).not.toHaveBeenCalled();
-      expect(test.publish).not.toHaveBeenCalled();
-    } finally {
-      await rm(root, { recursive: true, force: true });
-    }
+  it('scopes cancellation to the active session and stops before invoking native', async () => {
+    let ready!: () => void;
+    const pending = new Promise<void>((resolve) => {
+      ready = resolve;
+    });
+    const invoke = vi.fn<typeof invokeSavedNativeExport>();
+    const exportPromise = exportSavedPlatform(
+      'session',
+      '/project',
+      {
+        expectedRevision: 3,
+        operationId: 'cancel',
+        profileId: 'web',
+        outputDirectory: '/output',
+      },
+      async () => {
+        await pending;
+        return async () => {};
+      },
+      vi.fn(),
+      invoke,
+    );
+    expect(cancelSavedPlatformExport('other-session', 'cancel')).toEqual({ cancelled: false });
+    expect(cancelSavedPlatformExport('session', 'cancel')).toEqual({ cancelled: true });
+    ready();
+    expect(await exportPromise).toMatchObject({ cancelled: true, success: false });
+    expect(invoke).not.toHaveBeenCalled();
   });
 });

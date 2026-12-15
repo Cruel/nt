@@ -2,6 +2,12 @@
 import { createRequire } from 'node:module';
 import { createInterface } from 'node:readline';
 import { spawnSync } from 'node:child_process';
+import {
+  WORKING_VALIDATION_MAX_REQUEST_BYTES,
+  WORKING_VALIDATION_REQUEST_CONTINUATION,
+  workingValidationOfferSchema,
+  workingValidationRequestParts,
+} from '../../editor/src/shared/working-validation-worker-contract.ts';
 
 const require = createRequire(import.meta.url);
 const native = require(process.argv[2]);
@@ -33,24 +39,34 @@ for await (const command of createInterface({ input: process.stdin })) {
         };
         setLabel('Unsaved concurrent validation');
         try {
-          const p = JSON.parse(native.workingValidationProjection(handle, revision()));
-          const frame = (message) => {
-            const bytes = Buffer.from(JSON.stringify(message));
-            const header = Buffer.alloc(4);
-            header.writeUInt32BE(bytes.length);
-            return Buffer.concat([header, bytes]);
+          const offer = native.workingValidationGeneration(handle, revision(), null);
+          const p = workingValidationOfferSchema.parse({
+            ...JSON.parse(offer.metadata), payload: offer.payload,
+          });
+          if (p.status !== 'ok') throw new Error(offer.metadata);
+          const frame = (parts) => {
+            const chunks = [];
+            for (const [index, bytes] of parts.entries()) {
+              for (let offset = 0; offset < bytes.length;) {
+                const size = Math.min(WORKING_VALIDATION_MAX_REQUEST_BYTES, bytes.length - offset);
+                const end = offset + size;
+                const header = Buffer.alloc(4);
+                header.writeUInt32BE(size + (
+                  end < bytes.length || index + 1 < parts.length
+                    ? WORKING_VALIDATION_REQUEST_CONTINUATION : 0
+                ));
+                chunks.push(header, bytes.subarray(offset, end));
+                offset = end;
+              }
+            }
+            return Buffer.concat(chunks);
           };
+          const control = (message) => frame([Buffer.from(JSON.stringify(message))]);
           const run = spawnSync(cli, ['__editor-native', 'working-validation-worker'], {
             input: Buffer.concat([
-              frame({ protocolVersion: 1, type: 'init', projectRoot: process.argv[3], sessionId: 'interop' }),
-              frame({
-                protocolVersion: 1, type: 'validate', requestId: 'working',
-                baseProjectionId: null, targetProjectionId: p.projectionId,
-                workingRevision: p.workingRevision, semanticValid: p.semanticValid,
-                entrypointConfigured: p.entrypointConfigured,
-                sourceWatchEpoch: p.sourceWatchEpoch, domains: p.domains,
-              }),
-              frame({ protocolVersion: 1, type: 'shutdown' }),
+              control({ protocolVersion: 1, type: 'init', projectRoot: process.argv[3], sessionId: 'interop' }),
+              frame(workingValidationRequestParts('working', p, false)),
+              control({ protocolVersion: 1, type: 'shutdown' }),
             ]),
             maxBuffer: 16 * 1024 * 1024,
             timeout: 30000,

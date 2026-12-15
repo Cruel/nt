@@ -15,12 +15,12 @@ struct ModelClipSections {
 };
 [[nodiscard]] std::optional<ModelClipSections>
 inspect_model_clip(std::span<const std::byte> bytes, std::uint32_t nodes,
-                   std::optional<std::span<const PreparedModelMesh>> meshes = std::nullopt);
+                   const PreparedModel* model = nullptr);
 [[nodiscard]] std::optional<std::vector<ModelMorphTrack>>
 decode_model_morph_tracks(const ModelClipSections& sections);
 [[nodiscard]] std::optional<std::vector<std::vector<ModelMorphTrack>>>
 decode_model_morph_catalog(const PreparedModel& model);
-// Append the mandatory MR1 section to an OZ1 frame (including an empty frame for morph-only clips).
+// Append the mandatory node-scoped MRN section to an OZ1 frame.
 [[nodiscard]] bool append_model_morph_tracks(std::vector<std::byte>& bytes,
                                              std::span<const ModelMorphTrack> tracks);
 [[nodiscard]] std::optional<std::vector<std::byte>>

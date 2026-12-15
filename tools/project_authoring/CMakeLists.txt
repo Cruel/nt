@@ -87,6 +87,8 @@ foreach(artifact IN ITEMS contracts.json operations.hpp project_types.hpp runtim
     endif()
 endforeach()
 file(READ "${NOVELTEA_NATIVE_SCHEMA_DIRECTORY}/contracts.json" contract_json)
+# Native C++ contracts never read the top-level schemas table; drop it to shrink embedded data and cold parse cost.
+string(JSON contract_json REMOVE "${contract_json}" schemas)
 string(LENGTH "${contract_json}" contract_length)
 set(NOVELTEA_NATIVE_CONTRACT_CHUNKS "")
 set(offset 0)
@@ -165,6 +167,17 @@ if(TARGET noveltea_content AND TARGET noveltea_runtime)
         else()
             message(FATAL_ERROR "Native model preparation requires the existing bimg decoder")
         endif()
+        # bimg_decode does not declare its dependency on bimg upstream.
+        # Declare the core provider after the decoder for static archive linkers.
+        if(TARGET bgfx::bimg)
+            target_link_libraries(${target} PRIVATE bgfx::bimg)
+        elseif(TARGET bimg::bimg)
+            target_link_libraries(${target} PRIVATE bimg::bimg)
+        elseif(TARGET bimg)
+            target_link_libraries(${target} PRIVATE bimg)
+        else()
+            message(FATAL_ERROR "Native model preparation requires the existing bimg core")
+        endif()
         noveltea_apply_policy_warnings(${target})
     endfunction()
     noveltea_configure_model_preparation(noveltea_model_preparation ${NOVELTEA_ENABLE_OZZ_ANIMATION})
@@ -174,7 +187,8 @@ if(TARGET noveltea_content AND TARGET noveltea_runtime)
         native_runtime_artifact.cpp
         native_runtime_physical.cpp
         native_runtime_media.cpp
-        native_runtime_materials.cpp)
+        native_runtime_materials.cpp
+        pseudo_localization.cpp)
     target_compile_features(noveltea_native_project_compiler PUBLIC cxx_std_20)
     target_include_directories(noveltea_native_project_compiler PUBLIC
         "${CMAKE_CURRENT_SOURCE_DIR}" PRIVATE
@@ -187,7 +201,7 @@ if(TARGET noveltea_content AND TARGET noveltea_runtime)
                 noveltea_content noveltea_runtime noveltea_script_lua noveltea_presentation)
     noveltea_apply_policy_warnings(noveltea_native_project_compiler)
     add_library(noveltea_focused_preview_preparation STATIC
-        native_focused_preview_preparation.cpp native_focused_room_projection.cpp pseudo_localization.cpp)
+        native_focused_preview_preparation.cpp native_focused_room_projection.cpp)
     target_compile_features(noveltea_focused_preview_preparation PUBLIC cxx_std_20)
     target_compile_definitions(noveltea_focused_preview_preparation PRIVATE
         ${NOVELTEA_NLOHMANN_JSON_COMPILE_DEFINITIONS})
@@ -401,6 +415,10 @@ if(BUILD_TESTING)
     add_test(NAME native_authoring_focused_room_stage_cast COMMAND noveltea-semantic-graph-certify
         --focused-room-stage-cast "${CMAKE_CURRENT_SOURCE_DIR}/../../tests/projects/feature-lab")
     add_test(NAME native_authoring_project_session COMMAND noveltea-project-session-certify "${CMAKE_CURRENT_SOURCE_DIR}/../../tests/projects/feature-lab")
+    add_test(NAME native_authoring_working_generation COMMAND noveltea-project-session-certify
+        --working-generation "${CMAKE_CURRENT_SOURCE_DIR}/../../editor/src/renderer/test/fixtures/project-compiler-cli/minimal-project")
+    add_test(NAME native_authoring_working_generation_feature_lab COMMAND noveltea-project-session-certify
+        --working-generation-feature-lab "${CMAKE_CURRENT_SOURCE_DIR}/../../tests/projects/feature-lab")
     add_test(NAME native_authoring_presentation_edit COMMAND noveltea-project-session-certify
         --presentation-edit "${CMAKE_CURRENT_SOURCE_DIR}/../../tests/projects/feature-lab")
     add_test(NAME native_authoring_single_file_save COMMAND noveltea-project-session-certify

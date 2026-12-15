@@ -304,8 +304,8 @@ The release workflow certifies native Web exports using actual player template a
 only the existing TypeScript exporter: threaded/single-threaded players are exported for both `/` and
 `/nested/game/` using `tests/native_cli/web_release_smoke.py`, their ZIPs and manifests are checked,
 and the `pnpm web:certify-export` Chromium harness must observe the native player's ready marker,
-runtime-package fetch, and loaded license notices. The TypeScript production exporter remains in
-service until its separately scheduled cutover (#551).
+runtime-package fetch, and loaded license notices. The editor and public CLI now use the same
+native platform publication service.
 
 The direct-native publisher reserves a persistent sibling `.noveltea-publication.lock` with an
 exclusive OS-level file lock across recovery, staging, and journal acceptance. Other exporters and
@@ -382,30 +382,45 @@ retain their stable code, canonical path, owner paths, severity, and boundary me
 surface can navigate directly to project settings, the selected profile, editor-wide
 Toolchains/Signing settings, template selection, or output controls.
 
-The renderer prepares one Prepared Runtime Artifact for the current in-memory Project revision and
-sends that exact current-version contract across IPC. Main-process orchestration strictly parses
-every field, verifies profile and source identity against the current Project, checks gameplay
-identity, re-derives the packaged asset inventory from Compiled Project resources plus current asset
-records, and verifies storage/seekability, shader-binary closure, manifest preview, and deterministic
-package options before exposing a distinct verified representation to package writing and staging.
-It rejects stale, malformed, omitted, substituted, or internally inconsistent evidence instead of
-compiling a second hidden runtime revision. This guards normal process coordination mistakes; it is
-not a security proof against a compromised renderer. The headless CLI enters the same preparation
-module through its native shader compiler and Node path adapters.
+The renderer requests export readiness for the active native Project revision and selected profile.
+The retained native validation worker reuses its semantic compilation and assembles a read-only
+runtime assessment using the native profile, localization and resource closure rules. Only compact
+manifest counts, localization closure, source fingerprint and diagnostics cross IPC; neither the
+Project nor a Prepared Runtime Artifact is sent to main for export.
 
-Preparation owns required shader variants, captured input fingerprints, output-integrity checks,
-diagnostic classification, cancellation checkpoints, and detached application of verified output
-metadata. A successful shader compile must return exactly one valid output for every requested
-shader/stage/variant key; missing, duplicate, extra, malformed, or stale output evidence blocks
-preparation. Renderer and native/CLI adapters validate the complete native shader response before it
-enters preparation, then perform the shader compiler and filesystem effects. Play, test playback, and
-preflight intents prohibit those effects. Package writing, template resolution, signing, and target
-staging remain outside preparation.
+Actual Runtime Package and platform exports require clean, saved sources. Main reconciles native
+source observations, checks the session and revision, and invokes the native saved-project export
+service with the selected destination, profile and explicit acknowledgements. The service owns
+compilation, resource and shader verification, packaging, template resolution, signing and
+transactional publication. It requests authorization from the live editor session at the publication
+boundary and rechecks physical source proofs before activation. The editor refuses stale or dirty
+generations; the native transaction preserves previous output on a rejected publication.
 
-After the native package writer succeeds, main hashes the actual package bytes. Staging accepts only
-the matching source fingerprint and package SHA-256 evidence; a caller-supplied readiness boolean is
-not trusted. Platform orchestration then verifies the player template, stages `player.json`, and
-performs the selected target export. Project open does not attempt old-format native import.
+The editor transport is private; standalone CLI commands and package formats are unchanged.
+Platform check-only requests use the native check-only path. The renderer retains only UI
+orchestration, readiness presentation and synchronization of the live editor's identity display.
+The native publisher records the successful identity in the exported Project's dedicated
+sidecar, including the effective Android application ID; the renderer must not update another
+Project after a session handoff. Identity and localization acknowledgements remain independent.
+
+The saved export service reuses a native artifact only when the compiler identity, exact
+saved-source generation, complete projected runtime profile (including localization, shader
+variants and resource closure), and physical package pins match. The canonical runtime cache
+remains independent of the editor's single retained noncanonical platform generation. A
+read-only check may consume matching evidence but never creates or replaces it. A cache miss
+uses the generation-pinned native compiler and physical preparation. Cache publication is best-effort:
+a rejected cache write is reported in native export progress without changing the actual export
+verdict. Cache source proofs recognize equivalent Windows short-name and canonical Project paths
+without accepting linked files or directories below the Project root. Spatial template feature
+resolution consumes that same invocation's compiled wire (or a compatible saved artifact),
+rather than invoking an independent compiler. Working Play leases are
+not accepted as saved-export authority. A private cooperative cancellation marker is checked
+at compilation, preparation and publication checkpoints on every host, including Windows.
+
+The previous TypeScript staging implementation is isolated under
+`editor/src/test-support/legacy-platform-export/` solely for existing independent V3
+release-certification witnesses. Production bundle closure rejects that directory; there is
+no editor or CLI fallback to it.
 
 Templates may carry a precompiled player or a platform build project. Desktop and Web templates
 normally carry precompiled players. Template installation verifies the descriptor and file byte

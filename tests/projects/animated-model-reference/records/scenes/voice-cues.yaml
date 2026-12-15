@@ -1,0 +1,11 @@
+id: voice-cues
+label: Voice RMS Character witness
+data:
+  displayName: Voice RMS Character witness
+  stage: {kind: staged-room, room: character-cues}
+  events:
+    - id: dialogue
+      type: call-dialogue
+      dialogue: voice-cues
+      startBlockId: null
+  terminal: {kind: complete-game}

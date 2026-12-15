@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vite-plus/test';
 import { installedMediaTool } from '../../main/services/media-preparation-service';
-import { createNodeRuntimeArtifactPaths } from '../../main/services/node-runtime-artifact-adapters';
+import { prepareProductionVideoMotion } from '../../test-support/media-qualification/transparent-video-tracer';
 
 describe('runtime video media-tool discovery', () => {
   it('accepts an explicit absolute override without resolving a virtual scriptc executable', async () => {
@@ -16,18 +16,19 @@ describe('runtime video media-tool discovery', () => {
         executable: path.resolve('/private/tools/ffmpeg'),
         bundled: false,
       });
-      const paths = createNodeRuntimeArtifactPaths(() => {
-        throw new Error('CLI executable lookup must be skipped with an explicit FFmpeg override');
-      });
       await expect(
-        paths.prepareOpaqueVideo!(root, {
-          animationId: 'video',
-          motionId: 'colors',
-          assetId: 'source',
-          sourcePath: 'missing.mp4',
-          canvas: { width: 16, height: 16 },
-        }),
-      ).rejects.not.toThrow('CLI executable lookup must be skipped');
+        prepareProductionVideoMotion(
+          root,
+          {
+            animationId: 'video',
+            motionId: 'colors',
+            assetId: 'source',
+            sourcePath: 'missing.mp4',
+            canvas: { width: 16, height: 16 },
+          },
+          installedMediaTool('scriptc'),
+        ),
+      ).rejects.toThrow();
     } finally {
       if (previous === undefined) delete process.env.NOVELTEA_FFMPEG;
       else process.env.NOVELTEA_FFMPEG = previous;
@@ -50,7 +51,6 @@ describe('runtime video media-tool discovery', () => {
       const project = path.join(root, 'project');
       await mkdir(project);
       await writeFile(path.join(project, 'source.mp4'), 'test video data');
-      const paths = createNodeRuntimeArtifactPaths(() => cli);
       const ffmpeg = path.join(
         installation,
         'tools',
@@ -59,13 +59,17 @@ describe('runtime video media-tool discovery', () => {
         process.platform === 'win32' ? 'ffmpeg.exe' : 'ffmpeg',
       );
       await expect(
-        paths.prepareOpaqueVideo!(project, {
-          animationId: 'video',
-          motionId: 'colors',
-          assetId: 'source',
-          sourcePath: 'source.mp4',
-          canvas: { width: 16, height: 16 },
-        }),
+        prepareProductionVideoMotion(
+          project,
+          {
+            animationId: 'video',
+            motionId: 'colors',
+            assetId: 'source',
+            sourcePath: 'source.mp4',
+            canvas: { width: 16, height: 16 },
+          },
+          installedMediaTool(cli),
+        ),
       ).rejects.toThrow(`Cannot execute media tool '${ffmpeg}'`);
     } finally {
       if (previous === undefined) delete process.env.NOVELTEA_FFMPEG;
@@ -90,8 +94,16 @@ describe('runtime video media-tool discovery', () => {
       await mkdir(project);
       await writeFile(path.join(project, 'source.mp4'), 'video');
       const calls: string[] = [];
-      const paths = createNodeRuntimeArtifactPaths(
-        () => cli,
+      const result = await prepareProductionVideoMotion(
+        project,
+        {
+          animationId: 'video',
+          motionId: 'colors',
+          assetId: 'source',
+          sourcePath: 'source.mp4',
+          canvas: { width: 16, height: 16 },
+        },
+        installedMediaTool(cli),
         (executable, args) => {
           calls.push(executable);
           if (args.includes('-version'))
@@ -110,13 +122,6 @@ describe('runtime video media-tool discovery', () => {
           return { stdout: 'frame=1\r\nprogress=end\r\n', stderr: timing };
         },
       );
-      const result = await paths.prepareOpaqueVideo!(project, {
-        animationId: 'video',
-        motionId: 'colors',
-        assetId: 'source',
-        sourcePath: 'source.mp4',
-        canvas: { width: 16, height: 16 },
-      });
       expect(result.frameDurationsMs).toHaveLength(1);
       expect(result.browserVideo.byteSize).toBeGreaterThan(0);
       expect(result.alphaWebp).toBeUndefined();

@@ -1182,6 +1182,7 @@ TEST_CASE("Editor Model picking uses prepared triangles and bounded local geomet
     part.skin_matrices.reset();
     model->meshes[0].morph_targets = {{"shift", 0, PreparedModelBounds{{0, 0, 0}, {2, 0, 0}}}};
     part.morph_weights = {{0, 1}};
+    part.bounds = PreparedModelBounds{{-1, -1, 0}, {3, 1, 0}};
     const SpatialRay morph_only{{1.75f, -.25f, 5}, {0, 0, -1}, .1f, 100};
     REQUIRE(pick_model_draws(world.value(), inputs, morph_only, remaining, {}, &cache).front());
     CHECK(cache.evaluations() == 5);

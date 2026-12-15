@@ -19,7 +19,7 @@ import {
   type TemplateResolveResult,
 } from '../../shared/project-schema/platform-export-contracts';
 import { evaluateTemplateCompatibility } from '../../shared/project-schema/template-compatibility';
-import { runPlatformProcess } from './platform-host-service';
+import { runPlatformProcess } from './platform-process-service';
 
 const run = runPlatformProcess;
 const descriptorFile = 'template.json';

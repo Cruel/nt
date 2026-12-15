@@ -154,6 +154,7 @@ interface NovelTeaElectronApiContract {
     fullStages?: boolean,
     projectionRevision?: number,
     knownDiagnosticsId?: string,
+    includePrediction?: boolean,
   ): Promise<import('./editor-tooling').NativeProjectValidationResponse>;
   onNativeProjectValidation(
     callback: (result: import('./editor-tooling').NativeProjectValidationResponse) => void,
@@ -193,6 +194,7 @@ interface NovelTeaElectronApiContract {
     shaderVariant: import('./shader-variants').ShaderVariant,
     previewLocale?: string | null,
   ): Promise<import('./editor-runtime-cache').EditorPreviewRuntimePreparationResult>;
+  nativeProjectReleaseRuntime(projectSessionId: string, artifactHandle: string): Promise<boolean>;
   nativeProjectPrepareFocusedWorking(
     projectSessionId: string,
     expectedRevision: number,
@@ -222,12 +224,15 @@ interface NovelTeaElectronApiContract {
     projectSessionId: string,
     expectedRevision: number,
     testId: string,
-  ): Promise<import('./project-schema/test-playback-projection').TestRunReadiness>;
+  ): Promise<import('./project-schema/test-run-readiness').TestRunReadiness>;
   nativeProjectRunTest(
     projectSessionId: string,
     expectedRevision: number,
     testId: string,
   ): Promise<import('./editor-tooling').PlaybackReportResponse>;
+  onNativeProjectTestProgress(
+    callback: (event: import('./editor-tooling').NativeTestProgress) => void,
+  ): () => void;
   nativeProjectRunSuite(
     projectSessionId: string,
     expectedRevision: number,
@@ -237,62 +242,21 @@ interface NovelTeaElectronApiContract {
     expectedRevision: number,
     mode: 'runtime' | 'platform',
     profileId?: string,
-  ): Promise<
-    | import('./runtime-artifact-preparation').PrepareRuntimeArtifactResult
-    | { status: 'needs-save'; dirtyOwners: string[] }
-    | { status: 'superseded' }
-  >;
+  ): Promise<import('./native-export-assessment').NativeExportAssessmentResult>;
   nativeProjectExportPackage(
     projectSessionId: string,
     expectedRevision: number,
     outputPath: string,
+    allowLocalizationWarnings: boolean,
   ): Promise<PackageExportResponse>;
   validateProject(
     projectSessionId: string,
     project: unknown,
     authority: EditorValidationAuthority,
   ): Promise<ValidationResponse>;
-  listPlaybackTests(project: unknown): Promise<TestListResponse>;
-  prepareEditorRuntime(
-    projectSessionId: string,
-    project: unknown,
-    recoveryFingerprint: unknown,
-    shaderVariant: import('./shader-variants').ShaderVariant,
-  ): Promise<import('./editor-runtime-cache').EditorRuntimePreparationResult>;
-  runPlaybackTest(
-    projectSessionId: string | null,
-    project: unknown,
-    testId: string,
-    recoveryFingerprint?: unknown,
-  ): Promise<PlaybackReportResponse>;
-  runPlaybackSuite(
-    projectSessionId: string | null,
-    project: unknown,
-    recoveryFingerprint?: unknown,
-  ): Promise<PlaybackReportResponse>;
-  runPlaybackSpec(project: unknown, spec: unknown): Promise<PlaybackReportResponse>;
-  runUiPlaybackSpec(
-    projectSessionId: string | null,
-    project: unknown,
-    spec: unknown,
-    shaderMaterialMetadata: unknown,
-  ): Promise<PlaybackReportResponse>;
-  exportPackage(
-    projectSessionId: string,
-    project: unknown,
-    outputPath: string,
-    options: import('./project-schema/prepared-runtime-artifact').PreparedRuntimePackageOptions,
-  ): Promise<PackageExportResponse>;
-  stagePlatformExport(
-    projectSessionId: string,
-    request: import('./project-schema/platform-export-contracts').PlatformStageRequest,
-  ): Promise<import('./project-schema/platform-export-contracts').PlatformStageResult>;
   exportProjectToPlatform(
     projectSessionId: string,
-    request: Omit<
-      import('./project-schema/platform-export-contracts').ProjectPlatformExportRequest,
-      'projectPath' | 'projectRoot'
-    >,
+    request: import('./project-schema/platform-export-contracts').NativeProjectPlatformExportRequest,
   ): Promise<import('./project-schema/platform-export-contracts').PlatformStageResult>;
   onPlatformExportProgress(
     callback: (
@@ -339,10 +303,6 @@ interface NovelTeaElectronApiContract {
     projectSessionId: string,
     request: import('./prepared-media').VideoSourceTimingRequest,
   ): Promise<import('./prepared-media').VideoSourceTimingResult>;
-  prepareOpaqueVideo(
-    projectSessionId: string,
-    request: import('./prepared-media').OpaqueVideoPreparationRequest,
-  ): Promise<import('./prepared-media').OpaqueVideoPreparationResult>;
   saveProjectContent(
     projectSessionId: string,
     request: import('./editor-tooling').ProjectContentSaveRequest,
@@ -573,10 +533,8 @@ import type {
   SaveProjectEditorMetadataResponse,
   PackageExportResponse,
   PackagePreviewResponse,
-  PlaybackReportResponse,
   SaveProjectResponse,
   ShaderCompileOptions,
   ShaderCompileResponse,
-  TestListResponse,
   ValidationResponse,
 } from './editor-tooling';

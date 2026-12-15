@@ -1,0 +1,12 @@
+id: six-axis
+label: Six-axis animated Model witness
+data:
+  displayName: Six-axis animated Model witness
+  stages:
+    - {slotId: witness, stage: six-axis}
+  features:
+    - {id: tracked-joint, label: Tracked joint, traits: [], localProperties: [], defaultProperties: [], inventories: []}
+  exits:
+    - {id: rest, label: Rest, direction: west, target: rest}
+    - {id: character, label: Characters, direction: east, target: character-3d}
+    - {id: morph-transition, label: Incoming morph revision, direction: north, target: morph-transition, transition: {kind: material, durationMs: 1000, color: null, skippable: true, material: dissolve}}

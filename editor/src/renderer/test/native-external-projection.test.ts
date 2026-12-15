@@ -93,6 +93,37 @@ describe('native editor external projection (#509)', () => {
     expect(projection.recovery.saveUnitsById['project:settings']).toBeUndefined();
     expect((projection.saved as typeof original).rooms.hall).toEqual(baseRoom);
   });
+  it('preserves native normalized manifest references and defaults on Save and reconciliation', () => {
+    const acknowledged = result(baseRoom, baseRoom);
+    acknowledged.affectedRecords = ['project'];
+    const manifest = {
+      project: { ...original.project, name: 'Saved title' },
+      bootstrapModule: original.bootstrapModule.$ref.id,
+      settings: {},
+    };
+    const normalized = {
+      ...manifest,
+      bootstrapModule: original.bootstrapModule,
+      settings: original.settings,
+    };
+    acknowledged.snapshot.source = manifest;
+    acknowledged.snapshot.baseline = manifest;
+    acknowledged.snapshot.normalized = normalized;
+    acknowledged.snapshot.normalizedBaseline = normalized;
+    acknowledged.snapshot.dirty = false;
+    const projection = projectNativeExternalResult({
+      saved: original as JsonValue,
+      working: original as JsonValue,
+      recovery: { sequence: 0, saveUnitsById: {} },
+      result: acknowledged,
+    });
+    for (const document of [projection.working, projection.saved] as (typeof original)[]) {
+      expect(document.project.name).toBe('Saved title');
+      expect(document.bootstrapModule).toEqual(original.bootstrapModule);
+      expect(document.settings).toEqual(original.settings);
+      expect(document.rooms.hall).toEqual(baseRoom);
+    }
+  });
   it('keeps native Room records effective after a clean watcher reconciliation', () => {
     const sparseRoom = {
       ...baseRoom,

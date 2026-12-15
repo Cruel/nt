@@ -394,7 +394,7 @@ bool valid_model(const PreparedModel& model)
     if (model.clips.size() > model_limits::clips)
         return false;
     for (const auto& clip : model.clips)
-        if (!inspect_model_clip(clip, model.nodes.size(), std::span(model.meshes)))
+        if (!inspect_model_clip(clip, model.nodes.size(), &model))
             return false;
     std::size_t vertices = 0, indices = 0, slots = 0, deltas = 0;
     std::size_t raster_bytes = model_decoded_image_bytes;
@@ -954,7 +954,7 @@ DiagnosticResult<PreparedModel> decode_prepared_model(std::span<const std::byte>
     const auto clips = reader.count(4, model_limits::clips);
     for (size_t i = 0; i < clips && reader.ok; ++i) {
         auto clip = reader.blob(model_limits::source_bytes);
-        if (!reader.ok || !inspect_model_clip(clip, model.nodes.size(), std::span(model.meshes)))
+        if (!reader.ok || !inspect_model_clip(clip, model.nodes.size(), &model))
             return Output::failure(malformed("Malformed or missing Model clip data."));
         model.clips.emplace_back(clip.begin(), clip.end());
     }

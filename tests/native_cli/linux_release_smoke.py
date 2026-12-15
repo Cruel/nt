@@ -18,38 +18,23 @@ import tempfile
 import time
 import zlib
 
+from release_player_smoke import launch_player, smoke_receipt_path, write_smoke_receipt
+
 
 cli, archive, repository = (Path(p).resolve() for p in sys.argv[1:4])
 evidence_path = Path(sys.argv[4]).resolve() if len(sys.argv) > 4 else None
+receipt_path = smoke_receipt_path()
 
 
-def pixel():
+def pixel(size=1):
     def chunk(kind, body):
         return (struct.pack('>I', len(body)) + kind + body +
                 struct.pack('>I', zlib.crc32(kind + body)))
 
-    raw = b'\x00\x23\x33\x99\xff'
+    raw = (b'\x00' + b'\x23\x33\x99\xff' * size) * size
     return (b'\x89PNG\r\n\x1a\n' +
-            chunk(b'IHDR', struct.pack('>IIBBBBB', 1, 1, 8, 6, 0, 0, 0)) +
+            chunk(b'IHDR', struct.pack('>IIBBBBB', size, size, 8, 6, 0, 0, 0)) +
             chunk(b'IDAT', zlib.compress(raw)) + chunk(b'IEND', b''))
-
-
-def launch(path, cwd, environment):
-    proc = subprocess.Popen([str(path)], cwd=cwd, env=environment,
-                            stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
-    try:
-        time.sleep(5)
-        if proc.poll() is not None:
-            assert proc.returncode == 0, (path, proc.returncode, proc.stderr.read())
-    finally:
-        if proc.poll() is None:
-            proc.terminate()
-            try:
-                proc.wait(timeout=10)
-            except subprocess.TimeoutExpired:
-                proc.kill()
-                proc.wait(timeout=10)
-    return proc.returncode
 
 
 @contextmanager
@@ -90,7 +75,7 @@ with isolated_release_fixture() as root:
     for name in ('app-icon', 'backdrop', 'backdrop-fr'):
         image = project / 'assets/images' / f'{name}.png'
         image.parent.mkdir(parents=True, exist_ok=True)
-        image.write_bytes(pixel())
+        image.write_bytes(pixel(1024 if name == 'app-icon' else 1))
     for name in ('body', 'alternate'):
         font = project / 'assets/fonts' / f'{name}.ttf'
         font.parent.mkdir(parents=True, exist_ok=True)
@@ -111,6 +96,7 @@ with isolated_release_fixture() as root:
     assert descriptor['platform'] == 'linux' and descriptor['architecture'] == 'x64'
     original = (project / 'project.yaml').read_text()
     original = original.replace('id: canonical-web', 'id: canonical-linux')
+    original = original.replace('includeDebugSymbols: false', 'includeDebugSymbols: true')
     original = original.replace('buildFlavor: debug',
                                 'buildFlavor: ' + descriptor['buildFlavor'] +
                                 '\n      playerVariant: ' + descriptor['playerVariant'])
@@ -142,7 +128,7 @@ with isolated_release_fixture() as root:
         return data
 
     token = invoke('platform', 'template', 'install', archive)['id']
-    output = root / 'export'
+    output = root / 'Exported Game 茶'
     args = ('--project', project, 'platform', 'export', '--profile', 'canonical-linux',
             '--template', token, '--output', output,
             '--allow-untrusted-template', '--allow-localization-warnings')
@@ -155,7 +141,11 @@ with isolated_release_fixture() as root:
     assert (output / 'bin/game.ntpkg').is_file()
     assert (output / 'bin/player.json').is_file()
     assert len(list((output / 'share/icons/hicolor').glob('*/apps/*.png'))) >= 4
-    assert list((output / 'share/applications').glob('*.desktop'))
+    desktop = output / 'share/applications/org.noveltea.platformexportacceptance.desktop'
+    desktop_text = desktop.read_text(encoding='utf-8')
+    assert 'X-NovelTea-ApplicationId=org.noveltea.platformexportacceptance' in desktop_text
+    assert 'X-NovelTea-SaveNamespace=org.noveltea.platformexportacceptance' in desktop_text
+    assert Path(published['symbolArchivePath']).is_file()
     metadata = json.loads((output / 'LINUX_METADATA.json').read_text())
     elf = output / metadata['player']
     assert elf.read_bytes()[:5] == b'\x7fELF\x02' and elf.stat().st_mode & 0o111
@@ -176,9 +166,10 @@ with isolated_release_fixture() as root:
                         '--archive', str(archive), '--export', str(output),
                         '--project', str(project), '--evidence', canonical_evidence], check=True)
 
-    unrelated = root / 'unrelated-working-directory'
+    unrelated = root / 'Unrelated working directory'
     unrelated.mkdir()
-    directory_exit = launch(launcher, unrelated, environment)
+    environment['XDG_DATA_HOME'] = str(root / 'player-data')
+    directory_exit = launch_player(launcher, unrelated, environment)
     image_exit = None
     appimage_readback = False
     tool = environment.get('NOVELTEA_LINUX_APPIMAGE_TOOL')
@@ -189,7 +180,8 @@ with isolated_release_fixture() as root:
         image = Path(str(output) + '.AppImage')
         assert published_image['success'] and image.stat().st_mode & 0o111
         assert image.read_bytes()[:4] == b'\x7fELF'
-        image_exit = launch(image, unrelated, environment)
+        assert Path(published_image['symbolArchivePath']).is_file()
+        image_exit = launch_player(image, unrelated, environment)
         extracted = root / 'appimage-readback'
         extracted.mkdir()
         extraction = subprocess.run([str(image), '--appimage-extract'], cwd=extracted,
@@ -202,6 +194,18 @@ with isolated_release_fixture() as root:
             assert (appdir / item['path']).read_bytes() == (
                 output / item['path']).read_bytes()
         appimage_readback = True
+    if receipt_path:
+        # Never credit X11/Wayland or AppImage from an implicit driver or a
+        # portable-only developer run. Both CI lanes require real AppImage boot.
+        driver = environment.get('SDL_VIDEODRIVER')
+        assert driver in ('x11', 'wayland'), 'Explicit SDL video driver required for release evidence'
+        assert appimage_readback, 'Release smoke requires an actual AppImage'
+        checks = (['linux-wayland-launch'] if driver == 'wayland' else
+                  ['linux-native-launch', 'linux-x11-launch',
+                   'linux-desktop-integration', 'linux-appimage-launch'])
+        write_smoke_receipt(receipt_path, 'linux', checks,
+                            f'Native CLI finalized portable and AppImage players reached the gameplay loop under {driver}, from Unicode/space paths and unrelated CWD.',
+                            'tests/native_cli/linux_release_smoke.py')
     if evidence_path:
         evidence_path.parent.mkdir(parents=True, exist_ok=True)
         evidence_path.write_text(json.dumps({

@@ -558,14 +558,6 @@ StagePresentationBackend::prepare(std::shared_ptr<const core::StageSnapshot> sna
     // Multiple occurrences of the same resolved authored definition share compiled
     // data, with separate evaluator storage and clocks.
     std::multimap<core::MotionTrackId, const RealizedStageFrame::AmbientMotion*> prepared_tracks;
-#if NOVELTEA_ENABLE_MODEL_3D
-    // Reuse bounds for repeated occurrences within the candidate. Transparent
-    // primitives in one mesh can be separated in depth, so the mesh-wide
-    // AABB is not a valid per-draw sorting key.
-    std::map<const assets::ModelAsset*,
-             std::map<std::uint32_t, std::vector<core::PreparedModelBounds>>>
-        primitive_bounds;
-#endif
     for (const auto& stage : candidate->snapshot->stages) {
         for (const auto& node : stage.nodes) {
             for (std::size_t i = 0; i < node.attachments.size(); ++i) {
@@ -607,8 +599,7 @@ StagePresentationBackend::prepare(std::shared_ptr<const core::StageSnapshot> sna
                         core::prepared_model_morph_defaults(asset.model, model->occurrence);
                     if (!defaults)
                         return failure<std::shared_ptr<RealizedStageFrame>>(
-                            "model.morph_defaults_conflict",
-                            "Invalid or conflicting Model morph defaults.");
+                            "model.morph_defaults_invalid", "Invalid Model morph defaults.");
                     inputs->morph_defaults = *defaults;
                     if (model->character) {
                         auto initial = core::initial_character_model_playback(*model);
@@ -645,14 +636,38 @@ StagePresentationBackend::prepare(std::shared_ptr<const core::StageSnapshot> sna
                                 old_input->second->model.get() == &asset.model) {
                                 character.playback = old->second.playback;
                                 character.sampled_at = old->second.sampled_at;
+                                core::ModelPlaybackSampleSource source{
+                                    asset.model, old_input->second->evaluator, asset.morph_tracks,
+                                    old_input->second->morph_defaults};
+                                std::optional<core::CharacterModelPresentation> displayed;
+                                const auto capture_displayed = [&]() {
+                                    if (!displayed)
+                                        displayed = displayed_character_model_semantics(
+                                            source, old->second, old->second.playback);
+                                    return displayed.has_value();
+                                };
+                                source.capture_layer = [&](std::uint8_t layer)
+                                    -> std::optional<core::ModelComposedChannels> {
+                                    if (!capture_displayed())
+                                        return std::nullopt;
+                                    const std::array<core::ModelPoseCompositionStep, 5> steps{
+                                        core::ModelPoseLayerStep{1}, displayed->pose,
+                                        core::ModelPoseLayerStep{2}, displayed->expression,
+                                        core::ModelPoseLayerStep{3}};
+                                    return old->second.playback.compose_steps(
+                                        source, std::span(steps).first(2 * layer - 1), true);
+                                };
                                 if (old->second.semantic.expression ==
                                     character.semantic.expression) {
                                     character.expression_from = old->second.expression_from;
                                     character.expression_fade_elapsed =
                                         old->second.expression_fade_elapsed;
                                 } else if (character.semantic.expression_fade_ms) {
-                                    character.expression_from =
-                                        old->second.semantic.expression.morphs;
+                                    if (!capture_displayed())
+                                        return failure<std::shared_ptr<RealizedStageFrame>>(
+                                            "model.character_pose_invalid",
+                                            "Unable to sample outgoing Character Model semantics.");
+                                    character.expression_from = displayed->expression.morphs;
                                 }
                                 if (old->second.semantic.blink == character.semantic.blink &&
                                     old->second.semantic.speaking == character.semantic.speaking) {
@@ -663,9 +678,6 @@ StagePresentationBackend::prepare(std::shared_ptr<const core::StageSnapshot> sna
                                         old->second.automatic_sampled_at;
                                 }
                                 const auto catalog = model->effective_playback_catalog();
-                                const core::ModelPlaybackSampleSource source{
-                                    asset.model, inputs->evaluator, asset.morph_tracks,
-                                    inputs->morph_defaults};
                                 for (std::uint8_t layer = 1; layer <= 3; ++layer) {
                                     const auto before =
                                         std::ranges::find(old->second.semantic.clips, layer,
@@ -673,11 +685,20 @@ StagePresentationBackend::prepare(std::shared_ptr<const core::StageSnapshot> sna
                                     const auto after =
                                         std::ranges::find(character.semantic.clips, layer,
                                                           &core::ModelClipRequest::layer);
+                                    const auto fade = layer == 1 ? character.semantic.pose_fade_ms
+                                                      : layer == 3
+                                                          ? character.semantic.expression_fade_ms
+                                                          : 0;
                                     if (after == character.semantic.clips.end()) {
                                         if (before != old->second.semantic.clips.end())
                                             if (const auto entry = character.playback.find_clip(
-                                                    before->clip, layer))
-                                                (void)character.playback.stop(*entry);
+                                                    before->clip, layer);
+                                                entry &&
+                                                !character.playback.fade_out(*entry, fade, &source))
+                                                return failure<std::shared_ptr<RealizedStageFrame>>(
+                                                    "model.fade_source_unavailable",
+                                                    "Unable to fade outgoing Character Model "
+                                                    "clip.");
                                     } else if (before == old->second.semantic.clips.end() ||
                                                *before != *after ||
                                                (layer == 1 && old->second.semantic.pose_id !=
@@ -687,10 +708,6 @@ StagePresentationBackend::prepare(std::shared_ptr<const core::StageSnapshot> sna
                                                (layer == 3 &&
                                                 old->second.semantic.expression_id !=
                                                     character.semantic.expression_id)) {
-                                        const auto fade =
-                                            layer == 1   ? character.semantic.pose_fade_ms
-                                            : layer == 3 ? character.semantic.expression_fade_ms
-                                                         : 0;
                                         auto played = character.playback.play(
                                             catalog, *after, true, static_cast<std::uint32_t>(fade),
                                             &source);
@@ -717,7 +734,13 @@ StagePresentationBackend::prepare(std::shared_ptr<const core::StageSnapshot> sna
                                 "model.pose_invalid",
                                 "Model playback pose could not be evaluated.");
                     } else if (m_focused_replacement && !node.transient &&
-                               (!model->initial_clips.empty() || m_model_preview_fades)) {
+                               (!model->initial_clips.empty() ||
+                                (m_model_preview_fades &&
+                                 (!m_model_preview_fades->target ||
+                                  *m_model_preview_fades->target == node.key.address)))) {
+                        const bool audition = m_model_preview_fades &&
+                                              (!m_model_preview_fades->target ||
+                                               *m_model_preview_fades->target == node.key.address);
                         core::ModelPlayback initial;
                         const auto catalog = model->effective_playback_catalog();
                         for (const auto& request : model->initial_clips) {
@@ -730,7 +753,7 @@ StagePresentationBackend::prepare(std::shared_ptr<const core::StageSnapshot> sna
                                 "model.pose_invalid", "Initial preview Model pose is unavailable.");
                         RealizedStageFrame::FocusedModelPlayback preview{
                             node.key, std::move(initial), std::nullopt, std::nullopt};
-                        if (m_model_preview_fades) {
+                        if (audition) {
                             preview.audition_initial = preview.base;
                             preview.audition_selection = model->occurrence;
                         }
@@ -790,11 +813,13 @@ StagePresentationBackend::prepare(std::shared_ptr<const core::StageSnapshot> sna
                                             retained.insert(existing_entry->first);
                                             continue;
                                         }
-                                        const auto fade = m_model_preview_fades->find(
+                                        const auto fade = m_model_preview_fades->layers.find(
                                             {request.layer, request.clip});
                                         auto started = playback.play(
                                             catalog, request, true,
-                                            fade == m_model_preview_fades->end() ? 0 : fade->second,
+                                            fade == m_model_preview_fades->layers.end()
+                                                ? 0
+                                                : fade->second,
                                             &source);
                                         if (!started)
                                             return Result::failure({started.error()});
@@ -837,26 +862,12 @@ StagePresentationBackend::prepare(std::shared_ptr<const core::StageSnapshot> sna
                         if (!mesh)
                             continue;
                         const auto& primitives = asset.model.meshes[*mesh].primitives;
-                        auto& bounds = primitive_bounds[&asset][*mesh];
-                        if (bounds.empty()) {
-                            bounds.reserve(primitives.size());
-                            for (const auto& primitive : primitives) {
-                                if (primitive.vertices.empty())
-                                    return failure<std::shared_ptr<RealizedStageFrame>>(
-                                        "model.pose_invalid", "Model primitive has no vertices.");
-                                const auto& first = primitive.vertices.front().position;
-                                core::PreparedModelBounds box{first, first};
-                                for (const auto& vertex : primitive.vertices)
-                                    for (std::size_t axis = 0; axis < 3; ++axis) {
-                                        box.min[axis] =
-                                            std::min(box.min[axis], vertex.position[axis]);
-                                        box.max[axis] =
-                                            std::max(box.max[axis], vertex.position[axis]);
-                                    }
-                                bounds.push_back(box);
-                            }
-                        }
                         for (std::size_t j = 0; j < primitives.size(); ++j) {
+                            const auto& bounds = asset.buffers[*mesh][j].bounds;
+                            if (!bounds)
+                                return failure<std::shared_ptr<RealizedStageFrame>>(
+                                    "model.pose_invalid",
+                                    "Missing immutable Model primitive bounds.");
                             const auto material = primitives[j].material;
                             const auto override = material
                                                       ? resource.value().overrides.find(*material)
@@ -877,8 +888,11 @@ StagePresentationBackend::prepare(std::shared_ptr<const core::StageSnapshot> sna
                                             definition->shader.string() == "preset-engine-3d-unlit";
                                 }
                             }
-                            parts->push_back(
-                                {sample.node, *mesh, j, sample.world, bounds[j], blend, unlit});
+                            auto& part = parts->emplace_back(core::WorldModelPrimitive{
+                                sample.node, *mesh, j, sample.world, bounds->rest, blend, unlit});
+                            part.primitive_bounds =
+                                std::shared_ptr<const core::PreparedModelPrimitiveBounds>(pin,
+                                                                                          &*bounds);
                         }
                     }
                     candidate->ambient_samples.eval.models.emplace(node.occurrence,
@@ -1854,7 +1868,7 @@ core::Result<std::unique_ptr<StagePresentationBackend>, core::Diagnostics>
 StagePresentationBackend::prepare_replacement(
     SpriteResourceResolver& resources, const core::RuntimePresentationSnapshot& snapshot,
     Size viewport, const Admission& admit, std::optional<std::uint64_t> sample_time_ms,
-    std::optional<core::ModelPreviewFadePolicy> model_preview_fades,
+    std::optional<core::FocusedModelPreviewFadePolicy> model_preview_fades,
     std::optional<FocusedCharacterAudition> character_audition)
 {
     using Result = core::Result<std::unique_ptr<StagePresentationBackend>, core::Diagnostics>;

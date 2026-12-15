@@ -128,7 +128,7 @@ TEST_CASE("Prepared Model deformation geometry round trips and expands joint env
     CHECK_FALSE(encode_prepared_model(broken));
 }
 
-TEST_CASE("Prepared Model scalar morph clips validate exact framing and mesh target bounds",
+TEST_CASE("Prepared Model scalar morph clips validate exact framing and node target bounds",
           "[model]")
 {
     auto model = triangle_model();
@@ -139,7 +139,7 @@ TEST_CASE("Prepared Model scalar morph clips validate exact framing and mesh tar
         {0, 1, ModelMorphInterpolation::CubicSpline, {{0, 0, 0, 2}, {1, 1, -2, 0}}}};
     const auto clip = encode_morph_only_model_clip(model.nodes.size(), tracks);
     REQUIRE(clip);
-    const auto sections = inspect_model_clip(*clip, model.nodes.size(), std::span(model.meshes));
+    const auto sections = inspect_model_clip(*clip, model.nodes.size(), &model);
     REQUIRE(sections);
     CHECK(sections->animation.empty());
     CHECK(sections->duration == 1);
@@ -165,19 +165,22 @@ TEST_CASE("Prepared Model scalar morph clips validate exact framing and mesh tar
     CHECK_FALSE(encode_morph_only_model_clip(model.nodes.size(), duplicate));
 }
 
-TEST_CASE("Prepared morph defaults honor node overrides and the mesh channel contract", "[model]")
+TEST_CASE("Prepared morph defaults are independent for nodes sharing immutable geometry", "[model]")
 {
     auto model = triangle_model();
     model.meshes[0].morph_targets = {{"blink", .5f}};
     model.meshes[0].primitives[0].morph_deltas.resize(1);
     model.nodes[1].morph_weights = {.25f};
     CHECK(prepared_model_morph_defaults(model, {.scene = 0}).value().at({0, 0}) == .5f);
-    CHECK(prepared_model_morph_defaults(model, {.scene = 1}).value().at({0, 0}) == .25f);
+    CHECK(prepared_model_morph_defaults(model, {.scene = 1}).value().at({1, 0}) == .25f);
     model.scenes.push_back({"both", {0, 1}});
-    CHECK_FALSE(prepared_model_morph_defaults(model, {.scene = 2}));
+    const auto defaults = prepared_model_morph_defaults(model, {.scene = 2});
+    REQUIRE(defaults);
+    CHECK(*defaults == ModelMorphPose{{{0, 0}, .5f}, {{1, 0}, .25f}});
     model.nodes[0].morph_weights = {8};
     model.nodes[1].morph_weights = {5};
     CHECK(prepared_model_morph_defaults(model, {.scene = 2}).value().at({0, 0}) == 4);
+    CHECK(prepared_model_morph_defaults(model, {.scene = 2}).value().at({1, 0}) == 4);
 }
 
 TEST_CASE("Prepared Model V1 preserves PBR texture channels and tangent handedness", "[model]")

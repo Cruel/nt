@@ -1330,8 +1330,9 @@ TEST_CASE("Character Gesture animates admitted layers and emits each cue exactly
         id<CharacterGestureCueId>("impact"), 25, id<CharacterGestureEventId>("impact")};
     const auto audio_cue = compiled::CharacterAudioGestureCue{
         id<CharacterGestureCueId>("slam-sfx"), 75, id<AssetId>("slam-audio"), 1.0, 0.0};
-    REQUIRE(transitions.realize(stage_delivery(
-        targeted_delivery(60, gesture_operation(60, key, {presentation_cue, audio_cue})))));
+    auto gesture = gesture_operation(60, key, {presentation_cue, audio_cue});
+    gesture.audio_owner = SessionPresentationOwner{PresentationSessionId::from_number(1)};
+    REQUIRE(transitions.realize(stage_delivery(targeted_delivery(60, gesture))));
     (void)transitions.take_acknowledgements();
 
     RuntimeClockUpdate clocks;
@@ -1353,6 +1354,7 @@ TEST_CASE("Character Gesture animates admitted layers and emits each cue exactly
     REQUIRE(cues.size() == 1);
     CHECK(cues.front().cue == audio_cue.id);
     CHECK(std::holds_alternative<compiled::CharacterAudioGestureCue>(cues.front().payload));
+    CHECK(cues.front().audio_owner == gesture.audio_owner);
     CHECK(transitions.take_gesture_cues().empty());
     CHECK(!transitions.has_targeted_operations());
 }

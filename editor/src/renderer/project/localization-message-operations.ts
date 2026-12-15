@@ -3,13 +3,13 @@ import {
   localizationMessageWorkflowView,
   localizationMessageWorkflowViews,
 } from '../../shared/authoring-localization-workflow';
-import { collectManagedLuaLocalizationSources } from '../../shared/authoring-lua-localization-lowering';
+import { collectManagedLuaLocalizationSources } from '../../shared/managed-lua-localization-sources';
 import {
   namedMessageUsageDetails,
   namedMessageUsages,
   type NamedMessageUsage,
 } from '../../shared/authoring-named-message-usages';
-import { collectRmlLocalizationSources } from '../../shared/authoring-rml-localization-lowering';
+import { collectRmlLocalizationSources } from '../../shared/managed-rml-localization-sources';
 import { analyzeManagedLuaLocalization } from '../../shared/authoring-source-downstream';
 import { structuredMessageById } from '../../shared/authoring-structured-messages';
 import { buildJsonPointer } from '../../shared/json-pointer';

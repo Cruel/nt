@@ -186,7 +186,7 @@ Editor:
 ```text
 editor/src/shared/project-schema/authoring-variables.ts
 editor/src/shared/project-schema/authoring-properties.ts
-editor/src/shared/authoring-compiler-shared-lowering.ts
+tools/project_authoring/native_authoring_shared.cpp
 editor/src/renderer/editors/variables/VariablesEditor.tsx
 editor/src/renderer/components/properties/PropertyManager.tsx
 editor/src/renderer/components/properties/PropertyTable.tsx

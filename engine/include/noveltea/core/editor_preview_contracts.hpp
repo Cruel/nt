@@ -1,6 +1,7 @@
 #pragma once
 
 #include "noveltea/core/compiled_project.hpp"
+#include "noveltea/core/focused_model_preview.hpp"
 #include "noveltea/core/layout_scale_policy.hpp"
 #include "noveltea/core/spatial_stage.hpp"
 #include "noveltea/core/stage_controller_resources.hpp"
@@ -341,6 +342,7 @@ struct TypedFocusedCharacterVisual {
     std::optional<std::string> idle_id;
     std::vector<Layer> layers;
     std::optional<Idle> idle;
+    bool model_3d = false;
 };
 
 struct TypedFocusedRoomWorldDefinition {
@@ -550,6 +552,9 @@ struct TypedEditorRoomPreviewDocument {
     // One-shot Room authority: a bounded compiled initial world. Interactive
     // Room Edit still uses the ordinary authored preview projection above.
     std::shared_ptr<const CompiledProject> static_project;
+    // Bounded presentation definitions only; not executable Project authority.
+    std::vector<compiled::CharacterDefinition> model_characters;
+    std::vector<compiled::AssetResource> model_assets;
 };
 
 enum class EditorPreviewLayoutKind : std::uint8_t {
@@ -619,7 +624,7 @@ struct TypedEditorStagePreviewDocument {
     std::optional<std::uint64_t> sample_time_ms;
     // Presence identifies declarative Model audition. All settled channels
     // are in the privately lowered Model attachment; only fades are transient.
-    std::optional<ModelPreviewFadePolicy> model_preview_fades;
+    std::optional<FocusedModelPreviewFadePolicy> model_preview_fades;
     struct CharacterPreview {
         std::shared_ptr<const CompiledProject> project;
         CharacterId character;

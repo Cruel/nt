@@ -37,7 +37,6 @@ import {
   createGuardedIpcRegistrar,
   createProjectArgumentsSchema,
   downloadPlayerTemplateArgumentsSchema,
-  exportPackageArgumentsSchema,
   exportProjectToPlatformArgumentsSchema,
   imageThumbnailArgumentsSchema,
   imageThumbnailPrewarmArgumentsSchema,
@@ -55,6 +54,7 @@ import {
   nativeProjectPatchArgumentsSchema,
   nativeProjectPrepareExportArgumentsSchema,
   nativeProjectPrepareRuntimeArgumentsSchema,
+  nativeProjectReleaseRuntimeArgumentsSchema,
   nativeProjectPrepareFocusedWorkingArgumentsSchema,
   nativeProjectInspectModelAssetArgumentsSchema,
   nativeProjectPlanModelStageImportArgumentsSchema,
@@ -80,7 +80,6 @@ import {
   closeRepairCandidateArgumentsSchema,
   openProjectAttachmentFileArgumentsSchema,
   organizeUntrackedProjectAssetArgumentsSchema,
-  prepareOpaqueVideoArgumentsSchema,
   previewExportedPackageArgumentsSchema,
   previewSessionArgumentsSchema,
   builtinPreviewSessionArgumentsSchema,
@@ -96,8 +95,6 @@ import {
   removePlayerTemplateArgumentsSchema,
   resolvePlayerTemplateArgumentsSchema,
   restoreProjectAssetFilesArgumentsSchema,
-  runPlaybackSpecArgumentsSchema,
-  runUiPlaybackSpecArgumentsSchema,
   saveProjectCopyAsArgumentsSchema,
   saveProjectEditorMetadataArgumentsSchema,
   saveUserExportConfigArgumentsSchema,
@@ -106,7 +103,6 @@ import {
   selectPackageOutputPathArgumentsSchema,
   setNativeWindowFrameArgumentsSchema,
   showItemInFolderArgumentsSchema,
-  stagePlatformExportArgumentsSchema,
   terminalCloseArgumentsSchema,
   terminalNotificationArgumentsSchema,
   terminalRepairModelCatalogArgumentsSchema,
@@ -161,7 +157,6 @@ import {
   verifyComfyUiWorkflowLibrary,
 } from './main/services/comfyui-workflow-library-service';
 import {
-  isStrictlyContainedPath,
   resolveEditorCacheRoot,
   resolveSystemCachePath,
 } from './main/services/image-thumbnail-cache-paths';
@@ -170,31 +165,20 @@ import { NativeAuthoringSessionBridge } from './main/services/native-authoring-s
 import { NativeAuthoringWorkingProject } from './main/services/native-authoring-working-project';
 import { importNativeDesktopProject } from './main/services/native-desktop-project-import-service';
 import {
-  exportNativeEditorPackage,
+  cancelSavedPlatformExport,
+  exportSavedPlatform,
+  exportSavedRuntimePackage,
   isSupersededExportAssessmentError,
-  prepareNativeEditorExportAssessment,
-  verifyNativeCleanExportAdmission,
-} from './main/services/native-editor-export-service';
+} from './main/services/native-saved-export';
 import { NativeEditorObserverWatchService } from './main/services/native-editor-observer-watch-service';
 import { createNativeEditorProject } from './main/services/native-editor-project-create';
 import { NativeEditorProjectHandoff } from './main/services/native-editor-project-handoff';
 import { NativeEditorSessionController } from './main/services/native-editor-session-controller';
+import { publishNativeRuntimePreview } from './main/services/native-runtime-preview-publication';
 import { createNativeWorkingSourceExitGuard } from './main/services/native-working-source-exit-guard';
 import { createNativeEditorQuitDrain } from './main/services/native-editor-quit-drain';
 import { saveNativeProjectCopyAs } from './main/services/native-project-copy-service';
-import {
-  exportPackage,
-  runPlaybackSpec,
-  runUiPlaybackSpec,
-} from './main/services/native-runtime-tool-service';
 import { compileShaders } from './main/services/native-shader-compiler-service';
-import { nodeRuntimeArtifactPaths } from './main/services/node-runtime-artifact-adapters';
-import { exportProjectToPlatform } from './main/services/platform-export-orchestration-service';
-import { configureSharpPlatformImageService } from './main/services/platform-image-sharp-service';
-import {
-  cancelPlatformExport,
-  stagePlatformExport,
-} from './main/services/platform-staging-service';
 import {
   importProjectAttachmentFiles,
   inspectProjectAttachmentFile,
@@ -219,10 +203,7 @@ import {
   readProjectAudioWaveformBytes,
 } from './main/services/project-audio-waveform-service';
 import { readEngineShaderSource } from './main/services/project-source-planning-helpers';
-import {
-  prepareProjectOpaqueVideo,
-  probeProjectVideoTimeline,
-} from './main/services/project-video-preparation-service';
+import { probeProjectVideoTimeline } from './main/services/project-video-preparation-service';
 import { downloadPlayerTemplateForRelease } from './main/services/template-download-service';
 import {
   configureTemplateRegistryRoot,
@@ -280,8 +261,9 @@ import type {
 import type { ReadProjectTextSourcesRequest } from './shared/project-text-sources';
 import { normalizeTerminalPreferences } from './shared/terminal-preferences';
 import { candidateFormatRisk } from './shared/repair-format-risk';
+import { configureSharpImageInspection } from './main/services/sharp-image-inspection-service';
 
-configureSharpPlatformImageService();
+configureSharpImageInspection();
 
 const USER_DATA_DIRECTORY_NAME = 'noveltea-editor';
 
@@ -438,7 +420,13 @@ function createNativeEditorController(): NativeEditorSessionController {
     bridge,
     new NativeAuthoringWorkingProject(bridge),
     undefined,
-    { reconcileThroughRenderer: true },
+    {
+      reconcileThroughRenderer: true,
+      publishTestProgress: (event) => {
+        if (mainWindow && !mainWindow.isDestroyed() && !mainWindow.webContents.isDestroyed())
+          mainWindow.webContents.send(IPC_CHANNELS.NATIVE_PROJECT_TEST_PROGRESS, event);
+      },
+    },
   );
   nativeEditorObservers.set(
     controller,
@@ -458,20 +446,6 @@ const nativeEditorHandoff = new NativeEditorProjectHandoff(
   activeProjectSessions,
   createNativeEditorController,
 );
-const nativeTestCatalogArgumentsSchema = {
-  parse(arguments_: unknown[]): [unknown] {
-    // Renderer display values are never another authoritative TypeScript
-    // Project. Validate only the IPC envelope, not its record data.
-    if (
-      arguments_.length !== 1 ||
-      !arguments_[0] ||
-      typeof arguments_[0] !== 'object' ||
-      Array.isArray(arguments_[0])
-    )
-      throw new Error('Native Test catalog request must carry one view-only object.');
-    return [null];
-  },
-};
 let nativeEditorShutdownDrain: Promise<void> = Promise.resolve();
 async function closeNativeEditorHandoff(): Promise<void> {
   const controller = nativeEditorHandoff?.current();
@@ -672,29 +646,6 @@ function rememberPreviewProjectRoot<
     );
   }
   return result;
-}
-
-function requireProjectContainedPath(projectRoot: string, candidate: string, label: string): void {
-  const resolved = path.resolve(candidate);
-  if (!isStrictlyContainedPath(projectRoot, resolved)) {
-    throw new Error(`${label} must stay within the active Project.`);
-  }
-}
-
-function assertPackageProjectAuthority(
-  projectRoot: string,
-  options: {
-    shaderAssetRoot?: string;
-    assetRoots?: Array<{ root: string }>;
-    fileEntries?: Array<{ source: string }>;
-  },
-): void {
-  if (options.shaderAssetRoot)
-    requireProjectContainedPath(projectRoot, options.shaderAssetRoot, 'Shader asset root');
-  for (const assetRoot of options.assetRoots ?? [])
-    requireProjectContainedPath(projectRoot, assetRoot.root, 'Asset root');
-  for (const entry of options.fileEntries ?? [])
-    requireProjectContainedPath(projectRoot, entry.source, 'Package file source');
 }
 
 function getEditorWindowSettingsPath() {
@@ -1724,6 +1675,7 @@ void app.whenReady().then(async () => {
       fullStages,
       projectionRevision?: number,
       knownDiagnosticsId?: string,
+      includePrediction?: boolean,
     ) => {
       if (!nativeEditorAdmission)
         throw new Error('Native Project validation is not enabled for this editor.');
@@ -1742,6 +1694,7 @@ void app.whenReady().then(async () => {
           )
             mainWindow.webContents.send(IPC_CHANNELS.NATIVE_PROJECT_VALIDATION_EVENT, result);
         },
+        includePrediction,
       );
       if (
         result.validationStatus === 'complete' &&
@@ -1834,27 +1787,23 @@ void app.whenReady().then(async () => {
     async (projectSessionId, expectedRevision, shaderVariant, previewLocale) => {
       if (!nativeEditorAdmission)
         throw new Error('Native runtime preparation is not enabled for this editor.');
-      const result = await nativeEditorAdmission.prepareRuntime(
+      return publishNativeRuntimePreview(
+        nativeEditorAdmission,
+        enginePreviewServer,
+        activeProjectSessions.requireActiveProjectRoot(projectSessionId),
         projectSessionId,
         expectedRevision,
         shaderVariant,
         previewLocale,
       );
-      if (result.status !== 'prepared') return result;
-      const projectRoot = activeProjectSessions.requireActiveProjectRoot(projectSessionId);
-      enginePreviewServer.setProjectFilePath(
-        path.join(projectRoot, 'project.yaml'),
-        projectSessionId,
-      );
-      return {
-        ...result,
-        previewAssets: await enginePreviewServer.registerRuntimeAssets({
-          fileEntries: result.artifact.packageOptions.fileEntries,
-          requiredShaderBinaryPaths: result.artifact.requiredShaderBinaryPaths,
-          shaderAssetRoot: result.artifact.packageOptions.shaderAssetRoot,
-        }),
-      };
     },
+  );
+
+  guardedIpc.handle(
+    IPC_CHANNELS.NATIVE_PROJECT_RELEASE_RUNTIME,
+    (arguments_) => nativeProjectReleaseRuntimeArgumentsSchema.parse(arguments_),
+    (projectSessionId, artifactHandle) =>
+      enginePreviewServer.releaseRuntimeArtifact(artifactHandle, projectSessionId),
   );
 
   guardedIpc.handle(
@@ -1892,20 +1841,19 @@ void app.whenReady().then(async () => {
     async (projectSessionId, expectedRevision, mode, profileId) => {
       if (!nativeEditorAdmission)
         throw new Error('Native export assessment is not enabled for this editor.');
-      const projectRoot = activeProjectSessions.requireActiveProjectRoot(projectSessionId);
+      activeProjectSessions.requireActiveProjectRoot(projectSessionId);
       try {
         const dirtyOwners = nativeEditorAdmission.pendingExportOwners(
           projectSessionId,
           expectedRevision,
         );
         if (dirtyOwners.length > 0) return { status: 'needs-save' as const, dirtyOwners };
-        return await prepareNativeEditorExportAssessment(
-          nativeEditorAdmission,
+        if (mode === 'platform' && !profileId)
+          throw new Error('Native platform export profile is required.');
+        return await nativeEditorAdmission.assessCleanExport(
           projectSessionId,
           expectedRevision,
-          projectRoot,
-          mode,
-          profileId,
+          mode === 'platform' ? profileId! : null,
         );
       } catch (error) {
         // Export *assessment* is observational. A concurrent native patch or
@@ -1921,136 +1869,38 @@ void app.whenReady().then(async () => {
   guardedIpc.handle(
     IPC_CHANNELS.NATIVE_PROJECT_EXPORT_PACKAGE,
     (arguments_) => nativeProjectExportPackageArgumentsSchema.parse(arguments_),
-    (projectSessionId, expectedRevision, outputPath) => {
+    async (projectSessionId, expectedRevision, outputPath, allowLocalizationWarnings) => {
       if (!nativeEditorAdmission)
         throw new Error('Native package export is not enabled for this editor.');
       const projectRoot = activeProjectSessions.requireActiveProjectRoot(projectSessionId);
-      return exportNativeEditorPackage(
-        nativeEditorAdmission,
+      const authorize = await nativeEditorAdmission.prepareCleanExportFence(
         projectSessionId,
-        projectRoot,
-        outputPath,
-        {
-          publish: exportPackage,
-          authorizePackageOptions: (options) => assertPackageProjectAuthority(projectRoot, options),
-        },
         expectedRevision,
       );
-    },
-  );
-
-  guardedIpc.handle(
-    IPC_CHANNELS.LIST_PLAYBACK_TESTS,
-    (arguments_) => nativeTestCatalogArgumentsSchema.parse(arguments_),
-    async (_project) => {
-      const sessionId = activeProjectSessions.currentSessionId();
-      const controller = nativeEditorHandoff?.current() ?? nativeEditorAdmission;
-      if (!sessionId || !controller?.isAdmitted(sessionId))
-        throw new Error('Native Test catalog requires an admitted Project.');
-      const native = await controller.currentWorkingProject(sessionId);
-      return {
-        ok: true,
-        tests: Object.entries(native.tests).map(([id, record]) => ({
-          id,
-          steps: record.data.steps.length,
-        })),
-        diagnostics: [],
-      };
-    },
-  );
-
-  guardedIpc.handle(
-    IPC_CHANNELS.RUN_PLAYBACK_SPEC,
-    (arguments_) => runPlaybackSpecArgumentsSchema.parse(arguments_),
-    (project, spec) => runPlaybackSpec(project, spec),
-  );
-
-  guardedIpc.handle(
-    IPC_CHANNELS.RUN_UI_PLAYBACK_SPEC,
-    (arguments_) => runUiPlaybackSpecArgumentsSchema.parse(arguments_),
-    (projectSessionId, project, spec, shaderMaterialMetadata) => {
-      const projectRoot = projectSessionId
-        ? activeProjectSessions.requireActiveProjectRoot(projectSessionId)
-        : null;
-      return runUiPlaybackSpec(project, spec, projectRoot, shaderMaterialMetadata);
-    },
-  );
-
-  guardedIpc.handle(
-    IPC_CHANNELS.EXPORT_PACKAGE,
-    (arguments_) => exportPackageArgumentsSchema.parse(arguments_),
-    async (projectSessionId, project, outputPath, options) => {
-      const projectRoot = activeProjectSessions.requireActiveProjectRoot(projectSessionId);
-      assertPackageProjectAuthority(projectRoot, options);
-
-      if (!nativeEditorAdmission)
-        throw new Error('Native runtime package export requires an admitted Project.');
-      return exportNativeEditorPackage(
-        nativeEditorAdmission,
-        projectSessionId,
+      return exportSavedRuntimePackage(
         projectRoot,
         outputPath,
-        {
-          publish: exportPackage,
-          authorizePackageOptions: (options) => assertPackageProjectAuthority(projectRoot, options),
-        },
+        allowLocalizationWarnings,
+        authorize,
       );
     },
   );
 
-  guardedIpc.handle(
-    IPC_CHANNELS.STAGE_PLATFORM_EXPORT,
-    (arguments_) => stagePlatformExportArgumentsSchema.parse(arguments_),
-    async (projectSessionId, request) => {
-      const projectRoot = activeProjectSessions.requireActiveProjectRoot(projectSessionId);
-      requireProjectContainedPath(projectRoot, request.packagePath, 'Runtime package source');
-      if (request.iconSourcePath)
-        requireProjectContainedPath(projectRoot, request.iconSourcePath, 'Platform icon source');
-      if (request.systemAssetsRoot)
-        requireProjectContainedPath(projectRoot, request.systemAssetsRoot, 'System assets root');
-      await nativeEditorAdmission!.prepareCleanExport(projectSessionId);
-      return stagePlatformExport(request);
-    },
-  );
   guardedIpc.handle(
     IPC_CHANNELS.EXPORT_PROJECT_TO_PLATFORM,
     (arguments_) => exportProjectToPlatformArgumentsSchema.parse(arguments_),
     async (projectSessionId, request) => {
       const projectRoot = activeProjectSessions.requireActiveProjectRoot(projectSessionId);
-      if (request.preparedRuntimeArtifact)
-        assertPackageProjectAuthority(projectRoot, request.preparedRuntimeArtifact.packageOptions);
-
       if (!nativeEditorAdmission)
         throw new Error('Native platform export requires an admitted Project.');
       const controller = nativeEditorAdmission;
-      const admission = await controller.prepareCleanExportAdmission(projectSessionId);
-      return exportProjectToPlatform(
-        {
-          ...request,
-          project: admission.project,
-          preparedRuntimeArtifact: undefined,
-          projectPath: path.join(projectRoot, 'project.yaml'),
-          projectRoot,
-        },
+      return exportSavedPlatform(
+        projectSessionId,
+        projectRoot,
+        request,
+        () => controller.prepareCleanExportFence(projectSessionId, request.expectedRevision),
         (progress) =>
           mainWindow?.webContents.send(IPC_CHANNELS.PLATFORM_EXPORT_PROGRESS_EVENT, progress),
-        undefined,
-        async () => {
-          try {
-            await verifyNativeCleanExportAdmission(controller, projectSessionId, admission);
-            return null;
-          } catch (error) {
-            return error instanceof Error ? error.message : String(error);
-          }
-        },
-        undefined,
-        nodeRuntimeArtifactPaths,
-        {
-          project: admission.project,
-          diagnostics: admission.diagnostics,
-          runtimeAssetReferences: admission.runtimeAssetReferences,
-          sourceRevisions: admission.sourceRevisions,
-        },
       );
     },
   );
@@ -2059,7 +1909,7 @@ void app.whenReady().then(async () => {
     (arguments_) => cancelPlatformExportArgumentsSchema.parse(arguments_),
     (projectSessionId, operationId) => {
       activeProjectSessions.requireActiveProjectRoot(projectSessionId);
-      return cancelPlatformExport(operationId);
+      return cancelSavedPlatformExport(projectSessionId, operationId);
     },
   );
   guardedIpc.handle(
@@ -2112,13 +1962,6 @@ void app.whenReady().then(async () => {
     (arguments_) => probeVideoTimelineArgumentsSchema.parse(arguments_),
     (projectSessionId, request) =>
       probeProjectVideoTimeline(activeProjectSessions, projectSessionId, request),
-  );
-
-  guardedIpc.handle(
-    IPC_CHANNELS.PREPARE_OPAQUE_VIDEO,
-    (arguments_) => prepareOpaqueVideoArgumentsSchema.parse(arguments_),
-    (projectSessionId, request) =>
-      prepareProjectOpaqueVideo(activeProjectSessions, projectSessionId, request),
   );
 
   guardedIpc.handle(

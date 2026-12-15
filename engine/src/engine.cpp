@@ -6037,10 +6037,17 @@ bool EngineTooling::observe_smoke_models(const Engine& engine, std::uint32_t tic
                     part->node >= asset.model.nodes.size())
                     return false;
                 const auto& buffers = asset.buffers[part->mesh][part->primitive];
-                model["draws"].push_back({{"node", asset.model.nodes[part->node].name},
-                                          {"world", draw.world},
-                                          {"vertices", buffers.vertices},
-                                          {"indices", buffers.indices}});
+                Json morphs = Json::object();
+                for (const auto& [target, weight] : part->morph_weights)
+                    morphs[std::to_string(target)] = weight;
+                model["draws"].push_back(
+                    {{"node", asset.model.nodes[part->node].name},
+                     {"world", draw.world},
+                     {"vertices", buffers.vertices},
+                     {"indices", buffers.indices},
+                     {"morphs", std::move(morphs)},
+                     {"bounds", {{"min", part->bounds.min}, {"max", part->bounds.max}}},
+                     {"skinJointCount", part->skin_matrices ? part->skin_matrices->size() : 0}});
             }
             for (const auto& [slot, texture] : resource->second.textures) {
                 const auto& paint = texture.asset();
@@ -6059,6 +6066,7 @@ bool EngineTooling::observe_smoke_models(const Engine& engine, std::uint32_t tic
                 for (const auto& [id, entry] : playback->second.entries())
                     model["clips"].push_back(
                         {{"clip", entry.request.clip},
+                         {"layer", entry.request.layer},
                          {"clock", entry.request.clock == core::ModelClock::Gameplay ? "gameplay"
                                                                                      : "ambient"},
                          {"elapsed", entry.elapsed},
@@ -6119,11 +6127,18 @@ bool EngineTooling::observe_smoke_models(const Engine& engine, std::uint32_t tic
     Json diagnostics = Json::array();
     for (const auto& diagnostic : engine.m_impl->m_game_host.runtime_diagnostics())
         diagnostics.push_back({{"code", diagnostic.code}, {"message", diagnostic.message}});
-    const auto report = Json{{"frame", tick},
-                             {"outputs", std::move(outputs)},
-                             {"controllers", std::move(controllers)},
-                             {"diagnostics", std::move(diagnostics)}}
-                            .dump();
+    const auto& clock = engine.m_impl->m_runtime_clock.current();
+    const auto counters = engine.m_impl->m_renderer.spatial_render_counters();
+    const auto report =
+        Json{{"frame", tick},
+             {"gameplayUs", clock.gameplay_time.count()},
+             {"unscaledUs", clock.unscaled_presentation_time.count()},
+             {"paused", clock.gameplay_paused},
+             {"dynamicMorphAllocations", counters.dynamic_morph_vertex_buffer_allocations},
+             {"outputs", std::move(outputs)},
+             {"controllers", std::move(controllers)},
+             {"diagnostics", std::move(diagnostics)}}
+            .dump();
     std::fprintf(stderr, "NOVELTEA_SMOKE_MODELS %s\n", report.c_str());
     return true;
 }
@@ -6658,7 +6673,7 @@ void EngineTooling::reset_focused_controller_preview(Engine& engine)
 bool EngineTooling::set_focused_preview_sample_time(
     Engine& engine, const core::editor::FocusedPreviewSampleTimeRequest& request)
 {
-    if (!focused_stage_view(engine))
+    if (!focused_stage_view(engine) && !focused_room_view(engine))
         return false;
     auto& impl = *engine.m_impl;
     if (!impl.m_preview_host.set_focused_preview_sample_time(request))

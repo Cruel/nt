@@ -91,18 +91,7 @@ export interface NativeProjectValidationResponse extends ValidationResponse {
   validationStatus: NativeValidationStatus;
   diagnosticsId?: string;
   diagnosticsUnchanged?: true;
-}
-
-export interface PlaybackTestSummary {
-  id: string;
-  steps: number;
-}
-
-export interface TestListResponse {
-  ok: boolean;
-  tests: PlaybackTestSummary[];
-  diagnostics: ToolDiagnostic[];
-  error?: string;
+  prediction?: import('./flow-prediction-tooling').FlowPredictionToolingProjection | null;
 }
 
 /** Spatial evidence is emitted only by Test playback, never Project validation. */
@@ -117,6 +106,16 @@ export type SpatialClickabilityReport =
       verdict: 'inconclusive';
       warning: { code: 'test.spatial.inconclusive'; message: string };
     };
+
+/** Current-generation, report-free progress for an authored Test operation. */
+export interface NativeTestProgress {
+  projectSessionId: string;
+  workingRevision: number;
+  requestedTestId: string | null;
+  testId: string | null;
+  completed: number;
+  total: number;
+}
 
 export interface PlaybackReportResponse {
   ok: boolean;

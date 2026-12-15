@@ -92,6 +92,7 @@ export async function runPackageExportWorkflow(
         projectSessionId,
         nativeRevision,
         options.outputPath,
+        options.allowLocalizationWarnings === true,
       ),
     );
   } catch (error) {

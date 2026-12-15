@@ -3,8 +3,8 @@ import { describe, expect, it } from 'vite-plus/test';
 import {
   encodeAlphaMasksWithFfmpegFiles,
   verifyAlphaWebp,
-} from '../../main/services/animated-webp-alpha-encoder';
-import { runVideoMediaToolProcess } from '../../main/services/opaque-video-preparation-service';
+} from '../../test-support/media-qualification/animated-webp-alpha-encoder';
+import { runVideoMediaToolProcess } from '../../test-support/media-qualification/opaque-video-preparation-service';
 
 async function* masks(...values: Buffer[]) {
   for (const mask of values) yield mask;

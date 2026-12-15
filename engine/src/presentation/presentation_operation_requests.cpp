@@ -48,7 +48,8 @@ FinitePresentationOperation lower_finite_operation(const AuthoredPresentationOpe
                 return {value.common,
                         StageNodeFiniteEffect{
                             StageNodeOperationTarget{stage_actor_address(value.target.actor)},
-                            SpriteTrackPlayback{value.clip, value.cues, value.model}}};
+                            SpriteTrackPlayback{value.clip, value.cues, value.model,
+                                                value.audio_owner}}};
             else if constexpr (std::is_same_v<T, PlayMotionOperation>)
                 return {value.common,
                         StageNodeFiniteEffect{

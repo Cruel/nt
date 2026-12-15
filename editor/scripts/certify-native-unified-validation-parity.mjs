@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
-import { isBuiltin } from 'node:module';
+import { createRequire, isBuiltin } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -11,6 +11,7 @@ import { build } from 'vite';
 
 const editor = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const repository = path.dirname(editor);
+const sharpEntry = createRequire(path.join(editor, 'package.json')).resolve('sharp');
 const cli = path.resolve(
   process.env.NOVELTEA_CLI ||
     path.join(repository, 'build/linux-debug/tools/editor_tool/native-cli/noveltea'),
@@ -27,6 +28,18 @@ try {
     root: editor,
     configFile: false,
     logLevel: 'error',
+    // Sharp resolves its native binary relative to its installed ESM entry.
+    // Bundling it into a temporary CJS host removes import.meta.url and
+    // breaks loading before any validation can run.
+    plugins: [
+      {
+        name: 'external-native-sharp',
+        enforce: 'pre',
+        resolveId(id) {
+          if (id === 'sharp') return { id: sharpEntry, external: true };
+        },
+      },
+    ],
     build: {
       write: false,
       minify: false,

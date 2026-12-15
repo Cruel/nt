@@ -341,6 +341,7 @@ Json character_visual(const Json& data, const Json& cast, std::set<std::string>&
         first_or(data.at("profiles"),
                  find_by(data.at("profiles"), "id",
                          selected(nullable(cast, "profileId"), defaults.at("profileId"))));
+    const bool model = profile.value("kind", "layered-2d") == "model-3d";
     const auto requested_pose = selected(nullable(cast, "poseId"), profile.at("defaultPoseId"));
     const auto pose =
         first_or(profile.at("poses"), find_by(profile.at("poses"), "id", requested_pose));
@@ -366,7 +367,7 @@ Json character_visual(const Json& data, const Json& cast, std::set<std::string>&
         appearance.is_null() ? Json(nullptr)
                              : find_by(appearance.at("profiles"), "profileId", profile_id);
     auto layers = Json::array();
-    for (const auto& definition : profile.at("layers")) {
+    for (const auto& definition : model ? Json::array() : profile.at("layers")) {
         auto layer = find_by(pose.at("layers"), "layerId", definition.at("id"));
         if (layer.is_null())
             continue;
@@ -389,18 +390,21 @@ Json character_visual(const Json& data, const Json& cast, std::set<std::string>&
                        {"visible", layer.at("visible")}});
         layers.push_back(std::move(output));
     }
-    return {{"profileId", profile_id},
-            {"requestedPoseId", requested_pose},
-            {"resolvedPoseId", pose.at("id")},
-            {"expressionId", expression.at("id")},
-            {"appearanceId", appearance_id},
-            {"idleId", idle_id},
-            {"layers", layers},
-            {"idle", idle.is_null() ? Json(nullptr)
-                                    : Json{{"kind", idle.at("kind")},
-                                           {"amplitude", idle.at("amplitude")},
-                                           {"periodMs", idle.at("periodMs")},
-                                           {"clock", idle.at("clock")}}}};
+    Json result{{"profileId", profile_id},
+                {"requestedPoseId", requested_pose},
+                {"resolvedPoseId", pose.at("id")},
+                {"expressionId", expression.at("id")},
+                {"appearanceId", appearance_id},
+                {"idleId", idle_id},
+                {"layers", layers},
+                {"idle", idle.is_null() ? Json(nullptr)
+                                        : Json{{"kind", idle.at("kind")},
+                                               {"amplitude", idle.at("amplitude")},
+                                               {"periodMs", idle.at("periodMs")},
+                                               {"clock", idle.at("clock")}}}};
+    if (model)
+        result["kind"] = "model-3d";
+    return result;
 }
 
 Json hotspot_target(const Json& target, const std::string& owner_kind, const Json& owner_id)

@@ -7,6 +7,34 @@
 
 namespace noveltea::core {
 
+std::optional<PreparedModelPrimitiveBounds>
+prepared_model_primitive_bounds(const PreparedModelPrimitive& primitive)
+{
+    if (primitive.vertices.empty())
+        return std::nullopt;
+    PreparedModelPrimitiveBounds result{
+        {primitive.vertices.front().position, primitive.vertices.front().position}, {}};
+    for (const auto& vertex : primitive.vertices)
+        for (std::size_t axis = 0; axis < 3; ++axis) {
+            result.rest.min[axis] = std::min(result.rest.min[axis], vertex.position[axis]);
+            result.rest.max[axis] = std::max(result.rest.max[axis], vertex.position[axis]);
+        }
+    result.morph_deltas.resize(primitive.morph_deltas.size());
+    for (std::size_t target = 0; target < primitive.morph_deltas.size(); ++target)
+        for (const auto& delta : primitive.morph_deltas[target]) {
+            if (delta.position == std::array<float, 3>{})
+                continue;
+            auto& bounds = result.morph_deltas[target];
+            if (!bounds)
+                bounds.emplace();
+            for (std::size_t axis = 0; axis < 3; ++axis) {
+                bounds->min[axis] = std::min(bounds->min[axis], delta.position[axis]);
+                bounds->max[axis] = std::max(bounds->max[axis], delta.position[axis]);
+            }
+        }
+    return result;
+}
+
 std::optional<PreparedModelBounds> prepared_model_mesh_bounds(const PreparedModelMesh& mesh)
 {
     std::optional<PreparedModelBounds> result;
@@ -97,9 +125,7 @@ prepared_model_morph_defaults(const PreparedModel& model,
             if (!std::isfinite(weight))
                 return {};
             const auto clamped = std::clamp(weight, -4.0f, 4.0f);
-            const auto [it, inserted] = selected.emplace(ModelMorphChannel{*node.mesh, t}, clamped);
-            if (!inserted && it->second != clamped)
-                return {};
+            selected.emplace(ModelMorphChannel{index, t}, clamped);
         }
     }
     return selected;
@@ -332,7 +358,7 @@ DiagnosticResult<PreparedModelStaticPose> evaluate_model_pose(
         std::vector<std::pair<std::uint32_t, float>> active;
         std::array<float, model_limits::morph_targets> weights{};
         for (std::uint32_t target = 0; target < mesh.morph_targets.size(); ++target) {
-            const auto found = morphs.find({mesh_index, target});
+            const auto found = morphs.find({sample.node, target});
             const auto weight = found != morphs.end() ? found->second
                                 : !node.morph_weights.empty()
                                     ? node.morph_weights[target]

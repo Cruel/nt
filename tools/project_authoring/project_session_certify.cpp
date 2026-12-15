@@ -3,6 +3,7 @@
 #include "source_authority.hpp"
 
 #include <jsoncons/json.hpp>
+#include <jsoncons_ext/jsonpointer/jsonpointer.hpp>
 
 #include <chrono>
 #include <cstring>
@@ -96,6 +97,196 @@ struct TemporaryProject {
         std::filesystem::remove_all(root, ignored);
     }
 };
+
+void working_generation_roundtrip(const std::filesystem::path& fixture, bool feature_lab = false)
+{
+    TemporaryProject temp(fixture);
+    std::string error;
+    auto project = ProjectSession::open_editor(temp.root, error);
+    require(project != nullptr, "Working generation Project opens: " + error);
+    project->enable_editor_source_observation();
+
+    const auto empty_projection = [] {
+        Json state = Json::object();
+        for (const auto* domain : {"project", "sourceRevisions", "overlays", "deletions"})
+            state[domain] = Json::object();
+        return state;
+    };
+    auto state = empty_projection();
+    const auto capture = [&](std::optional<std::string_view> base) {
+        ValidationWorkCounters work;
+        ProjectSession::WorkingValidationGeneration offer;
+        {
+            ScopedValidationWork measured(work);
+            offer = project->working_validation_generation(project->working_revision(), base);
+        }
+        require(work.get<WorkCounter::CompleteProjectPreparations>() == 0 &&
+                    work.get<WorkCounter::CompleteProjectBytesSerialized>() == 0,
+                "Native generation capture must not prepare or serialize a complete Project");
+        auto metadata = Json::parse(offer.metadata);
+        auto changes = Json::parse(offer.payload);
+        metadata["replacements"] = std::move(changes["replacements"]);
+        metadata["removals"] = std::move(changes["removals"]);
+        return metadata;
+    };
+    const auto apply = [&](const Json& delta) {
+        require(delta.at("status") == "ok", "Expected admitted generation: " + delta.to_string());
+        if (delta.at("baseProjectionId").is_null())
+            state = empty_projection();
+        const auto& removed = delta.at("removals");
+        for (std::size_t i = removed.size(); i > 0; --i)
+            jsoncons::jsonpointer::remove(
+                state, jsoncons::jsonpointer::json_pointer(removed.at(i - 1).as<std::string>()));
+        for (const auto& change : delta.at("replacements").object_range())
+            jsoncons::jsonpointer::add(
+                state, jsoncons::jsonpointer::json_pointer(std::string(change.key())),
+                change.value());
+        return delta.at("projectionId").as<std::string>();
+    };
+    const auto oracle = [&] {
+        // Compare actual reconstructed compiler inputs and physical evidence,
+        // not merely the number of keys in a synthetic diff.
+        const auto complete = project->prepare_complete_working(project->working_revision());
+        require(complete.accepted, "Complete oracle is valid: " + complete.error);
+        require(jsoncons::json::parse(complete.complete_project_json) ==
+                    jsoncons::json::parse(state.at("project").to_string()),
+                "Reconstructed native generation differs from complete preparation");
+        const auto& revisions = state.at("sourceRevisions");
+        for (const auto& [path, _] : complete.source_revisions)
+            require(revisions.contains(path), "Missing native generation source proof: " + path);
+        for (const auto& entry : revisions.object_range()) {
+            const std::string path(entry.key());
+            const auto revision = entry.value().as<std::string>();
+            const auto& overlays = state.at("overlays");
+            if (overlays.contains(path))
+                require(source_revision_matches(overlays.at(path).as<std::string>(), revision),
+                        "Native overlay proof differs from emitted bytes: " + path);
+            else if (revision == "absent")
+                require(state.at("deletions").contains(path) ||
+                            !std::filesystem::exists(temp.root / path),
+                        "Unexpected absent native source: " + path);
+            else
+                require(source_revision_matches(read(temp.root / path), revision),
+                        "Native disk proof differs from exact source bytes: " + path);
+        }
+    };
+    const auto patch = [&](std::vector<RoomPatch> patches) {
+        const auto changed = project->patch(project->working_revision(), patches);
+        require(changed.accepted, "Working generation mutation accepted: " + changed.error);
+    };
+    const auto initial = capture(std::nullopt);
+    auto base = apply(initial);
+    oracle();
+    const auto warm = capture(base);
+    require(warm.at("replacements").empty() && warm.at("removals").empty() &&
+                warm.at("projectionId") == base,
+            "Unchanged generation emits no fragments");
+
+    if (feature_lab) {
+        patch({{RoomPatch::Operation::Replace,
+                "/dialogues/interview-hidden/data/blocks/0/segments/0/text",
+                R"("A revised [b]letter[/b].")"}});
+        const auto changed = capture(base);
+        require(changed.at("replacements").contains("/project/dialogues/interview-hidden"),
+                "Feature Lab Dialogue edit emits a native record replacement");
+        for (const auto& entry : changed.at("replacements").object_range())
+            require(!entry.key().starts_with("/project/dialogues/") ||
+                        entry.key() == "/project/dialogues/interview-hidden",
+                    "Unrelated Feature Lab Dialogues must not be transferred");
+        base = apply(changed);
+        oracle();
+        std::cout << "Feature Lab native generation JSON bytes: full=" << initial.to_string().size()
+                  << ", warm=" << warm.to_string().size()
+                  << ", Dialogue edit=" << changed.to_string().size() << '\n';
+        return;
+    }
+
+    patch({{RoomPatch::Operation::Replace, "/rooms/unrelated/label", R"("First edit")"}});
+    const auto missed = capture(base);
+    require(missed.at("replacements").contains("/project/rooms/unrelated"),
+            "One dirty Room produces its native record fragment");
+    require(!missed.at("replacements").contains("/project/rooms/start"),
+            "Unrelated Room must not be transferred");
+    // Deliberately do not acknowledge or apply this offer.
+    patch(
+        {{RoomPatch::Operation::Replace, "/dialogues/probe-dialogue/data/blocks/0/segments/0/text",
+          R"("A revised Dialogue passage.")"}});
+    const auto coalesced = capture(base);
+    require(coalesced.at("replacements").contains("/project/rooms/unrelated") &&
+                coalesced.at("replacements").contains("/project/dialogues/probe-dialogue") &&
+                !coalesced.at("replacements").contains("/project/rooms/start"),
+            "Coalescing retains every change since the actual acknowledged base");
+    base = apply(coalesced);
+    oracle();
+    require(read(temp.root / "records/rooms/unrelated.yaml").find("First edit") ==
+                std::string::npos,
+            "Generation transport never saves working YAML");
+
+    patch({{RoomPatch::Operation::Add, "/dialogues/probe-dialogue/data/defaultSpeaker",
+            R"("missing-generation-character")"}});
+    const auto invalid = capture(base);
+    require(invalid.at("status") == "invalid" && invalid.at("projectionId").is_null() &&
+                invalid.at("replacements").empty(),
+            "Invalid admission cannot supply a new generation");
+    patch({{RoomPatch::Operation::Remove, "/dialogues/probe-dialogue/data/defaultSpeaker", ""}});
+    base = apply(capture(base));
+    oracle();
+
+    auto added = Json::parse(project->record_snapshot("rooms/unrelated")->source_json);
+    added["id"] = "generation-added";
+    patch({{RoomPatch::Operation::Add, "/rooms/generation-added", added.to_string()}});
+    const auto created = capture(base);
+    require(created.at("replacements").contains("/project/rooms/generation-added"),
+            "Unsaved creation contributes a native record");
+    base = apply(created);
+    oracle();
+    // A rename is one authored transaction containing a record addition
+    // and removal. Inverse/forward replay must synchronize against the
+    // acknowledged generation rather than an obsolete mutation history.
+    auto renamed = added;
+    renamed["id"] = "generation-renamed";
+    const auto rename = [&] {
+        patch({{RoomPatch::Operation::Add, "/rooms/generation-renamed", renamed.to_string()},
+               {RoomPatch::Operation::Remove, "/rooms/generation-added", ""}});
+        const auto changed = capture(base);
+        require(changed.at("replacements").contains("/project/rooms/generation-renamed"),
+                "Rename contributes the replacement native record");
+        base = apply(changed);
+        oracle();
+        require(!state.at("project").at("rooms").contains("generation-added"),
+                "Rename removes the old record identity");
+    };
+    rename();
+    patch({{RoomPatch::Operation::Add, "/rooms/generation-added", added.to_string()},
+           {RoomPatch::Operation::Remove, "/rooms/generation-renamed", ""}});
+    base = apply(capture(base));
+    oracle();
+    require(state.at("project").at("rooms").contains("generation-added") &&
+                !state.at("project").at("rooms").contains("generation-renamed"),
+            "Inverse rename restores the old acknowledged identity");
+    rename();
+    patch({{RoomPatch::Operation::Remove, "/rooms/generation-renamed", ""}});
+    base = apply(capture(base));
+    oracle();
+    require(!state.at("project").at("rooms").contains("generation-renamed"),
+            "Unsaved deletion removes the corresponding fragment");
+
+    const auto saved = project->save_owners(project->working_revision(),
+                                            {"rooms/unrelated", "dialogues/probe-dialogue"}, false,
+                                            TransactionDecision::KeepComments);
+    require(saved.accepted, "Actual Save succeeds: " + saved.error);
+    base = apply(capture(base));
+    oracle();
+    require(state.at("overlays").empty(), "Save removes working source overlays");
+
+    const auto unknown = capture("lost-generation");
+    require(unknown.at("status") == "resync-required", "Unknown acknowledgment fails closed");
+    base = apply(capture(std::nullopt));
+    oracle();
+    require(capture(base).at("replacements").empty(),
+            "Exceptional full recovery returns to incremental synchronization");
+    std::cout << "Native acknowledged working-generation fragment roundtrip passed.\n";
+}
 
 void stage_viewport_edit_roundtrip(const std::filesystem::path& fixture)
 {
@@ -4765,6 +4956,14 @@ void invalid_manifest_roundtrip(const std::filesystem::path& fixture)
 int main(int argc, char** argv)
 {
     try {
+        if (argc == 3 && std::string_view(argv[1]) == "--working-generation") {
+            working_generation_roundtrip(argv[2]);
+            return 0;
+        }
+        if (argc == 3 && std::string_view(argv[1]) == "--working-generation-feature-lab") {
+            working_generation_roundtrip(argv[2], true);
+            return 0;
+        }
         if (argc == 3 && std::string_view(argv[1]) == "--text-stage-matrix") {
             TemporaryProject temp(argv[2]);
             std::string error;

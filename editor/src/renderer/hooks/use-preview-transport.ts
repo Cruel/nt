@@ -617,21 +617,11 @@ export function usePreviewTransport({
               ),
             )
           : send<PreviewPlayerResult>({ type: 'preview-player-request', handle, operation }),
-      loadCompiledProject: (
-        compiledProject: unknown,
-        assets?: Array<{ sourcePath: string; runtimePath: string }>,
-        shaderMaterialMetadata?: unknown,
-        noticeIndexText?: string,
-        preparedMediaManifestText?: string,
-      ) =>
+      loadCompiledProject: (artifactHandle: string) =>
         send(
           {
             type: 'runtime-load-compiled-project',
-            compiledProject,
-            assets,
-            shaderMaterialMetadata,
-            noticeIndexText,
-            preparedMediaManifestText,
+            artifactHandle,
           },
           {
             disconnectedMessage:

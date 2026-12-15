@@ -978,7 +978,7 @@ describe('preview protocol validation', () => {
         version: 1,
         type: 'runtime-load-compiled-project',
         requestId: 'runtime-load-compiled-project',
-        compiledProject: { engine: 1 },
+        artifactHandle: '0123456789abcdef0123456789abcdef',
       }),
     ).toBe(true);
     expect(
@@ -986,12 +986,13 @@ describe('preview protocol validation', () => {
         version: 1,
         type: 'runtime-load-compiled-project',
         requestId: 'runtime-load-compiled-project-assets',
+        artifactHandle: '0123456789abcdef0123456789abcdef',
         compiledProject: { engine: 1 },
         assets: [{ sourcePath: 'assets/images/foyer.png', runtimePath: 'textures/foyer.png' }],
         preparedMediaManifestText:
           '{"schema":"noveltea.private.prepared-media","version":1,"motions":[]}',
       }),
-    ).toBe(true);
+    ).toBe(false);
     expect(
       isEditorToPreviewMessage({
         version: 1,

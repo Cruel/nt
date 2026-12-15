@@ -2432,7 +2432,7 @@ nlohmann::json encode_model_playback(const SavedModelPlayback& playback)
         if (!entry.definition.morph_channels.empty()) {
             auto morph_channels = nlohmann::json::array();
             for (const auto channel : entry.definition.morph_channels)
-                morph_channels.push_back({{"mesh", channel.mesh}, {"target", channel.target}});
+                morph_channels.push_back({{"node", channel.node}, {"target", channel.target}});
             entries.back()["morphChannels"] = std::move(morph_channels);
         }
     }
@@ -2570,17 +2570,18 @@ std::optional<SavedModelPlayback> decode_model_playback(Decoder& d, const nlohma
             for (std::size_t j = 0; j < morph->size(); ++j) {
                 const auto& channel = (*morph)[j];
                 const auto cp = child(mp, std::to_string(j));
-                if (!d.object(channel, cp, {"mesh", "target"}))
+                if (!d.object(channel, cp, {"node", "target"}))
                     return std::nullopt;
-                const auto* mesh_v = d.member(channel, "mesh", cp);
+                const auto* node_v = d.member(channel, "node", cp);
                 const auto* target_v = d.member(channel, "target", cp);
-                if (!mesh_v || !target_v)
+                if (!node_v || !target_v)
                     return std::nullopt;
-                const auto mesh = d.unsigned_integer<std::uint32_t>(*mesh_v, child(cp, "mesh"));
+                const auto node = d.unsigned_integer<std::uint32_t>(*node_v, child(cp, "node"));
                 const auto target =
                     d.unsigned_integer<std::uint32_t>(*target_v, child(cp, "target"));
-                if (!mesh || !target ||
-                    !definition.morph_channels.insert({*mesh, *target}).second) {
+                if (!node || !target || *node >= model_limits::asset_nodes ||
+                    *target >= model_limits::morph_targets ||
+                    !definition.morph_channels.insert({*node, *target}).second) {
                     d.error(k_value, "Invalid or duplicate saved Model morph channel.", cp);
                     return std::nullopt;
                 }

@@ -4,6 +4,9 @@
 
 namespace noveltea::authoring {
 
+// Internal cooperative cancellation; never published as an authoring finding.
+struct WorkingValidationSuperseded : std::exception {};
+
 struct WorkingValidationSourceConflict : std::runtime_error {
     using std::runtime_error::runtime_error;
     static constexpr const char* code = "editor.native-validation.source-conflict";

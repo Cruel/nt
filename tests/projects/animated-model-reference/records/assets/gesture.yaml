@@ -1,0 +1,9 @@
+id: gesture
+label: Synthetic Gesture SFX
+data:
+  kind: audio
+  source: {type: project-file, path: assets/audio/gesture.wav}
+  mimeType: audio/wav
+  extension: .wav
+  byteSize: 8044
+  imageMetadata: null

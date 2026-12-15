@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import { createHash } from 'node:crypto';
 import path from 'node:path';
 import vm from 'node:vm';
 import { describe, expect, it } from 'vite-plus/test';
@@ -104,7 +105,7 @@ function createCommandFailureHarness() {
 
 function createRuntimeLoadHarness() {
   const widget = fs.readFileSync(path.resolve('../web/widget.html'), 'utf8');
-  const start = widget.indexOf('async function loadCompiledProject(message) {');
+  const start = widget.indexOf('let stagedRuntimePaths = new Set();');
   const end = widget.indexOf('\n    function invokeNativeCommand', start);
   expect(start).toBeGreaterThanOrEqual(0);
   expect(end).toBeGreaterThan(start);
@@ -113,23 +114,62 @@ function createRuntimeLoadHarness() {
   const messages: Record<string, unknown>[] = [];
   const stagedFiles: Array<[string, string]> = [];
   const removedFiles: string[] = [];
+  const virtualFiles = new Map<string, Uint8Array>();
+  const resources = new Map<string, Uint8Array>();
+  const artifactHandle = '0123456789abcdef0123456789abcdef';
+  const prefix = '__runtime-prepared/' + artifactHandle + '/';
+  const digest = (bytes: Uint8Array) =>
+    'sha256:' + createHash('sha256').update(bytes).digest('hex');
+  let manifest: unknown;
+  const prepare = (files: Record<string, string> = {}) => {
+    resources.clear();
+    const entries = Object.entries({
+      'editor-compiled-project.json': '{"schema":"noveltea.compiled.project"}',
+      ...files,
+    }).map(([runtimePath, contents], index) => {
+      const sourcePath = prefix + index;
+      const bytes = new TextEncoder().encode(contents);
+      resources.set(sourcePath, bytes);
+      return { runtimePath, sourcePath, byteSize: bytes.byteLength, sha256: digest(bytes) };
+    });
+    manifest = { gameplay: entries[0], shaderMetadata: null, files: entries.slice(1) };
+    return { artifactHandle };
+  };
+  prepare();
   const context = {
     protocolVersion: 1,
     latestNativeErrorDiagnostic: null as null | Record<string, unknown>,
     nativeExportAvailable: () => true,
     moduleFileSystem: () => ({
       mkdirTree() {},
-      writeFile(file: string, contents: string) {
-        stagedFiles.push([file, contents]);
+      writeFile(file: string, contents: Uint8Array) {
+        virtualFiles.set(file, contents);
+      },
+      rename(source: string, destination: string) {
+        const bytes = virtualFiles.get(source);
+        if (!bytes) throw new Error('missing staged resource');
+        virtualFiles.delete(source);
+        virtualFiles.set(destination, bytes);
+        stagedFiles.push([destination, new TextDecoder().decode(bytes)]);
       },
       unlink(file: string) {
+        virtualFiles.delete(file);
         removedFiles.push(file);
       },
+      rmdir() {},
     }),
     safeProjectAssetPath: () => true,
-    stageProjectAsset: async () => true,
-    editorCompiledProjectPath: '/assets/project/compiled-project.yaml',
-    editorCompiledProjectLogicalPath: 'project:/compiled-project.yaml',
+    projectAssetFetchUrl: (relative: string) => relative,
+    fetch: async (relative: string) =>
+      relative === prefix + 'manifest'
+        ? { ok: true, json: async () => manifest }
+        : { ok: resources.has(relative), bytes: resources.get(relative) },
+    readBoundedResponse: async (response: { bytes: Uint8Array }, size: number) => {
+      if (response.bytes.byteLength !== size) throw new Error('resource size mismatch');
+      return response.bytes;
+    },
+    sha256Prefixed: async (bytes: Uint8Array) => digest(bytes),
+    editorCompiledProjectLogicalPath: 'project:/editor-compiled-project.json',
     Module: {
       ccall() {
         const diagnostic = {
@@ -169,6 +209,9 @@ function createRuntimeLoadHarness() {
     messages,
     stagedFiles,
     removedFiles,
+    prepare,
+    resources,
+    prefix,
     loadCompiledProject: context.loadCompiledProject,
   };
 }
@@ -639,8 +682,7 @@ describe('preview widget runtime project loading', () => {
 
     await harness.loadCompiledProject({
       requestId: 'load-project',
-      compiledProject: {},
-      assets: [],
+      ...harness.prepare(),
     });
 
     expect(harness.context.displayedFailure).toBe(
@@ -653,14 +695,13 @@ describe('preview widget runtime project loading', () => {
     const noticeIndexText = '{"schema":"noveltea.project-notices","notices":[]}';
     await harness.loadCompiledProject({
       requestId: 'with-notices',
-      compiledProject: {},
-      noticeIndexText,
+      ...harness.prepare({ 'licenses/index.json': noticeIndexText }),
     });
     expect(harness.stagedFiles).toContainEqual([
       '/assets/project/licenses/index.json',
       noticeIndexText,
     ]);
-    await harness.loadCompiledProject({ requestId: 'without-notices', compiledProject: {} });
+    await harness.loadCompiledProject({ requestId: 'without-notices', ...harness.prepare() });
     expect(harness.removedFiles).toContain('/assets/project/licenses/index.json');
   });
 
@@ -673,14 +714,27 @@ describe('preview widget runtime project loading', () => {
     });
     await harness.loadCompiledProject({
       requestId: 'with-video',
-      compiledProject: {},
-      preparedMediaManifestText,
+      ...harness.prepare({ 'assets/.prepared-media/manifest.json': preparedMediaManifestText }),
     });
     expect(harness.stagedFiles).toContainEqual([
       '/assets/project/assets/.prepared-media/manifest.json',
       preparedMediaManifestText,
     ]);
-    await harness.loadCompiledProject({ requestId: 'without-video', compiledProject: {} });
+    await harness.loadCompiledProject({ requestId: 'without-video', ...harness.prepare() });
     expect(harness.removedFiles).toContain('/assets/project/assets/.prepared-media/manifest.json');
+  });
+
+  it('rejects corrupted resource bytes without replacing the live WASM files', async () => {
+    const harness = createRuntimeLoadHarness();
+    const request = harness.prepare({ 'scripts/game.lua': 'good' });
+    await harness.loadCompiledProject({ requestId: 'first', ...request });
+    const before = [...harness.stagedFiles];
+    harness.prepare({ 'scripts/game.lua': 'next' });
+    harness.resources.set(harness.prefix + '1', new TextEncoder().encode('evil'));
+    await harness.loadCompiledProject({ requestId: 'corrupt', ...request });
+    expect(harness.context.displayedFailure).toContain('digest changed');
+    expect(harness.stagedFiles).toEqual(before);
+    await harness.loadCompiledProject({ requestId: 'retired', compiledProject: {} });
+    expect(harness.context.displayedFailure).toContain('Invalid runtime artifact capability');
   });
 });

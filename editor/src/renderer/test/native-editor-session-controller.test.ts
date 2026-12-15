@@ -23,7 +23,10 @@ import type {
 import { NativeEditorSessionController } from '../../main/services/native-editor-session-controller';
 import { NativeWorkingValidationWorker } from '../../main/services/native-working-validation-worker';
 import { WorkingValidationError } from '../../main/services/working-validation-error';
-import type { WorkingValidationProjection } from '../../shared/working-validation-worker-contract';
+import type {
+  AdmittedWorkingValidationOffer,
+  WorkingValidationProjection,
+} from '../../shared/working-validation-worker-contract';
 import { projectFromNativeCompletePreparation } from '../../main/services/native-authoring-runtime-preparation';
 import { openNativeEditorProject } from '../../main/services/native-editor-project-open';
 import { NativeAuthoringSessionBridge } from '../../main/services/native-authoring-session-bridge';
@@ -113,18 +116,15 @@ function fixture(projectRoot = '/trusted/project') {
     }),
   );
   const workingValidationProjection = vi.fn(
-    async (): Promise<WorkingValidationProjection> => ({
+    async (baseProjectionId: string | null): Promise<AdmittedWorkingValidationOffer> => ({
+      status: 'ok',
+      baseProjectionId,
       workingRevision: 0,
       projectionId: 'test-projection',
       semanticValid: true,
       entrypointConfigured: true,
       sourceWatchEpoch: 1,
-      domains: {
-        completeProject: { digest: 'project', data: {} },
-        sourceRevisions: { digest: 'sources', data: {} },
-        overlays: { digest: 'overlays', data: {} },
-        deletions: { digest: 'deletions', data: [] },
-      },
+      payload: new TextEncoder().encode('{"replacements":{},"removals":[]}'),
     }),
   );
   const locateWorkingDiagnostics = vi.fn(
@@ -698,9 +698,9 @@ describe('native admission at the editor main Project lifecycle', () => {
         workingRevision: 0,
         diagnostics: stage1,
       });
-      const projection = await test.workingValidationProjection();
+      const { payload: _payload, ...projection } = await test.workingValidationProjection(null);
       validate.mockImplementationOnce(async (capture) => {
-        if (typeof capture === 'function') await capture();
+        await capture(null);
         return {
           status: 'complete',
           projection,
@@ -743,8 +743,9 @@ describe('native admission at the editor main Project lifecycle', () => {
     const validate = vi
       .spyOn(NativeWorkingValidationWorker.prototype, 'validate')
       .mockImplementation(async (capture) => {
-        const projection = typeof capture === 'function' ? await capture() : capture;
-        if (!projection) return { status: 'superseded' };
+        const offer = await capture(null);
+        if (!offer || offer.status !== 'ok') return { status: 'superseded' };
+        const { payload: _payload, ...projection } = offer;
         return {
           status: 'complete',
           projection,
@@ -767,14 +768,14 @@ describe('native admission at the editor main Project lifecycle', () => {
       expect(warm.diagnostics).toBe(first.diagnostics);
       expect(warm.diagnosticsId).toBe(first.diagnosticsId);
       expect(test.validateWorking).toHaveBeenCalledTimes(1);
-      expect(test.workingValidationProjection).toHaveBeenCalledTimes(1);
+      expect(test.workingValidationProjection).toHaveBeenCalledTimes(2);
       expect(test.locateWorkingDiagnostics).toHaveBeenCalledTimes(3);
       test.locateWorkingDiagnostics.mockRejectedValueOnce(new Error('Admission revoked'));
       const readmitted = await test.controller.validate('one', 0, true);
       expect(readmitted.diagnostics).toEqual(first.diagnostics);
       expect(readmitted.diagnosticsId).not.toBe(first.diagnosticsId);
       expect(test.validateWorking).toHaveBeenCalledTimes(2);
-      expect(test.workingValidationProjection).toHaveBeenCalledTimes(2);
+      expect(test.workingValidationProjection).toHaveBeenCalledTimes(3);
     } finally {
       validate.mockRestore();
       await test.controller.disposeAndWait();
@@ -822,7 +823,7 @@ describe('native admission at the editor main Project lifecycle', () => {
       expect(publish.mock.lastCall?.[0]).toEqual(oversized);
       expect(test.locateWorkingDiagnostics).not.toHaveBeenCalled();
 
-      const projection = await test.workingValidationProjection();
+      const { payload: _payload, ...projection } = await test.workingValidationProjection(null);
       let finish!: (value: Awaited<ReturnType<NativeWorkingValidationWorker['validate']>>) => void;
       validate.mockImplementationOnce(
         () =>
@@ -860,6 +861,46 @@ describe('native admission at the editor main Project lifecycle', () => {
       expect(latestEvents.mock.lastCall?.[0]).toEqual(latest);
       expect(test.locateWorkingDiagnostics).toHaveBeenCalledTimes(1);
     } finally {
+      validate.mockRestore();
+      await test.controller.disposeAndWait();
+    }
+  });
+  it('joins compatible explicit validation with speculative work and promotes its priority', async () => {
+    const test = fixture();
+    const validate = vi.spyOn(NativeWorkingValidationWorker.prototype, 'validate');
+    const prioritize = vi.spyOn(NativeWorkingValidationWorker.prototype, 'prioritizePending');
+    try {
+      await test.controller.admit('one', test.saved);
+      const { payload: _payload, ...projection } = await test.workingValidationProjection(null);
+      let finish!: (value: Awaited<ReturnType<NativeWorkingValidationWorker['validate']>>) => void;
+      validate.mockImplementationOnce(async (capture) => {
+        await capture(null);
+        return new Promise((resolve) => {
+          finish = resolve;
+        });
+      });
+      const speculative = test.controller.validate('one', 0, false, 17);
+      await vi.waitFor(() => expect(finish).toBeDefined());
+      const explicit = test.controller.validate('one', 0, true, 17);
+      expect(prioritize).toHaveBeenCalledTimes(1);
+      finish({
+        status: 'complete',
+        projection,
+        ack: {
+          protocolVersion: 1,
+          requestId: '1',
+          status: 'ok',
+          acknowledgedProjectionId: projection.projectionId,
+          diagnostics: [],
+        },
+      });
+      const [first, second] = await Promise.all([speculative, explicit]);
+      expect(first).toBe(second);
+      expect(second).toMatchObject({ validationStatus: 'complete', success: true });
+      expect(validate).toHaveBeenCalledTimes(1);
+      expect(test.validateWorking).toHaveBeenCalledTimes(1);
+    } finally {
+      prioritize.mockRestore();
       validate.mockRestore();
       await test.controller.disposeAndWait();
     }

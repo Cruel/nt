@@ -540,10 +540,6 @@ function canonicalizeJson(value: unknown): unknown {
   );
 }
 
-export function canonicalProjectContentJson(project: unknown): string {
-  return JSON.stringify(canonicalizeJson(stripEditorProjectState(project)));
-}
-
 export function canonicalProjectPersistenceContentJson(project: unknown): string {
   return JSON.stringify(canonicalizeJson(stripLocalEditorProjectState(project)));
 }

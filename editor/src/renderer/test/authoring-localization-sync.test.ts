@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vite-plus/test';
 import { synchronizeLocalizationMessageTracking } from '../../shared/authoring-localization-sync';
-import { collectManagedLuaLocalizationSources } from '../../shared/authoring-lua-localization-lowering';
+import { collectManagedLuaLocalizationSources } from '../../shared/managed-lua-localization-sources';
 import { planLocalizationReconciliation } from '../../shared/authoring-localization-reconcile';
 import {
   createLocalizationTranslation,

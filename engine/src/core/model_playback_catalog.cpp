@@ -25,7 +25,7 @@ model_playback_catalog(const PreparedModel& model, const PreparedModelStaticOccu
         if (const auto mesh = model.nodes[node].mesh)
             for (std::uint32_t target = 0; target < model.meshes[*mesh].morph_targets.size();
                  ++target)
-                result.morph_channels.insert({*mesh, target});
+                result.morph_channels.insert({node, target});
     for (const auto& node : pose.value().nodes)
         result.writable[node.node] =
             decompose_model_rest_matrix(model.nodes[node.node].local).has_value();
@@ -35,7 +35,7 @@ model_playback_catalog(const PreparedModel& model, const PreparedModelStaticOccu
         if (index >= model.clips.size() || !result.excluded.insert(index).second)
             return Output::failure({"model.invalid_exclusion", "Invalid excluded Model Clip."});
     for (const auto& bytes : model.clips) {
-        auto sections = inspect_model_clip(bytes, model.nodes.size(), std::span(model.meshes));
+        auto sections = inspect_model_clip(bytes, model.nodes.size(), &model);
         if (!sections)
             return Output::failure({"model.invalid_clip", "Invalid prepared Model Clip."});
         ModelClipDefinition clip{sections->duration, {}};
@@ -43,7 +43,7 @@ model_playback_catalog(const PreparedModel& model, const PreparedModelStaticOccu
         if (!tracks)
             return Output::failure({"model.invalid_clip", "Invalid prepared Model morph tracks."});
         for (const auto& track : *tracks) {
-            clip.morph_channels.insert({track.mesh, track.target});
+            clip.morph_channels.insert({track.node, track.target});
         }
         for (std::uint32_t i = 0; i < sections->masks.size(); ++i) {
             auto mask = std::to_integer<unsigned>(sections->masks[i]);

@@ -1,9 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vite-plus/test';
-import { lowerSharedAuthoringProject } from '../../shared/authoring-compiler-shared-lowering';
-import { compileCondition } from '../../shared/authoring-condition-lowering';
-import { compileGameplayCommand } from '../../shared/authoring-compiler-dialogue-interaction-lowering';
+import { compileNativeFixture, invokeNativeCompiler, nativeIt } from './native-compiler-fixture';
 import { validateCondition } from '../../shared/project-schema/authoring-condition-validation';
 import {
   compiledConditionSchema,
@@ -52,7 +50,7 @@ import { shaderVariantValues } from '../../shared/shader-variants';
 const hash = `sha256:${'a'.repeat(64)}`;
 
 describe('shared contracts characterization', () => {
-  it('admits and lowers typed player profile declarations with required defaults', () => {
+  nativeIt('admits and lowers typed player profile declarations with required defaults', () => {
     const project = createAuthoringProject({ id: 'profile-test', name: 'Profiles' });
     project.rooms.room = { id: 'room', label: 'Room', data: defaultRoomData('Room') };
     project.entrypoint = { kind: 'room', id: 'room' };
@@ -62,11 +60,10 @@ describe('shared contracts characterization', () => {
       unlocks: { ending: { kind: 'ending' } },
       profileProperties: { count: { type: 'integer', nullable: false, defaultValue: 0 } },
     });
-    const lowered = lowerSharedAuthoringProject(authored);
-    expect(lowered.diagnostics).toEqual([]);
-    expect(lowered.draft?.profiles).toEqual({ allowMultiple: true });
-    expect(lowered.draft?.unlocks).toEqual({ ending: { kind: 'ending' } });
-    expect(lowered.draft?.profileProperties).toEqual({
+    const lowered = compileNativeFixture(authored);
+    expect(lowered.profiles).toEqual({ allowMultiple: true });
+    expect(lowered.unlocks).toEqual({ ending: { kind: 'ending' } });
+    expect(lowered.profileProperties).toEqual({
       count: { type: 'integer', nullable: false, hasDefault: true, defaultValue: 0 },
     });
     for (const shape of [
@@ -79,45 +76,52 @@ describe('shared contracts characterization', () => {
       ).toBe(false);
     }
   });
-  it('lowers profile conditions and commands without interpreting persistent values as references', () => {
-    const project = authoringProjectSchema.parse({
-      ...createAuthoringProject({ id: 'profile-test', name: 'Profiles' }),
-      unlocks: { ending: { kind: 'ending' } },
-      profileProperties: { count: { type: 'integer', nullable: false, defaultValue: 0 } },
-    });
-    for (const value of [
-      { kind: 'profile-unlocked', unlockId: 'ending' },
-      { kind: 'profile-property', propertyId: 'count', operator: 'greater', value: 1 },
-    ]) {
-      const condition = conditionSchema.parse(value);
-      expect(validateCondition(project, condition, '/condition')).toEqual([]);
-      expect(compiledConditionSchema.parse(compileCondition(condition))).toEqual(condition);
-    }
-    for (const value of [
-      { kind: 'profile-unlocked', unlockId: 'unknown' },
-      { kind: 'profile-property', propertyId: 'count', operator: 'equal', value: 'wrong' },
-    ]) {
-      expect(validateCondition(project, conditionSchema.parse(value), '/condition')).not.toEqual(
-        [],
-      );
-    }
-    for (const value of [
-      { id: 'unlock', kind: 'unlock-profile-entry', unlockId: 'ending' },
-      { id: 'set', kind: 'set-profile-property', propertyId: 'count', value: 2 },
-      { id: 'clear', kind: 'clear-profile-property', propertyId: 'count' },
-      {
-        id: 'structured',
-        kind: 'set-profile-property',
-        propertyId: 'data',
-        value: { nested: [1, { id: 'literal' }] },
-      },
-    ]) {
-      const command = gameplayCommandSchema.parse(value);
-      expect(
-        compiledGameplayCommandSchema.parse(compileGameplayCommand(project, command, '/command')),
-      ).toEqual(command);
-    }
-  });
+  nativeIt(
+    'lowers profile conditions and commands without interpreting persistent values as references',
+    () => {
+      const project = authoringProjectSchema.parse({
+        ...createAuthoringProject({ id: 'profile-test', name: 'Profiles' }),
+        unlocks: { ending: { kind: 'ending' } },
+        profileProperties: { count: { type: 'integer', nullable: false, defaultValue: 0 } },
+      });
+      for (const value of [
+        { kind: 'profile-unlocked', unlockId: 'ending' },
+        { kind: 'profile-property', propertyId: 'count', operator: 'greater', value: 1 },
+      ]) {
+        const condition = conditionSchema.parse(value);
+        expect(validateCondition(project, condition, '/condition')).toEqual([]);
+        expect(
+          compiledConditionSchema.parse(invokeNativeCompiler('--lower-condition-stdin', condition)),
+        ).toEqual(condition);
+      }
+      for (const value of [
+        { kind: 'profile-unlocked', unlockId: 'unknown' },
+        { kind: 'profile-property', propertyId: 'count', operator: 'equal', value: 'wrong' },
+      ]) {
+        expect(validateCondition(project, conditionSchema.parse(value), '/condition')).not.toEqual(
+          [],
+        );
+      }
+      for (const value of [
+        { id: 'unlock', kind: 'unlock-profile-entry', unlockId: 'ending' },
+        { id: 'set', kind: 'set-profile-property', propertyId: 'count', value: 2 },
+        { id: 'clear', kind: 'clear-profile-property', propertyId: 'count' },
+        {
+          id: 'structured',
+          kind: 'set-profile-property',
+          propertyId: 'data',
+          value: { nested: [1, { id: 'literal' }] },
+        },
+      ]) {
+        const command = gameplayCommandSchema.parse(value);
+        expect(
+          compiledGameplayCommandSchema.parse(
+            invokeNativeCompiler('--lower-command-stdin', { project, command }),
+          ),
+        ).toEqual(command);
+      }
+    },
+  );
   it('keeps focused limits and shader variants closed and in native parity', () => {
     expect(shaderVariantValues).toEqual(['glsl-330', 'essl-300', 'metal']);
     expect(FOCUSED_PREVIEW_RESOURCE_LIMITS).toEqual({
@@ -593,54 +597,53 @@ describe('shared contracts characterization', () => {
     expect(focusedRoomLayoutDefinitionSchema.safeParse(obsolete).success).toBe(false);
   });
 
-  it('adds Layout templates and fallback metadata without changing compiled gameplay bytes', () => {
-    const project = createAuthoringProject({ id: 'metadata', name: 'Metadata' });
-    const room = defaultRoomData('Room');
-    room.description.source = { kind: 'lua-expression', source: 'label()' };
-    room.scriptHooks = [
-      {
-        hook: 'resolve',
-        handler: {
-          module: { $ref: { collection: 'scripts', id: 'compose' } },
-          export: 'compose',
+  nativeIt(
+    'adds Layout templates and fallback metadata without changing compiled gameplay bytes',
+    () => {
+      const project = createAuthoringProject({ id: 'metadata', name: 'Metadata' });
+      const room = defaultRoomData('Room');
+      room.description.source = { kind: 'lua-expression', source: 'label()' };
+      room.scriptHooks = [
+        {
+          hook: 'resolve',
+          handler: {
+            module: { $ref: { collection: 'scripts', id: 'compose' } },
+            export: 'compose',
+          },
         },
-      },
-    ];
-    project.rooms.room = { id: 'room', label: 'Room', data: room };
-    project.scripts.compose = {
-      id: 'compose',
-      label: 'Compose',
-      data: defaultScriptModuleData(),
-    };
-    const layout = defaultLayoutData('Layout');
-    project.layouts.layout = { id: 'layout', label: 'Layout', data: layout };
-    project.entrypoint = { kind: 'room', id: 'room' };
-    const before = lowerSharedAuthoringProject(project);
-    expect(before.draft, JSON.stringify(before.diagnostics)).toBeDefined();
-    if (!before.draft) return;
+      ];
+      project.rooms.room = { id: 'room', label: 'Room', data: room };
+      project.scripts.compose = {
+        id: 'compose',
+        label: 'Compose',
+        data: defaultScriptModuleData(),
+      };
+      const layout = defaultLayoutData('Layout');
+      project.layouts.layout = { id: 'layout', label: 'Layout', data: layout };
+      project.entrypoint = { kind: 'room', id: 'room' };
+      const before = compileNativeFixture(project);
 
-    project.rooms.room!.data = roomDataSchema.parse({
-      ...room,
-      description: {
-        ...room.description,
-        source: {
-          ...room.description.source,
-          additionalDependencies: { targets: [] },
+      project.rooms.room!.data = roomDataSchema.parse({
+        ...room,
+        description: {
+          ...room.description,
+          source: {
+            ...room.description.source,
+            additionalDependencies: { targets: [] },
+          },
         },
-      },
-    });
-    project.layouts.layout!.data = layoutDataSchema.parse({
-      ...layout,
-      script: { ...layout.script, additionalDependencies: { targets: [] } },
-      dependencies: { ...layout.dependencies, templates: [] },
-    });
-    expect(project.layouts.layout.data.dependencies.templates).toEqual([]);
-    const after = lowerSharedAuthoringProject(project);
-    expect(after.draft, JSON.stringify(after.diagnostics)).toBeDefined();
-    if (!after.draft) return;
-    const clean = after.draft;
-    expect(JSON.stringify(clean)).not.toContain('additionalDependencies');
-    expect(JSON.stringify(clean)).not.toContain('templates');
-    expect(after.draft).toEqual(before.draft);
-  });
+      });
+      project.layouts.layout!.data = layoutDataSchema.parse({
+        ...layout,
+        script: { ...layout.script, additionalDependencies: { targets: [] } },
+        dependencies: { ...layout.dependencies, templates: [] },
+      });
+      expect(project.layouts.layout.data.dependencies.templates).toEqual([]);
+      const after = compileNativeFixture(project);
+      const clean = after;
+      expect(JSON.stringify(clean)).not.toContain('additionalDependencies');
+      expect(JSON.stringify(clean)).not.toContain('templates');
+      expect(after).toEqual(before);
+    },
+  );
 });

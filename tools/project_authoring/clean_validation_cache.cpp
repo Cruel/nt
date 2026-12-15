@@ -235,10 +235,304 @@ std::string source_path_for_owner(std::string_view owner)
     return {};
 }
 
+struct TopLevelJsonObject {
+    struct Field {
+        std::string key;
+        std::size_t value_start = 0;
+        std::size_t value_end = 0;
+    };
+    std::size_t object_start = 0;
+    std::vector<Field> fields;
+    std::map<std::string, std::size_t, std::less<>> index;
+
+    std::optional<std::string_view> slice(std::string_view input, std::string_view key) const
+    {
+        const auto found = index.find(key);
+        if (found == index.end())
+            return std::nullopt;
+        const auto& field = fields[found->second];
+        return input.substr(field.value_start, field.value_end - field.value_start);
+    }
+};
+
+void skip_json_ws(std::string_view input, std::size_t& pos) noexcept
+{
+    while (pos < input.size()) {
+        const char c = input[pos];
+        if (c == ' ' || c == '\t' || c == '\r' || c == '\n')
+            ++pos;
+        else
+            break;
+    }
+}
+
+bool is_hex_digit(char c) noexcept
+{
+    return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F');
+}
+
+bool skip_json_string(std::string_view input, std::size_t& pos) noexcept
+{
+    if (pos >= input.size() || input[pos] != '"')
+        return false;
+    ++pos;
+    while (pos < input.size()) {
+        const auto c = static_cast<unsigned char>(input[pos++]);
+        if (c == '"')
+            return true;
+        if (c < 0x20)
+            return false;
+        if (c == '\\') {
+            if (pos >= input.size())
+                return false;
+            const char esc = input[pos++];
+            switch (esc) {
+            case '"':
+            case '\\':
+            case '/':
+            case 'b':
+            case 'f':
+            case 'n':
+            case 'r':
+            case 't':
+                break;
+            case 'u':
+                if (pos + 4 > input.size() || !is_hex_digit(input[pos]) ||
+                    !is_hex_digit(input[pos + 1]) || !is_hex_digit(input[pos + 2]) ||
+                    !is_hex_digit(input[pos + 3]))
+                    return false;
+                pos += 4;
+                break;
+            default:
+                return false;
+            }
+        }
+    }
+    return false;
+}
+
+bool skip_json_number(std::string_view input, std::size_t& pos) noexcept
+{
+    if (pos < input.size() && input[pos] == '-')
+        ++pos;
+    if (pos >= input.size())
+        return false;
+    if (input[pos] == '0') {
+        ++pos;
+    } else if (input[pos] >= '1' && input[pos] <= '9') {
+        while (pos < input.size() && input[pos] >= '0' && input[pos] <= '9')
+            ++pos;
+    } else {
+        return false;
+    }
+    if (pos < input.size() && input[pos] == '.') {
+        ++pos;
+        if (pos >= input.size() || input[pos] < '0' || input[pos] > '9')
+            return false;
+        while (pos < input.size() && input[pos] >= '0' && input[pos] <= '9')
+            ++pos;
+    }
+    if (pos < input.size() && (input[pos] == 'e' || input[pos] == 'E')) {
+        ++pos;
+        if (pos < input.size() && (input[pos] == '+' || input[pos] == '-'))
+            ++pos;
+        if (pos >= input.size() || input[pos] < '0' || input[pos] > '9')
+            return false;
+        while (pos < input.size() && input[pos] >= '0' && input[pos] <= '9')
+            ++pos;
+    }
+    return true;
+}
+
+// Strict RFC 8259 iterative structural validator with bounded nesting depth so
+// skipped top-level sections never allocate DOM nodes or risk stack overflow.
+bool skip_json_value(std::string_view input, std::size_t& pos)
+{
+    constexpr std::size_t kMaxJsonDepth = 256;
+    std::vector<char> stack;
+    for (;;) {
+        skip_json_ws(input, pos);
+        if (pos >= input.size())
+            return false;
+        const char c = input[pos];
+        if (c == '"') {
+            if (!skip_json_string(input, pos))
+                return false;
+        } else if (c == '{') {
+            if (stack.size() >= kMaxJsonDepth)
+                return false;
+            ++pos;
+            skip_json_ws(input, pos);
+            if (pos < input.size() && input[pos] == '}') {
+                ++pos;
+            } else {
+                stack.push_back('{');
+                if (!skip_json_string(input, pos))
+                    return false;
+                skip_json_ws(input, pos);
+                if (pos >= input.size() || input[pos] != ':')
+                    return false;
+                ++pos;
+                continue;
+            }
+        } else if (c == '[') {
+            if (stack.size() >= kMaxJsonDepth)
+                return false;
+            ++pos;
+            skip_json_ws(input, pos);
+            if (pos < input.size() && input[pos] == ']') {
+                ++pos;
+            } else {
+                stack.push_back('[');
+                continue;
+            }
+        } else if (c == 't') {
+            if (input.substr(pos, 4) != "true")
+                return false;
+            pos += 4;
+        } else if (c == 'f') {
+            if (input.substr(pos, 5) != "false")
+                return false;
+            pos += 5;
+        } else if (c == 'n') {
+            if (input.substr(pos, 4) != "null")
+                return false;
+            pos += 4;
+        } else if (c == '-' || (c >= '0' && c <= '9')) {
+            if (!skip_json_number(input, pos))
+                return false;
+        } else {
+            return false;
+        }
+
+        while (!stack.empty()) {
+            skip_json_ws(input, pos);
+            if (pos >= input.size())
+                return false;
+            if (stack.back() == '[') {
+                if (input[pos] == ']') {
+                    ++pos;
+                    stack.pop_back();
+                    continue;
+                }
+                if (input[pos] == ',') {
+                    ++pos;
+                    break;
+                }
+                return false;
+            }
+            if (input[pos] == '}') {
+                ++pos;
+                stack.pop_back();
+                continue;
+            }
+            if (input[pos] == ',') {
+                ++pos;
+                skip_json_ws(input, pos);
+                if (!skip_json_string(input, pos))
+                    return false;
+                skip_json_ws(input, pos);
+                if (pos >= input.size() || input[pos] != ':')
+                    return false;
+                ++pos;
+                break;
+            }
+            return false;
+        }
+        if (stack.empty())
+            return true;
+    }
+}
+
+std::optional<std::string> parse_json_string_scalar(std::string_view raw)
+{
+    if (raw.size() < 2 || raw.front() != '"' || raw.back() != '"')
+        return std::nullopt;
+    if (raw.find('\\') == std::string_view::npos)
+        return std::string(raw.substr(1, raw.size() - 2));
+    try {
+        const auto parsed = Json::parse(raw);
+        if (!parsed.is_string())
+            return std::nullopt;
+        return parsed.as<std::string>();
+    } catch (...) {
+        return std::nullopt;
+    }
+}
+
+std::optional<TopLevelJsonObject> scan_top_level_json_object(std::string_view input)
+{
+    std::size_t pos = 0;
+    skip_json_ws(input, pos);
+    if (pos >= input.size() || input[pos] != '{')
+        return std::nullopt;
+    TopLevelJsonObject object;
+    object.object_start = pos;
+    ++pos;
+    skip_json_ws(input, pos);
+    if (pos < input.size() && input[pos] == '}') {
+        ++pos;
+        skip_json_ws(input, pos);
+        if (pos != input.size())
+            return std::nullopt;
+        return object;
+    }
+    for (;;) {
+        const std::size_t key_start = pos;
+        if (!skip_json_string(input, pos))
+            return std::nullopt;
+        const auto key = parse_json_string_scalar(input.substr(key_start, pos - key_start));
+        if (!key || object.index.contains(*key))
+            return std::nullopt;
+        skip_json_ws(input, pos);
+        if (pos >= input.size() || input[pos] != ':')
+            return std::nullopt;
+        ++pos;
+        skip_json_ws(input, pos);
+        const std::size_t value_start = pos;
+        if (!skip_json_value(input, pos))
+            return std::nullopt;
+        const std::size_t value_end = pos;
+        object.index.emplace(*key, object.fields.size());
+        object.fields.push_back({*key, value_start, value_end});
+        skip_json_ws(input, pos);
+        if (pos >= input.size())
+            return std::nullopt;
+        if (input[pos] == ',') {
+            ++pos;
+            skip_json_ws(input, pos);
+            continue;
+        }
+        if (input[pos] == '}') {
+            ++pos;
+            skip_json_ws(input, pos);
+            if (pos != input.size())
+                return std::nullopt;
+            return object;
+        }
+        return std::nullopt;
+    }
+}
+
+bool is_valid_json_stage_value(std::string_view raw)
+{
+    if (raw.empty())
+        return false;
+    std::size_t pos = 0;
+    skip_json_ws(raw, pos);
+    if (pos >= raw.size() || (raw[pos] != '{' && raw[pos] != 'n'))
+        return false;
+    if (!skip_json_value(raw, pos))
+        return false;
+    skip_json_ws(raw, pos);
+    return pos == raw.size();
+}
+
 struct CachedValidation {
     RoomSessionSnapshot snapshot;
     Json resident;
-    Json stages;
+    std::string resident_json;
+    std::string stages_json;
     std::map<std::string, std::string> saved_revisions;
     std::map<std::string, std::string> changed_revisions;
     std::string file_revision;
@@ -267,29 +561,49 @@ read_clean_cache(const fs::path& root, const std::map<std::string, std::string>&
             input.peek() != std::char_traits<char>::eof())
             return std::nullopt;
         const auto file_revision = noveltea::core::xxh3_128_revision(bytes);
-        auto value = Json::parse(bytes);
-        bytes.clear();
-        if (!value.is_object() || value.size() != 12 || value.at("contract") != kContract ||
-            value.at("semanticKey") != kSemanticKey ||
-            value.at("semanticFingerprint") != kSemanticFingerprint ||
-            value.at("sourceRevisionAlgorithm") != kSourceRevisionAlgorithm ||
-            value.at("assetProofAlgorithm") != kAssetProofAlgorithm ||
-            !value.at("projectRoot").is_string() || !value.at("sources").is_object())
+        const auto scanned = scan_top_level_json_object(bytes);
+        if (!scanned || scanned->fields.size() != 12)
+            return std::nullopt;
+        const auto scalar = [&](std::string_view key) -> std::optional<std::string> {
+            const auto raw = scanned->slice(bytes, key);
+            return raw ? parse_json_string_scalar(*raw) : std::nullopt;
+        };
+        const auto contract = scalar("contract");
+        const auto semantic_key = scalar("semanticKey");
+        const auto semantic_fingerprint = scalar("semanticFingerprint");
+        const auto source_rev_algo = scalar("sourceRevisionAlgorithm");
+        const auto asset_proof_algo = scalar("assetProofAlgorithm");
+        const auto project_root = scalar("projectRoot");
+        const auto payload_revision = scalar("payloadRevision");
+        const auto sources_slice = scanned->slice(bytes, "sources");
+        const auto result_slice = scanned->slice(bytes, "result");
+        const auto resident_slice = scanned->slice(bytes, "resident");
+        const auto stages_slice = scanned->slice(bytes, "stages");
+        const auto stage_revision_slice = scanned->slice(bytes, "stageRevision");
+        if (!contract || *contract != kContract || !semantic_key || *semantic_key != kSemanticKey ||
+            !semantic_fingerprint || *semantic_fingerprint != kSemanticFingerprint ||
+            !source_rev_algo || *source_rev_algo != kSourceRevisionAlgorithm || !asset_proof_algo ||
+            *asset_proof_algo != kAssetProofAlgorithm || !project_root || !payload_revision ||
+            !sources_slice || sources_slice->empty() || sources_slice->front() != '{' ||
+            !result_slice || !resident_slice || !stages_slice || !stage_revision_slice)
             return std::nullopt;
 #ifdef _WIN32
         // An NTFS directory has one physical identity but can have different
         // 8.3, case, or volume spelling in the CLI and the Electron worker.
         // Verify the same actual directory, not a byte-for-byte path spelling.
         // A ledger from a different Project remains inadmissible.
-        if (!fs::equivalent(fs::path(value.at("projectRoot").as<std::string>()), root))
+        if (!fs::equivalent(fs::path(*project_root), root))
             return std::nullopt;
 #else
-        if (value.at("projectRoot") != cache_project_root(root))
+        if (*project_root != cache_project_root(root))
             return std::nullopt;
 #endif
         trace_clean_cache_read("reader-root-proved");
+        const auto sources_json = Json::parse(*sources_slice);
+        if (!sources_json.is_object())
+            return std::nullopt;
         std::map<std::string, std::string> saved_revisions;
-        for (const auto& entry : value.at("sources").object_range()) {
+        for (const auto& entry : sources_json.object_range()) {
             const auto& metadata = entry.value();
             if (!metadata.is_object() || metadata.size() != 4 ||
                 !metadata.at("revision").is_string() || !metadata.at("type").is_integer<int>() ||
@@ -304,15 +618,15 @@ read_clean_cache(const fs::path& root, const std::map<std::string, std::string>&
         // Comparing timestamps here can make an otherwise valid cold
         // Windows Editor/CLI import miss after a metadata-only update.
         std::map<std::string, std::string> changed_revisions;
-        for (const auto& entry : value.at("sources").object_range()) {
-            const std::string path(entry.key());
-            if (!revisions.contains(path) || saved_revisions.at(path) != revisions.at(path))
-                changed_revisions.emplace(path,
-                                          revisions.contains(path) ? revisions.at(path) : "absent");
+        for (const auto& [path_key, saved_rev] : saved_revisions) {
+            const auto found = revisions.find(path_key);
+            if (found == revisions.end() || saved_rev != found->second)
+                changed_revisions.emplace(path_key,
+                                          found != revisions.end() ? found->second : "absent");
         }
-        for (const auto& [path, revision] : revisions)
-            if (!saved_revisions.contains(path))
-                changed_revisions.emplace(path, revision);
+        for (const auto& [path_key, revision] : revisions)
+            if (!saved_revisions.contains(path_key))
+                changed_revisions.emplace(path_key, revision);
         // A different Manifest changes the interpretation of every owner.
         // There is no defensible partial graph under a different root contract.
         if (changed_revisions.contains("project.yaml"))
@@ -324,20 +638,43 @@ read_clean_cache(const fs::path& root, const std::map<std::string, std::string>&
         // external stages, which may independently fall back on corruption.
         // This is a corruption check, not
         // an authentication mechanism for hostile same-user cache writers.
-        if (!value.at("payloadRevision").is_string())
-            return std::nullopt;
-        // Detach the independently certified stage ledger before hashing
-        // the semantic payload. Do not duplicate either large JSON tree.
-        auto payload_revision = std::move(value.at("payloadRevision"));
-        auto stage_revision = std::move(value.at("stageRevision"));
-        auto stored_stages = std::move(value.at("stages"));
-        value.erase("payloadRevision");
-        value.erase("stageRevision");
-        value.erase("stages");
-        if (payload_revision != noveltea::core::xxh3_128_revision(value.to_string()))
-            return std::nullopt;
+        bool payload_proved = false;
+        const bool canonical_trailing_meta = std::all_of(
+            scanned->fields.begin(), scanned->fields.begin() + 9, [](const auto& field) {
+                return field.key != "stages" && field.key != "stageRevision" &&
+                       field.key != "payloadRevision";
+            });
+        if (canonical_trailing_meta) {
+            noveltea::core::Xxh3Hasher hasher;
+            const std::size_t prefix_len = scanned->fields[8].value_end - scanned->object_start;
+            hasher.update(std::string_view(bytes).substr(scanned->object_start, prefix_len));
+            hasher.update("}");
+            payload_proved = (hasher.finish() == *payload_revision);
+        }
+        const auto result = Json::parse(*result_slice);
+        auto resident = Json::parse(*resident_slice);
+        if (!payload_proved) {
+            // Fall back to canonical DOM serialization when the ledger was
+            // reformatted or its top-level keys were reordered externally.
+            Json semantic = Json::object();
+            for (const auto& field : scanned->fields) {
+                if (field.key == "stages" || field.key == "stageRevision" ||
+                    field.key == "payloadRevision")
+                    continue;
+                if (field.key == "sources")
+                    semantic[field.key] = sources_json;
+                else if (field.key == "result")
+                    semantic[field.key] = result;
+                else if (field.key == "resident")
+                    semantic[field.key] = resident;
+                else
+                    semantic[field.key] = Json::parse(std::string_view(bytes).substr(
+                        field.value_start, field.value_end - field.value_start));
+            }
+            if (*payload_revision != noveltea::core::xxh3_128_revision(semantic.to_string()))
+                return std::nullopt;
+        }
         trace_clean_cache_read("reader-payload-proved");
-        const auto& result = value.at("result");
         if (!result.is_object() || result.size() != 2 || !result.at("valid").is_bool() ||
             !result.at("diagnostics").is_array() || result.at("diagnostics").size() > 10000)
             return std::nullopt;
@@ -373,7 +710,6 @@ read_clean_cache(const fs::path& root, const std::map<std::string, std::string>&
         }
         if (snapshot.valid == errors)
             return std::nullopt;
-        auto& resident = value.at("resident");
         const auto valid_diagnostics = [](const Json& diagnostics) {
             if (!diagnostics.is_array() || diagnostics.size() > 10000)
                 return false;
@@ -383,7 +719,7 @@ read_clean_cache(const fs::path& root, const std::map<std::string, std::string>&
                     !issue.at("message").is_string() || !issue.at("sourcePath").is_string() ||
                     !issue.at("severity").is_string())
                     return false;
-                const auto severity = issue.at("severity").as<std::string>();
+                const auto severity = issue.at("severity").as_string_view();
                 if (severity != "error" && severity != "warning" && severity != "info")
                     return false;
                 for (const auto* coordinate : {"line", "column"})
@@ -400,7 +736,7 @@ read_clean_cache(const fs::path& root, const std::map<std::string, std::string>&
             return std::nullopt;
         if (resident.is_object())
             for (const auto& entry : resident.at("contributions").object_range()) {
-                const auto owner = std::string(entry.key());
+                const auto owner = entry.key();
                 const auto& contribution = entry.value();
                 if (!contribution.is_object() || contribution.size() != 4 ||
                     !contribution.at("dependencies").is_array() ||
@@ -419,7 +755,7 @@ read_clean_cache(const fs::path& root, const std::map<std::string, std::string>&
                 // yield cached diagnostics until the first later mutation.
                 const auto source_path = source_path_for_owner(owner);
                 if (source_path.empty() || !saved_revisions.contains(source_path) ||
-                    exact_source_revision(record.at("bytes").as<std::string>()) !=
+                    exact_source_revision(record.at("bytes").as_string_view()) !=
                         saved_revisions.at(source_path))
                     return std::nullopt;
                 for (const auto& dependency : contribution.at("dependencies").array_range()) {
@@ -438,7 +774,7 @@ read_clean_cache(const fs::path& root, const std::map<std::string, std::string>&
                 !spatial.at("cursorSettings").is_string() || !spatial.at("owners").is_object())
                 return std::nullopt;
             for (const auto& entry : spatial.at("owners").object_range()) {
-                const auto owner = std::string(entry.key());
+                const auto owner = entry.key();
                 if (!(owner.starts_with("rooms/") || owner.starts_with("maps/") ||
                       owner.starts_with("interactables/") || owner.starts_with("stages/") ||
                       owner.starts_with("compositions/")) ||
@@ -457,27 +793,38 @@ read_clean_cache(const fs::path& root, const std::map<std::string, std::string>&
                  !valid_diagnostics(global.at("diagnostics"))))
                 return std::nullopt;
         }
-        Json stages = Json::null();
+        std::string stages_json = "null";
         std::string stage_digest;
-        if (stage_revision.is_string() && (stored_stages.is_null() || stored_stages.is_object()) &&
-            stage_revision == noveltea::core::xxh3_128_revision(stored_stages.to_string())) {
-            stage_digest = stage_revision.as<std::string>();
-            stages = std::move(stored_stages);
+        if (const auto stage_rev = parse_json_string_scalar(*stage_revision_slice);
+            stage_rev &&
+            (*stages_slice == "null" || (!stages_slice->empty() && stages_slice->front() == '{'))) {
+            if (*stage_rev == noveltea::core::xxh3_128_revision(*stages_slice)) {
+                stage_digest = *stage_rev;
+                stages_json.assign(stages_slice->data(), stages_slice->size());
+            } else if (stages_slice->front() == '{') {
+                const auto canonical_stages = Json::parse(*stages_slice).to_string();
+                if (*stage_rev == noveltea::core::xxh3_128_revision(canonical_stages)) {
+                    stage_digest = *stage_rev;
+                    stages_json = canonical_stages;
+                }
+            }
         }
+        std::string resident_json(resident_slice->data(), resident_slice->size());
         trace_clean_cache_read("reader-accepted");
         return CachedValidation{
-            std::move(snapshot),        std::move(resident),          std::move(stages),
-            std::move(saved_revisions), std::move(changed_revisions), file_revision,
-            std::move(stage_digest)};
+            std::move(snapshot),    std::move(resident),        std::move(resident_json),
+            std::move(stages_json), std::move(saved_revisions), std::move(changed_revisions),
+            file_revision,          std::move(stage_digest)};
     } catch (...) {
         trace_clean_cache_read("reader-exception");
         return std::nullopt; // Optional acceleration; malformed or old formats always miss.
     }
 }
 
-bool publish_clean_cache(const fs::path& root, const std::map<std::string, std::string>& revisions,
-                         const RoomSessionSnapshot& snapshot, const Json& resident,
-                         const Json& stages = Json::null())
+bool publish_clean_cache_raw(const fs::path& root,
+                             const std::map<std::string, std::string>& revisions,
+                             const RoomSessionSnapshot& snapshot, std::string_view resident_raw,
+                             std::string_view stages_raw)
 {
     try {
         if (!safe_cache_path(root))
@@ -486,25 +833,51 @@ bool publish_clean_cache(const fs::path& root, const std::map<std::string, std::
         fs::create_directories(path.parent_path());
         if (!safe_cache_path(root))
             return false;
-        Json value = Json::object();
-        value["contract"] = std::string(kContract);
-        value["semanticKey"] = std::string(kSemanticKey);
-        value["semanticFingerprint"] = std::string(kSemanticFingerprint);
-        value["sourceRevisionAlgorithm"] = std::string(kSourceRevisionAlgorithm);
-        value["assetProofAlgorithm"] = std::string(kAssetProofAlgorithm);
-        value["projectRoot"] = cache_project_root(root);
-        value["sources"] = source_metadata(root, revisions);
-        value["result"] = Json::object();
-        value["result"]["valid"] = snapshot.valid;
-        value["result"]["diagnostics"] = diagnostics_json(snapshot.diagnostics);
-        value["resident"] = resident;
-        value["stages"] = stages;
-        value["stageRevision"] = noveltea::core::xxh3_128_revision(stages.to_string());
-        auto semantic_payload = value;
-        semantic_payload.erase("stages");
-        semantic_payload.erase("stageRevision");
-        value["payloadRevision"] = noveltea::core::xxh3_128_revision(semantic_payload.to_string());
-        const auto serialized = value.to_string() + '\n';
+        const auto trim_ws = [](std::string_view value) {
+            const auto first = value.find_first_not_of(" \t\r\n");
+            if (first == std::string_view::npos)
+                return std::string_view{};
+            return value.substr(first, value.find_last_not_of(" \t\r\n") - first + 1);
+        };
+        resident_raw = trim_ws(resident_raw);
+        if (resident_raw.empty())
+            resident_raw = "null";
+        stages_raw = trim_ws(stages_raw);
+        if (!is_valid_json_stage_value(stages_raw))
+            stages_raw = "null";
+        Json header = Json::object();
+        header["contract"] = std::string(kContract);
+        header["semanticKey"] = std::string(kSemanticKey);
+        header["semanticFingerprint"] = std::string(kSemanticFingerprint);
+        header["sourceRevisionAlgorithm"] = std::string(kSourceRevisionAlgorithm);
+        header["assetProofAlgorithm"] = std::string(kAssetProofAlgorithm);
+        header["projectRoot"] = cache_project_root(root);
+        header["sources"] = source_metadata(root, revisions);
+        header["result"] = Json::object();
+        header["result"]["valid"] = snapshot.valid;
+        header["result"]["diagnostics"] = diagnostics_json(snapshot.diagnostics);
+        // Splice resident and stages directly so we neither duplicate the
+        // multi-megabyte resident tree nor serialize the entire object twice.
+        std::string semantic_bytes = header.to_string();
+        if (semantic_bytes.empty() || semantic_bytes.back() != '}')
+            return false;
+        semantic_bytes.pop_back();
+        semantic_bytes.reserve(semantic_bytes.size() + resident_raw.size() + stages_raw.size() +
+                               256);
+        semantic_bytes += ",\"resident\":";
+        semantic_bytes += resident_raw;
+        semantic_bytes.push_back('}');
+        const auto payload_revision = noveltea::core::xxh3_128_revision(semantic_bytes);
+        const auto stage_revision = noveltea::core::xxh3_128_revision(stages_raw);
+        semantic_bytes.pop_back();
+        semantic_bytes += ",\"stages\":";
+        semantic_bytes += stages_raw;
+        semantic_bytes += ",\"stageRevision\":\"";
+        semantic_bytes += stage_revision;
+        semantic_bytes += "\",\"payloadRevision\":\"";
+        semantic_bytes += payload_revision;
+        semantic_bytes += "\"}\n";
+        const auto& serialized = semantic_bytes;
         // Repeated validations must not replace an already current ledger.
         // Reusing identical bytes also avoids resetting the quiet-window clock
         // of an unrelated resident watching Project-local private state.
@@ -535,7 +908,7 @@ bool publish_clean_cache(const fs::path& root, const std::map<std::string, std::
         // re-proving the entire input manifest, not by trusting the rename.
         try {
             if (!safe_cache_path(root) || !transactions_settled(root) ||
-                value.at("sources") != source_metadata(root, revisions)) {
+                header.at("sources") != source_metadata(root, revisions)) {
                 std::error_code ignored;
                 fs::remove(staged, ignored);
                 return false;
@@ -558,6 +931,13 @@ bool publish_clean_cache(const fs::path& root, const std::map<std::string, std::
     }
     return false;
 }
+
+bool publish_clean_cache(const fs::path& root, const std::map<std::string, std::string>& revisions,
+                         const RoomSessionSnapshot& snapshot, const Json& resident,
+                         std::string_view stages_raw = "null")
+{
+    return publish_clean_cache_raw(root, revisions, snapshot, resident.to_string(), stages_raw);
+}
 } // namespace
 
 std::optional<std::string> read_saved_validation_stage_ledger(const fs::path& root)
@@ -571,26 +951,38 @@ std::optional<std::string> read_saved_validation_stage_ledger(const fs::path& ro
         const auto bytes = read_exact_file(path);
         if (!bytes || bytes->size() > 32 * 1024 * 1024)
             return std::nullopt;
-        const auto value = Json::parse(*bytes);
-        if (!value.is_object() || value.size() != 12 || value.at("contract") != kContract ||
-            value.at("semanticKey") != kSemanticKey ||
-            value.at("semanticFingerprint") != kSemanticFingerprint ||
-            value.at("sourceRevisionAlgorithm") != kSourceRevisionAlgorithm ||
-            value.at("assetProofAlgorithm") != kAssetProofAlgorithm ||
-            !value.at("projectRoot").is_string())
+        const auto scanned = scan_top_level_json_object(*bytes);
+        if (!scanned || scanned->fields.size() != 12)
+            return std::nullopt;
+        const auto scalar = [&](std::string_view key) -> std::optional<std::string> {
+            const auto raw = scanned->slice(*bytes, key);
+            return raw ? parse_json_string_scalar(*raw) : std::nullopt;
+        };
+        const auto contract = scalar("contract");
+        const auto semantic_key = scalar("semanticKey");
+        const auto semantic_fingerprint = scalar("semanticFingerprint");
+        const auto source_rev_algo = scalar("sourceRevisionAlgorithm");
+        const auto asset_proof_algo = scalar("assetProofAlgorithm");
+        const auto project_root = scalar("projectRoot");
+        const auto stage_revision = scalar("stageRevision");
+        const auto stages_slice = scanned->slice(*bytes, "stages");
+        if (!contract || *contract != kContract || !semantic_key || *semantic_key != kSemanticKey ||
+            !semantic_fingerprint || *semantic_fingerprint != kSemanticFingerprint ||
+            !source_rev_algo || *source_rev_algo != kSourceRevisionAlgorithm || !asset_proof_algo ||
+            *asset_proof_algo != kAssetProofAlgorithm || !project_root || !stage_revision ||
+            !stages_slice || stages_slice->empty() || stages_slice->front() != '{')
             return std::nullopt;
 #ifdef _WIN32
-        if (!fs::equivalent(fs::path(value.at("projectRoot").as<std::string>()), root))
+        if (!fs::equivalent(fs::path(*project_root), root))
             return std::nullopt;
 #else
-        if (value.at("projectRoot") != cache_project_root(root))
+        if (*project_root != cache_project_root(root))
             return std::nullopt;
 #endif
-        const auto& stages = value.at("stages");
-        if (!stages.is_object())
-            return std::nullopt;
-        auto serialized = stages.to_string();
-        if (value.at("stageRevision") != noveltea::core::xxh3_128_revision(serialized))
+        if (*stage_revision == noveltea::core::xxh3_128_revision(*stages_slice))
+            return std::string(*stages_slice);
+        auto serialized = Json::parse(*stages_slice).to_string();
+        if (*stage_revision != noveltea::core::xxh3_128_revision(serialized))
             return std::nullopt;
         return serialized;
     } catch (...) {
@@ -825,8 +1217,7 @@ bool ProjectSession::maintain_clean_cache(bool shutdown, bool already_observed)
                                                    source_authority_->watcher_proof_available());
                 if (exact == cache_stage_revisions_) {
                     auto stage_json = cache_stage_builder_();
-                    const auto digest =
-                        noveltea::core::xxh3_128_revision(Json::parse(stage_json).to_string());
+                    const auto digest = noveltea::core::xxh3_128_revision(stage_json);
                     if (digest == pending_clean_cache_stage_revision_ && safe_cache_path(root_) &&
                         fs::is_regular_file(root_ / kRelative) &&
                         fs::file_size(root_ / kRelative) <= 32 * 1024 * 1024) {
@@ -899,6 +1290,334 @@ void ProjectSession::hydrate_clean_validation()
         revoke_clean_validation();
 }
 
+struct CleanCacheHydrator {
+    static bool hydrate(ProjectSession& session, const Json& payload,
+                        const std::map<std::string, std::string>& revisions,
+                        const std::map<std::string, std::string>& changed,
+                        const RoomSessionSnapshot& cached)
+    {
+        if (!payload.is_object())
+            return false;
+        // The cache's revision proof has already established a physical source
+        // generation. Reopening every resident owner without these scopes
+        // needlessly reads and decodes the entire Project a second time.
+        // A final proof below still rejects any intervening physical change.
+        ScopedVerifiedProjectSources observed(*session.source_authority_);
+        ScopedYamlDecodeCache decoding(*session.yaml_decode_cache_);
+        // Project admission already validated localization against the *new*
+        // physical source generation. Reindexing unchanged ledger owners can
+        // transiently invalidate that exact current result. Retain it rather
+        // than treating cold graph materialization as a source edit.
+        const auto admitted_localization = session.localization_cache_;
+        try {
+            const auto& contributions = payload.at("contributions");
+            const auto& spatial = payload.at("spatial");
+            const auto parse_diagnostics = [](const Json& array) {
+                if (!array.is_array() || array.size() > 10000)
+                    throw std::runtime_error("Invalid resident diagnostics.");
+                std::vector<Diagnostic> values;
+                for (const auto& entry : array.array_range()) {
+                    if (!entry.is_object() || !entry.at("path").is_string() ||
+                        !entry.at("code").is_string() || !entry.at("message").is_string() ||
+                        !entry.at("severity").is_string() || !entry.at("sourcePath").is_string())
+                        throw std::runtime_error("Invalid resident diagnostic entry.");
+                    Diagnostic issue{entry.at("path").as<std::string>(),
+                                     entry.at("code").as<std::string>(),
+                                     entry.at("message").as<std::string>(),
+                                     entry.at("severity").as<std::string>()};
+                    issue.source_path = entry.at("sourcePath").as<std::string>();
+                    if (issue.severity != "error" && issue.severity != "warning" &&
+                        issue.severity != "info")
+                        throw std::runtime_error("Unknown resident diagnostic severity.");
+                    if (entry.contains("line"))
+                        issue.line = entry.at("line").as<int>();
+                    if (entry.contains("column"))
+                        issue.column = entry.at("column").as<int>();
+                    values.push_back(std::move(issue));
+                }
+                return values;
+            };
+            std::map<std::string, ProjectSession::ValidationContribution> prepared_contributions;
+            for (const auto& entry : contributions.object_range()) {
+                const std::string owner(entry.key());
+                if (changed.contains(source_path_for_owner(owner)))
+                    continue;
+                const auto& source = entry.value();
+                if (!source.is_object() || source.size() != 4 || !source.at("valid").is_bool() ||
+                    !source.at("record").is_object())
+                    return false;
+                prepared_contributions.emplace(owner,
+                                               ProjectSession::ValidationContribution{
+                                                   source.at("valid").as<bool>(), false,
+                                                   parse_diagnostics(source.at("diagnostics"))});
+            }
+            if (spatial.size() != 2 || !spatial.at("cursorSettings").is_string() ||
+                !spatial.at("owners").is_object())
+                return false;
+            std::map<std::string, ValidationResult> prepared_spatial;
+            for (const auto& entry : spatial.at("owners").object_range()) {
+                const auto owner = std::string(entry.key());
+                const auto& contribution = entry.value();
+                if (!contribution.is_object() || contribution.size() != 2 ||
+                    !contribution.at("accepted").is_bool())
+                    return false;
+                prepared_spatial.emplace(
+                    owner, ValidationResult{contribution.at("accepted").as<bool>(), "",
+                                            parse_diagnostics(contribution.at("diagnostics"))});
+            }
+
+            std::map<std::string, std::unique_ptr<RoomSession>> prepared_records;
+            std::map<std::string, std::string> prepared_revisions;
+            std::set<std::string> prepared_paths;
+            for (const auto& file : session.file_inventory()) {
+                const auto& path = file.path;
+                if (file.kind != ProjectFileKind::TrackedSource || !path.ends_with(".yaml") ||
+                    path == "project.yaml")
+                    continue;
+                std::string owner;
+                if (path == "editor.yaml")
+                    owner = "editor";
+                else if (path == "traits.yaml")
+                    owner = "traits";
+                else if (path == "typography.yaml")
+                    owner = "typography";
+                else if (path.starts_with("i18n/"))
+                    owner = path;
+                else if (path.starts_with("records/")) {
+                    const auto rest = path.substr(sizeof("records/") - 1);
+                    const auto slash = rest.find('/');
+                    if (slash == std::string::npos)
+                        continue;
+                    const auto family = rest.substr(0, slash);
+                    const auto source_id = rest.substr(slash + 1);
+                    if (family == "layouts") {
+                        if (!source_id.ends_with("/layout.yaml"))
+                            continue;
+                        owner = family + "/" + source_id.substr(0, source_id.size() - 12);
+                    } else {
+                        if (source_id.find('/') != std::string::npos)
+                            continue;
+                        owner = family + "/" + source_id.substr(0, source_id.size() - 5);
+                    }
+                } else
+                    continue;
+                if (changed.contains(path))
+                    continue;
+                if (!revisions.contains(path) || !prepared_contributions.contains(owner))
+                    return false;
+                const auto& saved = contributions.at(owner).at("record");
+                if (saved.size() != 6 || !saved.at("bytes").is_string() ||
+                    !saved.at("source").is_string() || !saved.at("normalized").is_string() ||
+                    !saved.at("valid").is_bool() || !saved.at("contract").is_string())
+                    return false;
+                const auto slash = owner.find('/');
+                const auto id = slash == std::string::npos ? owner : owner.substr(slash + 1);
+                auto record = std::unique_ptr<RoomSession>(
+                    new RoomSession(session.root_ / path, id, saved.at("bytes").as<std::string>(),
+                                    saved.at("source").as<std::string>()));
+                if (record->disk_revision_ != revisions.at(path))
+                    return false;
+                record->is_editor_ = owner == "editor";
+                record->is_traits_ = owner == "traits";
+                record->is_typography_ = owner == "typography";
+                record->is_localization_ = owner.starts_with("i18n/");
+                record->is_map_ = owner.starts_with("maps/");
+                record->record_family_ = owner.substr(0, slash);
+                record->validation_contract_ = saved.at("contract").as<std::string>();
+                RoomSessionSnapshot restored;
+                restored.disk_source_revision = revisions.at(path);
+                restored.source_json = record->working_json_;
+                restored.baseline_json = record->disk_json_;
+                restored.normalized_json = saved.at("normalized").as<std::string>();
+                restored.valid = saved.at("valid").as<bool>();
+                restored.diagnostics = parse_diagnostics(saved.at("diagnostics"));
+                record->snapshot_cache_ = std::move(restored);
+                prepared_paths.insert(path);
+                prepared_revisions.emplace(path, revisions.at(path));
+                prepared_records.emplace(owner, std::move(record));
+            }
+            if (prepared_contributions.size() != prepared_records.size())
+                return false;
+            std::map<std::string, ProjectSession::IndexedNormalizedRecord> prepared_normalized;
+            std::map<std::string, std::map<std::string, std::vector<std::string>>>
+                prepared_consumers;
+            for (const auto& entry : contributions.object_range()) {
+                const std::string owner(entry.key());
+                // Changed and deleted owners are *not* valid contributors, but
+                // their old normalized identity and outgoing edges are needed
+                // for the existing reverse-closure diff. Without the old
+                // identity a deletion looks like absent -> absent and misses
+                // surviving consumers of the deleted target.
+                if (!prepared_records.contains(owner)) {
+                    if (!changed.contains(source_path_for_owner(owner)))
+                        return false;
+                }
+                ProjectSession::IndexedNormalizedRecord indexed;
+                indexed.normalized_json =
+                    prepared_records.contains(owner)
+                        ? prepared_records.at(owner)->snapshot().normalized_json
+                        : entry.value().at("record").at("normalized").as<std::string>();
+                for (const auto& dependency : entry.value().at("dependencies").array_range()) {
+                    if (!dependency.is_object() || dependency.size() != 2 ||
+                        !dependency.at("owner").is_string() || !dependency.at("paths").is_array())
+                        return false;
+                    indexed.dependencies.push_back(
+                        {dependency.at("owner").as<std::string>(),
+                         dependency.at("paths").as<std::vector<std::string>>()});
+                }
+                for (const auto& dependency : indexed.dependencies) {
+                    auto& paths = prepared_consumers[dependency.target_owner][owner];
+                    paths.insert(paths.end(), dependency.target_impact_paths.begin(),
+                                 dependency.target_impact_paths.end());
+                }
+                prepared_normalized.emplace(owner, std::move(indexed));
+            }
+            std::optional<ProjectSession::GlobalValidationContribution> prepared_global;
+            const auto& global = payload.at("global");
+            if (!global.is_null()) {
+                if (!global.is_object() || global.size() != 4 ||
+                    !global.at("inputValid").is_bool() || !global.at("outputValid").is_bool() ||
+                    global.at("textDiagnosticsSeparate") != true)
+                    return false;
+                prepared_global = ProjectSession::GlobalValidationContribution{
+                    global.at("inputValid").as<bool>(), global.at("outputValid").as<bool>(),
+                    parse_diagnostics(global.at("diagnostics"))};
+            }
+            // Install the whole resident contributor graph only after every
+            // nested field has passed admission. No partial reverse index may
+            // survive a malformed optional ledger.
+            session.validation_records_ = std::move(prepared_records);
+            session.validation_source_revisions_ = std::move(prepared_revisions);
+            session.validation_source_paths_ = std::move(prepared_paths);
+            session.validation_contributions_ = std::move(prepared_contributions);
+            session.validation_normalized_records_ = std::move(prepared_normalized);
+            session.validation_reference_consumers_ = std::move(prepared_consumers);
+            session.validation_spatial_contributions_ = std::move(prepared_spatial);
+            session.validation_spatial_cursor_settings_ =
+                spatial.at("cursorSettings").as<std::string>();
+            session.validation_global_contribution_ = std::move(prepared_global);
+            session.validation_source_errors_.clear();
+            for (const auto& [owner, record] : session.validation_records_)
+                session.index_text_owner(owner, record->snapshot().source_json);
+            session.localization_cache_ = admitted_localization;
+            ++session.localization_content_generation_;
+            session.validation_snapshot_ = cached;
+            session.validation_source_locations_.clear();
+            return true;
+        } catch (...) {
+            return false;
+        }
+    }
+};
+
+std::optional<RoomSessionSnapshot> ProjectSession::try_hydrate_working_from_clean_cache()
+{
+    // Read-only hydration for cold editor sessions. Never acquires the
+    // clean-cache writer lock and never writes to .noveltea/cache or build/.
+    if (validation_snapshot_ || validation_pending_uncertain_ ||
+        !validation_pending_source_revisions_.empty() || !localization_cache_ ||
+        source_->snapshot().dirty || !deleted_records_.empty())
+        return std::nullopt;
+    for (const auto& [owner, record] : records_) {
+        (void)owner;
+        if (record->snapshot().disk_source_revision == "absent")
+            return std::nullopt;
+    }
+    try {
+        if (!transactions_settled(root_))
+            return std::nullopt;
+        const bool fenced =
+            source_authority_->verified_revisions_view() && source_authority_->fence(false);
+        if (!fenced) {
+            const auto obs = observe_sources();
+            if (obs.full_rescan || !obs.authoritative || !obs.unchanged)
+                return std::nullopt;
+        }
+        if (!validation_pending_source_revisions_.empty())
+            return std::nullopt;
+        const auto exact = working_validation_exact_revisions();
+        if (!exact || !transactions_settled(root_))
+            return std::nullopt;
+        const auto manifest_exact = exact->find("project.yaml");
+        if (manifest_exact == exact->end() ||
+            manifest_exact->second != source_->snapshot().disk_source_revision)
+            return std::nullopt;
+        for (const auto& [owner, record] : records_) {
+            const auto path = source_path_for_owner(owner);
+            const auto found = exact->find(path);
+            if (found == exact->end() || found->second != record->snapshot().disk_source_revision)
+                return std::nullopt;
+        }
+        auto cached = read_clean_cache(root_, *exact, source_->snapshot());
+        if (!cached || !cached->resident.is_object())
+            return std::nullopt;
+        const bool session_clean =
+            shader_overlays_.empty() && text_source_overlays_.empty() &&
+            std::none_of(records_.begin(), records_.end(),
+                         [](const auto& entry) { return entry.second->snapshot().dirty; });
+        if (cached->changed_revisions.empty() && session_clean) {
+            if (!CleanCacheHydrator::hydrate(*this, cached->resident, *exact, {},
+                                             cached->snapshot)) {
+                revoke_clean_validation();
+                return std::nullopt;
+            }
+            const bool final_ok = [&] {
+#ifdef __linux__
+                if (source_authority_->watcher_proof_available())
+                    return source_authority_->fence(false) && transactions_settled(root_);
+#endif
+                return observe_sources().unchanged &&
+                       working_validation_exact_revisions() == exact && transactions_settled(root_);
+            }();
+            if (!final_ok) {
+                revoke_clean_validation();
+                return std::nullopt;
+            }
+            validation_snapshot_->working_revision = working_revision_;
+            if (editor_source_observation_ && !validation_snapshot_->diagnostics.empty()) {
+                if (const auto* before = source_authority_->scoped_revisions_view())
+                    resolve_working_diagnostic_locations(validation_snapshot_->diagnostics, *before,
+                                                         true);
+            }
+            ++validation_generation_;
+            validation_work_ = {};
+            validation_shader_overlays_ = shader_overlays_;
+            validation_text_source_overlays_ = text_source_overlays_;
+            validation_pending_uncertain_ = false;
+            return *validation_snapshot_;
+        }
+        // Offline disk edits or dirty working edits still reuse all unaffected
+        // saved contributors; validate_project() then checks only the delta.
+        if (!CleanCacheHydrator::hydrate(*this, cached->resident, cached->saved_revisions,
+                                         cached->changed_revisions, cached->snapshot)) {
+            revoke_clean_validation();
+            return std::nullopt;
+        }
+        SourceDelta offline;
+        for (const auto& [path, revision] : cached->changed_revisions) {
+            validation_pending_source_revisions_[path] = revision;
+            if (revision == "absent")
+                offline.removed.push_back(path);
+            else if (!cached->saved_revisions.contains(path))
+                offline.added.push_back(path);
+            else
+                offline.changed.push_back(path);
+        }
+        for (const auto& path : source_authority_->affected_asset_records(offline))
+            if (path.starts_with("records/") && path.ends_with(".yaml"))
+                validation_pending_asset_owners_.insert(
+                    path.substr(sizeof("records/") - 1, path.size() - sizeof("records/") - 4));
+        validation_snapshot_ = cached->snapshot;
+        if (!session_clean)
+            validation_snapshot_->working_revision =
+                working_revision_ == 0 ? 1 : working_revision_ - 1;
+        return std::nullopt;
+    } catch (...) {
+        revoke_clean_validation();
+        return std::nullopt;
+    }
+}
+
 ProjectSession::CleanValidation ProjectSession::validate_clean_project(bool initially_observed,
                                                                        bool defer_valid_publication)
 {
@@ -967,215 +1686,7 @@ ProjectSession::CleanValidation ProjectSession::validate_clean_project(bool init
                                          const std::map<std::string, std::string>& revisions,
                                          const std::map<std::string, std::string>& changed,
                                          const RoomSessionSnapshot& cached) {
-        if (!payload.is_object())
-            return false;
-        // The cache's revision proof has already established a physical source
-        // generation. Reopening every resident owner without these scopes
-        // needlessly reads and decodes the entire Project a second time.
-        // A final proof below still rejects any intervening physical change.
-        ScopedVerifiedProjectSources observed(*source_authority_);
-        ScopedYamlDecodeCache decoding(*yaml_decode_cache_);
-        // Project admission already validated localization against the *new*
-        // physical source generation. Reindexing unchanged ledger owners can
-        // transiently invalidate that exact current result. Retain it rather
-        // than treating cold graph materialization as a source edit.
-        const auto admitted_localization = localization_cache_;
-        try {
-            const auto& contributions = payload.at("contributions");
-            const auto& spatial = payload.at("spatial");
-            const auto parse_diagnostics = [](const Json& array) {
-                if (!array.is_array() || array.size() > 10000)
-                    throw std::runtime_error("Invalid resident diagnostics.");
-                std::vector<Diagnostic> values;
-                for (const auto& entry : array.array_range()) {
-                    if (!entry.is_object() || !entry.at("path").is_string() ||
-                        !entry.at("code").is_string() || !entry.at("message").is_string() ||
-                        !entry.at("severity").is_string() || !entry.at("sourcePath").is_string())
-                        throw std::runtime_error("Invalid resident diagnostic entry.");
-                    Diagnostic issue{entry.at("path").as<std::string>(),
-                                     entry.at("code").as<std::string>(),
-                                     entry.at("message").as<std::string>(),
-                                     entry.at("severity").as<std::string>()};
-                    issue.source_path = entry.at("sourcePath").as<std::string>();
-                    if (issue.severity != "error" && issue.severity != "warning" &&
-                        issue.severity != "info")
-                        throw std::runtime_error("Unknown resident diagnostic severity.");
-                    if (entry.contains("line"))
-                        issue.line = entry.at("line").as<int>();
-                    if (entry.contains("column"))
-                        issue.column = entry.at("column").as<int>();
-                    values.push_back(std::move(issue));
-                }
-                return values;
-            };
-            std::map<std::string, ValidationContribution> prepared_contributions;
-            for (const auto& entry : contributions.object_range()) {
-                const std::string owner(entry.key());
-                if (changed.contains(source_path_for_owner(owner)))
-                    continue;
-                const auto& source = entry.value();
-                if (!source.is_object() || source.size() != 4 || !source.at("valid").is_bool() ||
-                    !source.at("record").is_object())
-                    return false;
-                prepared_contributions.emplace(
-                    std::string(entry.key()),
-                    ValidationContribution{source.at("valid").as<bool>(), false,
-                                           parse_diagnostics(source.at("diagnostics"))});
-            }
-            if (spatial.size() != 2 || !spatial.at("cursorSettings").is_string() ||
-                !spatial.at("owners").is_object())
-                return false;
-            std::map<std::string, ValidationResult> prepared_spatial;
-            for (const auto& entry : spatial.at("owners").object_range()) {
-                const auto owner = std::string(entry.key());
-                const auto& contribution = entry.value();
-                if (!contribution.is_object() || contribution.size() != 2 ||
-                    !contribution.at("accepted").is_bool())
-                    return false;
-                prepared_spatial.emplace(
-                    owner, ValidationResult{contribution.at("accepted").as<bool>(), "",
-                                            parse_diagnostics(contribution.at("diagnostics"))});
-            }
-
-            std::map<std::string, std::unique_ptr<RoomSession>> prepared_records;
-            std::map<std::string, std::string> prepared_revisions;
-            std::set<std::string> prepared_paths;
-            for (const auto& file : file_inventory()) {
-                const auto& path = file.path;
-                if (file.kind != ProjectFileKind::TrackedSource || !path.ends_with(".yaml") ||
-                    path == "project.yaml")
-                    continue;
-                std::string owner;
-                if (path == "editor.yaml")
-                    owner = "editor";
-                else if (path == "traits.yaml")
-                    owner = "traits";
-                else if (path == "typography.yaml")
-                    owner = "typography";
-                else if (path.starts_with("i18n/"))
-                    owner = path;
-                else if (path.starts_with("records/")) {
-                    const auto rest = path.substr(sizeof("records/") - 1);
-                    const auto slash = rest.find('/');
-                    if (slash == std::string::npos)
-                        continue;
-                    const auto family = rest.substr(0, slash);
-                    const auto source_id = rest.substr(slash + 1);
-                    if (family == "layouts") {
-                        if (!source_id.ends_with("/layout.yaml"))
-                            continue;
-                        owner = family + "/" + source_id.substr(0, source_id.size() - 12);
-                    } else {
-                        if (source_id.find('/') != std::string::npos)
-                            continue;
-                        owner = family + "/" + source_id.substr(0, source_id.size() - 5);
-                    }
-                } else
-                    continue;
-                if (changed.contains(path))
-                    continue;
-                if (!revisions.contains(path) || !prepared_contributions.contains(owner))
-                    return false;
-                const auto& saved = contributions.at(owner).at("record");
-                if (saved.size() != 6 || !saved.at("bytes").is_string() ||
-                    !saved.at("source").is_string() || !saved.at("normalized").is_string() ||
-                    !saved.at("valid").is_bool() || !saved.at("contract").is_string())
-                    return false;
-                const auto slash = owner.find('/');
-                const auto id = slash == std::string::npos ? owner : owner.substr(slash + 1);
-                auto record = std::unique_ptr<RoomSession>(
-                    new RoomSession(root_ / path, id, saved.at("bytes").as<std::string>(),
-                                    saved.at("source").as<std::string>()));
-                if (record->disk_revision_ != revisions.at(path))
-                    return false;
-                record->is_editor_ = owner == "editor";
-                record->is_traits_ = owner == "traits";
-                record->is_typography_ = owner == "typography";
-                record->is_localization_ = owner.starts_with("i18n/");
-                record->is_map_ = owner.starts_with("maps/");
-                record->record_family_ = owner.substr(0, slash);
-                record->validation_contract_ = saved.at("contract").as<std::string>();
-                RoomSessionSnapshot restored;
-                restored.disk_source_revision = revisions.at(path);
-                restored.source_json = record->working_json_;
-                restored.baseline_json = record->disk_json_;
-                restored.normalized_json = saved.at("normalized").as<std::string>();
-                restored.valid = saved.at("valid").as<bool>();
-                restored.diagnostics = parse_diagnostics(saved.at("diagnostics"));
-                record->snapshot_cache_ = std::move(restored);
-                prepared_paths.insert(path);
-                prepared_revisions.emplace(path, revisions.at(path));
-                prepared_records.emplace(owner, std::move(record));
-            }
-            if (prepared_contributions.size() != prepared_records.size())
-                return false;
-            std::map<std::string, IndexedNormalizedRecord> prepared_normalized;
-            std::map<std::string, std::map<std::string, std::vector<std::string>>>
-                prepared_consumers;
-            for (const auto& entry : contributions.object_range()) {
-                const std::string owner(entry.key());
-                // Changed and deleted owners are *not* valid contributors, but
-                // their old normalized identity and outgoing edges are needed
-                // for the existing reverse-closure diff. Without the old
-                // identity a deletion looks like absent -> absent and misses
-                // surviving consumers of the deleted target.
-                if (!prepared_records.contains(owner)) {
-                    if (!changed.contains(source_path_for_owner(owner)))
-                        return false;
-                }
-                IndexedNormalizedRecord indexed;
-                indexed.normalized_json =
-                    prepared_records.contains(owner)
-                        ? prepared_records.at(owner)->snapshot().normalized_json
-                        : entry.value().at("record").at("normalized").as<std::string>();
-                for (const auto& dependency : entry.value().at("dependencies").array_range()) {
-                    if (!dependency.is_object() || dependency.size() != 2 ||
-                        !dependency.at("owner").is_string() || !dependency.at("paths").is_array())
-                        return false;
-                    indexed.dependencies.push_back(
-                        {dependency.at("owner").as<std::string>(),
-                         dependency.at("paths").as<std::vector<std::string>>()});
-                }
-                for (const auto& dependency : indexed.dependencies) {
-                    auto& paths = prepared_consumers[dependency.target_owner][owner];
-                    paths.insert(paths.end(), dependency.target_impact_paths.begin(),
-                                 dependency.target_impact_paths.end());
-                }
-                prepared_normalized.emplace(owner, std::move(indexed));
-            }
-            std::optional<GlobalValidationContribution> prepared_global;
-            const auto& global = payload.at("global");
-            if (!global.is_null()) {
-                if (!global.is_object() || global.size() != 4 ||
-                    !global.at("inputValid").is_bool() || !global.at("outputValid").is_bool() ||
-                    global.at("textDiagnosticsSeparate") != true)
-                    return false;
-                prepared_global = GlobalValidationContribution{
-                    global.at("inputValid").as<bool>(), global.at("outputValid").as<bool>(),
-                    parse_diagnostics(global.at("diagnostics"))};
-            }
-            // Install the whole resident contributor graph only after every
-            // nested field has passed admission. No partial reverse index may
-            // survive a malformed optional ledger.
-            validation_records_ = std::move(prepared_records);
-            validation_source_revisions_ = std::move(prepared_revisions);
-            validation_source_paths_ = std::move(prepared_paths);
-            validation_contributions_ = std::move(prepared_contributions);
-            validation_normalized_records_ = std::move(prepared_normalized);
-            validation_reference_consumers_ = std::move(prepared_consumers);
-            validation_spatial_contributions_ = std::move(prepared_spatial);
-            validation_spatial_cursor_settings_ = spatial.at("cursorSettings").as<std::string>();
-            validation_global_contribution_ = std::move(prepared_global);
-            validation_source_errors_.clear();
-            for (const auto& [owner, record] : validation_records_)
-                index_text_owner(owner, record->snapshot().source_json);
-            localization_cache_ = admitted_localization;
-            validation_snapshot_ = cached;
-            validation_source_locations_.clear();
-            return true;
-        } catch (...) {
-            return false;
-        }
+        return CleanCacheHydrator::hydrate(*this, payload, revisions, changed, cached);
     };
     const auto clean = [&]() {
         if (source_->snapshot().dirty || !deleted_records_.empty() || !shader_overlays_.empty() ||
@@ -1258,21 +1769,22 @@ ProjectSession::CleanValidation ProjectSession::validate_clean_project(bool init
                                 cache_stage_revisions_ == revisions &&
                                 (cache_stage_builder_ || !cache_stage_json_.empty())) {
                                 try {
-                                    const auto stages =
-                                        Json::parse(cache_stage_builder_ ? cache_stage_builder_()
-                                                                         : cache_stage_json_);
-                                    if (stages != cached->stages &&
+                                    const auto stages_raw = cache_stage_builder_
+                                                                ? cache_stage_builder_()
+                                                                : cache_stage_json_;
+                                    if (is_valid_json_stage_value(stages_raw) &&
+                                        stages_raw != cached->stages_json &&
                                         proof(true, "cache-stage-publication") == revisions)
-                                        cache_maintenance_published_ =
-                                            publish_clean_cache(root_, *revisions, cached->snapshot,
-                                                                cached->resident, stages);
+                                        cache_maintenance_published_ = publish_clean_cache_raw(
+                                            root_, *revisions, cached->snapshot,
+                                            cached->resident_json, stages_raw);
                                 } catch (...) {
                                     // Invalid optional stage evidence never revokes semantics.
                                 }
                             }
                             pending_clean_cache_file_revision_ = cached->file_revision;
                             pending_clean_cache_stage_revision_ = cached->stage_revision;
-                            pending_clean_resident_json_ = cached->resident.to_string();
+                            pending_clean_resident_json_ = std::move(cached->resident_json);
                             pending_clean_hydration_ =
                                 [hydrate_resident, payload = std::move(cached->resident),
                                  revisions = *revisions, snapshot = cached->snapshot]() {
@@ -1282,9 +1794,10 @@ ProjectSession::CleanValidation ProjectSession::validate_clean_project(bool init
                             ++validation_generation_;
                             validation_work_ = {};
                             if (defer_valid_publication && cached->snapshot.valid)
-                                return {std::move(cached->snapshot), true,
-                                        std::move(revisions),        pending_clean_resident_json_,
-                                        cached->stages.to_string(),  validation_generation_};
+                                return {
+                                    std::move(cached->snapshot),    true,
+                                    std::move(revisions),           pending_clean_resident_json_,
+                                    std::move(cached->stages_json), validation_generation_};
                             return {std::move(cached->snapshot), true};
                         }
                         // Offline differences are not a result hit. Admit only
@@ -1293,8 +1806,8 @@ ProjectSession::CleanValidation ProjectSession::validate_clean_project(bool init
                         // the changed owners and their consumer closure.
                         if (hydrate_resident(cached->resident, cached->saved_revisions,
                                              cached->changed_revisions, cached->snapshot)) {
-                            if (cached->stages.is_object())
-                                offline_stage_evidence = cached->stages.to_string();
+                            if (!cached->stages_json.empty() && cached->stages_json.front() == '{')
+                                offline_stage_evidence = std::move(cached->stages_json);
                             SourceDelta offline;
                             for (const auto& [path, revision] : cached->changed_revisions) {
                                 validation_pending_source_revisions_[path] = revision;
@@ -1377,18 +1890,20 @@ ProjectSession::CleanValidation ProjectSession::validate_clean_project(bool init
             (!resident_cache_maintenance_ || cache_maintenance_shutdown_ ||
              std::chrono::steady_clock::now() >= cache_quiet_until_) &&
             proof(true, "validation-publication") == validated_input) {
-            Json stages = Json::null();
+            std::string stages_raw = "null";
             if (cache_stage_revisions_ == validated_input &&
                 (cache_stage_builder_ || !cache_stage_json_.empty())) {
                 try {
-                    stages = Json::parse(cache_stage_builder_ ? cache_stage_builder_()
-                                                              : cache_stage_json_);
+                    auto candidate =
+                        cache_stage_builder_ ? cache_stage_builder_() : cache_stage_json_;
+                    if (is_valid_json_stage_value(candidate))
+                        stages_raw = std::move(candidate);
                 } catch (...) {
-                    stages = Json::null();
+                    stages_raw = "null";
                 }
             }
-            cache_maintenance_published_ =
-                publish_clean_cache(root_, *validated_input, snapshot, resident_state(), stages);
+            cache_maintenance_published_ = publish_clean_cache(root_, *validated_input, snapshot,
+                                                               resident_state(), stages_raw);
         }
     }
     return {std::move(snapshot), false};
@@ -1440,10 +1955,9 @@ bool ProjectSession::publish_deferred_clean_validation(
     } else if (owns_clean_cache_lease() &&
                (!validated.cache_hit || stages_json != "null" || deferred_stages)) {
         try {
-            publish_clean_cache(
-                root_, post_revisions, validated.snapshot,
-                Json::parse(validated.deferred_resident_json),
-                Json::parse(deferred_stages ? deferred_stages() : std::string(stages_json)));
+            const auto stages_raw = deferred_stages ? deferred_stages() : std::string(stages_json);
+            publish_clean_cache_raw(root_, post_revisions, validated.snapshot,
+                                    validated.deferred_resident_json, stages_raw);
         } catch (...) {
             // A malformed optional cache must never make a validated Project fail.
         }

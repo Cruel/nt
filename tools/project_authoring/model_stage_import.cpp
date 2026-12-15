@@ -201,10 +201,9 @@ plan_model_stage_import(const ModelPreparation& model, const ModelStageImportReq
                     }
                 }
                 for (const auto member : hierarchy.reachable) {
-                    const auto mesh = model.model.nodes[member].mesh;
-                    if (!mesh || std::ranges::none_of(
-                                     model.clips[clip].morph_tracks,
-                                     [&](const auto& track) { return track.mesh == *mesh; }))
+                    if (std::ranges::none_of(
+                            model.clips[clip].morph_tracks,
+                            [&](const auto& track) { return track.node == member; }))
                         continue;
                     if (hierarchy.includes(node, member))
                         inside = true;

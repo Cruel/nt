@@ -45,15 +45,17 @@ or Node authoring host. Both paths resolve the verified private tool rather than
 relying on an ambient PATH executable. Do not expose raw arguments from authored
 data or IPC.
 
-`opaque-video-preparation-service.ts` owns the Electron binary snapshot/preparation job.
-Its `prepareOpaqueVideoMotion` serves the focused editor preparation path; standalone
-headless Runtime Package export is native. Editor IPC uses
-`project-video-preparation-service.ts` to authorize the active Video Asset identity, reject a
-mismatched renderer path, and read a bounded, contained regular-file snapshot through the existing
-Asset authority. The canonical host job also rejects lexical/symlink source escapes and escaped
-output directories. It decodes the exact hashed snapshot rather than reopening the creator pathname;
-concurrent identical jobs share one in-flight preparation. Editor composition resolves FFmpeg from
-the installed NovelTea CLI location, not the Electron executable location.
+The native physical-preparation owner now serves both editor Play/focused preview
+and standalone CLI Runtime Package export. #832 removed the unused Electron
+prepared-video IPC endpoint. Authoring-time sample timing inspection remains in
+`video-source-timing-service.ts`; `project-video-preparation-service.ts` authorizes
+the active Video Asset identity, rejects a mismatched renderer path, and reads a
+bounded, contained, hash-verified regular-file snapshot through existing Asset
+authority. The probe resolves FFmpeg from the installed NovelTea CLI location,
+not the Electron executable location. It returns sample timestamps and endpoint,
+not prepared runtime media. Independent media encoding/decoder qualification
+helpers are test-only (`editor/src/test-support/media-qualification/`) and
+production closure forbids them.
 It hashes the source bytes plus semantic
 preparation inputs and the pinned tool release, selects only the first video stream, disables
 audio/subtitle/data output, fits the image into the Animation logical canvas, and emits a deterministic source-timed VP9 WebM beneath `.noveltea/build/prepared-media/`,
@@ -92,9 +94,10 @@ input still has to match the checked-in archive hash; it is not an arbitrary-too
 
 Focused tests cover resolver relocation on the three desktop hosts, explicit external selection,
 identity/configuration/capability failures, admitted target selection, and checksum rejection.
-The CLI build checks actual relocated tool identity on each native host. Editor package smoke invokes
-the shared service on a small deterministic source, encodes VP9 WebM, decodes it, and checks the
-resulting pixels. Full Windows/macOS executable smokes require their native release runners.
+The CLI build checks actual relocated tool identity on each native host. Native
+physical preparation certification exercises the actual color and alpha artifacts
+and package output; independent media qualification exercises encoding/decoding
+and pixel oracles. Full Windows/macOS executable smokes require their native release runners.
 Host-tool installation itself is automation-only. The video preparation/runtime integration is
 manually exercisable in Feature Lab's World Composition `opaque-video-animation` check; its original
 synthetic MP4 includes embedded AAC specifically to expose audio-ignore warning regressions.

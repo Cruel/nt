@@ -156,10 +156,10 @@ bool valid_animation(Reader r, uint32_t nodes, uint32_t padded, float& duration)
     return r.done();
 }
 
-bool read_morphs(Reader r, std::optional<std::span<const PreparedModelMesh>> meshes,
-                 float& duration, std::vector<ModelMorphTrack>* output = nullptr)
+bool read_morphs(Reader r, std::uint32_t nodes, const PreparedModel* model, float& duration,
+                 std::vector<ModelMorphTrack>* output = nullptr)
 {
-    if (!r.tag("MR1"))
+    if (!r.tag("MRN"))
         return false;
     const auto count = r.word();
     if (count > model_limits::asset_nodes * model_limits::morph_targets ||
@@ -171,18 +171,23 @@ bool read_morphs(Reader r, std::optional<std::span<const PreparedModelMesh>> mes
         const auto interpolation = r.word(1);
         const auto keys = r.word();
         const auto width = interpolation == 2 ? 3u : 1u;
-        if (!r.ok || (previous && channel <= *previous) || channel.mesh >= model_limits::vertices ||
-            channel.target >= model_limits::morph_targets ||
-            (meshes && (channel.mesh >= meshes->size() ||
-                        channel.target >= (*meshes)[channel.mesh].morph_targets.size())) ||
-            interpolation > 2 || !keys || keys > model_limits::channel_keys ||
-            keys > r.bytes.size() / (4 * (1 + width)))
+        if (!r.ok || (previous && channel <= *previous) || channel.node >= nodes ||
+            channel.target >= model_limits::morph_targets || interpolation > 2 || !keys ||
+            keys > model_limits::channel_keys || keys > r.bytes.size() / (4 * (1 + width)))
             return false;
+        if (model) {
+            if (channel.node >= model->nodes.size())
+                return false;
+            const auto mesh = model->nodes[channel.node].mesh;
+            if (!mesh || *mesh >= model->meshes.size() ||
+                channel.target >= model->meshes[*mesh].morph_targets.size())
+                return false;
+        }
         previous = channel;
         Reader times{r.take(4 * keys)};
         float prior = -1;
         ModelMorphTrack track{
-            channel.mesh, channel.target, static_cast<ModelMorphInterpolation>(interpolation), {}};
+            channel.node, channel.target, static_cast<ModelMorphInterpolation>(interpolation), {}};
         if (output)
             track.keys.reserve(keys);
         for (uint32_t j = 0; j < keys; ++j) {
@@ -216,9 +221,8 @@ void append_word(std::vector<std::byte>& bytes, uint32_t value, size_t width = 4
 }
 } // namespace
 
-std::optional<ModelClipSections>
-inspect_model_clip(Bytes bytes, uint32_t nodes,
-                   std::optional<std::span<const PreparedModelMesh>> meshes)
+std::optional<ModelClipSections> inspect_model_clip(Bytes bytes, uint32_t nodes,
+                                                    const PreparedModel* model)
 {
     if (!nodes || nodes > model_limits::asset_nodes || bytes.size() > model_limits::source_bytes)
         return {};
@@ -247,7 +251,7 @@ inspect_model_clip(Bytes bytes, uint32_t nodes,
         return {};
     const auto morph_section = r.bytes;
     float morph_duration = 0;
-    if (!read_morphs({morph_section}, meshes, morph_duration) ||
+    if (!read_morphs({morph_section}, nodes, model, morph_duration) ||
         (any && morph_duration > duration) || (!any && morph_duration <= 0))
         return {};
     return ModelClipSections{masks.first(nodes), skeleton, animation,
@@ -258,10 +262,10 @@ std::optional<std::vector<ModelMorphTrack>>
 decode_model_morph_tracks(const ModelClipSections& sections)
 {
     float duration = 0;
-    if (!read_morphs({sections.morph_section}, std::nullopt, duration))
+    if (!read_morphs({sections.morph_section}, sections.masks.size(), nullptr, duration))
         return {};
     std::vector<ModelMorphTrack> output;
-    if (!read_morphs({sections.morph_section}, std::nullopt, duration, &output))
+    if (!read_morphs({sections.morph_section}, sections.masks.size(), nullptr, duration, &output))
         return {};
     return output;
 }
@@ -273,7 +277,7 @@ bool append_model_morph_tracks(std::vector<std::byte>& bytes,
     if (start > model_limits::source_bytes - 8 ||
         tracks.size() > model_limits::asset_nodes * model_limits::morph_targets)
         return false;
-    append_word(bytes, 0x0031524d); // MR1 followed by NUL.
+    append_word(bytes, 0x004e524d); // MRN followed by NUL.
     append_word(bytes, static_cast<uint32_t>(tracks.size()));
     for (const auto& track : tracks) {
         if (track.keys.empty() || track.keys.size() > model_limits::channel_keys ||
@@ -283,7 +287,7 @@ bool append_model_morph_tracks(std::vector<std::byte>& bytes,
         const auto size = 13 + track.keys.size() * (cubic ? 16 : 8);
         if (size > model_limits::source_bytes - bytes.size())
             return false;
-        append_word(bytes, track.mesh);
+        append_word(bytes, track.node);
         append_word(bytes, track.target);
         append_word(bytes, static_cast<uint32_t>(track.interpolation), 1);
         append_word(bytes, static_cast<uint32_t>(track.keys.size()));
@@ -298,7 +302,7 @@ bool append_model_morph_tracks(std::vector<std::byte>& bytes,
         }
     }
     float duration = 0;
-    return read_morphs({Bytes(bytes).subspan(start)}, std::nullopt, duration);
+    return read_morphs({Bytes(bytes).subspan(start)}, model_limits::asset_nodes, nullptr, duration);
 }
 
 std::optional<std::vector<std::vector<ModelMorphTrack>>>
@@ -306,7 +310,7 @@ decode_model_morph_catalog(const PreparedModel& model)
 {
     std::vector<std::vector<ModelMorphTrack>> result;
     for (const auto& clip : model.clips) {
-        const auto sections = inspect_model_clip(clip, model.nodes.size(), std::span(model.meshes));
+        const auto sections = inspect_model_clip(clip, model.nodes.size(), &model);
         if (!sections)
             return {};
         auto tracks = decode_model_morph_tracks(*sections);

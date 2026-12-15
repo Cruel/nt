@@ -32,27 +32,12 @@ import {
 import { authoringCollectionKeys } from '../shared/project-schema/authoring-collections';
 import { entityIdSchema } from '../shared/project-schema/authoring-common';
 import { nativeTextReconciliationOwner } from '../shared/native-external-source-owners';
+import { editorProjectStateSchema } from '../shared/project-schema/editor-project-state';
 import {
-  editorPendingRawInputSchema,
-  editorProjectStateSchema,
-} from '../shared/project-schema/editor-project-state';
-import { compiledProjectWireSchema } from '../shared/project-schema/compiled-project';
-import { preparedRuntimeArtifactSchema } from '../shared/project-schema/prepared-runtime-artifact';
-import {
-  PLAYER_RUNTIME_API_VERSION,
-  assetMemoryPolicyDefinitionSchema,
-  exportCapabilityValues,
-  normalizedPlatformDisplayMetadataSchema,
-  platformExportProfileSchema,
-  playerAccessibilityMetadataSchema,
-  playerDisplayMetadataSchema,
   templateCompatibilityRequirementsSchema,
   templateDownloadRequestSchema,
 } from '../shared/project-schema/platform-export-contracts';
-import {
-  shaderMaterialProjectWireSchema,
-  shaderSourceProgramsSchema,
-} from '../shared/project-schema/shader-material-project';
+import { shaderSourceProgramsSchema } from '../shared/project-schema/shader-material-project';
 import { PROJECT_TEXT_SOURCE_LIMITS } from '../shared/project-text-sources';
 import { userExportConfigSchema } from '../shared/project-schema/platform-export-contracts';
 import { novelTeaUserPreferencesSchema } from '../shared/user-config';
@@ -60,10 +45,7 @@ import { completeDesktopProjectImportRequestSchema } from '../shared/project-imp
 import { TERMINAL_LIMITS } from '../shared/terminal';
 import { REPAIR_HARNESSES, validRepairModelId } from '../shared/repair-harness';
 import { shaderVariantSchema } from '../shared/shader-variants';
-import {
-  opaqueVideoPreparationRequestSchema,
-  videoSourceTimingRequestSchema,
-} from '../shared/prepared-media';
+import { videoSourceTimingRequestSchema } from '../shared/prepared-media';
 import type { ToolingActivityRecord } from '../shared/tooling-activity';
 
 const PACKAGED_EDITOR_DOCUMENT = 'noveltea-editor://app/index.html';
@@ -80,11 +62,9 @@ const MAX_SAVE_UNITS = 10_000;
 const MAX_SAVE_LABEL_LENGTH = 1_024;
 const MAX_SOURCE_RESTORATION_CHARACTERS = 64 * 1024 * 1024;
 const MAX_PLAYBACK_TEST_ID_LENGTH = 1_024;
-const MAX_PLAYBACK_STEPS = 100_000;
 const MAX_SHADER_VARIANTS = 256;
 const MAX_SHADER_VARIANT_LENGTH = 256;
 const MAX_EXPORT_IDENTIFIER_LENGTH = 512;
-const MAX_EXPORT_COLLECTION_ENTRIES = 10_000;
 const MAX_EXPORT_ARGUMENTS = 1_024;
 const MAX_EXPORT_ARGUMENT_LENGTH = 32_768;
 export interface EditorFrame {
@@ -832,6 +812,7 @@ export const nativeProjectFullValidateArgumentsSchema = z.tuple([
   z.boolean(),
   z.number().int().nonnegative().optional(),
   z.string().min(1).max(64).optional(),
+  z.boolean().optional(),
 ]);
 export const nativeProjectReconcileArgumentsSchema = z.tuple([
   projectSessionIdSchema,
@@ -913,6 +894,10 @@ export const nativeProjectPrepareRuntimeArgumentsSchema = z.tuple([
   shaderVariantSchema,
   z.string().max(128).nullable(),
 ]);
+export const nativeProjectReleaseRuntimeArgumentsSchema = z.tuple([
+  projectSessionIdSchema,
+  z.string().regex(/^[a-f0-9]{32}$/u),
+]);
 export const nativeProjectRunTestArgumentsSchema = z.tuple([
   projectSessionIdSchema,
   z.number().int().nonnegative(),
@@ -933,6 +918,7 @@ export const nativeProjectExportPackageArgumentsSchema = z.tuple([
   projectSessionIdSchema,
   z.number().int().nonnegative(),
   z.string().min(1).max(MAX_EXPORT_ARGUMENT_LENGTH),
+  z.boolean(),
 ]);
 export const projectAssetIdentityArgumentsSchema = z.tuple([
   projectSessionIdSchema,
@@ -1003,123 +989,10 @@ export const terminalNotificationArgumentsSchema = z.tuple([
     .strict(),
 ]);
 
-const playbackSubjectSchema = z.discriminatedUnion('kind', [
-  z
-    .object({
-      kind: z.literal('character'),
-      id: z.string().min(1).max(MAX_PLAYBACK_TEST_ID_LENGTH),
-    })
-    .strict(),
-  z
-    .object({
-      kind: z.literal('interactable'),
-      id: z.string().min(1).max(MAX_PLAYBACK_TEST_ID_LENGTH),
-    })
-    .strict(),
-  z
-    .object({
-      kind: z.literal('feature'),
-      ownerKind: z.enum(['room', 'interactable']),
-      ownerId: z.string().min(1).max(MAX_PLAYBACK_TEST_ID_LENGTH),
-      featureId: z.string().min(1).max(MAX_PLAYBACK_TEST_ID_LENGTH),
-    })
-    .strict(),
-]);
-const playbackInputSchema = z.discriminatedUnion('type', [
-  z
-    .object({
-      type: z.literal('advance-time'),
-      microseconds: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
-    })
-    .strict(),
-  z.object({ type: z.literal('continue') }).strict(),
-  z
-    .object({
-      type: z.literal('select-subjects'),
-      subjects: z.array(playbackSubjectSchema).max(10_000),
-    })
-    .strict(),
-  z.object({ type: z.literal('clear-selection') }).strict(),
-  z
-    .object({
-      type: z.literal('invoke-interaction'),
-      verb: z.string().min(1).max(MAX_PLAYBACK_TEST_ID_LENGTH),
-      bindings: z
-        .array(
-          z
-            .object({
-              slotId: z.string().min(1).max(MAX_PLAYBACK_TEST_ID_LENGTH),
-              subject: playbackSubjectSchema,
-            })
-            .strict(),
-        )
-        .max(64),
-    })
-    .strict(),
-  z
-    .object({
-      type: z.literal('load'),
-      slot: z.discriminatedUnion('kind', [
-        z.object({ kind: z.literal('autosave') }).strict(),
-        z
-          .object({
-            kind: z.literal('manual'),
-            number: z.number().int().nonnegative().max(0xffff_ffff),
-          })
-          .strict(),
-      ]),
-    })
-    .strict(),
-]);
-const playbackSpecSchema = z
-  .object({
-    schema: z.literal('noveltea.editor.playback'),
-    version: z.literal(1),
-    id: z.string().min(1).max(MAX_PLAYBACK_TEST_ID_LENGTH),
-    steps: z
-      .array(
-        z.object({ index: z.number().int().nonnegative(), input: playbackInputSchema }).strict(),
-      )
-      .max(MAX_PLAYBACK_STEPS),
-  })
-  .strict();
-
 export const validateProjectArgumentsSchema = z.tuple([
   projectSessionIdSchema,
   z.unknown(),
   z.enum(['disk-authoritative', 'session-local']),
-]);
-export const listPlaybackTestsArgumentsSchema = z.tuple([z.unknown()]);
-const runtimeRecoveryFingerprintSchema = z.record(
-  z.string().min(1).max(MAX_SAVE_LABEL_LENGTH),
-  z.record(z.string().min(1).max(MAX_PROJECT_PATH_LENGTH), editorPendingRawInputSchema),
-);
-export const prepareEditorRuntimeArgumentsSchema = z.tuple([
-  projectSessionIdSchema,
-  z.unknown(),
-  runtimeRecoveryFingerprintSchema,
-  shaderVariantSchema,
-]);
-export const runPlaybackTestArgumentsSchema = z.tuple([
-  projectSessionIdSchema.nullable(),
-  z.unknown(),
-  z.string().min(1).max(MAX_PLAYBACK_TEST_ID_LENGTH),
-  runtimeRecoveryFingerprintSchema.default({}),
-]);
-export const runPlaybackSuiteArgumentsSchema = z.tuple([
-  projectSessionIdSchema.nullable(),
-  z.unknown(),
-  runtimeRecoveryFingerprintSchema.default({}),
-]);
-export const runPlaybackSpecArgumentsSchema = z.tuple([
-  compiledProjectWireSchema,
-  playbackSpecSchema,
-]);
-export const runUiPlaybackSpecArgumentsSchema = z.tuple([
-  projectSessionIdSchema.nullable(),
-  compiledProjectWireSchema,
-  playbackSpecSchema,
-  shaderMaterialProjectWireSchema.nullable(),
 ]);
 export const previewSessionArgumentsSchema = z.tuple([projectSessionIdSchema]);
 export const builtinPreviewSessionArgumentsSchema = z.tuple([z.literal('viewport-demo')]);
@@ -1162,149 +1035,15 @@ export const probeVideoTimelineArgumentsSchema = z.tuple([
   }),
 ]);
 
-export const prepareOpaqueVideoArgumentsSchema = z.tuple([
-  projectSessionIdSchema,
-  opaqueVideoPreparationRequestSchema.refine(
-    (request) => isSafeProjectAssetPath(request.sourcePath),
-    {
-      message: 'Video source path must be a safe project-relative Asset path.',
-      path: ['sourcePath'],
-    },
-  ),
-]);
-
 const boundedExportStringSchema = z.string().min(1).max(MAX_EXPORT_ARGUMENT_LENGTH);
 const boundedExportIdentifierSchema = z.string().min(1).max(MAX_EXPORT_IDENTIFIER_LENGTH);
 const boundedExportArgumentsSchema = z
   .array(z.string().max(MAX_EXPORT_ARGUMENT_LENGTH))
   .max(MAX_EXPORT_ARGUMENTS);
 
-export const exportPackageArgumentsSchema = z.tuple([
-  projectSessionIdSchema,
-  compiledProjectWireSchema,
-  boundedExportStringSchema,
-  preparedRuntimeArtifactSchema.shape.packageOptions,
-]);
-
-const platformStageRequestSchema = z
-  .object({
-    operationId: boundedExportIdentifierSchema,
-    profile: platformExportProfileSchema,
-    assetMemoryPolicies: z
-      .array(assetMemoryPolicyDefinitionSchema)
-      .max(MAX_EXPORT_COLLECTION_ENTRIES)
-      .optional(),
-    templateToken: boundedExportStringSchema,
-    outputDirectory: boundedExportStringSchema,
-    packagePath: boundedExportStringSchema,
-    iconSourcePath: boundedExportStringSchema.optional(),
-    systemAssetsRoot: boundedExportStringSchema.optional(),
-    runtimePackageEvidence: z
-      .object({
-        sourceFingerprint: boundedExportIdentifierSchema,
-        packageSha256: z.string().regex(/^[0-9a-f]{64}$/u),
-      })
-      .strict(),
-    identity: z
-      .object({
-        displayName: boundedExportIdentifierSchema,
-        shortName: z.string().max(MAX_EXPORT_IDENTIFIER_LENGTH).optional(),
-        applicationId: boundedExportIdentifierSchema,
-        saveNamespace: boundedExportIdentifierSchema,
-        versionName: boundedExportIdentifierSchema,
-        defaultLocale: z.string().max(MAX_EXPORT_IDENTIFIER_LENGTH).optional(),
-        themeColor: z.string().max(MAX_EXPORT_IDENTIFIER_LENGTH).optional(),
-        backgroundColor: z.string().max(MAX_EXPORT_IDENTIFIER_LENGTH).optional(),
-        webManifestId: z.string().max(MAX_EXPORT_ARGUMENT_LENGTH).optional(),
-        linuxDesktopId: z.string().max(MAX_EXPORT_IDENTIFIER_LENGTH).optional(),
-        macosCategory: z.string().max(MAX_EXPORT_IDENTIFIER_LENGTH).optional(),
-        macosMicrophoneUsageDescription: z.string().max(MAX_EXPORT_ARGUMENT_LENGTH).optional(),
-        androidVersionCode: z.number().int().positive().optional(),
-        androidAllowBackup: z.boolean().optional(),
-        androidIsGame: z.boolean().optional(),
-        localized: z
-          .record(
-            z.string().min(1).max(MAX_EXPORT_IDENTIFIER_LENGTH),
-            z
-              .object({
-                displayName: z.string().max(MAX_EXPORT_IDENTIFIER_LENGTH).optional(),
-                shortName: z.string().max(MAX_EXPORT_IDENTIFIER_LENGTH).optional(),
-                description: z.string().max(MAX_EXPORT_ARGUMENT_LENGTH).optional(),
-              })
-              .strict(),
-          )
-          .optional(),
-      })
-      .strict(),
-    display: normalizedPlatformDisplayMetadataSchema,
-    runtimeDisplay: playerDisplayMetadataSchema,
-    accessibility: playerAccessibilityMetadataSchema,
-    capabilities: z
-      .array(z.enum(exportCapabilityValues))
-      .max(MAX_EXPORT_COLLECTION_ENTRIES)
-      .optional(),
-    playerRuntimeApiVersion: z.literal(PLAYER_RUNTIME_API_VERSION),
-    host: z
-      .object({
-        platform: z.enum(['windows', 'linux', 'macos']),
-        availableTools: z.array(boundedExportStringSchema).max(MAX_EXPORT_ARGUMENTS),
-      })
-      .strict()
-      .optional(),
-    windowsSigning: z
-      .object({
-        command: boundedExportStringSchema,
-        args: boundedExportArgumentsSchema,
-        verifyCommand: boundedExportStringSchema.optional(),
-        verifyArgs: boundedExportArgumentsSchema.optional(),
-      })
-      .strict()
-      .optional(),
-    linuxAppImageTool: boundedExportStringSchema.optional(),
-    macosSigning: z
-      .object({
-        identity: boundedExportStringSchema,
-        entitlementsPath: boundedExportStringSchema.optional(),
-      })
-      .strict()
-      .optional(),
-    macosNotarization: z
-      .object({ command: boundedExportStringSchema, args: boundedExportArgumentsSchema })
-      .strict()
-      .optional(),
-    macosDmg: z
-      .object({ command: boundedExportStringSchema, args: boundedExportArgumentsSchema })
-      .strict()
-      .optional(),
-    androidToolchain: z
-      .object({
-        androidSdk: boundedExportStringSchema.optional(),
-        androidNdk: boundedExportStringSchema.optional(),
-        javaHome: boundedExportStringSchema.optional(),
-        cmake: boundedExportStringSchema.optional(),
-      })
-      .strict()
-      .optional(),
-    androidSigning: z
-      .object({
-        keystorePath: boundedExportStringSchema,
-        keyAlias: boundedExportIdentifierSchema,
-        storePassword: z.string().max(MAX_EXPORT_ARGUMENT_LENGTH),
-        keyPassword: z.string().max(MAX_EXPORT_ARGUMENT_LENGTH),
-      })
-      .strict()
-      .optional(),
-  })
-  .strict();
-
-export const stagePlatformExportArgumentsSchema = z.tuple([
-  projectSessionIdSchema,
-  platformStageRequestSchema,
-]);
-
 const projectPlatformExportIpcRequestSchema = z
   .object({
-    project: z.unknown(),
+    expectedRevision: z.number().int().nonnegative(),
     profileId: boundedExportIdentifierSchema,
     outputDirectory: boundedExportStringSchema,
     operationId: boundedExportIdentifierSchema.optional(),
@@ -1315,7 +1054,6 @@ const projectPlatformExportIpcRequestSchema = z
     allowIdentityChange: z.boolean().optional(),
     allowLocalizationWarnings: z.boolean().optional(),
     sign: z.boolean().optional(),
-    preparedRuntimeArtifact: preparedRuntimeArtifactSchema.optional(),
     localState: z
       .object({
         androidSdk: boundedExportStringSchema.optional(),

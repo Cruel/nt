@@ -150,6 +150,7 @@ const api: NovelTeaElectronApi = {
     fullStages,
     projectionRevision,
     knownDiagnosticsId,
+    includePrediction,
   ) =>
     invokeGuarded(
       IPC_CHANNELS.NATIVE_PROJECT_VALIDATE,
@@ -158,6 +159,7 @@ const api: NovelTeaElectronApi = {
       fullStages ?? false,
       projectionRevision,
       knownDiagnosticsId,
+      includePrediction,
     ),
   onNativeProjectValidation: (callback) => {
     const listener = (
@@ -203,6 +205,8 @@ const api: NovelTeaElectronApi = {
       shaderVariant,
       previewLocale,
     ),
+  nativeProjectReleaseRuntime: (projectSessionId, artifactHandle) =>
+    invokeGuarded(IPC_CHANNELS.NATIVE_PROJECT_RELEASE_RUNTIME, projectSessionId, artifactHandle),
   nativeProjectPrepareFocusedWorking: (
     projectSessionId,
     expectedRevision,
@@ -252,6 +256,14 @@ const api: NovelTeaElectronApi = {
     ),
   nativeProjectRunTest: (projectSessionId, expectedRevision, testId) =>
     invokeGuarded(IPC_CHANNELS.NATIVE_PROJECT_RUN_TEST, projectSessionId, expectedRevision, testId),
+  onNativeProjectTestProgress: (callback) => {
+    const listener = (
+      _event: Electron.IpcRendererEvent,
+      progress: import('./shared/editor-tooling').NativeTestProgress,
+    ) => callback(progress);
+    ipcRenderer.on(IPC_CHANNELS.NATIVE_PROJECT_TEST_PROGRESS, listener);
+    return () => ipcRenderer.removeListener(IPC_CHANNELS.NATIVE_PROJECT_TEST_PROGRESS, listener);
+  },
   nativeProjectRunSuite: (projectSessionId, expectedRevision) =>
     invokeGuarded(IPC_CHANNELS.NATIVE_PROJECT_RUN_SUITE, projectSessionId, expectedRevision),
   nativeProjectPrepareExport: (projectSessionId, expectedRevision, mode, profileId) =>
@@ -262,76 +274,24 @@ const api: NovelTeaElectronApi = {
       mode,
       profileId,
     ),
-  nativeProjectExportPackage: (projectSessionId, expectedRevision, outputPath) =>
+  nativeProjectExportPackage: (
+    projectSessionId,
+    expectedRevision,
+    outputPath,
+    allowLocalizationWarnings,
+  ) =>
     invokeGuarded(
       IPC_CHANNELS.NATIVE_PROJECT_EXPORT_PACKAGE,
       projectSessionId,
       expectedRevision,
       outputPath,
+      allowLocalizationWarnings,
     ),
   validateProject: (
     projectSessionId: string,
     project: unknown,
     authority: EditorValidationAuthority,
   ) => ipcRenderer.invoke(IPC_CHANNELS.VALIDATE_PROJECT, projectSessionId, project, authority),
-  listPlaybackTests: (project: unknown) =>
-    ipcRenderer.invoke(IPC_CHANNELS.LIST_PLAYBACK_TESTS, project),
-  prepareEditorRuntime: (
-    projectSessionId: string,
-    project: unknown,
-    recoveryFingerprint: unknown,
-    shaderVariant: import('./shared/shader-variants').ShaderVariant,
-  ) =>
-    ipcRenderer.invoke(
-      IPC_CHANNELS.PREPARE_EDITOR_RUNTIME,
-      projectSessionId,
-      project,
-      recoveryFingerprint,
-      shaderVariant,
-    ),
-  runPlaybackTest: (
-    projectSessionId: string | null,
-    project: unknown,
-    testId: string,
-    recoveryFingerprint?: unknown,
-  ) =>
-    ipcRenderer.invoke(
-      IPC_CHANNELS.RUN_PLAYBACK_TEST,
-      projectSessionId,
-      project,
-      testId,
-      recoveryFingerprint,
-    ),
-  runPlaybackSuite: (
-    projectSessionId: string | null,
-    project: unknown,
-    recoveryFingerprint?: unknown,
-  ) =>
-    ipcRenderer.invoke(
-      IPC_CHANNELS.RUN_PLAYBACK_SUITE,
-      projectSessionId,
-      project,
-      recoveryFingerprint,
-    ),
-  runPlaybackSpec: (project: unknown, spec: unknown) =>
-    ipcRenderer.invoke(IPC_CHANNELS.RUN_PLAYBACK_SPEC, project, spec),
-  runUiPlaybackSpec: (
-    projectSessionId: string | null,
-    project: unknown,
-    spec: unknown,
-    shaderMaterialMetadata: unknown,
-  ) =>
-    ipcRenderer.invoke(
-      IPC_CHANNELS.RUN_UI_PLAYBACK_SPEC,
-      projectSessionId,
-      project,
-      spec,
-      shaderMaterialMetadata,
-    ),
-  exportPackage: (projectSessionId: string, project: unknown, outputPath: string, options) =>
-    ipcRenderer.invoke(IPC_CHANNELS.EXPORT_PACKAGE, projectSessionId, project, outputPath, options),
-  stagePlatformExport: (projectSessionId: string, request) =>
-    ipcRenderer.invoke(IPC_CHANNELS.STAGE_PLATFORM_EXPORT, projectSessionId, request),
   exportProjectToPlatform: (projectSessionId: string, request) =>
     ipcRenderer.invoke(IPC_CHANNELS.EXPORT_PROJECT_TO_PLATFORM, projectSessionId, request),
   onPlatformExportProgress: (callback) => {
@@ -358,8 +318,6 @@ const api: NovelTeaElectronApi = {
     ipcRenderer.invoke(IPC_CHANNELS.COMPILE_SHADERS, projectSessionId, shaderProject, options),
   probeVideoTimeline: (projectSessionId: string, request) =>
     ipcRenderer.invoke(IPC_CHANNELS.PROBE_VIDEO_TIMELINE, projectSessionId, request),
-  prepareOpaqueVideo: (projectSessionId: string, request) =>
-    ipcRenderer.invoke(IPC_CHANNELS.PREPARE_OPAQUE_VIDEO, projectSessionId, request),
   loadUserExportConfig: () => ipcRenderer.invoke(IPC_CHANNELS.LOAD_USER_EXPORT_CONFIG),
   saveUserExportConfig: (value) => ipcRenderer.invoke(IPC_CHANNELS.SAVE_USER_EXPORT_CONFIG, value),
   loadUserPreferences: () => ipcRenderer.invoke(IPC_CHANNELS.LOAD_USER_PREFERENCES),

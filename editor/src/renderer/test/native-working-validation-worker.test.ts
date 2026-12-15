@@ -1,13 +1,25 @@
 import { describe, expect, it } from 'vite-plus/test';
+import { existsSync } from 'node:fs';
 import { NativeWorkingValidationWorker } from '../../main/services/native-working-validation-worker';
 import type {
-  WorkingValidationProjection,
+  AdmittedWorkingValidationOffer,
   WorkingValidationRequest,
 } from '../../shared/working-validation-worker-contract';
 
 const fixture = String.raw`
-let buffer = Buffer.alloc(0);
+const fs = require('node:fs');
+const path = require('node:path');
+const owner = process.env.NOVELTEA_WORKING_RUNTIME_ROOT;
+let header = Buffer.alloc(4);
+let headerBytes = 0;
+let frame = null;
+let frameBytes = 0;
+let more = false;
+let parts = [];
 let acknowledged = null;
+let slow = null;
+let leaseSequence = 0;
+const leases = new Set();
 function reply(request, status, projection, diagnostics = [], extra = {}) {
   const payload = Buffer.from(JSON.stringify({
     protocolVersion: 1, requestId: request.requestId ?? '',
@@ -20,17 +32,64 @@ function reply(request, status, projection, diagnostics = [], extra = {}) {
   process.stdout.write(payload);
 }
 process.stdin.on('data', (chunk) => {
-  buffer = Buffer.concat([buffer, chunk]);
-  while (buffer.length >= 4 && buffer.length >= 4 + buffer.readUInt32BE()) {
-    const size = buffer.readUInt32BE();
-    const request = JSON.parse(buffer.subarray(4, 4 + size));
-    buffer = buffer.subarray(4 + size);
+  let offset = 0;
+  while (offset < chunk.length) {
+    if (!frame) {
+      const copied = Math.min(4 - headerBytes, chunk.length - offset);
+      chunk.copy(header, headerBytes, offset, offset + copied);
+      headerBytes += copied;
+      offset += copied;
+      if (headerBytes !== 4) continue;
+      const word = header.readUInt32BE();
+      const size = word & 0x7fffffff;
+      if (!size || size > 32 * 1024 * 1024) process.exit(2);
+      more = Boolean(word & 0x80000000);
+      frame = Buffer.allocUnsafe(size);
+      frameBytes = 0;
+      headerBytes = 0;
+    }
+    const copied = Math.min(frame.length - frameBytes, chunk.length - offset);
+    chunk.copy(frame, frameBytes, offset, offset + copied);
+    frameBytes += copied;
+    offset += copied;
+    if (frameBytes !== frame.length) continue;
+    parts.push(frame);
+    frame = null;
+    if (more) continue;
+    const request = JSON.parse(Buffer.concat(parts));
+    const frameCount = parts.length;
+    parts = [];
     if (request.type === 'init') {
       reply(request, 'ok', null);
       continue;
     }
+    if (request.type === 'cancel') {
+      if (slow?.request.requestId === request.requestId) {
+        clearTimeout(slow.timer);
+        const cancelled = slow.request;
+        slow = null;
+        acknowledged = cancelled.targetProjectionId;
+        reply(cancelled, 'superseded', acknowledged);
+      }
+      continue;
+    }
+    if (request.type === 'releaseRuntimeArtifact') {
+      reply(request, 'ok', acknowledged, [], {
+        releasedRuntimeArtifact: leases.delete(request.leaseId),
+      });
+      continue;
+    }
     if (request.targetProjectionId === 'crash') process.exit(11);
     if (request.targetProjectionId === 'hang') continue;
+    if (request.targetProjectionId === 'slow') {
+      const timer = setTimeout(() => {
+        slow = null;
+        acknowledged = request.targetProjectionId;
+        reply(request, 'ok', acknowledged);
+      }, 100);
+      slow = { request, timer };
+      continue;
+    }
     if (request.targetProjectionId === 'oversized') {
       const header = Buffer.alloc(4);
       header.writeUInt32BE(16 * 1024 * 1024 + 1);
@@ -54,6 +113,56 @@ process.stdin.on('data', (chunk) => {
       continue;
     }
     acknowledged = request.targetProjectionId;
+    if (request.runtimePreparation) {
+      const leaseId = path.basename(owner) + '-lease-' + (++leaseSequence);
+      const root = path.join(owner, 'artifact');
+      fs.mkdirSync(root, { recursive: true });
+      fs.writeFileSync(path.join(root, 'manifest.json'), '{}');
+      leases.add(leaseId);
+      reply(request, 'ok', acknowledged, [{
+        code: 'test.request', path: '/', severity: 'info', message: JSON.stringify(request),
+      }], {
+        runtimeArtifact: {
+          status: 'prepared', leaseId, artifactId: path.basename(owner), root,
+          manifestPath: path.join(root, 'manifest.json'), sourceFingerprint: 'digest',
+          diagnosticsPath: path.join(root, 'diagnostics.json'), diagnosticCount: 0,
+          diagnostics: [],
+        },
+      });
+      continue;
+    }
+    if (request.testOperation) {
+      for (const [completed, testId] of [[0, request.testOperation.testId], [1, null]]) {
+        const payload = Buffer.from(JSON.stringify({
+          protocolVersion: 1, type: 'testProgress', requestId: request.requestId,
+          completed, total: 1, testId,
+        }));
+        const header = Buffer.alloc(4);
+        header.writeUInt32BE(payload.length);
+        process.stdout.write(header);
+        process.stdout.write(payload);
+      }
+      const root = path.join(owner, 'native');
+      fs.mkdirSync(root, { recursive: true });
+      const responsePath = path.join(root, 'test-response.json');
+      fs.writeFileSync(responsePath, JSON.stringify({
+        ok: true, report: { id: request.testOperation.testId, passed: true }, diagnostics: [],
+      }));
+      reply(request, 'ok', acknowledged, [{
+        code: 'test.request', path: '/', severity: 'info', message: JSON.stringify(request),
+      }], { testResult: { status: 'executed', responsePath } });
+      continue;
+    }
+    if (acknowledged === 'large-request') {
+      reply(request, 'ok', acknowledged, [{
+        code: 'test.request', path: '/', severity: 'info',
+        message: JSON.stringify({
+          frameCount, text: request.changes.replacements['/overlays/dialogue.yaml'].length,
+          suffix: request.changes.replacements['/overlays/dialogue.yaml'].slice(-4),
+        }),
+      }]);
+      continue;
+    }
     if (acknowledged === 'retained') {
       if (request.knownDiagnosticsId === 'batch-1')
         reply(request, 'ok', acknowledged, [], {
@@ -78,24 +187,32 @@ process.stdin.on('data', (chunk) => {
 });
 `;
 
+const inputs = new Map<string, { text: string; label: string }>();
 function projection(
   id: string,
   revision: number,
   text: string,
   label: string,
-): WorkingValidationProjection {
-  return {
-    workingRevision: revision,
-    projectionId: id,
-    semanticValid: true,
-    entrypointConfigured: true,
-    sourceWatchEpoch: 1,
-    domains: {
-      completeProject: { digest: label, data: { label } },
-      sourceRevisions: { digest: text, data: { 'dialogue.yaml': text } },
-      overlays: { digest: text, data: { 'dialogue.yaml': text } },
-      deletions: { digest: 'none', data: [] },
-    },
+): (base: string | null) => Promise<AdmittedWorkingValidationOffer> {
+  return async (base) => {
+    const prior = base === null ? undefined : inputs.get(base);
+    inputs.set(id, { text, label });
+    const replacements: Record<string, unknown> = {};
+    if (prior?.label !== label) replacements['/project/label'] = label;
+    if (prior?.text !== text) {
+      replacements['/sourceRevisions/dialogue.yaml'] = text.length.toString();
+      replacements['/overlays/dialogue.yaml'] = text;
+    }
+    return {
+      status: 'ok',
+      workingRevision: revision,
+      projectionId: id,
+      baseProjectionId: base,
+      semanticValid: true,
+      entrypointConfigured: true,
+      sourceWatchEpoch: 1,
+      payload: new TextEncoder().encode(JSON.stringify({ replacements, removals: [] })),
+    };
   };
 }
 
@@ -117,12 +234,77 @@ async function request(
 }
 
 describe('persistent working validation transport', () => {
+  it('reclaims crashed worker artifacts and rejects old leases after recovery', async () => {
+    const transport = worker();
+    const options = { shaderVariant: 'essl-300', previewLocale: null } as const;
+    const prepare = async (id: string) => {
+      const result = await transport.prepareRuntime(projection(id, 1, 'text', 'label'), options);
+      if (result.status !== 'complete' || result.ack.runtimeArtifact?.status !== 'prepared')
+        throw new Error('Expected a runtime lease.');
+      return result.ack.runtimeArtifact;
+    };
+    try {
+      const before = await prepare('before-crash');
+      expect(existsSync(before.manifestPath)).toBe(true);
+      await expect(
+        transport.prepareRuntime(projection('crash', 1, 'text', 'label'), options),
+      ).rejects.toThrow(/exited|closed|pipe/i);
+      expect(existsSync(before.root)).toBe(false);
+      const after = await prepare('after-crash');
+      expect(after.root).not.toBe(before.root);
+      expect(after.leaseId).not.toBe(before.leaseId);
+      expect(await transport.releaseRuntimeArtifact(before.leaseId)).toBe(false);
+      expect(existsSync(after.manifestPath)).toBe(true);
+      await transport.close();
+      expect(existsSync(after.root)).toBe(false);
+    } finally {
+      await transport.close();
+    }
+  });
+
+  it('prioritizes explicit runtime requests and releases each independent lease', async () => {
+    const transport = worker();
+    const options = { shaderVariant: 'essl-300', previewLocale: null } as const;
+    try {
+      await request(transport.validate(projection('base', 1, 'old', 'old'), true));
+      const background = transport.validate(projection('background', 1, 'old', 'old'));
+      const first = transport.prepareRuntime(projection('play', 1, 'old', 'old'), options);
+      const second = transport.prepareRuntime(projection('play', 1, 'old', 'old'), options);
+      transport.supersedeValidation();
+      expect(await background).toEqual({ status: 'superseded' });
+      const a = await first;
+      const b = await second;
+      if (
+        a.status !== 'complete' ||
+        b.status !== 'complete' ||
+        a.ack.runtimeArtifact?.status !== 'prepared' ||
+        b.ack.runtimeArtifact?.status !== 'prepared'
+      )
+        throw new Error('Expected two runtime artifact leases.');
+      expect(JSON.parse(a.ack.diagnostics[0]!.message)).toMatchObject({
+        baseProjectionId: 'base',
+        runtimePreparation: options,
+        changes: { replacements: {}, removals: [] },
+      });
+      expect(JSON.parse(b.ack.diagnostics[0]!.message)).toMatchObject({
+        baseProjectionId: 'play',
+        changes: { replacements: {}, removals: [] },
+      });
+      expect(a.ack.runtimeArtifact.leaseId).not.toBe(b.ack.runtimeArtifact.leaseId);
+      expect(await transport.releaseRuntimeArtifact(a.ack.runtimeArtifact.leaseId)).toBe(true);
+      expect(await transport.releaseRuntimeArtifact(a.ack.runtimeArtifact.leaseId)).toBe(false);
+      expect(await transport.releaseRuntimeArtifact(b.ack.runtimeArtifact.leaseId)).toBe(true);
+    } finally {
+      await transport.close();
+    }
+  });
+
   it('only materializes the latest settled projection', async () => {
     const transport = worker();
     const prepared: string[] = [];
-    const prepare = (id: string, revision: number) => async () => {
+    const prepare = (id: string, revision: number) => async (base: string | null) => {
       prepared.push(id);
-      return projection(id, revision, id, id);
+      return projection(id, revision, id, id)(base);
     };
     try {
       const obsolete = transport.validate(prepare('obsolete', 1));
@@ -146,20 +328,20 @@ describe('persistent working validation transport', () => {
       expect(await request(latest)).toMatchObject({
         baseProjectionId: 'first',
         targetProjectionId: 'latest',
-        domains: {
-          completeProject: { digest: 'new' },
-          overlays: { digest: 'new' },
-          sourceRevisions: { digest: 'new' },
-          deletions: 'unchanged',
+        changes: {
+          replacements: {
+            '/project/label': 'new',
+            '/overlays/dialogue.yaml': 'new',
+            '/sourceRevisions/dialogue.yaml': '3',
+          },
+          removals: [],
         },
       });
       expect(await request(transport.validate(projection('warm', 4, 'new', 'new')))).toMatchObject({
         baseProjectionId: 'latest',
-        domains: {
-          completeProject: 'unchanged',
-          sourceRevisions: 'unchanged',
-          overlays: 'unchanged',
-          deletions: 'unchanged',
+        changes: {
+          replacements: {},
+          removals: [],
         },
       });
     } finally {
@@ -190,18 +372,52 @@ describe('persistent working validation transport', () => {
     }
   });
 
-  it('supersedes a running validation without waiting for its watchdog', async () => {
+  it('supersedes publication without discarding an in-flight acknowledged generation', async () => {
     const transport = worker();
     try {
       await request(transport.validate(projection('first', 1, 'old', 'old'), true));
-      const obsolete = transport.validate(projection('hang', 2, 'old', 'new'), true);
+      const obsolete = transport.validate(projection('slow', 2, 'old', 'new'), true);
       // The running exchange has been dispatched on the already initialized child.
-      await new Promise<void>((resolve) => setImmediate(resolve));
+      await new Promise<void>((resolve) => setTimeout(resolve, 30));
       transport.supersede();
       expect(await obsolete).toEqual({ status: 'superseded' });
       expect(
         await request(transport.validate(projection('latest', 3, 'new', 'new'), true)),
-      ).toMatchObject({ baseProjectionId: null, targetProjectionId: 'latest' });
+      ).toMatchObject({ baseProjectionId: 'slow', targetProjectionId: 'latest' });
+    } finally {
+      await transport.close();
+    }
+  });
+
+  it('prioritizes Test execution, cancels obsolete Tests and removes private reports', async () => {
+    const transport = worker();
+    const options = { testId: 'smoke', execute: true };
+    try {
+      await request(transport.validate(projection('base', 1, 'old', 'old'), true));
+      const obsolete = transport.requestTest(projection('slow', 2, 'old', 'new'), options);
+      await new Promise<void>((resolve) => setTimeout(resolve, 30));
+      transport.supersede();
+      expect(await obsolete).toEqual({ status: 'superseded' });
+      const background = transport.validate(projection('background', 3, 'new', 'new'));
+      const progress: number[] = [];
+      const execution = transport.requestTest(
+        projection('latest-test', 3, 'new', 'new'),
+        options,
+        (event) => progress.push(event.completed),
+      );
+      transport.supersedeValidation();
+      expect(await background).toEqual({ status: 'superseded' });
+      const result = await execution;
+      if (result.status !== 'complete' || result.ack.testResult?.status !== 'executed')
+        throw new Error('Expected a completed Test.');
+      expect(JSON.parse(result.ack.diagnostics[0]!.message)).toMatchObject({
+        baseProjectionId: 'slow',
+        targetProjectionId: 'latest-test',
+        testOperation: options,
+      });
+      expect(progress).toEqual([0, 1]);
+      expect(result.testResponse?.report).toEqual({ id: 'smoke', passed: true });
+      expect(existsSync(result.ack.testResult.responsePath)).toBe(false);
     } finally {
       await transport.close();
     }
@@ -220,10 +436,7 @@ describe('persistent working validation transport', () => {
           transport.validate(projection('restart', 3, 'new', 'new'), true),
         );
         expect(restarted.baseProjectionId).toBeNull();
-        expect(restarted.domains.overlays).toEqual({
-          digest: 'new',
-          data: { 'dialogue.yaml': 'new' },
-        });
+        expect(restarted.changes.replacements['/overlays/dialogue.yaml']).toBe('new');
       } finally {
         await transport.close();
       }
@@ -241,15 +454,69 @@ describe('persistent working validation transport', () => {
     );
   });
 
-  it.each(['request-limit', 'oversized', 'response-limit'])(
+  it('preserves the acknowledged base when native preparation fails before dispatch', async () => {
+    const transport = worker();
+    try {
+      await request(transport.validate(projection('first', 1, 'old', 'old'), true));
+      await expect(
+        transport.validate(async () => {
+          throw new Error('Native source fence changed');
+        }, true),
+      ).rejects.toThrow('Native source fence changed');
+      expect(
+        await request(transport.validate(projection('repaired', 3, 'new', 'new'), true)),
+      ).toMatchObject({ baseProjectionId: 'first', targetProjectionId: 'repaired' });
+    } finally {
+      await transport.close();
+    }
+  });
+
+  it('asks the native producer for a full offer when its acknowledged base is lost', async () => {
+    const transport = worker();
+    const bases: Array<string | null> = [];
+    try {
+      await request(transport.validate(projection('first', 1, 'old', 'old'), true));
+      const next = projection('recovered', 2, 'new', 'new');
+      const recovered = await request(
+        transport.validate(async (base) => {
+          bases.push(base);
+          const offer = await next(base);
+          return base === null
+            ? offer
+            : { ...offer, status: 'resync-required', projectionId: null };
+        }, true),
+      );
+      expect(bases).toEqual(['first', null]);
+      expect(recovered.baseProjectionId).toBeNull();
+    } finally {
+      await transport.close();
+    }
+  });
+
+  it('transfers a logical request larger than one frame', async () => {
+    const transport = worker(15000);
+    try {
+      const length = 34 * 1024 * 1024;
+      const target = projection('large-request', 1, 'x'.repeat(length - 4) + '끝end', 'large');
+      const result = await transport.validate(target, true);
+      if (result.status !== 'complete') throw new Error('Expected complete validation');
+      const witness = JSON.parse(result.ack.diagnostics[0]!.message);
+      expect(witness.text).toBe(length);
+      expect(witness.suffix).toBe('끝end');
+      expect(witness.frameCount).toBeGreaterThan(1);
+    } finally {
+      await transport.close();
+    }
+  }, 20000);
+
+  it.each(['oversized', 'response-limit'])(
     'preserves the payload limit diagnostic and resynchronizes after %s',
     async (fault) => {
       const transport = worker();
       try {
         await request(transport.validate(projection('first', 1, 'old', 'old'), true));
-        const text = fault === 'request-limit' ? 'x'.repeat(32 * 1024 * 1024) : 'new';
         await expect(
-          transport.validate(projection(fault, 2, text, 'new'), true),
+          transport.validate(projection(fault, 2, 'new', 'new'), true),
         ).rejects.toMatchObject({ code: 'editor.native-validation.payload-too-large' });
         expect(
           (await request(transport.validate(projection('restart', 3, 'new', 'new'), true)))

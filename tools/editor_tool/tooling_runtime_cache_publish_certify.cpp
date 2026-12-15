@@ -1,5 +1,6 @@
 #include "tooling_native_c.h"
 #include "tooling_native_project_asset.hpp"
+#include "tooling_native_project_shader_validation.hpp"
 #include "native_authoring_resources.hpp"
 #include "native_authoring_messages.hpp"
 #include "native_authoring_shared.hpp"
@@ -8,11 +9,13 @@
 #include "native_compiled_project.hpp"
 #include "native_runtime_artifact.hpp"
 #include "native_runtime_physical.hpp"
+#include "native_runtime_preparation_profile.hpp"
 #include "native_runtime_media.hpp"
 #include "source_authority.hpp"
 #include <noveltea/core/compiled_project_codec.hpp>
 #include <noveltea/core/save_state_codec.hpp>
 #include <noveltea/core/player_bootstrap.hpp>
+#include <noveltea/core/prepared_model_paths.hpp>
 #include <noveltea/runtime/runtime_executor.hpp>
 #include <noveltea/presentation/runtime_presentation_model.hpp>
 #include <noveltea/script/script_runtime.hpp>
@@ -58,6 +61,111 @@ Json invoke(std::uint64_t (*operation)(const std::uint8_t*, std::uint64_t, std::
                                  output.data(), output.size());
     require(count < output.size(), "Runtime cache C ABI response is too large.");
     return Json::parse(output.begin(), output.begin() + static_cast<std::ptrdiff_t>(count));
+}
+
+void certify_working_model_cache(const std::filesystem::path& root,
+                                 const std::filesystem::path& fixture)
+{
+    namespace fs = std::filesystem;
+    using namespace noveltea;
+    const auto project_root = root / "model-cache-project";
+    const auto cache_root = root / "model-cache-physical";
+    fs::create_directories(project_root);
+    fs::create_directories(cache_root);
+    // Convert a real Model Reference GLB into glTF plus an external buffer
+    // to prove that the cache key covers dependencies, not just the root.
+    const auto glb = read(fixture / "assets/models/static-multimaterial.glb");
+    const auto u32 = [&](std::size_t offset) {
+        std::uint32_t value = 0;
+        for (unsigned i = 0; i < 4; ++i)
+            value |= static_cast<std::uint32_t>(static_cast<unsigned char>(glb.at(offset + i)))
+                     << (i * 8);
+        return value;
+    };
+    const auto json_size = u32(12);
+    auto model = Json::parse(glb.substr(20, json_size));
+    const auto bin_offset = 20 + json_size;
+    auto buffer = glb.substr(bin_offset + 8, u32(bin_offset));
+    const std::string source = "assets/model.gltf";
+    const std::string dependency = "assets/geometry.bin";
+    model["buffers"][0]["uri"] = "geometry.bin";
+    write(project_root / source, model.dump());
+    write(project_root / dependency, buffer);
+    Json admitted{{"project",
+                   {{"settings", Json::object()},
+                    {"assets",
+                     {{"probe",
+                       {{"data",
+                         {{"kind", "model"},
+                          {"source", {{"path", source}}},
+                          {"modelDependencies", Json::array({dependency})}}}}}}}}},
+                  {"sourceRevisions",
+                   {{source, authoring::exact_source_revision(model.dump())},
+                    {dependency, authoring::exact_source_revision(buffer)}}}};
+    const auto runtime_path = core::prepared_model_path("probe");
+    const Json package_file{{"source", (project_root / source).generic_string()},
+                            {"packagePath", runtime_path},
+                            {"storage", "auto"}};
+    auto entry = package_file;
+    entry["assetId"] = "probe";
+    entry["kind"] = "model";
+    const Json artifact{
+        {"schema", "noveltea.prepared-runtime-artifact"},
+        {"fileEntries", Json::array({entry})},
+        {"packageOptions",
+         {{"fileEntries", Json::array({package_file})}, {"textEntries", Json::array()}}},
+        {"manifestPreview", {{"entryCount", 1}}}};
+    cli::WorkingRuntimeModelCache cache;
+    const std::map<std::string, std::string> overlays;
+    std::set<std::string> deletions;
+    const cli::WorkingRuntimePhysicalInputs inputs{
+        fs::canonical(cache_root), overlays, deletions, {}, &cache};
+    const auto prepare = [&](std::uint64_t imports, std::uint64_t hits, bool valid = true) {
+        cli::RuntimePreparationProfile profile;
+        cli::RuntimePreparationProfileScope scope(&profile);
+        const auto result = cli::prepare_native_runtime_physical(
+            artifact, admitted, fs::canonical(project_root).generic_string(), {}, &inputs);
+        if (result.value("status", "") != (valid ? "prepared" : "blocked"))
+            throw std::runtime_error("Model cache preparation: " + result.dump());
+        Json work = Json::object();
+        profile.append(work);
+        require(work.at("runtimeModelImports") == imports &&
+                    work.at("runtimeModelCacheHits") == hits,
+                "Model cache must import only changed or missing inputs.");
+        return result;
+    };
+    const auto first = prepare(1, 0);
+    const auto first_file = first.at("artifact").at("fileEntries").front();
+    const auto first_path = first_file.at("source").get<std::string>();
+    const auto first_bytes = read(first_path);
+    require(prepare(0, 1) == first, "Compatible Model preparation must reuse exact outputs.");
+    // Change a position value in the external buffer without changing its
+    // topology, so the root glTF and all other dependency keys stay constant.
+    const auto& accessor = model.at("accessors").at(0);
+    const auto& view = model.at("bufferViews").at(accessor.at("bufferView").get<std::size_t>());
+    const auto position =
+        view.value("byteOffset", std::size_t{}) + accessor.value("byteOffset", std::size_t{});
+    const auto original_buffer = buffer;
+    // IEEE-754 little-endian float 0.25.
+    buffer.replace(position, 4, std::string("\0\0\x80\x3e", 4));
+    require(buffer != original_buffer, "Expected a distinct Model dependency revision.");
+    write(project_root / dependency, buffer);
+    prepare(0, 0, false);
+    admitted["sourceRevisions"][dependency] = authoring::exact_source_revision(buffer);
+    const auto changed = prepare(1, 0);
+    require(changed.at("artifact").at("fileEntries").front().at("expectedSha256") !=
+                    first_file.at("expectedSha256") &&
+                read(first_path) == first_bytes,
+            "Changed Model buffer must produce new bytes without replacing older cache content.");
+    require(prepare(0, 1) == changed, "Changed Model generation must be reusable.");
+    deletions.insert(dependency);
+    prepare(0, 0, false);
+    deletions.clear();
+    fs::remove_all(cache_root);
+    fs::create_directory(cache_root);
+    require(prepare(1, 0) == changed, "Model cache rollover must regenerate missing outputs.");
+    fs::remove_all(project_root);
+    fs::remove_all(cache_root);
 }
 } // namespace
 int main(int argc, char** argv)
@@ -128,6 +236,43 @@ int main(int argc, char** argv)
                           admitted.at("admittedProject"), &admitted.at("sourceRevisions"))
                     : noveltea::cli::compile_native_compiled_project(admitted);
             std::cout << compiled.dump() << '\n';
+            return 0;
+        }
+        if (argc == 2 && std::string_view(argv[1]) == "--save-contract-stdin") {
+            const std::string input{std::istreambuf_iterator<char>(std::cin),
+                                    std::istreambuf_iterator<char>()};
+            const auto request = Json::parse(input);
+            const auto* revisions =
+                request.contains("sourceRevisions") ? &request.at("sourceRevisions") : nullptr;
+            std::cout << Json(noveltea::cli::compiled_project_save_contract(
+                                  request.at("compiledProject"), revisions))
+                             .dump()
+                      << '\n';
+            return 0;
+        }
+        if (argc == 2 && std::string_view(argv[1]) == "--message-ids-stdin") {
+            const std::string input{std::istreambuf_iterator<char>(std::cin),
+                                    std::istreambuf_iterator<char>()};
+            const auto messages = noveltea::cli::lower_authoring_messages(Json::parse(input));
+            std::cout << messages.ids.dump() << '\n';
+            return 0;
+        }
+        if (argc == 2 && std::string_view(argv[1]) == "--lower-condition-stdin") {
+            const std::string input{std::istreambuf_iterator<char>(std::cin),
+                                    std::istreambuf_iterator<char>()};
+            std::cout << noveltea::cli::lower_gameplay_condition(Json::parse(input)).dump() << '\n';
+            return 0;
+        }
+        if (argc == 2 && std::string_view(argv[1]) == "--lower-command-stdin") {
+            const std::string input{std::istreambuf_iterator<char>(std::cin),
+                                    std::istreambuf_iterator<char>()};
+            const auto request = Json::parse(input);
+            const auto& project = request.at("project");
+            const auto messages = noveltea::cli::lower_authoring_messages(project);
+            std::cout << noveltea::cli::lower_gameplay_command(project, messages,
+                                                               request.at("command"), "/command")
+                             .dump()
+                      << '\n';
             return 0;
         }
         if (argc == 2 && std::string_view(argv[1]) == "--exercise-compiled-stdin") {
@@ -304,8 +449,10 @@ int main(int argc, char** argv)
             return 0;
         }
         if (argc == 3 && (std::string_view(argv[2]) == "--emit-native-prepared" ||
-                          std::string_view(argv[2]) == "--emit-native-physical")) {
+                          std::string_view(argv[2]) == "--emit-native-physical" ||
+                          std::string_view(argv[2]) == "--emit-native-runtime-semantic")) {
             const bool physical = std::string_view(argv[2]) == "--emit-native-physical";
+            const bool semantic = std::string_view(argv[2]) == "--emit-native-runtime-semantic";
             const auto fixture = std::filesystem::absolute(argv[1]);
             const auto prepare = [&]() {
                 return invoke(noveltea_tooling_native_project_commands_json,
@@ -323,10 +470,25 @@ int main(int argc, char** argv)
                 return 0;
             }
             try {
-                const auto compiled = noveltea::cli::compile_native_compiled_project(
-                    source.at("project"), &source.at("sourceRevisions"), {},
-                    noveltea::cli::pinned_model_attachment_lowerer(source.at("project"), fixture,
-                                                                   source.at("sourceRevisions")));
+                const auto compiled =
+                    physical || semantic
+                        ? noveltea::tooling::compile_pinned_runtime_semantics(
+                              source.at("project"), source.at("sourceRevisions"),
+                              source.at("materialEffectiveInputs"), source.at("profile"), fixture)
+                        : noveltea::cli::compile_native_compiled_project(
+                              source.at("project"), &source.at("sourceRevisions"), {},
+                              noveltea::cli::pinned_model_attachment_lowerer(
+                                  source.at("project"), fixture, source.at("sourceRevisions")));
+                if (semantic) {
+                    const auto current = prepare();
+                    require(current.value("ok", false) &&
+                                current.at("sourceGeneration") == source.at("sourceGeneration") &&
+                                current.at("sourceRevisions") == source.at("sourceRevisions") &&
+                                current.at("project") == source.at("project"),
+                            "Native semantic source generation changed.");
+                    std::cout << Json{{"ok", true}, {"compiledProject", compiled}}.dump() << '\n';
+                    return 0;
+                }
                 auto result = noveltea::cli::prepare_native_runtime_artifact(
                     source.at("project"), compiled, source.at("referencedAssetIds"),
                     source.at("profile"), source.at("materialEffectiveInputs"),
@@ -530,19 +692,121 @@ int main(int argc, char** argv)
                    Json{{"action", "runtime-package-preparation"}, {"projectRoot", root.string()}});
         require(source.value("ok", false),
                 "Small cache-publish fixture runtime-package-preparation failed.");
+        noveltea::cli::NativeMessageWorkflowEvidence workflow;
         const auto compiled = noveltea::cli::compile_native_compiled_project(
             source.at("project"), &source.at("sourceRevisions"), {},
             noveltea::cli::pinned_model_attachment_lowerer(source.at("project"), root,
-                                                           source.at("sourceRevisions")));
+                                                           source.at("sourceRevisions")),
+            nullptr, nullptr, nullptr, {}, &workflow);
         auto prepared = noveltea::cli::prepare_native_runtime_artifact(
             source.at("project"), compiled, source.at("referencedAssetIds"), source.at("profile"),
             source.at("materialEffectiveInputs"), root.string());
         require(prepared.value("status", "") == "prepared",
                 "Small cache-publish fixture artifact preparation failed.");
+        require(noveltea::cli::prepare_native_runtime_artifact(
+                    source.at("project"), compiled, source.at("referencedAssetIds"),
+                    source.at("profile"), source.at("materialEffectiveInputs"), root.string(),
+                    nullptr, {}, {}, &workflow) == prepared,
+                "Retained workflow evidence must produce identical artifact and diagnostics.");
+        {
+            namespace fs = std::filesystem;
+            const auto private_cache = fs::canonical(root) / ".working-physical-test";
+            fs::create_directory(private_cache);
+            const std::string relative = "scripts/bootstrap.lua";
+            const auto saved_bytes = read(root / relative);
+            const auto dirty_bytes = saved_bytes + "\n-- unsaved runtime source\n";
+            const auto digest = [](const std::string& bytes) {
+                return "sha256:" + noveltea::core::sha256_hex(
+                                       std::as_bytes(std::span(bytes.data(), bytes.size())));
+            };
+            auto working_source = source;
+            working_source["sourceRevisions"][relative] =
+                noveltea::authoring::exact_source_revision(dirty_bytes);
+            std::map<std::string, std::string> overlays{{relative, dirty_bytes}};
+            std::set<std::string> deletions;
+            const noveltea::cli::WorkingRuntimePhysicalInputs working{private_cache, overlays,
+                                                                      deletions};
+            const auto result = noveltea::cli::prepare_native_runtime_physical(
+                prepared.at("artifact"), working_source, root.string(), {}, &working);
+            if (result.value("status", "") != "prepared")
+                throw std::runtime_error(
+                    "Working physical preparation must read an admitted unsaved script: " +
+                    result.dump());
+            std::string pinned_source;
+            for (const auto* entries :
+                 {&result.at("artifact").at("fileEntries"),
+                  &result.at("artifact").at("packageOptions").at("fileEntries")}) {
+                const auto found = std::ranges::find_if(*entries, [&](const Json& entry) {
+                    return entry.at("packagePath") == relative;
+                });
+                require(found != entries->end() &&
+                            found->at("expectedSha256") == digest(dirty_bytes),
+                        "Both physical manifests must pin the dirty source digest.");
+                const auto path = found->at("source").get<std::string>();
+                require(read(path) == dirty_bytes &&
+                            fs::path(path).parent_path() ==
+                                private_cache / ".noveltea/build/working-text",
+                        "Dirty source must reside in the isolated working cache.");
+                pinned_source = path;
+            }
+            require(read(root / relative) == saved_bytes && !fs::exists(root / ".noveltea/build"),
+                    "Working preparation must not publish to saved sources or build outputs.");
+            std::map<std::string, std::string> pinned;
+            const noveltea::cli::WorkingRuntimePhysicalInputs pinning{
+                private_cache, overlays, deletions,
+                [&](const std::string& path, const std::string& revision, std::string_view bytes) {
+                    require(noveltea::authoring::source_revision_matches(bytes, revision),
+                            "The pin callback must receive exactly admitted bytes.");
+                    require(pinned.emplace(path, bytes).second,
+                            "Ordinary source must be proved only once per artifact.");
+                    return digest(std::string(bytes));
+                }};
+            const auto pinned_result = noveltea::cli::prepare_native_runtime_physical(
+                prepared.at("artifact"), working_source, root.string(), {}, &pinning);
+            require(pinned_result.value("status", "") == "prepared" &&
+                        pinned.at(relative) == dirty_bytes,
+                    "One-pass working preparation must pin the dirty overlay bytes.");
+            pinned.clear();
+            overlays[relative] += "-- second edit\n";
+            require(noveltea::cli::prepare_native_runtime_physical(
+                        prepared.at("artifact"), working_source, root.string(), {}, &pinning)
+                            .value("status", "") == "blocked",
+                    "One-pass preparation must reject unproved dirty bytes.");
+            require(noveltea::cli::prepare_native_runtime_physical(
+                        prepared.at("artifact"), working_source, root.string(), {}, &working)
+                            .value("status", "") == "blocked",
+                    "Unproved dirty text must not be prepared.");
+            working_source["sourceRevisions"][relative] =
+                noveltea::authoring::exact_source_revision(overlays.at(relative));
+            require(noveltea::cli::prepare_native_runtime_physical(
+                        prepared.at("artifact"), working_source, root.string(), {}, &working)
+                                .value("status", "") == "prepared" &&
+                        read(pinned_source) == dirty_bytes,
+                    "A later overlay must not replace previously prepared source bytes.");
+            overlays.clear();
+            deletions.insert(relative);
+            working_source["sourceRevisions"][relative] = "absent";
+            pinned.clear();
+            require(noveltea::cli::prepare_native_runtime_physical(
+                        prepared.at("artifact"), working_source, root.string(), {}, &pinning)
+                            .value("status", "") == "blocked",
+                    "One-pass preparation must reject an explicitly deleted source.");
+            require(noveltea::cli::prepare_native_runtime_physical(
+                        prepared.at("artifact"), working_source, root.string(), {}, &working)
+                            .value("status", "") == "blocked",
+                    "A working deletion must not fall back to the saved source.");
+            require(noveltea::cli::prepare_native_runtime_physical(
+                        prepared.at("artifact"), working_source, root.string(), [] { return true; },
+                        &working)
+                            .value("status", "") == "cancelled",
+                    "Cancelled working preparation must not publish.");
+            fs::remove_all(private_cache);
+        }
         prepared = noveltea::cli::prepare_native_runtime_physical(prepared.at("artifact"), source,
                                                                   root.string());
         require(prepared.value("status", "") == "prepared",
                 "Small cache-publish fixture physical preparation failed.");
+        certify_working_model_cache(root, fixture.parent_path() / "model-reference");
         write(root / "records/scenes/example.yaml", "id: example\n");
         write(root / "records/tests/example.yaml", "id: example\n");
         Json artifact = prepared.at("artifact");

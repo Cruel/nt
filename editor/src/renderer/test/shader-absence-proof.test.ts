@@ -2,7 +2,7 @@ import { mkdtemp, mkdir, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vite-plus/test';
-import { createNodeRuntimeArtifactPaths } from '../../main/services/node-runtime-artifact-adapters';
+import { proveProjectSourceAbsent } from '../../main/services/project-source-absence';
 import { parseShaderCompileResponse } from '../../shared/shader-compile-contract';
 
 describe('shader include absence proofs', () => {
@@ -42,28 +42,13 @@ describe('shader include absence proofs', () => {
     const root = await mkdtemp(path.join(tmpdir(), 'noveltea-shader-absence-'));
     try {
       await mkdir(path.join(root, 'shaders'));
-      const paths = createNodeRuntimeArtifactPaths();
-      const read = paths.readProjectTextSources!.bind(paths);
-      const entry = (projectRelativePath: string) => ({
-        assetId: 'include',
-        projectRelativePath,
-        expectedContentHash: 'absent' as const,
-      });
-      expect(await read(root, [entry('shaders/include.sc')])).toEqual([
-        { status: 'absent', assetId: 'include' },
-      ]);
+      expect(await proveProjectSourceAbsent(root, 'shaders/include.sc')).toBe(true);
       await writeFile(path.join(root, 'shaders/include.sc'), 'present');
-      expect(await read(root, [entry('shaders/include.sc')])).toEqual([
-        { status: 'unavailable', assetId: 'include' },
-      ]);
-      expect(await read(root, [entry('../include.sc')])).toEqual([
-        { status: 'unavailable', assetId: 'include' },
-      ]);
+      expect(await proveProjectSourceAbsent(root, 'shaders/include.sc')).toBe(false);
+      expect(await proveProjectSourceAbsent(root, '../include.sc')).toBe(false);
       if (process.platform !== 'win32') {
         await symlink(path.join(root, 'missing'), path.join(root, 'shaders/alias'));
-        expect(await read(root, [entry('shaders/alias/include.sc')])).toEqual([
-          { status: 'unavailable', assetId: 'include' },
-        ]);
+        expect(await proveProjectSourceAbsent(root, 'shaders/alias/include.sc')).toBe(false);
       }
     } finally {
       await rm(root, { recursive: true, force: true });

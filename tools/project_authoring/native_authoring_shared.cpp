@@ -710,7 +710,8 @@ Json appearance(const Json& source)
 }
 
 Json character_data(const Json& project, const NativeMessageProjection& messages,
-                    const std::string& path, const Json& data, bool archetype)
+                    const std::string& path, const Json& data, bool archetype,
+                    bool presentation_only = false)
 {
     Json defaults{{"profileId", data.at("defaults").at("profileId")},
                   {"expressionId", data.at("defaults").at("expressionId")},
@@ -718,14 +719,17 @@ Json character_data(const Json& project, const NativeMessageProjection& messages
     const auto idle = optional(data.at("defaults"), "idleId");
     if (idle.is_string() && !idle.get<std::string>().empty())
         defaults["idleId"] = idle;
-    Json result{{"displayName",
-                 label_text(project, messages, data.at("displayName"), path + "/displayName")},
-                {"dialogue", data.at("dialogue")},
-                {"defaults", defaults},
-                {"profiles", map_array(array(data, "profiles"), profile)},
-                {"expressions", map_array(array(data, "expressions"), appearance)},
-                {"appearances", map_array(array(data, "appearances"), appearance)},
-                {"inventories", array(data, "inventories")}};
+    Json result{
+        {"displayName",
+         presentation_only
+             ? Json{{"markup", "plain"}, {"source", {{"kind", "inline"}, {"text", ""}}}}
+             : label_text(project, messages, data.at("displayName"), path + "/displayName")},
+        {"dialogue", data.at("dialogue")},
+        {"defaults", defaults},
+        {"profiles", map_array(array(data, "profiles"), profile)},
+        {"expressions", map_array(array(data, "expressions"), appearance)},
+        {"appearances", map_array(array(data, "appearances"), appearance)},
+        {"inventories", presentation_only ? Json::array() : array(data, "inventories")}};
     if (!array(data, "gestures").empty()) {
         result["gestures"] = map_array(array(data, "gestures"), [](const Json& gesture) {
             Json profiles = Json::array();
@@ -1507,6 +1511,22 @@ Json compiled_instance(const Json& project, const NativeMessageProjection& messa
 }
 } // namespace
 
+Json lower_focused_character_definition(const Json& admitted_project,
+                                        const NativeMessageProjection& messages,
+                                        const std::string& id)
+{
+    const auto& project = messages.lowered_project;
+    const auto& record = project.at("characters").at(id);
+    const Json effective = effective_record(project, "character", record);
+    Json item{{"id", id},
+              {"traits", Json::array()},
+              {"propertyAssignments", Json::array()},
+              {"properties", Json::array()}};
+    item.update(character_data(admitted_project, messages, "/characters/" + escape(id) + "/data",
+                               effective.at("data"), false, true));
+    return item;
+}
+
 Json lower_shared_authoring_project(const Json& admitted_project,
                                     const NativeMessageProjection& messages)
 {
@@ -2025,7 +2045,7 @@ static std::string model_structure_hash(const authoring::ModelPreparation& prepa
             for (const auto& track : clip.morph_tracks) {
                 static_assert(sizeof(core::ModelMorphKeyframe) == 4 * sizeof(float));
                 tracks.push_back(
-                    Json::array({track.mesh, track.target, track.interpolation,
+                    Json::array({track.node, track.target, track.interpolation,
                                  core::sha256_hex(std::as_bytes(std::span(track.keys)))}));
             }
             entry.push_back(std::move(tracks));
@@ -2352,8 +2372,8 @@ pinned_model_attachment_lowerer(const Json& project, const std::filesystem::path
                     }
                     Json morph_channels = Json::array();
                     for (const auto& track : clip.morph_tracks) {
-                        def.morph_channels.insert({track.mesh, track.target});
-                        morph_channels.push_back({{"mesh", track.mesh}, {"target", track.target}});
+                        def.morph_channels.insert({track.node, track.target});
+                        morph_channels.push_back({{"node", track.node}, {"target", track.target}});
                     }
                     Json wire_clip{{"duration", clip.duration}, {"channels", channels}};
                     if (!morph_channels.empty())
@@ -2438,7 +2458,7 @@ pinned_model_attachment_lowerer(const Json& project, const std::filesystem::path
                         continue;
                     const auto& targets = binding_source.morph_targets[*mesh];
                     for (std::uint32_t target = 0; target < targets.size(); ++target) {
-                        catalog.morph_channels.insert({*mesh, target});
+                        catalog.morph_channels.insert({node, target});
                         if (!targets[target].empty() && !binding_keys.contains(targets[target]))
                             morph_names.insert(targets[target]);
                     }
@@ -2455,14 +2475,14 @@ pinned_model_attachment_lowerer(const Json& project, const std::filesystem::path
                     Json channels = Json::array();
                     for (const auto channel : targets.value().morph_targets) {
                         catalog.morph_keys[name].insert(channel);
-                        channels.push_back({{"mesh", channel.mesh}, {"target", channel.target}});
+                        channels.push_back({{"node", channel.node}, {"target", channel.target}});
                     }
                     morph_keys[name] = std::move(channels);
                 }
                 if (!catalog.morph_channels.empty()) {
                     Json channels = Json::array();
                     for (const auto channel : catalog.morph_channels)
-                        channels.push_back({{"mesh", channel.mesh}, {"target", channel.target}});
+                        channels.push_back({{"node", channel.node}, {"target", channel.target}});
                     result["playbackCatalog"]["morphChannels"] = std::move(channels);
                 }
                 if (!morph_keys.empty())

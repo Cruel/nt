@@ -1321,6 +1321,10 @@ std::uint64_t model_cpu_bytes(const assets::ModelAsset& asset)
         allocated_vector_bytes(model.clips) + allocated_vector_bytes(model.skins) +
         allocated_vector_bytes(asset.mesh_bounds) + allocated_vector_bytes(asset.buffers) +
         allocated_vector_bytes(asset.morph_tracks);
+    for (const auto& buffers : asset.buffers)
+        for (const auto& primitive : buffers)
+            if (primitive.bounds)
+                bytes += allocated_vector_bytes(primitive.bounds->morph_deltas);
     for (const auto& tracks : asset.morph_tracks) {
         bytes += allocated_vector_bytes(tracks);
         for (const auto& track : tracks)
@@ -1500,7 +1504,12 @@ jobs::JobStepOutcome ModelPreparationTask::step(jobs::JobContext& context) noexc
         for (std::size_t i = 0; i < asset.model.meshes.size(); ++i) {
             const auto& mesh = asset.model.meshes[i];
             asset.buffers[i].resize(mesh.primitives.size());
-            for (const auto& primitive : mesh.primitives) {
+            for (std::size_t j = 0; j < mesh.primitives.size(); ++j) {
+                const auto& primitive = mesh.primitives[j];
+                asset.buffers[i][j].bounds = core::prepared_model_primitive_bounds(primitive);
+                if (!asset.buffers[i][j].bounds)
+                    return {.status = Status::Failed,
+                            .diagnostics = {{"model.pose_invalid", "Empty Model primitive."}}};
                 const auto index_bytes = primitive.indices.size() * sizeof(std::uint16_t);
                 gpu += primitive.vertices.size() * sizeof(core::PreparedModelVertex) + index_bytes;
                 scratch = std::max(scratch, static_cast<std::uint64_t>(index_bytes));

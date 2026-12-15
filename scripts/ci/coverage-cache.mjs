@@ -5,7 +5,7 @@ import { appendFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 
-export const validPrefix = /^Linux-X64-ccache-v2-linux-debug-coverage-v3-[a-f0-9]{16}-[a-f0-9]{64}-$/;
+export const validPrefix = /^Linux-X64-ccache-v2-linux-debug-coverage-v4-[a-f0-9]{16}-[a-f0-9]{64}-$/;
 export const validExtendedPrefix = /^Linux-X64-ccache-v2-(?:linux-sanitize|linux-no-threads|android-no-threads-ndk[0-9.]+|emscripten-benchmark-[0-9.]+)-[a-f0-9]{16}-[a-f0-9]{64}-$/;
 export function snapshotKind(prefix) {
   if (validPrefix.test(prefix)) return 'coverage';

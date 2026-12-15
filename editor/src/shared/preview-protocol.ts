@@ -1374,11 +1374,7 @@ export type EditorToPreviewMessage =
       version: 1;
       type: 'runtime-load-compiled-project';
       requestId: string;
-      compiledProject: unknown;
-      shaderMaterialMetadata?: unknown;
-      assets?: Array<{ sourcePath: string; runtimePath: string }>;
-      noticeIndexText?: string;
-      preparedMediaManifestText?: string;
+      artifactHandle: string;
     }
   | { version: 1; type: 'runtime-start'; requestId: string }
   | { version: 1; type: 'runtime-stop'; requestId: string }
@@ -3134,22 +3130,11 @@ export function isEditorToPreviewMessage(value: unknown): value is EditorToPrevi
             isCanonicalUnsignedDecimal(value.afterSequence);
     case 'runtime-load-compiled-project':
       return (
-        'compiledProject' in value &&
-        (value.noticeIndexText === undefined ||
-          (typeof value.noticeIndexText === 'string' &&
-            value.noticeIndexText.length <= 1024 * 1024)) &&
-        (value.preparedMediaManifestText === undefined ||
-          (typeof value.preparedMediaManifestText === 'string' &&
-            value.preparedMediaManifestText.length <= 1024 * 1024)) &&
-        (value.shaderMaterialMetadata === undefined || isRecord(value.shaderMaterialMetadata)) &&
-        (value.assets === undefined ||
-          (Array.isArray(value.assets) &&
-            value.assets.every(
-              (item) =>
-                isRecord(item) &&
-                typeof item.sourcePath === 'string' &&
-                typeof item.runtimePath === 'string',
-            )))
+        typeof value.artifactHandle === 'string' &&
+        /^[a-f0-9]{32}$/u.test(value.artifactHandle) &&
+        Object.keys(value).every((key) =>
+          ['version', 'type', 'requestId', 'artifactHandle'].includes(key),
+        )
       );
     case 'runtime-step':
       return (

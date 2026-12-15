@@ -4,6 +4,92 @@ import type { StageNodeData } from '../../../shared/project-schema/authoring-spa
 
 export type ModelAttachment = NonNullable<StageNodeData['model']>;
 export type ModelSelector = { key: string; index: number; label: string };
+export type ModelMorphOption = {
+  key: string;
+  label: string;
+  targets: { node: number; target: number }[];
+  defaultWeight: number;
+};
+
+// Names fan out over the selected meshes; a duplicate within any one mesh
+// requires an ordinal binding pinned to this particular source revision.
+export function modelMorphOptions(
+  model: ModelInspectionMetadata,
+  bindings: readonly ModelBinding[],
+  nodes: readonly number[],
+): ModelMorphOption[] {
+  const meshes = new Set(
+    nodes.flatMap((node) => {
+      const mesh = model.nodes[node]?.mesh;
+      return mesh == null ? [] : [mesh];
+    }),
+  );
+  const names = new Set<string>();
+  for (const mesh of meshes)
+    for (const target of model.meshes?.[mesh]?.morphTargets ?? [])
+      if (target.name) names.add(target.name);
+  const byName = (name: string) => {
+    const targets: ModelMorphOption['targets'] = [];
+    for (const node of new Set(nodes)) {
+      const mesh = model.nodes[node]?.mesh;
+      if (mesh == null) continue;
+      const matches = (model.meshes?.[mesh]?.morphTargets ?? []).flatMap((target, index) =>
+        target.name === name ? [index] : [],
+      );
+      if (matches.length > 1) return [];
+      if (matches.length === 1) targets.push({ node, target: matches[0]! });
+    }
+    return targets;
+  };
+  const option = (key: string, label: string, targets: ModelMorphOption['targets']) =>
+    targets.length
+      ? [
+          {
+            key,
+            label,
+            targets,
+            defaultWeight:
+              model.nodes[targets[0]!.node]?.morphWeights?.[targets[0]!.target] ??
+              model.meshes?.[model.nodes[targets[0]!.node]!.mesh!]?.morphTargets[targets[0]!.target]
+                ?.defaultWeight ??
+              0,
+          },
+        ]
+      : [];
+  const bound = bindings.flatMap((binding) => {
+    if (binding.kind !== 'morph') return [];
+    const selector = binding.target;
+    if ('name' in selector)
+      return option(
+        binding.bindingKey,
+        binding.bindingKey + ' · ' + selector.name,
+        byName(selector.name),
+      );
+    if (binding.sourceRevision !== model.sourceRevision) return [];
+    const mesh =
+      'mesh' in selector
+        ? selector.mesh
+        : nodes.includes(selector.node)
+          ? model.nodes[selector.node]?.mesh
+          : null;
+    if (mesh == null || !meshes.has(mesh) || !model.meshes?.[mesh]?.morphTargets[selector.ordinal])
+      return [];
+    return option(
+      binding.bindingKey,
+      binding.bindingKey,
+      [...new Set(nodes)]
+        .filter((node) =>
+          'node' in selector ? node === selector.node : model.nodes[node]?.mesh === mesh,
+        )
+        .map((node) => ({ node, target: selector.ordinal })),
+    );
+  });
+  const keys = new Set(bindings.map((binding) => binding.bindingKey));
+  return [
+    ...bound,
+    ...[...names].flatMap((name) => (keys.has(name) ? [] : option(name, name, byName(name)))),
+  ];
+}
 
 export function modelDrawableConflict(node: StageNodeData): boolean {
   return !!(
@@ -56,7 +142,10 @@ export function modelOccurrenceSelectors(
   const sceneNodes = subtree(model, model.scenes[scene]?.roots ?? []);
   const sceneNodeSet = new Set(sceneNodes);
   const sceneClips = model.clips.flatMap((clip, i) =>
-    clip.channels.some(({ node }) => sceneNodeSet.has(node)) ? [i] : [],
+    clip.channels.some(({ node }) => sceneNodeSet.has(node)) ||
+    clip.morphChannels?.some(({ node }) => sceneNodeSet.has(node))
+      ? [i]
+      : [],
   );
   const slots = [
     ...new Set(sceneNodes.flatMap((index) => model.nodes[index]!.textureMaterials)),
@@ -102,6 +191,7 @@ export function modelOccurrenceSelectors(
     nodes: selectors('node', sceneNodes, model.nodes),
     clips: selectors('clip', sceneClips, model.clips),
     textures: selectors('material', slots, model.materials),
+    morphs: modelMorphOptions(model, bindings, sceneNodes),
   };
 }
 
@@ -145,14 +235,20 @@ export function resolveModelOccurrenceEditor(
     ({ index }) => index !== locked && model.nodes[index]!.decomposable,
   );
   unique(writable, Object.keys(attachment.nodeOverrides ?? {}));
+  unique(writable, Object.keys(attachment.nodeVisibility ?? {}));
+  const morphs = modelMorphOptions(model, bindings, [...included]);
+  for (const key of Object.keys(attachment.morphWeights ?? {}))
+    if (!morphs.some((option) => option.key === key))
+      throw new Error('Unresolved Model morph selector: ' + key);
   const clips = selectors.clips.filter(
     ({ index }) =>
       !excluded.has(index) &&
-      model.clips[index]!.channels.length > 0 &&
+      (model.clips[index]!.channels.length > 0 || !!model.clips[index]!.morphChannels?.length) &&
       model.clips[index]!.durationSeconds > 0 &&
       model.clips[index]!.channels.every(
         ({ node }) => included.has(node) && node !== locked && model.nodes[node]!.decomposable,
-      ),
+      ) &&
+      (model.clips[index]!.morphChannels ?? []).every(({ node }) => included.has(node)),
   );
   const writers = new Set<string>();
   const occupiedLayers = new Set<number>();
@@ -172,6 +268,11 @@ export function resolveModelOccurrenceEditor(
       if (writers.has(key)) throw new Error('Model clips have overlapping channel writers.');
       writers.add(key);
     }
+    for (const channel of model.clips[index]!.morphChannels ?? []) {
+      const key = JSON.stringify(['morph', channel.node, channel.target]);
+      if (writers.has(key)) throw new Error('Model clips have overlapping channel writers.');
+      writers.add(key);
+    }
   }
   const includedSlots = new Set(
     [...included].flatMap((index) => model.nodes[index]!.textureMaterials),
@@ -186,6 +287,7 @@ export function resolveModelOccurrenceEditor(
   return {
     ...selectors,
     textures,
+    morphs,
     nodes,
     writable,
     clips,

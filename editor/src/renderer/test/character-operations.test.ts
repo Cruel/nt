@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vite-plus/test';
-import { createInitialCommandBusState, executeCommand, undoCommand } from './command-test-utils';
+import {
+  createInitialCommandBusState,
+  executeCommand,
+  undoCommand,
+  redoCommand,
+} from './command-test-utils';
+import { createCharacterProfile, switchCharacterProfileKind } from '@/project/character-operations';
 import { toJsonValue } from '@/project/json-value';
 import { createAuthoringProject } from '../../shared/project-schema/authoring-project';
 import {
@@ -9,6 +15,50 @@ import {
 } from '../../shared/project-schema/authoring-characters';
 
 describe('character commands', () => {
+  it('switches a profile kind while preserving identity and pruning its mappings atomically', () => {
+    const original: CharacterData = defaultCharacterData('Iris');
+    original.profiles.push(createCharacterProfile('other', 'Other', 'model-3d', 'hero-model'));
+    original.expressions[0]!.profiles = [
+      { profileId: 'stage', layers: [] },
+      { profileId: 'other', morphWeights: { smile: 1 } },
+    ];
+    original.appearances.push({
+      id: 'costume',
+      label: 'Costume',
+      profiles: [{ profileId: 'stage', layers: [] }],
+    });
+    original.gestures.push({
+      id: 'wave',
+      label: 'Wave',
+      profiles: [{ profileId: 'other', clip: 'Wave', cues: [] }],
+    });
+    original.idles.push({
+      id: 'idle',
+      label: 'Idle',
+      kind: 'bob',
+      amplitude: 1,
+      periodMs: 1000,
+      clock: 'unscaled-presentation',
+      profiles: [{ profileId: 'other', clip: 'Idle' }],
+    });
+    const project = createAuthoringProject();
+    project.characters.iris = { id: 'iris', label: 'Iris', data: original };
+    const state = createInitialCommandBusState(toJsonValue(project));
+    const next = switchCharacterProfileKind(original, 'other', 'layered-2d');
+    expect(next.profiles[1]).toEqual(createCharacterProfile('other', 'Other', 'layered-2d'));
+    expect(next.expressions[0]!.profiles).toEqual([{ profileId: 'stage', layers: [] }]);
+    expect(next.appearances).toEqual(original.appearances);
+    expect(next.gestures[0]!.profiles).toEqual([]);
+    expect(next.idles[0]!.profiles).toEqual([]);
+    const result = executeCommand(state, {
+      type: 'character.replaceData',
+      payload: { characterId: 'iris', data: next },
+    });
+    expect(result.ok).toBe(true);
+    const undone = undoCommand(result.state);
+    expect(undone.document).toEqual(state.document);
+    expect(redoCommand(undone.state).document).toEqual(result.document);
+  });
   it('creates typed character data through entity.createRecord', () => {
     const project = createAuthoringProject();
     const state = createInitialCommandBusState(toJsonValue(project));

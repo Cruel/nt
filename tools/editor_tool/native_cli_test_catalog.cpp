@@ -318,4 +318,20 @@ Json lower_test_catalog(const Json& project, const Json& source_diagnostics)
     return {{"schema", "noveltea.runtime-test-catalog"}, {"entries", std::move(entries)}};
 }
 
+const Json& RetainedTestCatalog::get(const Json& project, const Identity& identity,
+                                     const Json& source_diagnostics, bool& reused)
+{
+    Json errors = Json::array();
+    for (const auto& item : source_diagnostics)
+        if (field(item, "severity") == "error" && field(item, "path").starts_with("/tests/"))
+            errors.push_back(item);
+    reused = catalog_ && identity_ == identity && errors_ == errors;
+    if (!reused) {
+        catalog_ = lower_test_catalog(project, errors);
+        identity_ = identity;
+        errors_ = std::move(errors);
+    }
+    return *catalog_;
+}
+
 } // namespace noveltea::cli

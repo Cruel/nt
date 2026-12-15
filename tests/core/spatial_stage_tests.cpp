@@ -60,7 +60,7 @@ TEST_CASE("Model spawn selection preserves scene-scoped binding identity",
         select_spawn_model(catalog, std::nullopt, roots, {}, ModelSceneOrdinal{2, revision}));
 }
 
-TEST_CASE("Model spawn morph keys follow selected meshes, including shared mesh instances",
+TEST_CASE("Model spawn morph keys follow selected nodes, including shared mesh instances",
           "[model][model-controller]")
 {
     Model model{AssetId::create("model-prop").value()};
@@ -70,9 +70,9 @@ TEST_CASE("Model spawn morph keys follow selected meshes, including shared mesh 
         {},
         {true, true, true, true},
         std::vector<std::optional<std::uint32_t>>{std::nullopt, 0, std::nullopt, std::nullopt}};
-    const ModelMorphChannel head{0, 0}, lashes{1, 0}, other{1, 1};
-    model.playback_catalog->morph_channels = {head, lashes, other};
-    model.playback_catalog->morph_keys = {{"blink", {head, lashes}}, {"other", {other}}};
+    const ModelMorphChannel head{1, 0}, lashes{2, 0}, other{2, 1}, shared{3, 0};
+    model.playback_catalog->morph_channels = {head, lashes, other, shared};
+    model.playback_catalog->morph_keys = {{"blink", {head, lashes, shared}}, {"other", {other}}};
     ModelSpawnScene scene{"main",    model,
                           {0, 2, 3}, {{0, {}}, {1, {}}, {2, {}}, {3, {}}},
                           {},        {{"head", 0}, {"lashes", 2}, {"instance", 3}}};
@@ -95,11 +95,13 @@ TEST_CASE("Model spawn morph keys follow selected meshes, including shared mesh 
     CHECK_FALSE(desired.set_morph_weight(playback, "other", 1));
     const auto both = select({"head", "lashes"});
     REQUIRE(both);
-    CHECK(both.value().playback_catalog->morph_keys == model.playback_catalog->morph_keys);
+    CHECK(both.value().playback_catalog->morph_keys.at("blink") ==
+          std::set<ModelMorphChannel>{head, lashes});
     const auto instance = select({"instance"});
     REQUIRE(instance);
-    CHECK(instance.value().playback_catalog->morph_channels == std::set<ModelMorphChannel>{head});
-    CHECK(instance.value().playback_catalog->morph_keys == playback.morph_keys);
+    CHECK(instance.value().playback_catalog->morph_channels == std::set<ModelMorphChannel>{shared});
+    CHECK(instance.value().playback_catalog->morph_keys.at("blink") ==
+          std::set<ModelMorphChannel>{shared});
 }
 
 namespace {
@@ -1155,7 +1157,7 @@ TEST_CASE("Model morph pose composes defaults, clips, overrides, motion and visu
 {
     const ModelMorphChannel a{0, 0}, b{1, 0};
     Model model{id<AssetId>("prop"), {.scene = 0}, {}, {}};
-    model.playback_catalog = ModelPlaybackCatalog{{}, {}, {true}};
+    model.playback_catalog = ModelPlaybackCatalog{{}, {}, {true, true}};
     model.playback_catalog->morph_channels = {a, b};
     model.playback_catalog->morph_keys = {{"smile", {a, b}}};
     model.morph_weights = {{"smile", .5}};
@@ -1297,6 +1299,16 @@ TEST_CASE("Mounted Model publishes deformed bounds instead of rigid mesh bounds"
     REQUIRE(visual);
     CHECK(visual.value().model_poses.at(key).world_bounds ==
           frame.value().model_poses.at(key).world_bounds);
+    prepared->nodes[0].skin.reset();
+    prepared->nodes[0].joint_envelopes.clear();
+    prepared->meshes[0].primitives[0].has_skin_weights = false;
+    const auto morph_only = evaluate_world_output(snapshot.stages.front(), snapshot.outputs.front(),
+                                                  {0, 0, 100, 100}, {}, samples);
+    REQUIRE(morph_only);
+    const auto& unskinned =
+        std::get<WorldModelPrimitive>(morph_only.value().draws.front().attachment);
+    CHECK_FALSE(unskinned.skin);
+    CHECK(unskinned.bounds == PreparedModelBounds{{-4, 0, 0}, {1, 1, 0}});
 }
 
 TEST_CASE("World output evaluates camera, billboards, draw order and occluded ray hits",
@@ -3362,7 +3374,7 @@ TEST_CASE("V1 stageNodes 7-key contract round-trips motion overrides and rejects
     second_clip["id"] = 5;
     second_clip["layer"] = 3;
     second_clip["channels"] = nlohmann::json::array();
-    second_clip["morphChannels"] = nlohmann::json::array({{{"mesh", 0}, {"target", 1}}});
+    second_clip["morphChannels"] = nlohmann::json::array({{{"node", 0}, {"target", 1}}});
     layered_playback["morphWeights"] =
         nlohmann::json::array({{{"target", "smile"}, {"weight", .5}}});
     layered_playback["nodeVisibility"] = nlohmann::json::array({{{"node", 0}, {"visible", false}}});

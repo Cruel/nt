@@ -6,7 +6,7 @@ import {
 } from '../../shared/project-schema/authoring-collections';
 import { type AuthoringProject } from '../../shared/project-schema/authoring-project';
 import { isAuthoringProjectView } from '../../shared/project-schema/authoring-project-view';
-import type { ToolDiagnostic, PlaybackTestSummary } from '../../shared/editor-tooling';
+import type { ToolDiagnostic } from '../../shared/editor-tooling';
 import type {
   DevtoolsConsoleRecord,
   DevtoolsTraceRecord,
@@ -89,10 +89,7 @@ export function buildAuthoringProjectTree(project: AuthoringProject): AssetNode[
   });
 }
 
-export function buildProjectTree(
-  project: unknown,
-  _tests: PlaybackTestSummary[] = [],
-): AssetNode[] {
+export function buildProjectTree(project: unknown): AssetNode[] {
   if (!isAuthoringProjectView(project)) return [];
   return buildAuthoringProjectTree(project);
 }
@@ -102,7 +99,6 @@ interface WorkspaceState {
   projectFilePath: string | null;
   project: unknown;
   diagnostics: ToolDiagnostic[];
-  playbackTests: PlaybackTestSummary[];
   selectedAssetId: string | null;
   previewConnectionState: PreviewConnectionState;
   selectedRuntimeObjectId: string | null;
@@ -123,7 +119,6 @@ interface WorkspaceState {
   setProjectFilePath: (path: string | null) => void;
   setProject: (project: unknown) => void;
   setDiagnostics: (diagnostics: ToolDiagnostic[]) => void;
-  setPlaybackTests: (tests: PlaybackTestSummary[]) => void;
   setSelectedAssetId: (id: string | null) => void;
   setPreviewConnectionState: (state: PreviewConnectionState) => void;
   setSelectedRuntimeObjectId: (id: string | null) => void;
@@ -148,7 +143,6 @@ export const useWorkspaceStore = create<WorkspaceState>()((set) => ({
   projectFilePath: null,
   project: null,
   diagnostics: [],
-  playbackTests: [],
   selectedAssetId: null,
   previewConnectionState: 'disconnected',
   selectedRuntimeObjectId: null,
@@ -174,7 +168,6 @@ export const useWorkspaceStore = create<WorkspaceState>()((set) => ({
         ? state
         : { diagnostics },
     ),
-  setPlaybackTests: (playbackTests) => set({ playbackTests }),
   setSelectedAssetId: (selectedAssetId) => set({ selectedAssetId }),
   setPreviewConnectionState: (previewConnectionState) => set({ previewConnectionState }),
   setSelectedRuntimeObjectId: (selectedRuntimeObjectId) => set({ selectedRuntimeObjectId }),

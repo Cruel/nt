@@ -674,13 +674,14 @@ demo uses the same native inset and drag control. Preview mode has no inset.
 CSS-size-stable DPR changes are genuine resize transactions: the widget keeps the same iframe,
 document, and runtime state, updates the backing buffer and host framebuffer metrics, and lets RmlUi
 and ActiveText rerasterize against the newly committed context environment.
-`runtime-load-compiled-project` carries the canonical `noveltea.compiled.project` value and may
-include preview-only asset mappings with a project-relative
-source path and the runtime package path. `web/widget.html` fetches those files from
-the loopback server and stages them into the Emscripten `project:/` mount before
-loading the compiled project. This keeps the live Play tab's asset layout identical
-to exported packages, where referenced images are stored under paths such as
-`textures/<asset>.<ext>`.
+`runtime-load-compiled-project` carries only an opaque `artifactHandle`, in addition
+to the existing request envelope. The widget fetches its authorized manifest from
+`__runtime-prepared/<handle>/manifest` and the exact gameplay, metadata and resource
+bytes from indexed routes under that same capability. It verifies the declared
+byte sizes and SHA-256 digests before installing them into the Emscripten
+`project:/` mount and invoking the existing native load ABI. Compiled Project
+objects, host paths and inline runtime metadata are not message fields. The
+capability is revoked when released or when the Project session changes.
 
 The renderer-side `PreviewManager` owns preview session records, bounded entity
 preview requests, manager diagnostics, replay state, and thumbnail request/cache

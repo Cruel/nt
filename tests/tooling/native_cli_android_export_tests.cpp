@@ -142,6 +142,14 @@ void certify_android_export(const fs::path& root)
     bool fail_gradle = false;
     bool fail_after_build = false;
     bool corrupt_system = false;
+    enum class NoticeFault {
+        None,
+        Altered,
+        Extra,
+        Missing,
+        MissingInventory
+    };
+    auto notice_fault = NoticeFault::None;
     bool sign_release = false;
     fs::path last_generated;
     tools.prepare_package = [&](const Json&, const Json& native_profile, const fs::path& target) {
@@ -230,6 +238,15 @@ void certify_android_export(const fs::path& root)
                 {"assets/system/fonts/LiberationSans.ttf",
                  corrupt_system ? "corrupt-font" : "certified-font"},
                 {"assets/system/licenses/NOVELTEA.txt", "copyright"}};
+            if (notice_fault == NoticeFault::Altered)
+                members["assets/system/licenses/NOVELTEA.txt"] = "tampered";
+            if (notice_fault == NoticeFault::Extra)
+                members["assets/system/licenses/extra.txt"] = "undeclared";
+            if (notice_fault == NoticeFault::Missing ||
+                notice_fault == NoticeFault::MissingInventory)
+                members.erase("assets/system/licenses/index.json");
+            if (notice_fault == NoticeFault::MissingInventory)
+                members.erase("assets/system/licenses/NOVELTEA.txt");
             const bool is_bundle = find(":app:bundleRelease");
             if (sign_release) {
                 std::string signing_properties;
@@ -311,6 +328,15 @@ void certify_android_export(const fs::path& root)
                 read(output / "Tea-Tales-2.4.1-android-arm64-v8a.apk") == original_apk,
             "Corrupt staged Android system assets must not replace the prior distribution.");
     corrupt_system = false;
+    for (const auto fault : {NoticeFault::Altered, NoticeFault::Extra, NoticeFault::Missing,
+                             NoticeFault::MissingInventory}) {
+        notice_fault = fault;
+        const auto rejected = export_one(true, [] { return true; });
+        require(!rejected.envelope.value("success", true) &&
+                    read(output / "Tea-Tales-2.4.1-android-arm64-v8a.apk") == original_apk,
+                "Invalid engine notice inventory must not replace the prior Android export.");
+    }
+    notice_fault = NoticeFault::None;
     const auto stale = export_one(true, [] { return false; });
     require(!stale.envelope.value("success", true) &&
                 read(output / "Tea-Tales-2.4.1-android-arm64-v8a.apk") == original_apk,

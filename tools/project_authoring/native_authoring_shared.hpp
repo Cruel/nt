@@ -29,6 +29,11 @@ prepare_pinned_model_asset(const nlohmann::json& data, const std::filesystem::pa
 lower_shared_authoring_project(const nlohmann::json& admitted_project,
                                const NativeMessageProjection& messages);
 
+// A single effective Character definition, without lowering unrelated gameplay.
+[[nodiscard]] nlohmann::json
+lower_focused_character_definition(const nlohmann::json& admitted_project,
+                                   const NativeMessageProjection& messages, const std::string& id);
+
 // Resolve the same Room Archetype/default overrides as shared-definition lowering.
 // Program compilation must not independently interpret inherited Room records.
 [[nodiscard]] nlohmann::json effective_room_authoring_data(const nlohmann::json& project,

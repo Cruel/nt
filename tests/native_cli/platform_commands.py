@@ -1,4 +1,5 @@
 """Exercise C++ platform/template commands through an installed native CLI."""
+from contextlib import ExitStack
 import hashlib
 import json
 import os
@@ -21,12 +22,16 @@ binary = Path(sys.argv[1]).resolve()
 source = Path(sys.argv[2]).resolve()
 pe_fixture_generator = Path(sys.argv[3]).resolve() if len(sys.argv) > 3 else None
 
+# Exercise the fail-closed release evidence gate without a display or player.
+subprocess.run([sys.executable, str(source / 'tests/native_cli/release_player_smoke_test.py')],
+               check=True, timeout=30)
+
 
 def sha(data):
     return hashlib.sha256(data).hexdigest()
 
 
-with tempfile.TemporaryDirectory(prefix='noveltea-native-platform-') as temporary:
+with tempfile.TemporaryDirectory(prefix='noveltea-native-platform-') as temporary, ExitStack() as cleanup:
     root = Path(temporary)
     installed = root / binary.name
     shutil.copy2(binary, installed)
@@ -44,12 +49,52 @@ with tempfile.TemporaryDirectory(prefix='noveltea-native-platform-') as temporar
 
     def run(*args, code=0, cwd=root):
         process = subprocess.run([str(installed), '--json', *map(str, args)], cwd=cwd,
-                                 env=environment, capture_output=True, text=True, timeout=90)
+                                 env=environment, capture_output=True, encoding='utf-8', timeout=90)
         assert process.returncode == code, (args, process)
         assert not process.stderr, process.stderr
         data = json.loads(process.stdout)
         assert data['exitCode'] == code and data['success'] == (code == 0), data
         return data
+
+    # Retire the broker before TemporaryDirectory cleanup even when an
+    # assertion fails. On Windows its clean-writer lease holds open a file.
+    def stop_daemon():
+        already_failed = sys.exc_info()[0] is not None
+        try:
+            if run('daemon', 'status')['daemon']['running']:
+                run('daemon', 'stop')
+        except Exception as error:
+            if not already_failed:
+                raise
+            print(f'Platform certification daemon cleanup failed: {error}', file=sys.stderr)
+
+    cleanup.callback(stop_daemon)
+
+    # The native archive writer must preserve declared executable modes,
+    # Unicode names and compression policy, independent of host file modes.
+    archive_source = root / 'archive-source'
+    archive_source.write_bytes(b'player bytes ' * 100)
+    archive_source.chmod(0o644)
+    for format, compression in (('zip', 'store'), ('zip', 'maximum'), ('tar.gz', 'default')):
+        destination = root / f'archive-{compression}.{format}'
+        request = {'outputPath': str(destination), 'format': format, 'compression': compression,
+                   'entries': [{'sourcePath': str(archive_source), 'archivePath': 'bin/茶-player',
+                                'size': archive_source.stat().st_size, 'mode': 0o755}]}
+        completed = subprocess.run([str(installed), '__editor-native', 'create-archive'],
+                                   input=json.dumps(request), encoding='utf-8', capture_output=True, timeout=30)
+        assert completed.returncode == 0 and json.loads(completed.stdout)['ok'], completed
+        if format == 'zip':
+            with zipfile.ZipFile(destination) as reader:
+                info = reader.getinfo('bin/茶-player')
+                assert info.compress_type == (zipfile.ZIP_STORED if compression == 'store'
+                                              else zipfile.ZIP_DEFLATED)
+                assert (info.external_attr >> 16) & 0o777 == 0o755
+                assert reader.read(info) == archive_source.read_bytes()
+        else:
+            with tarfile.open(destination) as reader:
+                info = reader.getmember('bin/茶-player')
+                assert info.mode == 0o755
+                assert reader.extractfile(info).read() == archive_source.read_bytes()
 
     assert run('platform', 'template', 'list')['templates'] == []
     assert run('platform', 'template', 'inspect', 'sample@v1', code=4)['diagnostics'][0]['code'] == 'platform.template_missing'
@@ -403,6 +448,8 @@ else:
         assert report['verified'] and report['signed']
         assert report['timestamped'] is None  # No trusted timestamp asserted by mock.
         exe = win_output / 'game.exe'
+        subprocess.run(['node', str(source / 'editor/scripts/verify-windows-export-pe.mjs'),
+                        str(exe)], check=True, timeout=30)
         assert exe.read_bytes().endswith(b'MOCK-ONLY-SIGNED')
         assert report['subjects'][0]['sha256'] == sha(exe.read_bytes())
         manifest = json.loads((win_output / 'export-manifest.json').read_text())
@@ -859,10 +906,49 @@ else:
                     and path.endswith(extension))
         assert name in html, (extension, name)
     assert 'NovelTeaPreviewBridge' in html and 'resolveWebPlayerSurfaceMetrics' in html
+    # Read back generated native Web content, not a duplicate shell producer.
+    for marker in ('Module._noveltea_player_resize(r.logicalWidth,r.logicalHeight',
+                   'Module._noveltea_player_backbuffer_width()',
+                   'Module._noveltea_player_backbuffer_height()',
+                   'new ResizeObserver(measureCanvas).observe(document.body)',
+                   'if(!runtimeReady){if(canvas.width!==resize.framebufferWidth)',
+                   "canvas.style.width=r.cssWidth*capacityWidth/r.framebufferWidth+'px'",
+                   "dprMediaQuery.addEventListener('change',handleDevicePixelRatioChange,{once:true})",
+                   "window.addEventListener('pageshow',measureCanvas)",
+                   "document.addEventListener('visibilitychange'",
+                   "const args=['--rmlui-snap',rmluiSnap]",
+                   "if(renderPerf)args.push('--render-perf')"):
+        assert marker in html, marker
+    metrics = r"""
+        const assert = require('node:assert/strict');
+        const fs = require('node:fs');
+        const vm = require('node:vm');
+        const html = fs.readFileSync(process.argv[1], 'utf8');
+        const source = html.split('// BEGIN web-player-surface-metrics')[1]
+          .split('// END web-player-surface-metrics')[0];
+        const resolve = vm.runInNewContext(source + '\nresolveWebPlayerSurfaceMetrics');
+        const result = (w, h, dpr) => JSON.parse(JSON.stringify(resolve(w, h, dpr)));
+        assert.deepEqual(result(600, 400, 1),
+          {logicalWidth:600,logicalHeight:400,framebufferWidth:600,framebufferHeight:400,scaleX:1,scaleY:1});
+        assert.deepEqual(result(600, 400, 2),
+          {logicalWidth:600,logicalHeight:400,framebufferWidth:1200,framebufferHeight:800,scaleX:2,scaleY:2});
+        assert.deepEqual(result(480.25, 320.25, 1.25),
+          {logicalWidth:480,logicalHeight:320,framebufferWidth:600,framebufferHeight:400,scaleX:1.25,scaleY:1.25});
+    """
+    subprocess.run(['node', '-e', metrics, str(verified_output / 'index.html')], check=True, timeout=30)
     web_manifest = json.loads((verified_output / 'manifest.webmanifest').read_text())
     assert web_manifest['start_url'] == '/' and len(web_manifest['icons']) == 2
     assert all((verified_output / icon['src'].lstrip('/')).is_file()
                for icon in web_manifest['icons'])
+    for icon in web_manifest['icons']:
+        png = (verified_output / icon['src'].lstrip('/')).read_bytes()
+        size = int(icon['sizes'].split('x')[0])
+        assert png[:8] == b'\x89PNG\r\n\x1a\n' and struct.unpack('>II', png[16:24]) == (size, size)
+    favicon = next(path for path in files if path.endswith('.ico'))
+    assert (verified_output / favicon).read_bytes()[:4] == b'\0\0\1\0'
+    service_worker = (verified_output / 'service-worker.js').read_text()
+    assert 'assets/system/licenses/index.json' in service_worker
+    assert 'assets/system/licenses/fixture--mit.txt' in service_worker
     assert 'Cross-origin isolation: not required' in (
         verified_output / 'DEPLOYMENT.md').read_text()
     with zipfile.ZipFile(root / 'verified-web.zip') as packed:
@@ -870,11 +956,180 @@ else:
         for path in files:
             assert packed.read(path) == (verified_output / path).read_bytes()
     initial_archive_sha = sha((root / 'verified-web.zip').read_bytes())
+    # Exercise the editor's private authorization handshake against the same
+    # native service, including refusal at the final publication boundary.
+    def editor_export(*args, reject_after=None, cancel_at=None, progress=None):
+        marker = root / 'editor-export-cancel'
+        marker.unlink(missing_ok=True)
+        command = [str(installed), '__editor-export', str(marker), '--no-daemon', '--json',
+                   *map(str, args)]
+        with subprocess.Popen(command, cwd=root, env=environment, stdin=subprocess.PIPE,
+                              stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                              text=True, bufsize=1) as process:
+            authorizations = 0
+            result = None
+            for line in process.stdout:
+                message = json.loads(line)
+                if message.get('editorExport') == 'authorize-publication':
+                    authorizations += 1
+                    response = 'reject' if authorizations == reject_after else 'publish'
+                    process.stdin.write(response + '\n')
+                    process.stdin.flush()
+                elif message.get('editorExport') == 'progress':
+                    if progress is not None:
+                        progress.append(message)
+                    if message['stage'] == cancel_at:
+                        marker.touch()
+                else:
+                    result = message
+            assert process.wait(timeout=90) == result['exitCode'], process.stderr.read()
+            return result, authorizations
+
+    editor_checked, checks = editor_export(
+        *verified_request, '--check', '--force', '--allow-untrusted-template')
+    assert editor_checked['success'] and checks == 1, editor_checked
+    publication_progress = []
+    editor_published, checks = editor_export(
+        *verified_request, '--force', '--allow-untrusted-template', progress=publication_progress)
+    assert editor_published['success'] and checks >= 2, editor_published
+    assert sha((root / 'verified-web.zip').read_bytes()) == initial_archive_sha
+    # A bound compiler retains the exact saved profile. An unbound developer
+    # binary may export platforms, but must never publish reusable artifacts.
+    cache = platform_project / '.noveltea/cache/runtime/current'
+    if os.environ.get('NOVELTEA_TEST_COMPILER_IDENTITY'):
+        assert cache.exists(), ('Bound editor export must publish compatible runtime evidence',
+                                publication_progress)
+        canonical_pointer = cache.read_bytes()
+        matching_package = root / 'matching-runtime.ntpkg'
+        editor_package, package_checks = editor_export(
+            '--project', platform_project, 'package', 'export', '--output', matching_package,
+            '--allow-localization-warnings')
+        assert editor_package['success'] and package_checks == 1, editor_package
+        # The existing public package success envelope omits cache details
+        # on a hit; cold preparation reports its publication/cache fields.
+        assert 'runtimeCache' not in editor_package, editor_package
+        assert sha(matching_package.read_bytes()) == player['package']['sha256']
+        assert cache.read_bytes() == canonical_pointer
+        observed = []
+        warm, _ = editor_export(*verified_request, '--force', '--allow-untrusted-template',
+                                progress=observed)
+        assert warm['success'], warm
+        assert any('Reusing verified saved runtime artifact' in p['message']
+                   for p in observed), observed
+        assert cache.read_bytes() == canonical_pointer
+        observed = []
+        warm_check, _ = editor_export(*verified_request, '--check', '--force',
+                                      '--allow-untrusted-template', progress=observed)
+        assert warm_check['success'] and any('Reusing verified saved runtime artifact'
+                                              in p['message'] for p in observed), observed
+        assert cache.read_bytes() == canonical_pointer
+        # The Windows runner's temporary path can use an 8.3 alias. Reopen
+        # using the resolved long path and prove the same cache is reusable.
+        if os.name == 'nt':
+            resolved_project = platform_project.resolve()
+            resolved_request = tuple(resolved_project if part == platform_project else part
+                                     for part in verified_request)
+            observed = []
+            resolved_check, _ = editor_export(*resolved_request, '--check', '--force',
+                                              '--allow-untrusted-template', progress=observed)
+            assert resolved_check['success'] and any('Reusing verified saved runtime artifact'
+                                                     in p['message'] for p in observed), observed
+            assert cache.read_bytes() == canonical_pointer
+        # A different closure cannot consume the canonical profile or replace
+        # its generation. Repeating that profile reuses the private slot.
+        variant_output = root / 'variant-web'
+        variant_request = tuple(variant_output if part == verified_output else part
+                                for part in verified_request)
+        observed = []
+        variant, _ = editor_export(*variant_request, '--allow-untrusted-template',
+                                   '--include-unused-assets', progress=observed)
+        assert variant['success'] and not any('Reusing verified saved runtime artifact'
+                                               in p['message'] for p in observed), variant
+        private_cache = platform_project / '.noveltea/cache/editor-platform-runtime/current'
+        assert private_cache.exists()
+        private_pointer = private_cache.read_bytes()
+        observed = []
+        variant, _ = editor_export(*variant_request, '--force', '--allow-untrusted-template',
+                                   '--include-unused-assets', progress=observed)
+        assert variant['success'] and any('Reusing verified saved runtime artifact'
+                                           in p['message'] for p in observed), observed
+        assert cache.read_bytes() == canonical_pointer
+        assert private_cache.read_bytes() == private_pointer
+        # Same-size, timestamp-preserving source edits invalidate exact
+        # generation authority even if ordinary cache metadata still matches.
+        old_manifest = manifest_file.read_bytes()
+        stat = manifest_file.stat()
+        altered = old_manifest.replace(b'Canonical Web', b'Canonical Wex')
+        assert altered != old_manifest and len(altered) == len(old_manifest)
+        try:
+            manifest_file.write_bytes(altered)
+            os.utime(manifest_file, ns=(stat.st_atime_ns, stat.st_mtime_ns))
+            observed = []
+            changed, _ = editor_export(*verified_request, '--check', '--force',
+                                       '--allow-untrusted-template', progress=observed)
+            assert changed['success'] and not any('Reusing verified saved runtime artifact'
+                                                    in p['message'] for p in observed), observed
+            assert cache.read_bytes() == canonical_pointer
+        finally:
+            manifest_file.write_bytes(old_manifest)
+            os.utime(manifest_file, ns=(stat.st_atime_ns, stat.st_mtime_ns))
+    else:
+        assert not cache.exists(), 'Unbound compiler must not publish runtime evidence'
+    editor_rejected, refused = editor_export(
+        *verified_request, '--force', '--allow-untrusted-template', reject_after=checks)
+    assert not editor_rejected['success'] and refused == checks, editor_rejected
+    assert sha((root / 'verified-web.zip').read_bytes()) == initial_archive_sha
+    assert all(sha((verified_output / path).read_bytes()) == entry['sha256']
+               for path, entry in files.items())
+    editor_cancelled, _ = editor_export(
+        *verified_request, '--force', '--allow-untrusted-template', cancel_at='verifying')
+    assert editor_cancelled['exitCode'] == 130 and editor_cancelled['cancelled'], editor_cancelled
+    assert sha((root / 'verified-web.zip').read_bytes()) == initial_archive_sha
     assert run(*verified_request, '--allow-untrusted-template', code=4)[
         'diagnostics'][0]['code'] == 'platform-output-exists'
     assert run(*verified_request, '--allow-untrusted-template', '--force')['success']
     assert sha((root / 'verified-web.zip').read_bytes()) == initial_archive_sha
     assert not (root / 'verified-web.noveltea-publication-transaction.json').exists()
+
+    # Spatial feature resolution must share the same native wire as staging,
+    # not independently compile the Project on cold or compatible warm export.
+    assert run('platform', 'template', 'install', spatial_archive)['success']
+    world.write_text('id: world\nlabel: World\ndata:\n  space: world-3d\n  nodes:\n'
+                     '    - id: camera\n      camera: {projection: perspective-3d}\n')
+    spatial_output = root / 'editor-spatial-web'
+    spatial_publish = tuple(spatial_output if part == root / 'web-export' else part
+                            for part in spatial_request)
+    observed = []
+    spatial_cold, _ = editor_export(*spatial_publish, '--check', '--allow-untrusted-template',
+                                    progress=observed)
+    assert spatial_cold['success'], spatial_cold
+    assert sum('Compiling admitted saved runtime semantics' in p['message']
+               for p in observed) == 1, observed
+    observed = []
+    spatial_published, _ = editor_export(*spatial_publish, '--allow-untrusted-template',
+                                         progress=observed)
+    assert spatial_published['success'], spatial_published
+    assert sum('Compiling admitted saved runtime semantics' in p['message']
+               for p in observed) == 1, observed
+    if os.environ.get('NOVELTEA_TEST_COMPILER_IDENTITY'):
+        observed = []
+        spatial_warm, _ = editor_export(*spatial_publish, '--force', '--allow-untrusted-template',
+                                        progress=observed)
+        assert spatial_warm['success'], spatial_warm
+        assert not any('Compiling admitted saved runtime semantics' in p['message']
+                       for p in observed), observed
+        assert any('Reusing verified saved runtime artifact' in p['message']
+                   for p in observed), observed
+        wrong_template = tuple('sample@v1' if part == 'sample@spatial' else part
+                               for part in spatial_publish)
+        observed = []
+        incompatible, _ = editor_export(*wrong_template, '--check', '--force',
+                                        '--allow-untrusted-template', progress=observed)
+        assert incompatible['diagnostics'][0]['code'] == 'template-incompatible', incompatible
+        assert not any('Compiling admitted saved runtime semantics' in p['message']
+                       for p in observed), observed
+    world.unlink()
+    assert run('platform', 'template', 'remove', 'sample@spatial', '--force')['removed']
 
     # Failed replacement must retain the prior verified installation.
     malformed = root / 'invalid.zip'

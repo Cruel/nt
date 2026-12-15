@@ -2,8 +2,14 @@
 
 #include <nlohmann/json.hpp>
 #include <string>
+#include <set>
 
 namespace noveltea::cli {
+
+// The same localized mask closure used by the pinned Save Contract. Used by
+// the resident compiler to retain exactly the physical evidence it consumes.
+[[nodiscard]] std::set<std::string>
+compiled_project_drop_mask_sources(const nlohmann::json& compiled_project);
 
 // The persistent runtime Save Contract deliberately excludes editor metadata,
 // localization, graphics settings, and nonpersistent source file details.

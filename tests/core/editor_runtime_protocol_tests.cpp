@@ -246,6 +246,31 @@ TEST_CASE("focused Room spatial stack requires explicit ordered mounts")
     CHECK_FALSE(decode_editor_room_preview_document_text(invalid.dump()));
 }
 
+TEST_CASE("focused Room rejects Model Character visuals without a prepared catalog")
+{
+    auto document = focused_room_document();
+    document["world"]["placements"] = nlohmann::json::parse(R"([
+      {"id":"anchor","bounds":{"x":0,"y":0,"width":1,"height":1},
+       "layoutOrder":null,"label":null,"layoutId":null}
+    ])");
+    document["world"]["cast"] = nlohmann::json::parse(R"([
+      {"entryId":"hero","characterId":"hero","condition":{"kind":"always"},
+       "placementId":"anchor","enabled":true,"visible":true,"occurrenceVisible":true,
+       "order":0,"stageSlotId":"main","stageNodePath":["anchor"],
+       "visual":{"kind":"model-3d","profileId":"world","requestedPoseId":"rest",
+       "resolvedPoseId":"rest","expressionId":"neutral","appearanceId":null,
+       "idleId":null,"layers":[],"idle":null}}
+    ])");
+    const auto missing = decode_editor_room_preview_document_text(document.dump());
+    REQUIRE_FALSE(missing);
+    CHECK(std::ranges::any_of(missing.error(), [](const auto& diagnostic) {
+        return diagnostic.code == "editor_preview.invalid_character_catalog";
+    }));
+    document["modelCharacterCatalog"] = {{"characters", nlohmann::json::array()},
+                                         {"assets", nlohmann::json::array()}};
+    CHECK_FALSE(decode_editor_room_preview_document_text(document.dump()));
+}
+
 TEST_CASE("focused Room decoder carries raster Animation Visual resources")
 {
     auto document = focused_room_document();
@@ -1094,7 +1119,15 @@ TEST_CASE("focused Layout Shader and Stage envelopes preserve kind-specific nati
     const auto audition_data = decode_editor_stage_preview_document_text(audition.dump());
     REQUIRE(audition_data);
     REQUIRE(audition_data.value().model_preview_fades);
-    CHECK(audition_data.value().model_preview_fades->at({1, 0}) == 250);
+    CHECK(audition_data.value().model_preview_fades->layers.at({1, 0}) == 250);
+    auto scoped_audition = audition;
+    scoped_audition["previewInputs"]["modelTarget"] = {"object"};
+    auto scoped_data = decode_editor_stage_preview_document_text(scoped_audition.dump());
+    REQUIRE(scoped_data);
+    REQUIRE(scoped_data.value().model_preview_fades->target);
+    CHECK(scoped_data.value().model_preview_fades->target->terminal.front().text() == "object");
+    scoped_audition["previewInputs"]["modelTarget"] = nlohmann::json::array();
+    CHECK_FALSE(decode_editor_stage_preview_document_text(scoped_audition.dump()));
     auto invalid_audition = audition;
     invalid_audition["previewInputs"]["modelLayers"][0]["fadeMs"] = 10001;
     CHECK_FALSE(decode_editor_stage_preview_document_text(invalid_audition.dump()));

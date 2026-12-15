@@ -1,10 +1,12 @@
 #include "native_runtime_artifact.hpp"
+#include "native_runtime_preparation_profile.hpp"
 
 #include "native_authoring_messages.hpp"
 #include "native_flow_prediction.hpp"
 #include "native_runtime_materials.hpp"
 #include "tooling_native_project_localization.hpp"
 #include "localization_semantics.hpp"
+#include "pseudo_localization.hpp"
 
 #include <noveltea/core/compiled_project_codec.hpp>
 #include <noveltea/core/feature_contract_graph.hpp>
@@ -80,23 +82,25 @@ namespace core = noveltea::core;
 // Retain explicit references outside catalog declarations, including rich
 // text tags in authored/compiled messages (even shadowed spans). The graph
 // supplies the typed Stage/Composition roots and transitive dependencies.
-void collect_typography_roots(const Json& value, const core::compiled::Typography& typography,
-                              const std::set<core::MaterialId>& materials,
+struct TypographyRootIndex {
+    std::map<std::string_view, core::TextStyleId> styles;
+    std::map<std::string_view, core::FontFamilyId> families;
+    std::map<std::string_view, core::MaterialId> materials;
+};
+
+void collect_typography_roots(const Json& value, const TypographyRootIndex& index,
                               std::set<core::FeatureDependency>& roots)
 {
     const auto add = [&](std::string_view tag, std::string_view id) {
         if (tag == "style") {
-            if (auto typed = core::TextStyleId::create(std::string(id));
-                typed && typography.styles.contains(typed.value()))
-                roots.emplace(typed.value());
+            if (const auto found = index.styles.find(id); found != index.styles.end())
+                roots.emplace(found->second);
         } else if (tag == "font") {
-            if (auto typed = core::FontFamilyId::create(std::string(id));
-                typed && typography.font_families.contains(typed.value()))
-                roots.emplace(typed.value());
+            if (const auto found = index.families.find(id); found != index.families.end())
+                roots.emplace(found->second);
         } else if (tag == "fx") {
-            if (auto typed = core::MaterialId::create(std::string(id));
-                typed && materials.contains(typed.value()))
-                roots.emplace(typed.value());
+            if (const auto found = index.materials.find(id); found != index.materials.end())
+                roots.emplace(found->second);
         }
     };
     if (value.is_string()) {
@@ -119,7 +123,7 @@ void collect_typography_roots(const Json& value, const core::compiled::Typograph
         }
     } else if (value.is_structured()) {
         for (const auto& child : value)
-            collect_typography_roots(child, typography, materials, roots);
+            collect_typography_roots(child, index, roots);
     }
 }
 
@@ -165,15 +169,24 @@ TypographyExportProjection project_typography_for_export(const core::CompiledPro
     for (const auto& material : materials)
         if (!style_materials.contains(material))
             roots.emplace(material);
+    // Only admitted IDs can match: do not construct failed StrongId
+    // diagnostics for every arbitrary string in the text-heavy Project.
+    TypographyRootIndex index;
+    for (const auto& [id, _] : typography.styles)
+        index.styles.emplace(id.text(), id);
+    for (const auto& [id, _] : typography.font_families)
+        index.families.emplace(id.text(), id);
+    for (const auto& id : materials)
+        index.materials.emplace(id.text(), id);
     for (const auto& [key, value] : wire.items())
         if (key != "typography" && key != "resources" && key != "localization")
-            collect_typography_roots(value, typography, materials, roots);
-    collect_typography_roots(selected_catalogs, typography, materials, roots);
+            collect_typography_roots(value, index, roots);
+    collect_typography_roots(selected_catalogs, index, roots);
     // Authored inline script/text references can have been lowered out of
     // gameplay JSON; keep those literal roots as well.
     for (const auto* key : {"scripts", "layouts", "scenes", "dialogues", "rooms", "interactions"})
         if (project.contains(key))
-            collect_typography_roots(project.at(key), typography, materials, roots);
+            collect_typography_roots(project.at(key), index, roots);
     const std::vector<core::FeatureDependency> selected(roots.begin(), roots.end());
     const auto closure = graph->projected_package_inclusion(selected, false);
     if (!closure)
@@ -380,12 +393,24 @@ bool has_errors(const Json& diagnostics)
 
 void normalize_diagnostics(Json& diagnostics)
 {
-    const auto key = [](const Json& value) {
-        return std::tuple(value.value("code", ""), value.value("path", ""),
-                          value.value("severity", ""), value.value("message", ""));
-    };
-    std::sort(diagnostics.begin(), diagnostics.end(),
-              [&](const Json& a, const Json& b) { return key(a) < key(b); });
+    // The diagnostics are internally produced and all sort fields are
+    // strings. Resolve each JSON key once, not during every comparison.
+    using Key = std::tuple<std::string_view, std::string_view, std::string_view, std::string_view>;
+    std::vector<std::pair<Key, Json*>> order;
+    order.reserve(diagnostics.size());
+    for (auto& value : diagnostics)
+        order.emplace_back(Key{value.at("code").get_ref<const std::string&>(),
+                               value.at("path").get_ref<const std::string&>(),
+                               value.at("severity").get_ref<const std::string&>(),
+                               value.at("message").get_ref<const std::string&>()},
+                           &value);
+    std::stable_sort(order.begin(), order.end(),
+                     [](const auto& a, const auto& b) { return a.first < b.first; });
+    auto sorted = Json::array();
+    sorted.get_ref<Json::array_t&>().reserve(order.size());
+    for (const auto& [_, value] : order)
+        sorted.push_back(std::move(*value));
+    diagnostics = std::move(sorted);
     diagnostics.erase(std::unique(diagnostics.begin(), diagnostics.end(),
                                   [&](const Json& a, const Json& b) {
                                       return a.at("code") == b.at("code") &&
@@ -402,7 +427,10 @@ void normalize_diagnostics(Json& diagnostics)
 Json prepare_native_runtime_artifact(const Json& project, const Json& compiled_project,
                                      const Json& referenced_asset_ids, const Json& profile,
                                      const Json& effective_materials,
-                                     const std::string& project_root, const Json& recovery)
+                                     const std::string& project_root, const Json& recovery,
+                                     const std::string& retained_identity,
+                                     const std::string& preview_locale,
+                                     const NativeMessageWorkflowEvidence* message_workflow)
 {
     Json diagnostics = Json::array();
     const auto blocked = [&]() {
@@ -418,6 +446,7 @@ Json prepare_native_runtime_artifact(const Json& project, const Json& compiled_p
                            "reference closure are required."));
             return blocked();
         }
+        RuntimePreparationTimer timer(RuntimePreparationMetric::runtimeAssemblyDecodeMicros);
         auto decoded =
             noveltea::core::decode_compiled_project(compiled_project, "native-runtime-preparation");
         if (!decoded) {
@@ -426,6 +455,7 @@ Json prepare_native_runtime_artifact(const Json& project, const Json& compiled_p
                                              "The compiled gameplay wire is invalid."));
             return blocked();
         }
+        timer.next(RuntimePreparationMetric::runtimeAssemblyCatalogMicros);
         const auto& localization = project.at("localization");
         const auto& policy = object(profile, "localization");
         const auto& selected = array(policy, "locales");
@@ -446,7 +476,8 @@ Json prepare_native_runtime_artifact(const Json& project, const Json& compiled_p
                 diagnostics.push_back(diagnostic(
                     "localization.export.duplicate_locale", "error", "/export/localization/locales",
                     "Export locale selections must not contain duplicates."));
-            if (!object(defined_locales, locale).value("supported", false))
+            if (!object(defined_locales, locale).value("supported", false) &&
+                !(locale == preview_locale && defined_locales.contains(locale)))
                 diagnostics.push_back(diagnostic("localization.export.locale_not_supported",
                                                  "error", "/export/localization/locales",
                                                  "Export locale '" + locale +
@@ -503,7 +534,16 @@ Json prepare_native_runtime_artifact(const Json& project, const Json& compiled_p
 
         // The raw authoring workflow's message number space excludes Lua-local
         // messages; compilation includes those messages in its catalog IDs.
-        const auto messages = lower_authoring_messages(project);
+        timer.next(RuntimePreparationMetric::runtimeAssemblyMessageLoweringMicros);
+        NativeMessageWorkflowEvidence local_workflow;
+        if (!message_workflow) {
+            auto lowered = lower_authoring_messages(project);
+            local_workflow = {std::move(lowered.ids), std::move(lowered.managed_lua_local_ids),
+                              std::move(lowered.rml_workflow_fingerprints)};
+            message_workflow = &local_workflow;
+        }
+        const auto& messages = *message_workflow;
+        timer.next(RuntimePreparationMetric::runtimeAssemblyLocalizationDiagnosticsMicros);
         const auto& message_ids = messages.ids;
         const auto& authored_messages = object(localization, "messages");
         std::set<std::string> non_workflow_ids;
@@ -527,7 +567,9 @@ Json prepare_native_runtime_artifact(const Json& project, const Json& compiled_p
             const auto numeric = value.get<std::uint64_t>();
             for (const auto& locale_value : selected) {
                 const auto locale = locale_value.get<std::string>();
-                if (locale == source_locale)
+                if (locale == source_locale ||
+                    (preview_locale == authoring::pseudo_preview_locale &&
+                     locale == default_locale))
                     continue;
                 const auto target = effective_target(project, locale, id, "translations");
                 const auto path = "/localization/translations/" + locale + "/" + id;
@@ -581,7 +623,9 @@ Json prepare_native_runtime_artifact(const Json& project, const Json& compiled_p
             (void)compiled_numeric;
             for (const auto& locale_value : selected) {
                 const auto locale = locale_value.get<std::string>();
-                if (locale == source_locale)
+                if (locale == source_locale ||
+                    (preview_locale == authoring::pseudo_preview_locale &&
+                     locale == default_locale))
                     continue;
                 const auto target = effective_target(project, locale, id, "translations");
                 if (target.is_null() || (target.is_object() && target.value("useSource", false)))
@@ -590,6 +634,7 @@ Json prepare_native_runtime_artifact(const Json& project, const Json& compiled_p
             ++raw_numeric;
         }
 
+        timer.next(RuntimePreparationMetric::runtimeAssemblyTypographyMicros);
         // Resolve localization variants and source fallback against the
         // admitted base-Asset reference closure, independent of export pruning.
         const auto& authored_assets = object(project, "assets");
@@ -656,6 +701,7 @@ Json prepare_native_runtime_artifact(const Json& project, const Json& compiled_p
                     compile_native_flow_prediction(wire, object(project, "prefetchHints")))
                 wire["flowPrediction"] = *flow;
         }
+        timer.next(RuntimePreparationMetric::runtimeAssemblyResourceProjectionMicros);
         std::set<std::string> selected_variants;
         std::set<std::string> fallback_assets;
         std::set<std::string> payload_assets;
@@ -986,16 +1032,21 @@ Json prepare_native_runtime_artifact(const Json& project, const Json& compiled_p
             options["shaderMaterialMetadata"] = metadata;
         if (has_errors(diagnostics))
             return blocked();
+        timer.next(RuntimePreparationMetric::runtimeAssemblyNormalizeMicros);
         normalize_diagnostics(diagnostics);
+        timer.next(RuntimePreparationMetric::runtimeAssemblyOutputMicros);
+        auto gameplay = wire.dump();
         Json artifact{{"schema", "noveltea.prepared-runtime-artifact"},
-                      {"sourceFingerprint", fingerprint(project, profile, recovery)},
+                      {"sourceFingerprint", retained_identity.empty()
+                                                ? fingerprint(project, profile, recovery)
+                                                : retained_identity},
                       {"profile", profile},
-                      {"compiledProject", wire},
-                      {"gameplayJson", wire.dump()},
+                      {"compiledProject", std::move(wire)},
+                      {"gameplayJson", std::move(gameplay)},
                       {"requiredShaderBinaryPaths", required_shader_binaries},
                       {"fileEntries", entries},
                       {"manifestPreview", preview},
-                      {"packageOptions", options},
+                      {"packageOptions", std::move(options)},
                       {"localization",
                        {{"includedLocales", selected},
                         {"defaultLocale", default_locale},
@@ -1003,13 +1054,14 @@ Json prepare_native_runtime_artifact(const Json& project, const Json& compiled_p
                         {"sourceFallback",
                          {{"messageCount", fallback_messages.size()},
                           {"assetCount", fallback_assets.size()}}}}},
-                      {"diagnostics", diagnostics}};
+                      {"diagnostics", std::move(diagnostics)}};
         if (has_materials)
             artifact["shaderMaterialMetadata"] = metadata;
         if (!recovery.is_null())
             artifact["recoveryFingerprint"] = recovery;
-        return {
-            {"status", "prepared"}, {"artifact", artifact}, {"excludedUnusedAssetCount", excluded}};
+        return {{"status", "prepared"},
+                {"artifact", std::move(artifact)},
+                {"excludedUnusedAssetCount", excluded}};
     } catch (const std::exception& error) {
         diagnostics.push_back(diagnostic("runtime-artifact.preparation.invalid", "error",
                                          "/artifact", error.what(), "Runtime package readiness"));

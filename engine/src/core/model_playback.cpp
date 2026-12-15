@@ -58,7 +58,7 @@ std::optional<std::set<std::uint32_t>> expand_mask(const PreparedModel& model,
 
 bool valid_morph_channel(ModelMorphChannel channel)
 {
-    return channel.mesh < model_limits::vertices && channel.target < model_limits::morph_targets;
+    return channel.node < model_limits::asset_nodes && channel.target < model_limits::morph_targets;
 }
 
 bool valid_morph_weight(double weight)
@@ -272,7 +272,7 @@ bool valid_model_ik_chains(std::span<const ModelIkChain> chains)
 
 bool valid_model_morph_track(const ModelMorphTrack& track)
 {
-    if (!valid_morph_channel({track.mesh, track.target}) ||
+    if (!valid_morph_channel({track.node, track.target}) ||
         track.interpolation > ModelMorphInterpolation::CubicSpline || track.keys.empty() ||
         track.keys.size() > 16384)
         return false;
@@ -401,7 +401,8 @@ DiagnosticResult<ModelEntryId> ModelPlayback::play(const ModelPlaybackCatalog& c
     for (const auto& [id, old] : m_crossfades) {
         if (old.layer != request.layer)
             continue;
-        const bool displaced = std::ranges::find(conflicts, id) != conflicts.end();
+        const bool displaced =
+            request.layer != 0 || std::ranges::find(conflicts, id) != conflicts.end();
         if (!displaced && !channels_overlap(incoming, old))
             continue;
         interrupted.push_back(id);
@@ -414,32 +415,13 @@ DiagnosticResult<ModelEntryId> ModelPlayback::play(const ModelPlaybackCatalog& c
     if (fading && !interrupted.empty()) {
         // Snapshot at the exact current phases before changing the writer map.
         // No nested transition descriptors or chains are retained.
-        if (!source)
-            return Result::failure({"model.fade_source_unavailable",
-                                    "Interrupted Model fade requires its prepared pose source."});
-        ModelClipPose pose(source->model.nodes.size());
-        ModelMorphPose morphs;
-        for (std::uint8_t layer = 0; layer <= request.layer; ++layer) {
-            auto next =
-                compose_clip_layer(source->model, source->evaluator, layer, std::move(pose), true);
-            auto next_morphs =
-                compose_morph_layer(source->model, source->morph_tracks, source->morph_defaults,
-                                    layer, std::move(morphs), true);
-            if (!next || !next_morphs)
-                return Result::failure(
-                    {"model.fade_source_unavailable", "Unable to sample interrupted Model fade."});
-            pose = std::move(*next);
-            morphs = std::move(*next_morphs);
-        }
-        fade.snapshot = std::move(pose);
-        std::erase_if(
-            morphs, [&](const auto& entry) { return !fade.morph_channels.contains(entry.first); });
-        fade.morph_snapshot = std::move(morphs);
-        fade.outgoing.clear();
+        if (!source || !capture_fade(fade, *source))
+            return Result::failure(
+                {"model.fade_source_unavailable", "Unable to sample interrupted Model fade."});
     }
     for (const auto id : interrupted) {
         auto old = m_crossfades.find(id);
-        if (std::ranges::find(conflicts, id) != conflicts.end()) {
+        if (request.layer != 0 || std::ranges::find(conflicts, id) != conflicts.end()) {
             m_crossfades.erase(old);
         } else {
             for (const auto channel : fade.channels)
@@ -583,13 +565,73 @@ bool ModelPlayback::seek(ModelEntryId id, double seconds)
 }
 bool ModelPlayback::stop(ModelEntryId id)
 {
-    m_crossfades.erase(id);
-    return m_entries.erase(id) != 0;
+    const bool faded = m_crossfades.erase(id) != 0;
+    return m_entries.erase(id) != 0 || faded;
+}
+
+bool ModelPlayback::capture_fade(ModelLayerCrossfade& fade,
+                                 const ModelPlaybackSampleSource& source) const
+{
+    ModelClipPose pose(source.model.nodes.size());
+    ModelMorphPose morphs;
+    if (source.capture_layer) {
+        auto captured = source.capture_layer(fade.layer);
+        if (!captured || captured->trs.size() != pose.size())
+            return false;
+        pose = std::move(captured->trs);
+        morphs = std::move(captured->morphs);
+    } else
+        for (std::uint8_t layer = 0; layer <= fade.layer; ++layer) {
+            auto next =
+                compose_clip_layer(source.model, source.evaluator, layer, std::move(pose), true);
+            auto next_morphs =
+                compose_morph_layer(source.model, source.morph_tracks, source.morph_defaults, layer,
+                                    std::move(morphs), true);
+            if (!next || !next_morphs)
+                return false;
+            pose = std::move(*next);
+            morphs = std::move(*next_morphs);
+        }
+    fade.snapshot = std::move(pose);
+    std::erase_if(morphs,
+                  [&](const auto& entry) { return !fade.morph_channels.contains(entry.first); });
+    fade.morph_snapshot = std::move(morphs);
+    fade.outgoing.clear();
+    return true;
+}
+
+bool ModelPlayback::fade_out(ModelEntryId id, std::uint32_t fade_ms,
+                             const ModelPlaybackSampleSource* source)
+{
+    if (fade_ms == 0)
+        return stop(id);
+    const auto entry = m_entries.find(id);
+    if (entry == m_entries.end() || fade_ms > 10000)
+        return false;
+    ModelLayerCrossfade fade;
+    fade.layer = entry->second.request.layer;
+    fade.clock = entry->second.request.clock;
+    fade.duration = static_cast<double>(fade_ms) / 1000.0;
+    fade.channels = entry->second.definition.channels;
+    fade.morph_channels = entry->second.definition.morph_channels;
+    fade.outgoing.push_back(entry->second);
+    if (const auto policy = m_layers.find(fade.layer); policy != m_layers.end())
+        fade.outgoing_settings = policy->second;
+    if (const auto old = m_crossfades.find(id); old != m_crossfades.end()) {
+        fade.channels.insert(old->second.channels.begin(), old->second.channels.end());
+        fade.morph_channels.insert(old->second.morph_channels.begin(),
+                                   old->second.morph_channels.end());
+        if (!source || !capture_fade(fade, *source))
+            return false;
+    }
+    m_entries.erase(entry);
+    m_crossfades.insert_or_assign(id, std::move(fade));
+    return true;
 }
 
 bool ModelPlayback::clear_clips() noexcept
 {
-    const bool had = !m_entries.empty();
+    const bool had = !m_entries.empty() || !m_crossfades.empty();
     m_entries.clear();
     m_crossfades.clear();
     return had;
@@ -1001,31 +1043,20 @@ std::optional<ModelMorphPose> ModelPlayback::compose_morph_layer(
     const auto found = m_layers.find(layer);
     const auto settings = found == m_layers.end() ? ModelLayerSettings{} : found->second;
     const auto lower = visual && !m_crossfades.empty() ? pose : ModelMorphPose{};
-    const auto mesh_mask =
-        [&](const ModelLayerSettings& policy) -> std::optional<std::set<std::uint32_t>> {
-        const auto included = expand_mask(model, policy);
-        if (!included)
-            return std::nullopt;
-        std::set<std::uint32_t> meshes;
-        for (const auto node : *included)
-            if (model.nodes[node].mesh)
-                meshes.insert(*model.nodes[node].mesh);
-        return meshes;
-    };
     const auto compose = [&](ModelMorphPose& output, const ModelClipEntry& entry,
                              const ModelLayerSettings& policy,
-                             const std::set<std::uint32_t>& masked_meshes) {
+                             const std::set<std::uint32_t>& masked_nodes) {
         if (entry.definition.morph_channels.empty())
             return true;
         if (entry.request.clip_asset || entry.request.clip >= tracks.size())
             return false;
         std::set<ModelMorphChannel> sampled;
         for (const auto& track : tracks[entry.request.clip]) {
-            const ModelMorphChannel channel{track.mesh, track.target};
+            const ModelMorphChannel channel{track.node, track.target};
             if (!entry.definition.morph_channels.contains(channel) ||
                 !sampled.insert(channel).second)
                 return false;
-            if (!policy.mask.empty() && !masked_meshes.contains(channel.mesh))
+            if (!policy.mask.empty() && !masked_nodes.contains(channel.node))
                 continue;
             const auto rest = defaults.find(channel);
             const auto value =
@@ -1047,11 +1078,11 @@ std::optional<ModelMorphPose> ModelPlayback::compose_morph_layer(
         }
         return sampled == entry.definition.morph_channels;
     };
-    const auto masked_meshes = mesh_mask(settings);
-    if (!masked_meshes)
+    const auto masked_nodes = expand_mask(model, settings);
+    if (!masked_nodes)
         return std::nullopt;
     for (const auto& [id, entry] : m_entries)
-        if (entry.request.layer == layer && !compose(pose, entry, settings, *masked_meshes))
+        if (entry.request.layer == layer && !compose(pose, entry, settings, *masked_nodes))
             return std::nullopt;
     if (visual) {
         for (const auto& [id, fade] : m_crossfades) {
@@ -1062,7 +1093,7 @@ std::optional<ModelMorphPose> ModelPlayback::compose_morph_layer(
                 outgoing = *fade.morph_snapshot;
             else {
                 outgoing = lower;
-                const auto mask = mesh_mask(fade.outgoing_settings);
+                const auto mask = expand_mask(model, fade.outgoing_settings);
                 if (!mask)
                     return std::nullopt;
                 for (const auto& entry : fade.outgoing)

@@ -7,7 +7,7 @@ import type {
   FocusedControllerAction,
   FocusedControllerState,
 } from '../../../shared/preview-protocol';
-import { lowerCompositionValue } from '../../../shared/authoring-compiler-shared-lowering';
+import { lowerCompositionValue } from '../../../shared/composition-input-wire';
 import { CompositionInputControl, type CompositionValue } from './CompositionInputControl';
 import { initialValue, valueMatches } from './composition-contract-editing';
 import type { ActivityContract } from './stage-activity-contract';

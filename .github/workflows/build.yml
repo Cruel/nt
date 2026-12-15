@@ -2942,6 +2942,15 @@ jobs:
         id: editor-tests
         run: pnpm -C editor run test
 
+      - name: Certify native runtime artifacts in the real WASM preview
+        env:
+          NOVELTEA_PLAY_WASM_WITNESS: "1"
+          NOVELTEA_ENGINE_PREVIEW_ROOT: ${{ github.workspace }}/build/web-editor-preview/apps/editor_preview
+          NOVELTEA_NO_DAEMON: "1"
+        run: |
+          pnpm -C editor exec playwright install chromium
+          pnpm -C editor exec vp test run src/renderer/test/native-editor-runtime-equivalence.test.ts
+
       - name: Verify native cold Project compilation and Runtime Package export
         run: |
           OUTPUT="$RUNNER_TEMP/noveltea-minimal.ntpkg"

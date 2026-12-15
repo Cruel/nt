@@ -8,31 +8,24 @@
 
 namespace noveltea::stage_detail {
 
-bool sample_realized_character_model_pose(core::ModelPoseInputs& inputs,
-                                          const RealizedStageFrame::CharacterModelPlayback& state,
-                                          const core::ModelPlayback& playback, bool visual)
+std::optional<core::CharacterModelPresentation>
+displayed_character_model_semantics(const core::ModelPlaybackSampleSource& source,
+                                    const RealizedStageFrame::CharacterModelPlayback& state,
+                                    const core::ModelPlayback& playback)
 {
-    if (!core::sample_character_model_playback_inputs(inputs, state.semantic, playback, visual))
-        return false;
-    if (!visual || !state.expression_from || !state.semantic.expression_fade_ms)
-        return true;
+    auto semantic = state.semantic;
+    if (!state.expression_from || !state.semantic.expression_fade_ms)
+        return semantic;
     const auto progress = std::clamp(state.expression_fade_elapsed * 1000 /
                                          static_cast<double>(state.semantic.expression_fade_ms),
                                      0.0, 1.0);
     if (progress >= 1)
-        return true;
-    const auto tracks =
-        inputs.morph_tracks
-            ? std::span<const std::vector<core::ModelMorphTrack>>(*inputs.morph_tracks)
-            : std::span<const std::vector<core::ModelMorphTrack>>{};
-    const core::ModelPlaybackSampleSource source{*inputs.model, inputs.evaluator, tracks,
-                                                 inputs.morph_defaults};
+        return semantic;
     const std::array<core::ModelPoseCompositionStep, 3> lower_steps{
         core::ModelPoseLayerStep{1}, state.semantic.pose, core::ModelPoseLayerStep{2}};
     const auto lower = playback.compose_steps(source, lower_steps, true);
     if (!lower)
-        return false;
-    auto semantic = state.semantic;
+        return std::nullopt;
     auto& weights = semantic.expression.morphs;
     std::set<core::ModelMorphChannel> targets;
     for (const auto& [channel, weight] : weights)
@@ -40,9 +33,9 @@ bool sample_realized_character_model_pose(core::ModelPoseInputs& inputs,
     for (const auto& [channel, weight] : *state.expression_from)
         targets.insert(channel);
     for (const auto channel : targets) {
-        const auto rest = inputs.morph_defaults.find(channel);
-        if (rest == inputs.morph_defaults.end())
-            return false;
+        const auto rest = source.morph_defaults.find(channel);
+        if (rest == source.morph_defaults.end())
+            return std::nullopt;
         const auto beneath = lower->morphs.find(channel);
         const auto base = beneath == lower->morphs.end() ? rest->second : beneath->second;
         const auto from = state.expression_from->find(channel);
@@ -52,8 +45,28 @@ bool sample_realized_character_model_pose(core::ModelPoseInputs& inputs,
                       to == weights.end() ? base : to->second, static_cast<float>(progress));
         weights.insert_or_assign(channel, weight);
     }
+    return semantic;
+}
+
+bool sample_realized_character_model_pose(core::ModelPoseInputs& inputs,
+                                          const RealizedStageFrame::CharacterModelPlayback& state,
+                                          const core::ModelPlayback& playback, bool visual)
+{
+    if (!core::sample_character_model_playback_inputs(inputs, state.semantic, playback, visual))
+        return false;
+    if (!visual || !state.expression_from || !state.semantic.expression_fade_ms)
+        return true;
+    const auto tracks =
+        inputs.morph_tracks
+            ? std::span<const std::vector<core::ModelMorphTrack>>(*inputs.morph_tracks)
+            : std::span<const std::vector<core::ModelMorphTrack>>{};
+    const core::ModelPlaybackSampleSource source{*inputs.model, inputs.evaluator, tracks,
+                                                 inputs.morph_defaults};
+    auto semantic = displayed_character_model_semantics(source, state, playback);
+    if (!semantic)
+        return false;
     auto displayed = inputs;
-    if (!core::sample_character_model_playback_inputs(displayed, semantic, playback, true))
+    if (!core::sample_character_model_playback_inputs(displayed, *semantic, playback, true))
         return false;
     inputs.visual_clips =
         displayed.visual_clips ? std::move(*displayed.visual_clips) : std::move(displayed.clips);

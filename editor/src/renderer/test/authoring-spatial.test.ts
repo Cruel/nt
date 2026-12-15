@@ -30,9 +30,7 @@ import {
   sceneStepDataSchema,
 } from '../../shared/project-schema/authoring-scenes';
 import { createAuthoringProject } from '../../shared/project-schema/authoring-project';
-import { compileAuthoringProjectValue } from '../../shared/authoring-compiler-lowering';
-import { lowerSpatialAuthoringProject } from '../../shared/authoring-compiler-shared-lowering';
-import { packageMessageIds } from '../../shared/authoring-message-lowering';
+import { compileNativeFixture, nativeIt, nativeMessageIds } from './native-compiler-fixture';
 import { structuredMessageId } from '../../shared/authoring-structured-messages';
 import {
   decodeSparseRecordYaml,
@@ -266,8 +264,10 @@ data:
       }).success,
     ).toBe(false);
   });
-  it('lowers claimed Stage slots and preserves their localized labels without legacy placements', () => {
-    const source = `id: hall
+  nativeIt(
+    'lowers claimed Stage slots and preserves their localized labels without legacy placements',
+    () => {
+      const source = `id: hall
 label: Hall
 data:
   displayName: Hall
@@ -287,37 +287,36 @@ data:
               interactable: key
               condition: {kind: always}
 `;
-    const project = createAuthoringProject();
-    const room = roomRecordSchema.parse(decodeSparseRecordYaml('rooms', source));
-    project.rooms.hall = room;
-    project.interactables.key = { id: 'key', label: 'Key', data: defaultInteractableData('Key') };
-    project.interactableInstances.key = defaultInteractableInstanceData('key', 'key');
-    project.entrypoint = { kind: 'room', id: 'hall' };
-    const result = compileAuthoringProjectValue(project);
-    expect(result.ok).toBe(true);
-    if (!result.ok) throw new Error(JSON.stringify(result.diagnostics));
-    expect(result.project.roomStageMounts?.hall?.[0]?.slotClaims).toMatchObject([
-      {
-        node: ['key-slot'],
-        placementId: 'key-slot',
-        label: { markup: 'plain', source: { kind: 'message' } },
-        occupants: [
-          {
-            id: 'key',
-            interactable: { kind: 'interactable', id: 'key' },
-            condition: { kind: 'always' },
-          },
-        ],
-      },
-    ]);
-    const mount = room.data.stages![0]!;
-    mount.slotClaims![0]!.occupants!.push(mount.slotClaims![0]!.occupants![0]!);
-    expect(validateRoomData(project, 'hall', room)).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({ code: 'spatial.duplicate_slot_occupant' }),
-      ]),
-    );
-  });
+      const project = createAuthoringProject();
+      const room = roomRecordSchema.parse(decodeSparseRecordYaml('rooms', source));
+      project.rooms.hall = room;
+      project.interactables.key = { id: 'key', label: 'Key', data: defaultInteractableData('Key') };
+      project.interactableInstances.key = defaultInteractableInstanceData('key', 'key');
+      project.entrypoint = { kind: 'room', id: 'hall' };
+      const result = compileNativeFixture(project);
+      expect(result.roomStageMounts?.hall?.[0]?.slotClaims).toMatchObject([
+        {
+          node: ['key-slot'],
+          placementId: 'key-slot',
+          label: { markup: 'plain', source: { kind: 'message' } },
+          occupants: [
+            {
+              id: 'key',
+              interactable: { kind: 'interactable', id: 'key' },
+              condition: { kind: 'always' },
+            },
+          ],
+        },
+      ]);
+      const mount = room.data.stages![0]!;
+      mount.slotClaims![0]!.occupants!.push(mount.slotClaims![0]!.occupants![0]!);
+      expect(validateRoomData(project, 'hall', room)).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ code: 'spatial.duplicate_slot_occupant' }),
+        ]),
+      );
+    },
+  );
 
   it('does not let a retired placement bypass Stage slot geometry or ownership checks', () => {
     const project = createAuthoringProject();
@@ -476,7 +475,7 @@ data:
       ).success,
     ).toBe(true);
   });
-  it('round-trips named normalized Input Regions and lowers their geometry', () => {
+  nativeIt('round-trips named normalized Input Regions and lowers their geometry', () => {
     const project = createAuthoringProject();
     project.rooms.classroom = {
       id: 'classroom',
@@ -508,14 +507,10 @@ data:
       ),
     ).toEqual(stage);
     project.stages.regions = stage;
-    const result = compileAuthoringProjectValue(project);
-    expect(result.ok).toBe(true);
-    if (!result.ok) throw new Error(JSON.stringify(result.diagnostics));
-    expect(result.project.stages?.[0]?.nodes[1]?.inputRegions).toEqual(
-      stage.data.nodes[1]?.inputRegions,
-    );
+    const result = compileNativeFixture(project);
+    expect(result.stages?.[0]?.nodes[1]?.inputRegions).toEqual(stage.data.nodes[1]?.inputRegions);
   });
-  it('lowers a named indexed mask and its custom HotspotOverlay Material', () => {
+  nativeIt('lowers a named indexed mask and its custom HotspotOverlay Material', () => {
     const project = createAuthoringProject();
     project.rooms.classroom = {
       id: 'classroom',
@@ -570,10 +565,8 @@ data:
         decodeSparseRecordYaml('stages', encodeSparseRecordYaml('stages', stage)),
       ),
     ).toEqual(stage);
-    const result = compileAuthoringProjectValue(project);
-    expect(result.ok).toBe(true);
-    if (!result.ok) throw new Error(JSON.stringify(result.diagnostics));
-    expect(result.project.stages?.[0]?.nodes[1]?.inputRegions?.[0]).toMatchObject({
+    const result = compileNativeFixture(project);
+    expect(result.stages?.[0]?.nodes[1]?.inputRegions?.[0]).toMatchObject({
       id: 'masked',
       maskMode: 'indexed',
       maskIndex: 2,
@@ -582,18 +575,20 @@ data:
       highlight: { kind: 'material', material: { kind: 'material', id: 'overlay' } },
     });
   });
-  it('lowers a driven custom float Material default without changing unrelated interfaces', () => {
-    const project = createAuthoringProject();
-    project.rooms.classroom = {
-      id: 'classroom',
-      label: 'Classroom',
-      data: defaultRoomData('Classroom'),
-    };
-    project.entrypoint = { kind: 'room', id: 'classroom' };
-    const material = materialRecordSchema.parse(
-      decodeSparseRecordYaml(
-        'materials',
-        `id: driven
+  nativeIt(
+    'lowers a driven custom float Material default without changing unrelated interfaces',
+    () => {
+      const project = createAuthoringProject();
+      project.rooms.classroom = {
+        id: 'classroom',
+        label: 'Classroom',
+        data: defaultRoomData('Classroom'),
+      };
+      project.entrypoint = { kind: 'room', id: 'classroom' };
+      const material = materialRecordSchema.parse(
+        decodeSparseRecordYaml(
+          'materials',
+          `id: driven
 label: Driven
 data:
   base: {kind: preset, preset: engine-2d}
@@ -605,13 +600,13 @@ data:
     u_other: {type: float, value: 0.5}
   textures: {}
 `,
-      ),
-    );
-    project.materials.driven = material;
-    const stage = stageRecordSchema.parse(
-      decodeSparseRecordYaml(
-        'stages',
-        `id: driven-stage
+        ),
+      );
+      project.materials.driven = material;
+      const stage = stageRecordSchema.parse(
+        decodeSparseRecordYaml(
+          'stages',
+          `id: driven-stage
 label: Driven Stage
 data:
   space: canvas-2d
@@ -623,31 +618,32 @@ data:
       reactiveDrivers:
         - {type: pointer-parallax, property: materialParameter, parameter: u_strength, axisScale: 0.25, maxOffset: 1}
 `,
-      ),
-    );
-    project.stages['driven-stage'] = stage;
-    const result = compileAuthoringProjectValue(project);
-    expect(result.ok).toBe(true);
-    if (!result.ok) throw new Error(JSON.stringify(result.diagnostics));
-    expect(result.project.stages?.[0]?.nodes[1]?.materialApplication?.parameters).toEqual([
-      {
+        ),
+      );
+      project.stages['driven-stage'] = stage;
+      const result = compileNativeFixture(project);
+      expect(result.stages?.[0]?.nodes[1]?.materialApplication?.parameters).toEqual([
+        {
+          name: 'u_strength',
+          type: 'float',
+          source: { kind: 'literal', value: { type: 'float', value: 0.25 } },
+        },
+      ]);
+      const declaration = result.resources.materialInterfaces.find(
+        (entry) => entry.id === 'driven',
+      );
+      expect(declaration?.parameters).toContainEqual({
         name: 'u_strength',
         type: 'float',
-        source: { kind: 'literal', value: { type: 'float', value: 0.25 } },
-      },
-    ]);
-    const declaration = result.project.resources.materialInterfaces.find(
-      (entry) => entry.id === 'driven',
-    );
-    expect(declaration?.parameters).toContainEqual({
-      name: 'u_strength',
-      type: 'float',
-      rendererBinding: null,
-    });
-    expect(declaration?.parameters.some((entry) => entry.name === 'u_other')).toBe(false);
-  });
-  it('round-trips standalone motion track source and lowers it into compiled projects', () => {
-    const source = `id: bob
+        rendererBinding: null,
+      });
+      expect(declaration?.parameters.some((entry) => entry.name === 'u_other')).toBe(false);
+    },
+  );
+  nativeIt(
+    'round-trips standalone motion track source and lowers it into compiled projects',
+    () => {
+      const source = `id: bob
 label: Bob
 data:
   durationMs: 1000
@@ -660,28 +656,25 @@ data:
     amplitude: 10
     periodMs: 1000
 `;
-    const record = motionTrackRecordSchema.parse(decodeSparseRecordYaml('motion-tracks', source));
-    expect(record.data.kind).toBe('motion-track');
-    expect(
-      motionTrackRecordSchema.parse(
-        decodeSparseRecordYaml('motion-tracks', encodeSparseRecordYaml('motion-tracks', record)),
-      ),
-    ).toEqual(record);
-    const project = createAuthoringProject();
-    project.rooms.classroom = {
-      id: 'classroom',
-      label: 'Classroom',
-      data: defaultRoomData('Classroom'),
-    };
-    project.entrypoint = { kind: 'room', id: 'classroom' };
-    project['motion-tracks'].bob = record;
-    const compiled = compileAuthoringProjectValue(project);
-    expect(compiled.ok).toBe(true);
-    if (compiled.ok)
-      expect(compiled.project.motionTracks).toMatchObject([
-        { id: 'bob', root: { kind: 'vertical' } },
-      ]);
-  });
+      const record = motionTrackRecordSchema.parse(decodeSparseRecordYaml('motion-tracks', source));
+      expect(record.data.kind).toBe('motion-track');
+      expect(
+        motionTrackRecordSchema.parse(
+          decodeSparseRecordYaml('motion-tracks', encodeSparseRecordYaml('motion-tracks', record)),
+        ),
+      ).toEqual(record);
+      const project = createAuthoringProject();
+      project.rooms.classroom = {
+        id: 'classroom',
+        label: 'Classroom',
+        data: defaultRoomData('Classroom'),
+      };
+      project.entrypoint = { kind: 'room', id: 'classroom' };
+      project['motion-tracks'].bob = record;
+      const compiled = compileNativeFixture(project);
+      expect(compiled.motionTracks).toMatchObject([{ id: 'bob', root: { kind: 'vertical' } }]);
+    },
+  );
   it('round-trips Stage nodes, typed references, and recursive children', () => {
     const stage = stageRecordSchema.parse(decodeSparseRecordYaml('stages', stageSource));
     expect(stage.data.nodes[1]?.mesh?.texture).toEqual({
@@ -758,7 +751,7 @@ data:
     ).toEqual(mounted);
   });
 
-  it('round-trips inline Room Stage YAML and lowers an ordered mixed mount stack', () => {
+  nativeIt('round-trips inline Room Stage YAML and lowers an ordered mixed mount stack', () => {
     const project = createAuthoringProject();
     const source =
       'id: classroom\nlabel: Classroom\ndata:\n  displayName: Classroom\n' +
@@ -796,10 +789,8 @@ data:
       },
     };
     project.entrypoint = { kind: 'room', id: 'classroom' };
-    const result = compileAuthoringProjectValue(project);
-    expect(result.ok).toBe(true);
-    if (!result.ok) throw new Error('Expected mixed Room Stage lowering.');
-    expect(result.project).toMatchObject({
+    const result = compileNativeFixture(project);
+    expect(result).toMatchObject({
       stages: [
         { id: 'classroom-3d', space: 'world-3d' },
         {
@@ -828,11 +819,14 @@ data:
     });
   });
 
-  it('lowers duplicate inline Stage Text by semantic owner and nested node identity', () => {
+  nativeIt('lowers duplicate inline Stage Text by semantic owner and nested node identity', () => {
     const project = createAuthoringProject();
     const text = {
       bounds: { x: 0, y: 0, width: 100, height: 40 },
-      content: { markup: 'plain' as const, source: { kind: 'inline' as const, text: 'Same text' } },
+      content: {
+        markup: 'plain' as const,
+        source: { kind: 'inline' as const, text: 'Same text' },
+      },
     };
     for (const id of ['one', 'two']) {
       project.rooms[id] = roomRecordSchema.parse({
@@ -851,8 +845,9 @@ data:
         },
       });
     }
-    const ids = packageMessageIds(project);
-    const lowered = lowerSpatialAuthoringProject(project);
+    project.entrypoint = { kind: 'room', id: 'one' };
+    const ids = nativeMessageIds(project);
+    const lowered = compileNativeFixture(project);
     const actualIds: number[] = [];
     for (const id of ['one', 'two']) {
       const parent = lowered
@@ -891,7 +886,7 @@ data:
     ).toBe(false);
   });
 
-  it('compiles spatial definitions and ordered mounts into the Save Contract', () => {
+  nativeIt('compiles spatial definitions and ordered mounts into the Save Contract', () => {
     const project = createAuthoringProject();
     project.rooms.classroom = {
       id: 'classroom',
@@ -899,8 +894,7 @@ data:
       data: defaultRoomData('Classroom'),
     };
     project.entrypoint = { kind: 'room', id: 'classroom' };
-    const baseline = compileAuthoringProjectValue(project);
-    expect(baseline.ok).toBe(true);
+    const baseline = compileNativeFixture(project);
     project.stages['classroom-3d'] = {
       id: 'classroom-3d',
       label: 'World',
@@ -916,11 +910,8 @@ data:
     project.rooms.classroom.data.stages = [
       { slotId: 'world', stage: { $ref: { collection: 'stages', id: 'classroom-3d' } } },
     ];
-    const result = compileAuthoringProjectValue(project);
-    expect(result.ok).toBe(true);
-    if (!result.ok || !baseline.ok)
-      throw new Error('Expected compiled spatial and baseline projects.');
-    expect(result.project).toMatchObject({
+    const result = compileNativeFixture(project);
+    expect(result).toMatchObject({
       stages: [
         {
           id: 'classroom-3d',
@@ -932,6 +923,6 @@ data:
         classroom: [{ slotId: 'world', stage: { kind: 'stage', id: 'classroom-3d' } }],
       },
     });
-    expect(result.project.saveContract).not.toEqual(baseline.project.saveContract);
+    expect(result.saveContract).not.toEqual(baseline.saveContract);
   });
 });

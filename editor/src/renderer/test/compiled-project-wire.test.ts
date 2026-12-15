@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vite-plus/test';
+import { nativeSaveContract, nativeIt } from './native-compiler-fixture';
 import minimalGolden from './fixtures/compiled-project-golden/minimal.json';
 import sceneGolden from './fixtures/compiled-project-golden/scene-program.json';
 import dialogueGolden from './fixtures/compiled-project-golden/dialogue-program.json';
@@ -7,17 +8,16 @@ import {
   compiledDiagnosticSchema,
   compiledMaterialApplicationParameterOverrideSchema,
   compiledProjectWireSchema,
-  computeCompiledProjectSaveContract,
   parseCompiledProjectWire,
   serializeCompiledProjectWire,
 } from '../../shared/project-schema/compiled-project';
 
-it('preserves the exact pre-Controller Save Contract for the unchanged golden', () => {
+nativeIt('preserves the exact pre-Controller Save Contract for the unchanged golden', () => {
   const baseline = parseCompiledProjectWire(minimalGolden);
-  expect(computeCompiledProjectSaveContract(baseline)).toBe('sc2:d10b8a2c1704d33e625412fc2e6cb69a');
+  expect(nativeSaveContract(baseline)).toBe('sc2:d10b8a2c1704d33e625412fc2e6cb69a');
 });
 
-it('strips default lighting fields from Save Contract but retains nondefaults', () => {
+nativeIt('strips default lighting fields from Save Contract but retains nondefaults', () => {
   const baseline = parseCompiledProjectWire({
     ...minimalGolden,
     stages: [
@@ -25,7 +25,7 @@ it('strips default lighting fields from Save Contract but retains nondefaults', 
       { id: 'world', space: 'world-3d', nodes: [{ id: 'box', mesh: { primitive: 'box' } }] },
     ],
   });
-  const hash = computeCompiledProjectSaveContract(baseline);
+  const hash = nativeSaveContract(baseline);
   // Shared oracle with native_disk_project_validation_tests.cpp.
   expect(hash).toBe('sc2:ff73a271a0b4153fe14e8c2186332293');
   const stage = baseline.stages!.at(-1)!;
@@ -41,7 +41,7 @@ it('strips default lighting fields from Save Contract but retains nondefaults', 
       },
     ],
   });
-  expect(computeCompiledProjectSaveContract(withFlags)).toBe(hash);
+  expect(nativeSaveContract(withFlags)).toBe(hash);
   const noCast = parseCompiledProjectWire({
     ...baseline,
     stages: [
@@ -49,7 +49,7 @@ it('strips default lighting fields from Save Contract but retains nondefaults', 
       { ...stage, nodes: [{ id: 'box', mesh: { primitive: 'box', castShadows: false } }] },
     ],
   });
-  expect(computeCompiledProjectSaveContract(noCast)).not.toBe(hash);
+  expect(nativeSaveContract(noCast)).not.toBe(hash);
   const lit = parseCompiledProjectWire({
     ...baseline,
     stages: [
@@ -57,7 +57,7 @@ it('strips default lighting fields from Save Contract but retains nondefaults', 
       { ...stage, nodes: [...stage.nodes, { id: 'lamp', light: { kind: 'point' } }] },
     ],
   });
-  expect(computeCompiledProjectSaveContract(lit)).not.toBe(hash);
+  expect(nativeSaveContract(lit)).not.toBe(hash);
 });
 
 it('rejects Canvas mounts of transitively light-bearing Compositions', () => {
@@ -165,7 +165,7 @@ it('validates tracked Model region selectors, explicit geometry and ambient ance
   expect(() => parseCompiledProjectWire(wire('Handle', 'gameplay', [null, 0], 'bounds'))).toThrow();
 });
 
-it('invalidates the Save Contract when a Model structural fingerprint changes', () => {
+nativeIt('invalidates the Save Contract when a Model structural fingerprint changes', () => {
   const wire = (structureHash: string) =>
     parseCompiledProjectWire({
       ...minimalGolden,
@@ -200,89 +200,88 @@ it('invalidates the Save Contract when a Model structural fingerprint changes', 
       ],
       roomStageMounts: { start: [] },
     });
-  // Paired native wire assertions live in compiled_project_parity.py.
-  expect(computeCompiledProjectSaveContract(wire('a'.repeat(64)))).toBe(
-    'sc2:1812777a8439b9a87e2f974adf69cae4',
-  );
-  expect(computeCompiledProjectSaveContract(wire('b'.repeat(64)))).toBe(
-    'sc2:69b596baece395e8390d078a5a301224',
-  );
+  // Paired native wire assertions live in compiled_project_certification.py.
+  expect(nativeSaveContract(wire('a'.repeat(64)))).toBe('sc2:1812777a8439b9a87e2f974adf69cae4');
+  expect(nativeSaveContract(wire('b'.repeat(64)))).toBe('sc2:69b596baece395e8390d078a5a301224');
 });
 
-it('keeps default Model layer fields sparse in the Save Contract and validates writers', () => {
-  const model = {
-    asset: { kind: 'asset', id: 'prop' },
-    scene: 0,
-    structureHash: 'a'.repeat(64),
-    ozzClipCount: 1,
-    playbackCatalog: {
-      nodeCount: 1,
-      writableNodes: [0],
-      clips: [{ duration: 1, channels: [{ node: 0, property: 'translation' }] }],
-    },
-    clips: [{ clip: 0 }],
-  };
-  const wire = (override: Record<string, unknown>) =>
-    parseCompiledProjectWire({
-      ...minimalGolden,
-      resources: {
-        ...minimalGolden.resources,
-        assets: [
-          {
-            id: 'prop',
-            kind: 'model',
-            aliases: [],
-            path: 'assets/.prepared-models/prop/model.ntpm',
-          },
-        ],
+nativeIt(
+  'keeps default Model layer fields sparse in the Save Contract and validates writers',
+  () => {
+    const model = {
+      asset: { kind: 'asset', id: 'prop' },
+      scene: 0,
+      structureHash: 'a'.repeat(64),
+      ozzClipCount: 1,
+      playbackCatalog: {
+        nodeCount: 1,
+        writableNodes: [0],
+        clips: [{ duration: 1, channels: [{ node: 0, property: 'translation' }] }],
       },
-      stages: [
-        {
-          id: 'world',
-          space: 'world-3d',
-          nodes: [
-            { id: 'door', model: { ...model, ...override } },
-            { id: 'camera', camera: { projection: 'perspective-3d' } },
+      clips: [{ clip: 0 }],
+    };
+    const wire = (override: Record<string, unknown>) =>
+      parseCompiledProjectWire({
+        ...minimalGolden,
+        resources: {
+          ...minimalGolden.resources,
+          assets: [
+            {
+              id: 'prop',
+              kind: 'model',
+              aliases: [],
+              path: 'assets/.prepared-models/prop/model.ntpm',
+            },
           ],
         },
-      ],
-      roomStageMounts: { start: [] },
-    });
-  const baseline = computeCompiledProjectSaveContract(wire({}));
-  // Paired native verifier oracles in tests/native_cli/compiled_project_parity.py.
-  expect(baseline).toBe('sc2:1e55bd84c01f283a732a24d4a47cf97e');
-  expect(
-    computeCompiledProjectSaveContract(
+        stages: [
+          {
+            id: 'world',
+            space: 'world-3d',
+            nodes: [
+              { id: 'door', model: { ...model, ...override } },
+              { id: 'camera', camera: { projection: 'perspective-3d' } },
+            ],
+          },
+        ],
+        roomStageMounts: { start: [] },
+      });
+    const baseline = nativeSaveContract(wire({}));
+    // Paired native verifier assertions in tests/native_cli/compiled_project_certification.py.
+    expect(baseline).toBe('sc2:1e55bd84c01f283a732a24d4a47cf97e');
+    expect(
+      nativeSaveContract(
+        wire({
+          clips: [{ clip: 0, layer: 0, mode: 'override', weight: 1, mask: [] }],
+          nodeVisibility: [],
+          morphWeights: {},
+        }),
+      ),
+    ).toBe(baseline);
+    expect(nativeSaveContract(wire({ clips: [{ clip: 0, layer: 2 }] }))).toBe(
+      'sc2:7b7fb6dbc6cbaabde04c14eb60d22209',
+    );
+    expect(
+      nativeSaveContract(
+        wire({ clips: [{ clip: 0, layer: 2 }], nodeVisibility: [{ node: 0, visible: false }] }),
+      ),
+    ).toBe('sc2:e30337e0898906f6f2ba94504856b75a');
+    expect(nativeSaveContract(wire({ nodeVisibility: [{ node: 0, visible: false }] }))).not.toBe(
+      baseline,
+    );
+    expect(() =>
       wire({
-        clips: [{ clip: 0, layer: 0, mode: 'override', weight: 1, mask: [] }],
-        nodeVisibility: [],
-        morphWeights: {},
+        clips: [
+          { clip: 0, layer: 2 },
+          { clip: 0, layer: 2 },
+        ],
       }),
-    ),
-  ).toBe(baseline);
-  expect(computeCompiledProjectSaveContract(wire({ clips: [{ clip: 0, layer: 2 }] }))).toBe(
-    'sc2:7b7fb6dbc6cbaabde04c14eb60d22209',
-  );
-  expect(
-    computeCompiledProjectSaveContract(
-      wire({ clips: [{ clip: 0, layer: 2 }], nodeVisibility: [{ node: 0, visible: false }] }),
-    ),
-  ).toBe('sc2:e30337e0898906f6f2ba94504856b75a');
-  expect(
-    computeCompiledProjectSaveContract(wire({ nodeVisibility: [{ node: 0, visible: false }] })),
-  ).not.toBe(baseline);
-  expect(() =>
-    wire({
-      clips: [
-        { clip: 0, layer: 2 },
-        { clip: 0, layer: 2 },
-      ],
-    }),
-  ).toThrow();
-  expect(() => wire({ clips: [{ clip: 0, mask: [1] }] })).toThrow();
-  expect(() => wire({ morphWeights: { smile: 1 } })).toThrow();
-  expect(() => wire({ clips: [{ clip: 0 }, { clip: 0, layer: 2 }] })).not.toThrow();
-});
+    ).toThrow();
+    expect(() => wire({ clips: [{ clip: 0, mask: [1] }] })).toThrow();
+    expect(() => wire({ morphWeights: { smile: 1 } })).toThrow();
+    expect(() => wire({ clips: [{ clip: 0 }, { clip: 0, layer: 2 }] })).not.toThrow();
+  },
+);
 
 it('admits typed humanoid Model wire intents without admitting disposable pointer gaze', () => {
   const asset = { kind: 'asset', id: 'prop' };
@@ -361,7 +360,7 @@ it('admits typed humanoid Model wire intents without admitting disposable pointe
   ).toBe(false);
 });
 
-it('normalizes default Model command timing without dropping layer policy resets', () => {
+nativeIt('normalizes default Model command timing without dropping layer policy resets', () => {
   const command = {
     kind: 'model-playback',
     owner: 'invocation',
@@ -425,8 +424,7 @@ it('normalizes default Model command timing without dropping layer policy resets
     });
   };
   for (const wire of [sceneWire, dialogueWire]) {
-    const hash = (fields: Record<string, unknown>) =>
-      computeCompiledProjectSaveContract(wire(fields));
+    const hash = (fields: Record<string, unknown>) => nativeSaveContract(wire(fields));
     expect(hash({ fadeMs: 0, layer: 0 })).toBe(hash({}));
     expect(hash({ fadeMs: 500 })).not.toBe(hash({}));
     expect(hash({ layer: 2 })).not.toBe(hash({}));
@@ -445,7 +443,7 @@ it('normalizes default Model command timing without dropping layer policy resets
   }
 });
 
-it('preserves absent Audio Asset loop metadata and hashes explicit markers', () => {
+nativeIt('preserves absent Audio Asset loop metadata and hashes explicit markers', () => {
   const baseline = parseCompiledProjectWire(minimalGolden);
   const audio = { id: 'theme', kind: 'audio', path: 'assets/audio/theme.ogg', aliases: [] };
   const projectWith = (asset: unknown) =>
@@ -461,8 +459,8 @@ it('preserves absent Audio Asset loop metadata and hashes explicit markers', () 
     audioLoop: { startMs: 125, endMs: 1500 },
   });
   // The native compiler projects these exact normalized wires to the same hashes.
-  expect(computeCompiledProjectSaveContract(plain)).toBe('sc2:6b1ba5dd4481208b48e97dededc444ef');
-  expect(computeCompiledProjectSaveContract(marked)).toBe('sc2:5bb32acbd5c6f9b5092de37be97d98c9');
+  expect(nativeSaveContract(plain)).toBe('sc2:6b1ba5dd4481208b48e97dededc444ef');
+  expect(nativeSaveContract(marked)).toBe('sc2:5bb32acbd5c6f9b5092de37be97d98c9');
   expect(() =>
     projectWith({ ...audio, kind: 'video', audioLoop: { startMs: 125, endMs: 1500 } }),
   ).toThrow();
@@ -542,51 +540,54 @@ it('round-trips optional Dialogue Voice startMs without permitting it on Sound E
   expect(compiledProjectWireSchema.safeParse(wire).success).toBe(false);
 });
 
-it('preserves default voice ducking timing identity and validates authored timing bounds', () => {
-  const baseline = parseCompiledProjectWire(minimalGolden);
-  const withTiming = (timing: Partial<Record<'attackMs' | 'releaseMs' | 'holdMs', number>>) => ({
-    ...baseline,
-    settings: {
-      ...baseline.settings,
-      audio: {
-        ...baseline.settings.audio,
-        voiceDucking: { ...baseline.settings.audio.voiceDucking, ...timing },
+nativeIt(
+  'preserves default voice ducking timing identity and validates authored timing bounds',
+  () => {
+    const baseline = parseCompiledProjectWire(minimalGolden);
+    const withTiming = (timing: Partial<Record<'attackMs' | 'releaseMs' | 'holdMs', number>>) => ({
+      ...baseline,
+      settings: {
+        ...baseline.settings,
+        audio: {
+          ...baseline.settings.audio,
+          voiceDucking: { ...baseline.settings.audio.voiceDucking, ...timing },
+        },
       },
-    },
-  });
-  expect(
-    computeCompiledProjectSaveContract(
-      parseCompiledProjectWire(
-        withTiming({
-          attackMs: 80,
-          holdMs: 100,
-          releaseMs: 350,
-        }),
+    });
+    expect(
+      nativeSaveContract(
+        parseCompiledProjectWire(
+          withTiming({
+            attackMs: 80,
+            holdMs: 100,
+            releaseMs: 350,
+          }),
+        ),
       ),
-    ),
-  ).toBe(computeCompiledProjectSaveContract(baseline));
-  expect(
-    computeCompiledProjectSaveContract(
-      parseCompiledProjectWire(
-        withTiming({
-          attackMs: 0,
-          holdMs: 0,
-          releaseMs: 10000,
-        }),
+    ).toBe(nativeSaveContract(baseline));
+    expect(
+      nativeSaveContract(
+        parseCompiledProjectWire(
+          withTiming({
+            attackMs: 0,
+            holdMs: 0,
+            releaseMs: 10000,
+          }),
+        ),
       ),
-    ),
-  ).not.toBe(computeCompiledProjectSaveContract(baseline));
-  for (const timing of [
-    { attackMs: -1 },
-    { holdMs: 5001 },
-    { releaseMs: 10001 },
-    { attackMs: 1.5 },
-  ]) {
-    expect(compiledProjectWireSchema.safeParse(withTiming(timing)).success).toBe(false);
-  }
-});
+    ).not.toBe(nativeSaveContract(baseline));
+    for (const timing of [
+      { attackMs: -1 },
+      { holdMs: 5001 },
+      { releaseMs: 10001 },
+      { attackMs: 1.5 },
+    ]) {
+      expect(compiledProjectWireSchema.safeParse(withTiming(timing)).success).toBe(false);
+    }
+  },
+);
 
-it('preserves the Save Contract when only rollback policy changes', () => {
+nativeIt('preserves the Save Contract when only rollback policy changes', () => {
   const baseline = parseCompiledProjectWire(minimalGolden);
   const rollback = { enabled: false, maxSteps: 20, allowAcrossChoices: false };
   const project = parseCompiledProjectWire({
@@ -594,9 +595,7 @@ it('preserves the Save Contract when only rollback policy changes', () => {
     settings: { ...baseline.settings, rollback },
   });
   expect(project.settings.rollback).toEqual(rollback);
-  expect(computeCompiledProjectSaveContract(project)).toBe(
-    computeCompiledProjectSaveContract(baseline),
-  );
+  expect(nativeSaveContract(project)).toBe(nativeSaveContract(baseline));
   expect(
     compiledProjectWireSchema.safeParse({
       ...project,
@@ -605,58 +604,57 @@ it('preserves the Save Contract when only rollback policy changes', () => {
   ).toBe(false);
 });
 
-it('normalizes layered Character kind and blink defaults but retains random ranges in sc2', () => {
-  const fixture = sceneGolden;
-  const character = fixture.definitions.characters[0]!;
-  const profile = character.profiles[0]!;
-  const withBlink = (options: Record<string, unknown>, kind?: string) =>
-    parseCompiledProjectWire({
-      ...fixture,
-      definitions: {
-        ...fixture.definitions,
-        characters: [
-          {
-            ...character,
-            profiles: [
-              {
-                ...profile,
-                ...(kind ? { kind } : {}),
-                animationClips: [
-                  {
-                    id: 'blink',
-                    clock: 'gameplay',
-                    frames: [{ durationMs: 100, layers: [{ layerId: 'body', visible: true }] }],
+nativeIt(
+  'normalizes layered Character kind and blink defaults but retains random ranges in sc2',
+  () => {
+    const fixture = sceneGolden;
+    const character = fixture.definitions.characters[0]!;
+    const profile = character.profiles[0]!;
+    const withBlink = (options: Record<string, unknown>, kind?: string) =>
+      parseCompiledProjectWire({
+        ...fixture,
+        definitions: {
+          ...fixture.definitions,
+          characters: [
+            {
+              ...character,
+              profiles: [
+                {
+                  ...profile,
+                  ...(kind ? { kind } : {}),
+                  animationClips: [
+                    {
+                      id: 'blink',
+                      clock: 'gameplay',
+                      frames: [{ durationMs: 100, layers: [{ layerId: 'body', visible: true }] }],
+                    },
+                  ],
+                  automaticAnimations: {
+                    blink: { clipId: 'blink', role: 'body', ...options },
+                    speaking: null,
                   },
-                ],
-                automaticAnimations: {
-                  blink: { clipId: 'blink', role: 'body', ...options },
-                  speaking: null,
                 },
-              },
-            ],
-          },
-        ],
-      },
-    });
-  const baseline = computeCompiledProjectSaveContract(withBlink({ intervalMs: 3000 }));
-  expect(
-    computeCompiledProjectSaveContract(
-      withBlink({ mode: 'interval', intervalMs: 3000 }, 'layered-2d'),
-    ),
-  ).toBe(baseline);
-  const random = { mode: 'random-range', minIntervalMs: 1000, maxIntervalMs: 3000 };
-  const randomHash = computeCompiledProjectSaveContract(withBlink(random));
-  expect(randomHash).not.toBe(baseline);
-  expect(computeCompiledProjectSaveContract(withBlink({ ...random, doubleBlinkChance: 0 }))).toBe(
-    randomHash,
-  );
-  expect(
-    computeCompiledProjectSaveContract(withBlink({ ...random, doubleBlinkChance: 0.25 })),
-  ).not.toBe(randomHash);
-  expect(() => withBlink({ ...random, maxIntervalMs: 500 })).toThrow();
-});
+              ],
+            },
+          ],
+        },
+      });
+    const baseline = nativeSaveContract(withBlink({ intervalMs: 3000 }));
+    expect(
+      nativeSaveContract(withBlink({ mode: 'interval', intervalMs: 3000 }, 'layered-2d')),
+    ).toBe(baseline);
+    const random = { mode: 'random-range', minIntervalMs: 1000, maxIntervalMs: 3000 };
+    const randomHash = nativeSaveContract(withBlink(random));
+    expect(randomHash).not.toBe(baseline);
+    expect(nativeSaveContract(withBlink({ ...random, doubleBlinkChance: 0 }))).toBe(randomHash);
+    expect(nativeSaveContract(withBlink({ ...random, doubleBlinkChance: 0.25 }))).not.toBe(
+      randomHash,
+    );
+    expect(() => withBlink({ ...random, maxIntervalMs: 500 })).toThrow();
+  },
+);
 
-it('retains model Character profile targets and normalizes sparse automatic defaults', () => {
+nativeIt('retains model Character profile targets and normalizes sparse automatic defaults', () => {
   const character = sceneGolden.definitions.characters[0]!;
   const model = {
     kind: 'model-3d',
@@ -686,19 +684,17 @@ it('retains model Character profile targets and normalizes sparse automatic defa
   const speaking = { morphWeights: { jaw: 1 } };
   const baseline = wire(blink, speaking);
   expect(baseline.definitions.characters[0]!.profiles.at(-1)).toMatchObject(model);
-  const hash = computeCompiledProjectSaveContract(baseline);
+  const hash = nativeSaveContract(baseline);
   expect(
-    computeCompiledProjectSaveContract(
+    nativeSaveContract(
       wire({ ...blink, mode: 'interval' }, { ...speaking, syncMode: 'auto', voiceThreshold: 0.04 }),
     ),
   ).toBe(hash);
-  expect(
-    computeCompiledProjectSaveContract(wire(blink, { ...speaking, syncMode: 'voice' })),
-  ).not.toBe(hash);
+  expect(nativeSaveContract(wire(blink, { ...speaking, syncMode: 'voice' }))).not.toBe(hash);
   expect(() => wire({ ...blink, clip: 'Blink' }, speaking)).toThrow();
 });
 
-it('normalizes default Model Character semantic-axis policies in sc2', () => {
+nativeIt('normalizes default Model Character semantic-axis policies in sc2', () => {
   const document = structuredClone(sceneGolden);
   const character = document.definitions.characters[0]!;
   const makeWire = (explicit: boolean, nondefault = false) =>
@@ -772,12 +768,12 @@ it('normalizes default Model Character semantic-axis policies in sc2', () => {
         ],
       },
     });
-  const hash = computeCompiledProjectSaveContract(makeWire(false));
-  expect(computeCompiledProjectSaveContract(makeWire(true))).toBe(hash);
-  expect(computeCompiledProjectSaveContract(makeWire(true, true))).not.toBe(hash);
+  const hash = nativeSaveContract(makeWire(false));
+  expect(nativeSaveContract(makeWire(true))).toBe(hash);
+  expect(nativeSaveContract(makeWire(true, true))).not.toBe(hash);
 });
 
-it('normalizes automatic speaking defaults but retains authored nondefaults in sc2', () => {
+nativeIt('normalizes automatic speaking defaults but retains authored nondefaults in sc2', () => {
   const fixture = sceneGolden;
   const profile = fixture.definitions.characters[0]!.profiles[0]!;
   const withSpeaking = (options: Record<string, unknown>) =>
@@ -808,17 +804,13 @@ it('normalizes automatic speaking defaults but retains authored nondefaults in s
         ],
       },
     });
-  const baseline = computeCompiledProjectSaveContract(withSpeaking({}));
+  const baseline = nativeSaveContract(withSpeaking({}));
   expect(baseline).toBe('sc2:45125e134c371ed112734043fdb402a5');
-  expect(
-    computeCompiledProjectSaveContract(withSpeaking({ syncMode: 'auto', voiceThreshold: 0.04 })),
-  ).toBe(baseline);
-  expect(computeCompiledProjectSaveContract(withSpeaking({ syncMode: 'voice' }))).not.toBe(
+  expect(nativeSaveContract(withSpeaking({ syncMode: 'auto', voiceThreshold: 0.04 }))).toBe(
     baseline,
   );
-  expect(computeCompiledProjectSaveContract(withSpeaking({ voiceThreshold: 0.1 }))).not.toBe(
-    baseline,
-  );
+  expect(nativeSaveContract(withSpeaking({ syncMode: 'voice' }))).not.toBe(baseline);
+  expect(nativeSaveContract(withSpeaking({ voiceThreshold: 0.1 }))).not.toBe(baseline);
   expect(() => withSpeaking({ voiceThreshold: 0.004 })).toThrow();
   const withTiming = (options: Record<string, unknown>) => {
     const wire = withSpeaking(options);
@@ -828,14 +820,14 @@ it('normalizes automatic speaking defaults but retains authored nondefaults in s
       speaker: { kind: 'character', id: 'hero' },
       speechSync: false,
     });
-    return computeCompiledProjectSaveContract(parseCompiledProjectWire(wire));
+    return nativeSaveContract(parseCompiledProjectWire(wire));
   };
   expect(withTiming({})).toBe('sc2:5924c560d1625df611312b70a7c329aa');
   expect(withTiming({ syncMode: 'auto', voiceThreshold: 0.04 })).toBe(withTiming({}));
   expect(withTiming({ syncMode: 'voice' })).toBe('sc2:6df3a394f2f00d6e8e5ae6c4ad2762c2');
 });
 
-it('keeps compiled profile declarations independent of the Save Contract', () => {
+nativeIt('keeps compiled profile declarations independent of the Save Contract', () => {
   const baseline = parseCompiledProjectWire(minimalGolden);
   const project = parseCompiledProjectWire({
     ...baseline,
@@ -847,9 +839,7 @@ it('keeps compiled profile declarations independent of the Save Contract', () =>
   });
   expect(project.profiles?.allowMultiple).toBe(false);
   expect(project.unlocks?.ending?.kind).toBe('ending');
-  expect(computeCompiledProjectSaveContract(project)).toBe(
-    computeCompiledProjectSaveContract(baseline),
-  );
+  expect(nativeSaveContract(project)).toBe(nativeSaveContract(baseline));
   expect(
     compiledProjectWireSchema.safeParse({
       ...project,
@@ -887,34 +877,35 @@ it('admits compiled inline Stages only through their exact Room-owned slot', () 
   }
 });
 
-it('admits and hashes a compiled Stage Controller without changing the neutral baseline', () => {
-  const baseline = parseCompiledProjectWire(representativeWireFixture());
-  const stage = { id: 'controller-stage', space: 'canvas-2d' as const, nodes: [{ id: 'root' }] };
-  const neutral = parseCompiledProjectWire({ ...baseline, stages: [stage] });
-  const controller = {
-    script: baseline.bootstrapModule,
-    fixedStepMs: 16,
-    inferredDependencies: { assets: [{ kind: 'asset' as const, id: 'sprite' }] },
-    requiresSpatial3D: true,
-    activityContract: { outcomes: { done: { payload: { type: 'integer' as const } } } },
-  };
-  const wire = { ...baseline, stages: [{ ...stage, nodes: [{ id: 'root', controller }] }] };
-  const admitted = parseCompiledProjectWire(wire);
-  expect(computeCompiledProjectSaveContract(admitted)).not.toBe(
-    computeCompiledProjectSaveContract(neutral),
-  );
-  expect(
-    computeCompiledProjectSaveContract(parseCompiledProjectWire({ ...baseline, stages: [stage] })),
-  ).toBe(computeCompiledProjectSaveContract(neutral));
-  expect(
-    compiledProjectWireSchema.safeParse({
-      ...wire,
-      compositions: [{ id: 'bad', nodes: [{ id: 'root', controller }] }],
-    }).success,
-  ).toBe(false);
-});
+nativeIt(
+  'admits and hashes a compiled Stage Controller without changing the neutral baseline',
+  () => {
+    const baseline = parseCompiledProjectWire(representativeWireFixture());
+    const stage = { id: 'controller-stage', space: 'canvas-2d' as const, nodes: [{ id: 'root' }] };
+    const neutral = parseCompiledProjectWire({ ...baseline, stages: [stage] });
+    const controller = {
+      script: baseline.bootstrapModule,
+      fixedStepMs: 16,
+      inferredDependencies: { assets: [{ kind: 'asset' as const, id: 'sprite' }] },
+      requiresSpatial3D: true,
+      activityContract: { outcomes: { done: { payload: { type: 'integer' as const } } } },
+    };
+    const wire = { ...baseline, stages: [{ ...stage, nodes: [{ id: 'root', controller }] }] };
+    const admitted = parseCompiledProjectWire(wire);
+    expect(nativeSaveContract(admitted)).not.toBe(nativeSaveContract(neutral));
+    expect(nativeSaveContract(parseCompiledProjectWire({ ...baseline, stages: [stage] }))).toBe(
+      nativeSaveContract(neutral),
+    );
+    expect(
+      compiledProjectWireSchema.safeParse({
+        ...wire,
+        compositions: [{ id: 'bad', nodes: [{ id: 'root', controller }] }],
+      }).success,
+    ).toBe(false);
+  },
+);
 
-it('isolates Room Archetype Stage ownership and hashes its mount configuration', () => {
+nativeIt('isolates Room Archetype Stage ownership and hashes its mount configuration', () => {
   const baseline = representativeWireFixture();
   const { id: _roomId, ...configuration } = baseline.definitions.rooms[0]!;
   const stageId = 'archetype:foyer:default';
@@ -927,8 +918,8 @@ it('isolates Room Archetype Stage ownership and hashes its mount configuration',
   };
   const admitted = parseCompiledProjectWire(project);
   expect(compiledProjectWireSchema.safeParse(project).success).toBe(true);
-  expect(computeCompiledProjectSaveContract(admitted)).not.toBe(
-    computeCompiledProjectSaveContract(
+  expect(nativeSaveContract(admitted)).not.toBe(
+    nativeSaveContract(
       parseCompiledProjectWire({
         ...project,
         stages: [],
@@ -946,35 +937,40 @@ it('isolates Room Archetype Stage ownership and hashes its mount configuration',
     expect(compiledProjectWireSchema.safeParse(invalid).success).toBe(false);
 });
 
-it('hashes Session Stage mounts without changing the contract of projects without them', () => {
-  const baseline = parseCompiledProjectWire({
-    ...representativeWireFixture(),
-    stages: [{ id: 'compass', space: 'canvas-2d', nodes: [] }],
-  });
-  const hash = computeCompiledProjectSaveContract(baseline);
-  expect(computeCompiledProjectSaveContract({ ...baseline, sessionStages: [] })).toBe(hash);
-  const mount = {
-    slotId: 'compass',
-    stage: { kind: 'stage' as const, id: 'compass' },
-    bounds: { x: 0.75, y: 0, width: 0.25, height: 0.25 },
-    order: 2,
-    admitsInput: false,
-  };
-  const mounted = parseCompiledProjectWire({ ...baseline, sessionStages: [mount] });
-  expect(computeCompiledProjectSaveContract(mounted)).not.toBe(hash);
-  for (const sessionStages of [
-    [mount, mount],
-    [{ ...mount, stage: { kind: 'stage', id: 'missing' } }],
-    [{ ...mount, bounds: { ...mount.bounds, width: 0.5 } }],
-    [{ ...mount, duringModalActivity: 'invalid' }],
-  ])
-    expect(compiledProjectWireSchema.safeParse({ ...baseline, sessionStages }).success).toBe(false);
-});
+nativeIt(
+  'hashes Session Stage mounts without changing the contract of projects without them',
+  () => {
+    const baseline = parseCompiledProjectWire({
+      ...representativeWireFixture(),
+      stages: [{ id: 'compass', space: 'canvas-2d', nodes: [] }],
+    });
+    const hash = nativeSaveContract(baseline);
+    expect(nativeSaveContract({ ...baseline, sessionStages: [] })).toBe(hash);
+    const mount = {
+      slotId: 'compass',
+      stage: { kind: 'stage' as const, id: 'compass' },
+      bounds: { x: 0.75, y: 0, width: 0.25, height: 0.25 },
+      order: 2,
+      admitsInput: false,
+    };
+    const mounted = parseCompiledProjectWire({ ...baseline, sessionStages: [mount] });
+    expect(nativeSaveContract(mounted)).not.toBe(hash);
+    for (const sessionStages of [
+      [mount, mount],
+      [{ ...mount, stage: { kind: 'stage', id: 'missing' } }],
+      [{ ...mount, bounds: { ...mount.bounds, width: 0.5 } }],
+      [{ ...mount, duringModalActivity: 'invalid' }],
+    ])
+      expect(compiledProjectWireSchema.safeParse({ ...baseline, sessionStages }).success).toBe(
+        false,
+      );
+  },
+);
 
-it('hashes authored motion tracks and omits empty motion collections', () => {
+nativeIt('hashes authored motion tracks and omits empty motion collections', () => {
   const baseline = parseCompiledProjectWire(representativeWireFixture());
-  const hash = computeCompiledProjectSaveContract(baseline);
-  expect(computeCompiledProjectSaveContract({ ...baseline, motionTracks: [] })).toBe(hash);
+  const hash = nativeSaveContract(baseline);
+  expect(nativeSaveContract({ ...baseline, motionTracks: [] })).toBe(hash);
   const track = {
     id: 'bob',
     durationMs: 1000,
@@ -991,7 +987,7 @@ it('hashes authored motion tracks and omits empty motion collections', () => {
     },
   };
   const project = parseCompiledProjectWire({ ...baseline, motionTracks: [track] });
-  expect(computeCompiledProjectSaveContract(project)).not.toBe(hash);
+  expect(nativeSaveContract(project)).not.toBe(hash);
   expect(
     compiledProjectWireSchema.safeParse({
       ...baseline,
@@ -999,12 +995,12 @@ it('hashes authored motion tracks and omits empty motion collections', () => {
     }).success,
   ).toBe(false);
   const stage = { id: 'stage', space: 'canvas-2d' as const, nodes: [{ id: 'body' }] };
-  expect(
-    computeCompiledProjectSaveContract({ ...baseline, stages: [{ ...stage, motionTracks: [] }] }),
-  ).toBe(computeCompiledProjectSaveContract({ ...baseline, stages: [stage] }));
+  expect(nativeSaveContract({ ...baseline, stages: [{ ...stage, motionTracks: [] }] })).toBe(
+    nativeSaveContract({ ...baseline, stages: [stage] }),
+  );
 });
 
-it('hashes pinned Drop Surface coverage and depth bytes, but not unrelated images', () => {
+nativeIt('hashes pinned Drop Surface coverage and depth bytes, but not unrelated images', () => {
   const fixture = representativeWireFixture();
   const image = fixture.resources.assets[0]!;
   const project = parseCompiledProjectWire({
@@ -1046,26 +1042,26 @@ it('hashes pinned Drop Surface coverage and depth bytes, but not unrelated image
     'images/depth.png': revision('2'),
     'images/foyer.png': revision('3'),
   };
-  const contract = computeCompiledProjectSaveContract(project, revisions);
+  const contract = nativeSaveContract(project, revisions);
   expect(
-    computeCompiledProjectSaveContract(project, {
+    nativeSaveContract(project, {
       ...revisions,
       'images/coverage.png': revision('4'),
     }),
   ).not.toBe(contract);
   expect(
-    computeCompiledProjectSaveContract(project, {
+    nativeSaveContract(project, {
       ...revisions,
       'images/depth.png': revision('4'),
     }),
   ).not.toBe(contract);
   expect(
-    computeCompiledProjectSaveContract(project, {
+    nativeSaveContract(project, {
       ...revisions,
       'images/foyer.png': revision('4'),
     }),
   ).toBe(contract);
-  expect(() => computeCompiledProjectSaveContract(project, {})).toThrow(/pinned source revision/);
+  expect(() => nativeSaveContract(project, {})).toThrow(/pinned source revision/);
 });
 
 it('accepts Stage Text in both spaces and rejects dynamic script sources and invalid reveal', () => {
@@ -1101,14 +1097,14 @@ it('accepts Stage Text in both spaces and rejects dynamic script sources and inv
   ).toBe(false);
 });
 
-it('hashes non-empty Composition contracts and omits empty contracts', () => {
+nativeIt('hashes non-empty Composition contracts and omits empty contracts', () => {
   const baseline = parseCompiledProjectWire({
     ...representativeWireFixture(),
     compositions: [{ id: 'component', nodes: [{ id: 'body' }] }],
   });
-  const hash = computeCompiledProjectSaveContract(baseline);
+  const hash = nativeSaveContract(baseline);
   expect(
-    computeCompiledProjectSaveContract(
+    nativeSaveContract(
       parseCompiledProjectWire({
         ...baseline,
         compositions: [{ ...baseline.compositions![0], inputs: {}, signals: {} }],
@@ -1116,7 +1112,7 @@ it('hashes non-empty Composition contracts and omits empty contracts', () => {
     ),
   ).toBe(hash);
   expect(
-    computeCompiledProjectSaveContract(
+    nativeSaveContract(
       parseCompiledProjectWire({
         ...baseline,
         compositions: [
@@ -1152,7 +1148,7 @@ it('limits compiled Material integers to the exactly representable Shader range'
   ).toBe(false);
 });
 
-it('hashes Text Style domain membership but not ordering', () => {
+nativeIt('hashes Text Style domain membership but not ordering', () => {
   const withDomain = (allowedStyles: string[]) =>
     parseCompiledProjectWire({
       ...representativeWireFixture(),
@@ -1171,9 +1167,9 @@ it('hashes Text Style domain membership but not ordering', () => {
       ],
     });
   const baseline = withDomain(['normal', 'accent']);
-  const hash = computeCompiledProjectSaveContract(baseline);
-  expect(computeCompiledProjectSaveContract(withDomain(['accent', 'normal']))).toBe(hash);
-  expect(computeCompiledProjectSaveContract(withDomain(['normal']))).not.toBe(hash);
+  const hash = nativeSaveContract(baseline);
+  expect(nativeSaveContract(withDomain(['accent', 'normal']))).toBe(hash);
+  expect(nativeSaveContract(withDomain(['normal']))).not.toBe(hash);
 });
 
 function representativeWireFixture() {

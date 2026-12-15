@@ -135,6 +135,15 @@ bool contained_by_root(const std::filesystem::path& root, const std::filesystem:
     return !relative.is_absolute();
 }
 
+// MSVC can report file_type::not_found with a clear error_code, while
+// other standard libraries report no_such_file_or_directory. Only a proved
+// absence is optional; permission and other filesystem failures stay fatal.
+bool missing_path(const std::filesystem::file_status& status, const std::error_code& error)
+{
+    return error == std::errc::no_such_file_or_directory ||
+           (!error && status.type() == std::filesystem::file_type::not_found);
+}
+
 bool safe_relative(std::string_view value)
 {
     if (value.empty() || value.front() == '/' || value.front() == '\\')
@@ -364,10 +373,11 @@ bool discovery_matches(const std::filesystem::path& root, const Json& scopes,
         if (!contained_by_root(root, absolute_root))
             return false;
         std::error_code error;
-        if (!std::filesystem::exists(absolute_root, error))
+        const auto scope_status = std::filesystem::symlink_status(absolute_root, error);
+        if (missing_path(scope_status, error))
             continue;
-        if (error ||
-            std::filesystem::is_symlink(std::filesystem::symlink_status(absolute_root, error)))
+        if (error || !std::filesystem::is_directory(scope_status) ||
+            std::filesystem::is_symlink(scope_status))
             return false;
         for (std::filesystem::recursive_directory_iterator
                  iterator(absolute_root, std::filesystem::directory_options::none, error),
@@ -453,11 +463,10 @@ std::optional<std::set<std::string>> test_files(const std::filesystem::path& roo
         return std::nullopt;
     std::error_code error;
     const auto tests_status = std::filesystem::symlink_status(tests, error);
-    if (error) {
-        if (error == std::errc::no_such_file_or_directory)
-            return result;
+    if (missing_path(tests_status, error))
+        return result;
+    if (error)
         return std::nullopt;
-    }
     if (std::filesystem::is_symlink(tests_status) || !std::filesystem::is_directory(tests_status))
         return std::nullopt;
     for (std::filesystem::recursive_directory_iterator iterator(tests, {}, error), end;
@@ -498,16 +507,26 @@ Json probe(const Json& request)
         std::filesystem::is_symlink(project_status))
         return response("unusable", "project-manifest-unavailable");
 
-    const auto cache_root = root / ".noveltea" / "cache" / "runtime";
+    // The editor's last noncanonical platform profile is independent of
+    // the CLI's default runtime/test generation. Never replace that pointer.
+    const bool editor_platform = request.contains("editorPlatform") &&
+                                 request.at("editorPlatform").is_boolean() &&
+                                 request.at("editorPlatform").get<bool>();
+    const auto expected_generation = string_field(request, "expectedSourceGeneration");
+    if ((request.contains("editorPlatform") && !request.at("editorPlatform").is_boolean()) ||
+        (request.contains("expectedSourceGeneration") && !expected_generation) ||
+        (editor_platform && (!expected_generation || expected_generation->empty())))
+        return response("unusable", "probe-request-invalid");
+    const auto cache_root =
+        root / ".noveltea" / "cache" / (editor_platform ? "editor-platform-runtime" : "runtime");
     if (!contained_by_root(root, cache_root))
         return response("unusable", "cache-root-escapes-project");
     const auto current_path = cache_root / "current";
     const auto current_status = std::filesystem::symlink_status(current_path, error);
-    if (error) {
-        if (error == std::errc::no_such_file_or_directory)
-            return response("miss", "current-generation-missing");
+    if (missing_path(current_status, error))
+        return response("miss", "current-generation-missing");
+    if (error)
         return response("unusable", "current-generation-unreadable");
-    }
     if (std::filesystem::is_symlink(current_status) ||
         !std::filesystem::is_regular_file(current_status))
         return response("unusable", "current-generation-not-regular");
@@ -541,10 +560,13 @@ Json probe(const Json& request)
     const auto manifest_variant = string_field(manifest, "variant");
     const auto compiler_identity = string_field(manifest, "compilerIdentity");
     if (!manifest_schema || *manifest_schema != kCacheSchema || !manifest_variant ||
-        *manifest_variant != "canonical-runtime" || !compiler_identity)
+        *manifest_variant != (editor_platform ? "editor-platform-runtime" : "canonical-runtime") ||
+        !compiler_identity)
         return response("unusable", "manifest-invalid");
     if (*compiler_identity != request["compilerIdentity"].get<std::string>())
         return response("stale", "compiler-identity-changed");
+    if (expected_generation && string_field(manifest, "sourceGeneration") != expected_generation)
+        return response("stale", "source-generation-changed");
 
     if (!manifest.contains("projectWorkspace") || !manifest["projectWorkspace"].is_object() ||
         !manifest.contains("compiledProject") || !manifest["compiledProject"].is_object())
@@ -701,7 +723,7 @@ bool authoring_workspace_settled(const std::filesystem::path& root)
     const auto transactions = root / ".noveltea/transactions";
     std::error_code error;
     const auto status = std::filesystem::symlink_status(transactions, error);
-    if (error == std::errc::no_such_file_or_directory)
+    if (missing_path(status, error))
         return true;
     if (error || !std::filesystem::is_directory(status))
         return false;
@@ -955,6 +977,10 @@ bool pinned_package_inputs_current(const std::filesystem::path& root, const Json
     if (!artifact.contains("packageOptions") || !artifact["packageOptions"].is_object() ||
         !artifact["packageOptions"].contains("fileEntries") || !artifact.contains("fileEntries"))
         return false;
+    std::error_code canonical_error;
+    const auto canonical_root = std::filesystem::canonical(root, canonical_error);
+    if (canonical_error)
+        return false;
     const auto check = [&](const Json& entries) {
         if (!entries.is_array())
             return false;
@@ -971,11 +997,38 @@ bool pinned_package_inputs_current(const std::filesystem::path& root, const Json
             const auto path = filesystem_path_from_utf8(entry["source"].get<std::string>());
             if (!path.is_absolute() || !contained_by_root(root, path))
                 return false;
-            const auto relative = path.lexically_relative(root);
-            if (!safe_relative(filesystem_path_to_utf8(relative)))
-                return false;
+            auto relative = path.lexically_relative(root);
             auto cursor = root;
             std::error_code error;
+            if (!safe_relative(filesystem_path_to_utf8(relative))) {
+                // Physical preparation uses the canonical Project root for
+                // generated files. The CLI may still hold the original 8.3
+                // spelling of the same Windows Project (or a macOS /tmp alias).
+                cursor = canonical_root;
+                relative = path.lexically_relative(canonical_root);
+            }
+#if defined(_WIN32)
+            if (!safe_relative(filesystem_path_to_utf8(relative))) {
+                // A different case or short-name spelling can also appear in
+                // the retained source itself. Prove no links before resolving
+                // it, then repeat the ordinary confined component checks.
+                for (auto ancestor = path;;) {
+                    const auto status = std::filesystem::symlink_status(ancestor, error);
+                    if (error || std::filesystem::is_symlink(status))
+                        return false;
+                    const auto parent = ancestor.parent_path();
+                    if (parent.empty() || parent == ancestor)
+                        break;
+                    ancestor = parent;
+                }
+                const auto canonical_source = std::filesystem::canonical(path, error);
+                if (error)
+                    return false;
+                relative = canonical_source.lexically_relative(canonical_root);
+            }
+#endif
+            if (!safe_relative(filesystem_path_to_utf8(relative)))
+                return false;
             for (const auto& component : relative) {
                 cursor /= component;
                 if (std::filesystem::is_symlink(std::filesystem::symlink_status(cursor, error)) ||
@@ -1166,10 +1219,20 @@ Json publish_runtime(const Json& request)
     };
     const auto root_text = string_field(request, "projectRoot");
     const auto identity = string_field(request, "compilerIdentity");
+    const auto expected_generation = string_field(request, "expectedSourceGeneration");
+    const bool editor_platform = request.contains("editorPlatform") &&
+                                 request.at("editorPlatform").is_boolean() &&
+                                 request.at("editorPlatform").get<bool>();
+    const auto artifact_generation = string_field(request, "artifactSourceGeneration");
     if (!root_text || !identity || identity->empty() || !request.contains("artifact") ||
         !request.contains("catalog") || !request.contains("runtimeInputPaths") ||
         !request.contains("testInputPaths") || !request.contains("authoringDiagnostics") ||
         !request.contains("expectedRuntimeInputs") || !request.contains("expectedTestInputs"))
+        return fail("publication-request-invalid");
+    if ((request.contains("editorPlatform") && !request.at("editorPlatform").is_boolean()) ||
+        (request.contains("artifactSourceGeneration") &&
+         (!artifact_generation || artifact_generation != expected_generation)) ||
+        (editor_platform && (!artifact_generation || artifact_generation->empty())))
         return fail("publication-request-invalid");
     if (request.contains("cancelled") && !request["cancelled"].is_boolean())
         return fail("publication-request-invalid");
@@ -1239,7 +1302,8 @@ Json publish_runtime(const Json& request)
     if (!discovery_matches(root, scopes, runtime_paths) || test_files(root) != test_paths)
         return fail("discovery-inputs-changed");
 
-    const auto cache_root = root / ".noveltea/cache/runtime";
+    const auto cache_root =
+        root / ".noveltea/cache" / (editor_platform ? "editor-platform-runtime" : "runtime");
     const auto generations = cache_root / "generations";
     if (!contained_by_root(root, generations))
         return fail("cache-root-escapes-project");
@@ -1258,16 +1322,14 @@ Json publish_runtime(const Json& request)
     const auto current_path = cache_root / "current";
     std::string old_pointer;
     const auto old_status = std::filesystem::symlink_status(current_path, error);
-    if (!error) {
-        if (std::filesystem::is_symlink(old_status) ||
+    if (!missing_path(old_status, error)) {
+        if (error || std::filesystem::is_symlink(old_status) ||
             !std::filesystem::is_regular_file(old_status))
             return fail("cache-pointer-unsafe");
         const auto content = read_text(current_path);
         if (!content)
             return fail("cache-pointer-unreadable");
         old_pointer = *content;
-    } else if (error != std::errc::no_such_file_or_directory) {
-        return fail("cache-pointer-unreadable");
     }
     const auto generation = new_generation_id();
     const auto directory = generations / generation;
@@ -1282,9 +1344,9 @@ Json publish_runtime(const Json& request)
     };
     const auto artifact_text = artifact.dump() + "\n";
     const auto catalog_text = catalog.dump() + "\n";
-    const Json manifest{
+    Json manifest{
         {"schema", kCacheSchema},
-        {"variant", "canonical-runtime"},
+        {"variant", editor_platform ? "editor-platform-runtime" : "canonical-runtime"},
         {"compilerIdentity", *identity},
         {"projectWorkspace", {{"schema", kWorkspaceSchema}, {"formatVersion", kWorkspaceVersion}}},
         {"compiledProject",
@@ -1299,6 +1361,10 @@ Json publish_runtime(const Json& request)
          {{"inputs", *test_inputs},
           {"catalogFile", "tests.json"},
           {"catalogSha256", sha256_prefixed(catalog_text)}}}};
+    // Only a producer of newly prepared gameplay may bind this evidence.
+    // Refreshing a Test catalog must not relabel an older gameplay artifact.
+    if (artifact_generation)
+        manifest["sourceGeneration"] = *artifact_generation;
     if (!write_durable_file(directory / "artifact.json", artifact_text) ||
         !write_durable_file(directory / "tests.json", catalog_text) ||
         !write_durable_file(directory / "manifest.json", manifest.dump() + "\n") ||
@@ -1341,6 +1407,18 @@ Json publish_runtime(const Json& request)
     }
     published = true;
     (void)flush_directory(cache_root);
+    if (editor_platform) {
+        // The private slot retains one successful generation, not a growing
+        // cache per profile. A concurrent read of a retired generation may
+        // miss and prepare again; it can never accept partial evidence.
+        for (std::filesystem::directory_iterator it(generations, error), end; !error && it != end;
+             it.increment(error)) {
+            if (it->path() == directory || !is_uuid(filesystem_path_to_utf8(it->path().filename())))
+                continue;
+            std::error_code ignored;
+            std::filesystem::remove_all(it->path(), ignored);
+        }
+    }
     return Json{{"ok", true}, {"published", true}, {"generation", generation}};
 }
 

@@ -119,6 +119,7 @@ private:
         std::vector<core::compiled::CharacterGestureCue> cues;
         std::vector<core::CharacterGestureCueId> emitted;
         std::optional<core::ModelGesturePlayback> model = std::nullopt;
+        std::optional<core::PresentationOwner> audio_owner = std::nullopt;
     };
     struct MaterialBlend {
         std::vector<StageSpriteKey> sprites;

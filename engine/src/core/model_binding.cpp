@@ -64,27 +64,31 @@ ModelBindingResult finish(const IndexResult& index, ModelBindingKind kind,
 
 ModelBindingResult resolve_morph(const ModelBindingSource& source,
                                  const ModelMorphSelector& selector,
-                                 const std::set<std::uint32_t>& meshes)
+                                 const std::set<std::uint32_t>& nodes)
 {
     const auto fail = [](ModelBindingError error) { return ModelBindingResult::failure(error); };
     ResolvedModelBinding result{ModelBindingKind::Morph, 0, {}};
     if (selector.ordinal) {
         if (!selector.name.empty() || selector.mesh.has_value() == selector.node.has_value())
             return fail(ModelBindingError::InvalidOccurrence);
-        auto mesh = selector.mesh;
-        if (selector.node) {
-            if (*selector.node >= source.nodes.size())
+        for (const auto node : nodes) {
+            const auto mesh = source.nodes[node].mesh;
+            if (!mesh || (selector.node && *selector.node != node) ||
+                (selector.mesh && *selector.mesh != *mesh))
+                continue;
+            if (*mesh >= source.morph_targets.size() ||
+                *selector.ordinal >= source.morph_targets[*mesh].size())
                 return fail(ModelBindingError::Missing);
-            mesh = source.nodes[*selector.node].mesh;
+            result.morph_targets.push_back({node, *selector.ordinal});
         }
-        if (!mesh || !meshes.contains(*mesh) || *mesh >= source.morph_targets.size() ||
-            *selector.ordinal >= source.morph_targets[*mesh].size())
-            return fail(ModelBindingError::Missing);
-        result.morph_targets.push_back({*mesh, *selector.ordinal});
     } else {
         if (selector.name.empty() || selector.mesh || selector.node)
             return fail(ModelBindingError::InvalidOccurrence);
-        for (const auto mesh : meshes) {
+        for (const auto node : nodes) {
+            const auto selected_mesh = source.nodes[node].mesh;
+            if (!selected_mesh)
+                continue;
+            const auto mesh = *selected_mesh;
             if (mesh >= source.morph_targets.size())
                 return fail(ModelBindingError::Missing);
             const auto& targets = source.morph_targets[mesh];
@@ -97,7 +101,7 @@ ModelBindingResult resolve_morph(const ModelBindingSource& source,
                 match = i;
             }
             if (match)
-                result.morph_targets.push_back({mesh, *match});
+                result.morph_targets.push_back({node, *match});
         }
     }
     if (result.morph_targets.empty())
@@ -165,10 +169,10 @@ ModelBindingResult resolve_model_binding(const ModelBindingSource& source,
             select_all(clip->clip, source.clips.size(), [&](auto i) { return source.clips[i]; }),
             ModelBindingKind::Clip);
     if (const auto* morph = std::get_if<ModelMorphSelector>(&binding.selector)) {
-        std::set<std::uint32_t> meshes;
-        for (std::uint32_t i = 0; i < source.morph_targets.size(); ++i)
-            meshes.insert(i);
-        return resolve_morph(source, *morph, meshes);
+        std::set<std::uint32_t> nodes;
+        for (std::uint32_t i = 0; i < source.nodes.size(); ++i)
+            nodes.insert(i);
+        return resolve_morph(source, *morph, nodes);
     }
     const auto& material = std::get<ModelMaterialSelector>(binding.selector);
     const auto index = select_all(material.material, source.materials.size(),
@@ -259,12 +263,11 @@ ModelBindingResult resolve_model_morph_name(const ModelBindingSource& source,
                                             std::span<const std::uint32_t> selected_nodes,
                                             std::string_view key_or_name)
 {
-    std::set<std::uint32_t> meshes;
+    std::set<std::uint32_t> nodes;
     for (const auto node : selected_nodes) {
         if (node >= source.nodes.size())
             return ModelBindingResult::failure(ModelBindingError::Missing);
-        if (source.nodes[node].mesh)
-            meshes.insert(*source.nodes[node].mesh);
+        nodes.insert(node);
     }
     const ModelBinding* matched = nullptr;
     for (const auto& binding : bindings)
@@ -274,7 +277,7 @@ ModelBindingResult resolve_model_morph_name(const ModelBindingSource& source,
             matched = &binding;
         }
     if (!matched)
-        return resolve_morph(source, ModelMorphSelector{std::string(key_or_name)}, meshes);
+        return resolve_morph(source, ModelMorphSelector{std::string(key_or_name)}, nodes);
     const auto* morph = std::get_if<ModelMorphSelector>(&matched->selector);
     if (!morph)
         return ModelBindingResult::failure(ModelBindingError::WrongKind);
@@ -283,7 +286,7 @@ ModelBindingResult resolve_model_morph_name(const ModelBindingSource& source,
         return ModelBindingResult::failure(ModelBindingError::StaleRevision);
     if (morph->node && std::ranges::find(selected_nodes, *morph->node) == selected_nodes.end())
         return ModelBindingResult::failure(ModelBindingError::WrongScene);
-    return resolve_morph(source, *morph, meshes);
+    return resolve_morph(source, *morph, nodes);
 }
 
 Result<std::uint32_t, ModelBindingError>

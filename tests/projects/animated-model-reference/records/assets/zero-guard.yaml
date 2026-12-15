@@ -1,0 +1,11 @@
+id: zero-guard
+label: Singular weighted skin basis
+data:
+  kind: model
+  source: {type: project-file, path: assets/models/zero-guard.glb}
+  mimeType: model/gltf-binary
+  extension: .glb
+  imageMetadata: null
+  modelBindings:
+    - {bindingKey: left-material, kind: material, sourceMaterial: {name: Left}}
+    - {bindingKey: right-material, kind: material, sourceMaterial: {name: Right}}

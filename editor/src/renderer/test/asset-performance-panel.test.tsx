@@ -3,6 +3,7 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { AssetPerformancePanel } from '@/asset-profiler/AssetPerformancePanel';
 import { useAssetProfilerStore } from '@/asset-profiler/asset-profiler-store';
 import { useProjectStore } from '@/project/project-store';
+import { useCommandStore } from '@/commands/command-store';
 import { useWorkbenchStore } from '@/workbench/workbench-store';
 import {
   createAuthoringProject,
@@ -12,6 +13,30 @@ import { defaultRoomData } from '../../shared/project-schema/authoring-rooms';
 import type { AssetProfilerWireChange } from '../../shared/asset-profiler-protocol';
 import { assetProfilerEntry, assetProfilerFullPayload } from './fixtures/asset-profiler';
 import { admitNativeRendererCommandFixture } from '../test-support/native-acknowledged-command-fixture';
+import { installNativeValidationFixture } from '../test-support/native-validation-fixture';
+import type { NativeProjectValidationResponse } from '../../shared/editor-tooling';
+import type { FlowPredictionToolingProjection } from '../../shared/flow-prediction-tooling';
+
+function hallPrediction(): FlowPredictionToolingProjection {
+  return {
+    derived: true,
+    readOnly: true,
+    slices: [
+      {
+        index: 0,
+        point: { kind: 'room-lifecycle', room: { kind: 'room', id: 'hall' }, stage: 'after-enter' },
+        provenance: [],
+        frontier: 'normal',
+        opaque: true,
+        derived: true,
+        edges: [],
+        dependencyGroups: [],
+        dependencies: [],
+      },
+    ],
+    supplementalHints: [],
+  };
+}
 
 function telemetry(
   sequence: string,
@@ -103,7 +128,20 @@ describe('AssetPerformancePanel', () => {
     expect(screen.queryByText('Cold')).not.toBeInTheDocument();
   });
 
-  it('displays the exact live runtime prediction plan from profiler generations', () => {
+  it('keeps live prediction independent of asynchronous revision-fenced native static prediction', async () => {
+    const project = createAuthoringProject();
+    project.rooms.hall = { id: 'hall', label: 'Hall', data: defaultRoomData('Hall') };
+    project.entrypoint = { kind: 'room', id: 'hall' };
+    admitNativeRendererCommandFixture(project);
+    let finish!: (reply: Partial<NativeProjectValidationResponse>) => void;
+    const validate = vi.fn(
+      (..._args: Parameters<typeof window.noveltea.nativeProjectValidate>) =>
+        new Promise<Partial<NativeProjectValidationResponse>>((resolve) => {
+          finish = resolve;
+        }),
+    );
+    const priorValidate = window.noveltea.nativeProjectValidate;
+    installNativeValidationFixture(validate);
     const payload = assetProfilerFullPayload({ latestSequence: '2' });
     payload.retainedChanges = [
       {
@@ -182,6 +220,29 @@ describe('AssetPerformancePanel', () => {
       ),
     ).toBeInTheDocument();
 
+    try {
+      await waitFor(() => expect(validate).toHaveBeenCalled());
+      expect(screen.queryByText('room:hall:after-enter')).not.toBeInTheDocument();
+      if (!validate.mock.calls.at(-1)?.[5]) {
+        await act(async () => finish({}));
+        await waitFor(() => expect(validate.mock.calls.at(-1)?.[5]).toBe(true));
+      }
+      await act(async () => {
+        finish({ prediction: hallPrediction() });
+      });
+      expect(await screen.findByText('room:hall:after-enter')).toBeInTheDocument();
+      expect(screen.getByText('texture|project:/intro.png|0')).toBeInTheDocument();
+      act(() => useCommandStore.setState({ nativeWorkingRevision: null }));
+      expect(screen.queryByText('room:hall:after-enter')).not.toBeInTheDocument();
+      expect(screen.getByText('texture|project:/intro.png|0')).toBeInTheDocument();
+    } finally {
+      Object.defineProperty(window.noveltea, 'nativeProjectValidate', {
+        configurable: true,
+        writable: true,
+        value: priorValidate,
+      });
+    }
+
     act(() => {
       useAssetProfilerStore.getState().applyPayload({
         ...payload,
@@ -227,6 +288,11 @@ describe('AssetPerformancePanel', () => {
     project.entrypoint = { kind: 'room', id: 'hall' };
     admitNativeRendererCommandFixture(project);
 
+    const priorValidate = window.noveltea.nativeProjectValidate;
+    installNativeValidationFixture(async (...args) =>
+      args[5] ? { prediction: hallPrediction() } : {},
+    );
+
     const payload = assetProfilerFullPayload({ latestSequence: '1' });
     payload.retainedChanges = [
       {
@@ -256,7 +322,7 @@ describe('AssetPerformancePanel', () => {
 
     render(<AssetPerformancePanel />);
 
-    expect(screen.getByText('Opaque prediction misses')).toBeInTheDocument();
+    expect(await screen.findByText('Opaque prediction misses')).toBeInTheDocument();
     expect(screen.getByText('dynamic')).toBeInTheDocument();
     expect(screen.getByText(/Automatic → flow-execution/)).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Add prefetch hint here' }));
@@ -280,6 +346,11 @@ describe('AssetPerformancePanel', () => {
           stage: 'after-enter',
         },
       },
+    });
+    Object.defineProperty(window.noveltea, 'nativeProjectValidate', {
+      configurable: true,
+      writable: true,
+      value: priorValidate,
     });
   });
 

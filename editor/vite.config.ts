@@ -48,7 +48,6 @@ const domTestFiles = [
   'src/renderer/test/native-renderer-graph-runtime.test.ts',
   'src/renderer/test/native-semantic-graph-queries.test.ts',
   'src/renderer/test/package-export-workflow.test.ts',
-  'src/renderer/test/platform-staging-service.test.ts',
   'src/renderer/test/preferences-store.test.ts',
   'src/renderer/test/preview-locale.test.ts',
   'src/renderer/test/preview-protocol.test.ts',
@@ -419,18 +418,7 @@ export default defineConfig({
       plugins: [nativeProductionProvenance(editorRoot)],
       deps: {
         ...commonNodePack.deps,
-        onlyBundle: [
-          'chokidar',
-          'debug',
-          'ms',
-          'pe-library',
-          'readdirp',
-          'resedit',
-          'saxes',
-          'xmlchars',
-          'yaml',
-          'zod',
-        ],
+        onlyBundle: ['chokidar', 'debug', 'ms', 'readdirp', 'saxes', 'xmlchars', 'yaml', 'zod'],
       },
       entry: { main: 'src/main.ts' },
       format: 'cjs',
@@ -474,7 +462,7 @@ export default defineConfig({
       plugins: [nativeProductionProvenance(editorRoot)],
       deps: {
         ...commonNodePack.deps,
-        onlyBundle: ['zod', 'resedit', 'pe-library', 'saxes', 'xmlchars', 'yaml'],
+        onlyBundle: ['zod', 'saxes', 'xmlchars', 'yaml'],
       },
       entry: {
         noveltea: 'scripts/noveltea-native.ts',

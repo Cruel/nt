@@ -552,13 +552,14 @@ Primary editor files:
 ```text
 editor/src/shared/project-schema/authoring-assets.ts
 editor/src/shared/project-schema/authoring-asset-references.ts
-editor/src/shared/project-schema/authoring-validation.ts
+tools/project_authoring/semantic_graph.cpp
 editor/src/renderer/project/asset-operations.ts
 editor/src/renderer/editors/assets/AssetEditor.tsx
 editor/src/renderer/editors/assets/AssetPreview.tsx
 editor/src/renderer/editors/assets/asset-editor-utils.ts
 editor/src/renderer/commands/builtin-commands.ts
-editor/src/shared/runtime-artifact-preparation.ts
+tools/project_authoring/native_runtime_artifact.cpp
+tools/project_authoring/native_runtime_physical.cpp
 ```
 
 Primary engine files:

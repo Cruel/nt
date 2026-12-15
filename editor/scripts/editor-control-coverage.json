@@ -55,7 +55,7 @@
       "evidence": "src/renderer/test/asset-editor.test.tsx, src/renderer/test/model-asset-inspector.test.tsx, src/renderer/test/model-stage-import-dialog.test.tsx, src/renderer/test/native-command-store.test.ts"
     },
     "characters": {
-      "disposition": "native record fields; semantic inventories and state",
+      "disposition": "native record fields; semantic inventories and state; Model profile, Pose, Expression, Appearance, Gesture, Idle and automatic animation owner-scoped edits; local selector and numeric drafts; disposable profile preview",
       "evidence": "src/renderer/test/character-editor.test.tsx"
     },
     "comfyui": {
@@ -228,14 +228,15 @@
     },
     "assets/ModelAssetInspector.tsx": {
       "onCancel": 1,
-      "onChange": 3,
-      "onClick": 9,
+      "onChange": 7,
+      "onClick": 10,
       "onCommit": 1,
       "onError": 3,
       "onFocusedDocumentApplied": 1,
       "onFocusedDocumentFailure": 1,
       "onLease": 1,
       "onPlayingChange": 1,
+      "onRemove": 1,
       "onValueChange": 3
     },
     "assets/ModelStageImportDialog.tsx": {
@@ -245,11 +246,16 @@
       "onValueChange": 1
     },
     "characters/CharacterEditor.tsx": {
-      "onChange": 31,
-      "onClick": 24,
+      "onChange": 45,
+      "onClick": 26,
       "onShowUsages": 1,
       "onTraitStateChange": 1,
       "onValueChange": 18
+    },
+    "characters/ModelCharacterFields.tsx": {
+      "onBlur": 1,
+      "onChange": 62,
+      "onClick": 6
     },
     "comfyui/ComfyUiWorkflowsEditor.tsx": {
       "onChange": 2,
@@ -588,6 +594,11 @@
       "onChange": 23,
       "onClick": 6
     },
+    "stages/ModelPlaybackFields.tsx": {
+      "onBlur": 1,
+      "onChange": 11,
+      "onClick": 4
+    },
     "stages/StageControllerInspector.tsx": {
       "onChange": 2,
       "onCheckedChange": 5,
@@ -598,6 +609,7 @@
     },
     "stages/StageEditor.tsx": {
       "onAudition": 1,
+      "onAuditionLayers": 1,
       "onChange": 7,
       "onClick": 15,
       "onCommit": 3,
@@ -618,9 +630,10 @@
       "onValueChange": 2
     },
     "stages/StageModelInspector.tsx": {
-      "onBlur": 3,
-      "onChange": 21,
-      "onClick": 6
+      "onBlur": 2,
+      "onChange": 23,
+      "onClick": 6,
+      "onRemove": 2
     },
     "stages/StageOwnershipPanel.tsx": {
       "onChange": 1,

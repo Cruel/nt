@@ -3,6 +3,7 @@
 #include "native_cli_platform_stage.hpp"
 #include "native_cli_comfyui.hpp"
 #include "native_compiled_project.hpp"
+#include "native_runtime_artifact.hpp"
 
 #include <noveltea/core/compiled_project_codec.hpp>
 
@@ -1421,6 +1422,14 @@ PlatformCliResult export_preflight(const std::vector<std::string>& command, cons
                                    const PlatformExportTools& export_tools)
 {
     const auto options = parse_export_options(command);
+    const auto cancelled = [&] { return export_tools.cancelled && export_tools.cancelled(); };
+    const auto cancellation_result = [&] {
+        auto outcome = fail("export-cancelled", "/output", "Platform export was cancelled.", 130);
+        outcome.envelope["cancelled"] = true;
+        return outcome;
+    };
+    if (cancelled())
+        return cancellation_result();
     if (export_tools.progress)
         export_tools.progress("validating", "Validating project and export profile");
     if (root.empty())
@@ -1488,7 +1497,14 @@ PlatformCliResult export_preflight(const std::vector<std::string>& command, cons
     } catch (const std::exception& error) {
         return fail("platform.local_state_invalid", "/.noveltea/editor/state.json", error.what());
     }
-    const auto application_id = app.at("applicationId").get<std::string>();
+    const auto android_id =
+        profile->value("target", "") == "android"
+            ? app.value("android", Json::object()).value("applicationId", Json())
+            : Json();
+    const auto application_id =
+        android_id.is_string() && !android_id.get_ref<const std::string&>().empty()
+            ? android_id.get<std::string>()
+            : app.at("applicationId").get<std::string>();
     const auto save_namespace = app.at("saveNamespace").get<std::string>();
     if (local_identity.state.contains("lastSuccessfulPlatformExportIdentity")) {
         const auto& prior = local_identity.state.at("lastSuccessfulPlatformExportIdentity");
@@ -1523,16 +1539,27 @@ PlatformCliResult export_preflight(const std::vector<std::string>& command, cons
         !project.value("compositions", Json::object()).empty() ||
         !project.value("motion-tracks", Json::object()).empty()) {
         try {
-            const auto wire = compile_native_compiled_project(
-                project, nullptr,
-                pinned_controller_source_reader(root, admitted.at("sourceRevisions")),
-                pinned_model_attachment_lowerer(project, root, admitted.at("sourceRevisions")));
+            const auto wire =
+                export_tools.editor_feature_wire
+                    ? export_tools.editor_feature_wire(
+                          admitted,
+                          platform_runtime_profile(admitted.at("profile"), *profile,
+                                                   options.include_unused_assets,
+                                                   options.include_shader_sources),
+                          options.check)
+                    : Json(compile_native_compiled_project(
+                          project, nullptr,
+                          pinned_controller_source_reader(root, admitted.at("sourceRevisions")),
+                          pinned_model_attachment_lowerer(project, root,
+                                                          admitted.at("sourceRevisions"))));
             auto compiled = noveltea::core::decode_compiled_project(wire, "platform-export");
             if (!compiled)
                 return fail("native.runtime.compiled", "/export/runtime",
                             "Cannot admit compiled Stage requirements.", 6);
             required_features = compiled.value_if()->required_features();
         } catch (const std::exception& error) {
+            if (cancelled())
+                return cancellation_result();
             return fail("native.runtime.compiled", "/export/runtime", error.what(), 6);
         }
     }
@@ -1703,21 +1730,18 @@ PlatformCliResult export_preflight(const std::vector<std::string>& command, cons
         if (!export_tools.check_runtime)
             return fail("CLI_INTERNAL", "/", "Native preflight runtime validation unavailable.",
                         70);
-        Json native_profile = admitted.at("profile");
-        native_profile["shaderVariants"] = Json::array(
-            {profile->value("target", "") == "web" || profile->value("target", "") == "android"
-                 ? "essl-300"
-             : profile->value("target", "") == "macos" ? "metal"
-                                                       : "glsl-330"});
-        native_profile["localization"] = profile->at("localization");
-        native_profile["excludeUnusedAssets"] =
-            options.include_unused_assets ? false : profile->value("excludeUnusedAssets", true);
-        native_profile["includeShaderSources"] =
-            options.include_shader_sources || profile->value("includeShaderSources", false);
-        native_profile["stripShaderSources"] =
-            !native_profile.at("includeShaderSources").get<bool>();
+        const auto native_profile =
+            platform_runtime_profile(admitted.at("profile"), *profile,
+                                     options.include_unused_assets, options.include_shader_sources);
         const auto checked = export_tools.check_runtime(admitted, native_profile);
-        if (!source_proof().value("ok", false))
+        if (cancelled())
+            return cancellation_result();
+        const bool current =
+            (!export_tools.editor_source_current || export_tools.editor_source_current()) &&
+            source_proof().value("ok", false);
+        if (cancelled())
+            return cancellation_result();
+        if (!current)
             return fail("WORKSPACE_REVISION_CONFLICT", "/output",
                         "Project changed during read-only platform preflight.", 5);
         if (!checked.value("ok", false)) {
@@ -1754,8 +1778,13 @@ PlatformCliResult export_preflight(const std::vector<std::string>& command, cons
             admitted, *profile, resolved->descriptor,
             template_root(fields(*resolved).at("id").get<std::string>()), icon_source, output,
             options.force, options.allow_localization_warnings, options.include_unused_assets,
-            options.include_shader_sources, settings, *publication_lock, export_tools,
-            [&]() { return source_proof().value("ok", false); });
+            options.include_shader_sources, settings, *publication_lock, export_tools, [&]() {
+                return (!export_tools.editor_source_current ||
+                        export_tools.editor_source_current()) &&
+                       source_proof().value("ok", false);
+            });
+        if (!published.envelope.value("success", false) && cancelled())
+            return cancellation_result();
         if (published.envelope.value("success", false)) {
             try {
                 if (!record_export_identity(root, local_identity, application_id, save_namespace))

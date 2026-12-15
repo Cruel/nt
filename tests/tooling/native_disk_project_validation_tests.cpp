@@ -1029,6 +1029,11 @@ TEST_CASE("localization projections reuse unchanged records and refresh changed 
     REQUIRE(session != nullptr);
     REQUIRE(session->validate_project().valid);
     const Json request{{"locale", "fr"}};
+    // Font-coverage mode must use a distinct per-record cache key so it never
+    // poisons subsequent full localization views on the same session.
+    const auto font_only = native_project_localization_view(
+        {{"locale", "fr"}, {"forFontCoverage", true}}, *session, true);
+    REQUIRE(font_only.value("ok", false));
     const auto initial = native_project_localization_view(request, *session, true);
     REQUIRE(initial.value("ok", false));
     REQUIRE(native_project_localization_view(request, *session, true) == initial);
@@ -1134,4 +1139,175 @@ TEST_CASE("complete Project assembly reuses unchanged contributors across an ext
     const auto rebuilt = prepare(*fresh);
     REQUIRE(rebuilt.accepted);
     REQUIRE(Json::parse(rebuilt.complete_project_json) == parsed);
+}
+
+TEST_CASE("saved validation stage ledger reader scans header/stages and rejects corruption",
+          "[native-disk-validation]")
+{
+    Copy project(kMinimalProject);
+    const auto initial =
+        disk_validate(project.root, "project-validate",
+                      {{"includeFontCoverageInputs", true}, {"compactValidationResponse", true}});
+    REQUIRE(initial.value("ok", false));
+    REQUIRE(initial.value("valid", false));
+    REQUIRE(disk_validate(project.root, "release").value("ok", false));
+
+    const auto cache_path = project.root / ".noveltea/cache/authoring/native-clean-current.json";
+    REQUIRE(std::filesystem::is_regular_file(cache_path));
+    const auto original = read(cache_path);
+
+    const auto loaded = noveltea::authoring::read_saved_validation_stage_ledger(project.root);
+    REQUIRE(loaded.has_value());
+    const auto parsed_stages = Json::parse(*loaded);
+    REQUIRE(parsed_stages.is_object());
+    REQUIRE(parsed_stages.contains("fonts"));
+    REQUIRE(parsed_stages.contains("shaders"));
+    REQUIRE(parsed_stages.at("projection").contains("fontCoverageKeys"));
+    REQUIRE_FALSE(parsed_stages.at("projection").contains("fontCoverageInputs"));
+
+    // Pretty-printed but semantically intact JSON still validates via fallback.
+    auto parsed_full = Json::parse(original);
+    write(cache_path, parsed_full.dump(2) + "\n");
+    const auto pretty_loaded =
+        noveltea::authoring::read_saved_validation_stage_ledger(project.root);
+    REQUIRE(pretty_loaded.has_value());
+    REQUIRE(Json::parse(*pretty_loaded) == parsed_stages);
+
+    // Corrupted stageRevision is rejected.
+    auto bad_stage_rev = parsed_full;
+    bad_stage_rev["stageRevision"] = "xxh3-128:00000000000000000000000000000000";
+    write(cache_path, bad_stage_rev.dump() + "\n");
+    REQUIRE_FALSE(
+        noveltea::authoring::read_saved_validation_stage_ledger(project.root).has_value());
+
+    // Wrong projectRoot is rejected.
+    auto wrong_root = parsed_full;
+    wrong_root["projectRoot"] = project.root.parent_path().generic_string();
+    write(cache_path, wrong_root.dump() + "\n");
+    REQUIRE_FALSE(
+        noveltea::authoring::read_saved_validation_stage_ledger(project.root).has_value());
+
+    // Extra top-level key is rejected.
+    auto extra_key = parsed_full;
+    extra_key["unexpected"] = true;
+    write(cache_path, extra_key.dump() + "\n");
+    REQUIRE_FALSE(
+        noveltea::authoring::read_saved_validation_stage_ledger(project.root).has_value());
+
+    // Corrupted JSON syntax inside skipped resident section is rejected.
+    auto bad_resident = original;
+    const auto pos = bad_resident.find("\"resident\":");
+    REQUIRE(pos != std::string::npos);
+    bad_resident.insert(pos + std::string("\"resident\":").size(), "{invalid");
+    write(cache_path, bad_resident);
+    REQUIRE_FALSE(
+        noveltea::authoring::read_saved_validation_stage_ledger(project.root).has_value());
+
+    // Truncated file is rejected.
+    write(cache_path, original.substr(0, original.size() / 2));
+    REQUIRE_FALSE(
+        noveltea::authoring::read_saved_validation_stage_ledger(project.root).has_value());
+
+    // Restoring original ledger works again.
+    write(cache_path, original);
+    REQUIRE(noveltea::authoring::read_saved_validation_stage_ledger(project.root).has_value());
+}
+
+TEST_CASE("working validation hydrates cold Stage 1 read-only and reuses equivalent Save",
+          "[native-disk-validation]")
+{
+    Copy project(kMinimalProject);
+    const auto initial =
+        disk_validate(project.root, "project-validate",
+                      {{"includeFontCoverageInputs", true}, {"compactValidationResponse", true}});
+    REQUIRE(initial.value("ok", false));
+    REQUIRE(initial.value("valid", false));
+    REQUIRE(disk_validate(project.root, "release").value("ok", false));
+
+    const auto cache_path = project.root / ".noveltea/cache/authoring/native-clean-current.json";
+    REQUIRE(std::filesystem::is_regular_file(cache_path));
+    const auto cache_before = read(cache_path);
+
+    // Cold editor session hydrates Stage 1 read-only from the saved ledger
+    // without acquiring the clean-cache writer lease or rewriting the cache.
+    std::string error;
+    auto editor = noveltea::authoring::ProjectSession::open_editor(project.root, error);
+    REQUIRE(editor != nullptr);
+    REQUIRE_FALSE(editor->owns_clean_cache_lease());
+    const auto cold = editor->validate_working_project();
+    REQUIRE(cold.valid);
+    REQUIRE_FALSE(cold.dirty);
+    REQUIRE(editor->validation_work().rechecked_records == 0);
+    REQUIRE(editor->validation_work().rechecked_contributions == 0);
+    REQUIRE(editor->validation_work().global_stage_executions == 0);
+    REQUIRE_FALSE(editor->owns_clean_cache_lease());
+    REQUIRE(read(cache_path) == cache_before);
+
+    // Edit an existing Room, validate while dirty, then save equivalently:
+    // Save must preserve the watcher epoch and reuse contributions + global stage.
+    const auto opened = editor->inspect_record("rooms/start");
+    REQUIRE(opened.accepted);
+    const auto patched = editor->patch(editor->working_revision(),
+                                       {{noveltea::authoring::RoomPatch::Operation::Replace,
+                                         "/rooms/start/label", "\"Saved Equiv Room\""}});
+    REQUIRE(patched.accepted);
+    const auto dirty = editor->validate_working_project();
+    REQUIRE(dirty.valid);
+    REQUIRE(dirty.dirty);
+    const auto epoch_before_save = editor->source_watch_epoch();
+    const auto saved = editor->save_owners(editor->working_revision(), {"rooms/start"}, false,
+                                           noveltea::authoring::TransactionDecision::KeepComments);
+    REQUIRE(saved.accepted);
+    const auto after_save = editor->validate_working_project();
+    REQUIRE(after_save.valid);
+    REQUIRE_FALSE(after_save.dirty);
+    REQUIRE(editor->source_watch_epoch() == epoch_before_save);
+    REQUIRE(editor->validation_work().rechecked_records == 0);
+    REQUIRE(editor->validation_work().rechecked_contributions == 0);
+    REQUIRE(editor->validation_work().global_stage_executions == 0);
+    REQUIRE(editor->validation_work().global_stage_reuses == 1);
+
+    // External disk edit while dirty must still report source.conflict.
+    const auto dirty_again = editor->patch(editor->working_revision(),
+                                           {{noveltea::authoring::RoomPatch::Operation::Replace,
+                                             "/rooms/start/label", "\"Local Dirty Room\""}});
+    REQUIRE(dirty_again.accepted);
+    const auto room_path = project.root / "records/rooms/start.yaml";
+    auto room_yaml = read(room_path);
+    const auto label_pos = room_yaml.find("Saved Equiv Room");
+    REQUIRE(label_pos != std::string::npos);
+    room_yaml.replace(label_pos, std::string("Saved Equiv Room").size(), "External Disk Room");
+    write(room_path, room_yaml);
+    const auto conflict = editor->validate_working_project();
+    REQUIRE_FALSE(conflict.valid);
+    bool saw_conflict = false;
+    for (const auto& diagnostic : conflict.diagnostics)
+        saw_conflict |= diagnostic.code == "source.conflict";
+    REQUIRE(saw_conflict);
+
+    // Cold working hydration must not mask external project.yaml drift even
+    // when an updated clean-cache ledger already matches the new disk bytes.
+    auto stale_editor = noveltea::authoring::ProjectSession::open_editor(project.root, error);
+    REQUIRE(stale_editor != nullptr);
+    stale_editor->enable_editor_source_observation();
+    const auto manifest_path = project.root / "project.yaml";
+    auto manifest_yaml = read(manifest_path);
+    const auto name_pos = manifest_yaml.find("name:");
+    REQUIRE(name_pos != std::string::npos);
+    const auto line_end = manifest_yaml.find('\n', name_pos);
+    REQUIRE(line_end != std::string::npos);
+    manifest_yaml.replace(name_pos, line_end - name_pos, "name: Drifted External Manifest");
+    write(manifest_path, manifest_yaml);
+    const auto republished =
+        disk_validate(project.root, "project-validate",
+                      {{"includeFontCoverageInputs", true}, {"compactValidationResponse", true}});
+    REQUIRE(republished.value("ok", false));
+    REQUIRE(republished.value("valid", false));
+    REQUIRE(disk_validate(project.root, "release").value("ok", false));
+    const auto drifted = stale_editor->validate_working_project();
+    REQUIRE_FALSE(drifted.valid);
+    bool saw_manifest_conflict = false;
+    for (const auto& diagnostic : drifted.diagnostics)
+        saw_manifest_conflict |= diagnostic.code == "source.conflict";
+    REQUIRE(saw_manifest_conflict);
 }

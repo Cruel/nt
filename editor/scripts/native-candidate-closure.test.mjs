@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import {
   readFileSync,
+  readdirSync,
   existsSync,
   statSync,
   mkdtempSync,
@@ -15,11 +16,12 @@ import { fileURLToPath } from 'node:url';
 
 const sourceRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../src');
 const candidates = [
+  'main.ts',
+  'preload.ts',
   'renderer/main.tsx',
-  'shared/authoring-compiler-lowering.ts',
   'shared/authoring-source-downstream.ts',
   'shared/authoring-native-lua-sources.ts',
-  'shared/runtime-artifact-preparation.ts',
+  'main/services/native-authoring-worker.ts',
   'main/services/native-authoring-runtime-preparation.ts',
   'main/services/native-runtime-tool-service.ts',
   'main/services/project-editor-metadata-service.ts',
@@ -36,6 +38,18 @@ const candidates = [
 
 const retired = [
   /(?:^|\/)authoring-compiler\.ts$/u,
+  /(?:^|\/)authoring-compiler-(?:dialogue-interaction-|scene-room-|shared-)?lowering\.ts$/u,
+  /(?:^|\/)authoring-(?:condition|lua-localization|rml-localization|message)-lowering\.ts$/u,
+  /(?:^|\/)export-localization-closure\.ts$/u,
+  /(?:^|\/)flow-prediction-index-compiler\.ts$/u,
+  /(?:^|\/)runtime-artifact-preparation\.ts$/u,
+  /(?:^|\/)(?:node-)?runtime-artifact-adapters\.ts$/u,
+  /(?:^|\/)runtime-distribution-notices\.ts$/u,
+  /(?:^|\/)runtime-(?:build-cache|test-catalog)\.ts$/u,
+  /(?:^|\/)test-playback-projection\.ts$/u,
+  /(?:^|\/)test-support\/legacy-platform-export\//u,
+  /(?:^|\/)android-artifact-inspection-service\.ts$/u,
+  /(?:^|\/)main\/services\/(?:opaque-video-preparation-service|transparent-video-tracer|animated-webp-alpha-encoder|alpha-ffmpeg-stream)\.ts$/u,
   /(?:^|\/)authoring-source-analysis\.ts$/u,
   /(?:^|\/)authoring-dependency-graph\.ts$/u,
   /(?:^|\/)authoring-validation\.ts$/u,
@@ -108,19 +122,20 @@ function provenance(root) {
 function forbiddenEdges(paths, rootDir) {
   return [...paths.entries()].flatMap(([file, chain]) => {
     const relative = path.relative(rootDir, file).replaceAll('\\', '/');
-    return retired.some((pattern) => pattern.test(relative))
+    return retired.some((pattern) => pattern.test(relative)) ||
+      relative.startsWith('test-support/media-qualification/')
       ? [chain.map((entry) => path.relative(rootDir, entry)).join(' -> ')]
       : [];
   });
 }
 
-void test('native candidate editor, CLI and runtime lowering contain no retired Project authority', () => {
+void test('native candidate editor and CLI contain no retired Project or compiler authority', () => {
   for (const root of candidates) {
     const chain = provenance(path.join(sourceRoot, root));
     // A pure lexical helper legitimately imports only one local utility.
     // Entrypoint closures must still traverse multiple implementation layers.
     const smallAdapter =
-      /(?:project-editor-metadata|native-(?:runtime-tool|desktop-project-import|editor-project-(?:open|create|handoff)|editor-observer-watch|project-copy))/u.test(
+      /(?:^preload\.ts$|project-editor-metadata|native-(?:runtime-tool|desktop-project-import|editor-project-(?:open|create|handoff)|editor-observer-watch|project-copy))/u.test(
         root,
       );
     assert.ok(
@@ -134,6 +149,26 @@ void test('native candidate editor, CLI and runtime lowering contain no retired 
     );
     assert.deepEqual(forbiddenEdges(chain, sourceRoot), [], root);
   }
+});
+
+void test('retired compiler and preparation implementations are physically absent', () => {
+  const deleted = retired;
+  const pending = [sourceRoot];
+  const forbidden = [];
+  while (pending.length > 0) {
+    const directory = pending.pop();
+    for (const entry of readdirSync(directory, { withFileTypes: true })) {
+      const file = path.join(directory, entry.name);
+      if (entry.isDirectory()) pending.push(file);
+      else if (entry.isFile()) {
+        const relative = path.relative(sourceRoot, file).replaceAll('\\', '/');
+        // This fail-closed guard is a retirement assertion, not an authority.
+        if (relative === 'shared/project-workspace/legacy-project-authority-guard.ts') continue;
+        if (deleted.some((pattern) => pattern.test(relative))) forbidden.push(relative);
+      }
+    }
+  }
+  assert.deepEqual(forbidden, []);
 });
 
 void test('provenance guard detects a retired authority behind an indirect adapter', () => {

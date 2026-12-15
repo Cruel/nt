@@ -228,7 +228,8 @@ editor/src/shared/project-schema/authoring-materials.ts
 editor/src/shared/project-schema/authoring-shaders.ts
 editor/src/shared/project-schema/shader-material-project.ts
 editor/src/shared/shader-compile-contract.ts
-editor/src/shared/runtime-artifact-preparation.ts
+tools/project_authoring/native_runtime_artifact.cpp
+tools/project_authoring/native_runtime_physical.cpp
 tools/editor_tool/shader_compiler.cpp
 tools/editor_tool/tooling_native.cpp
 engine/src/render/material_codec.cpp

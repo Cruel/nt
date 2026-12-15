@@ -1,4 +1,5 @@
 #include "native_runtime_media.hpp"
+#include "native_runtime_preparation_profile.hpp"
 #include "source_authority.hpp"
 #include "tooling_native_c.h"
 
@@ -73,19 +74,27 @@ using VideoError = MediaPreparationError;
 
 [[nodiscard]] std::string digest(std::string_view bytes)
 {
+    RuntimePreparationTimer timer(RuntimePreparationMetric::runtimeMediaShaMicros);
+    runtime_preparation_count(RuntimePreparationMetric::runtimeMediaShaBytes, bytes.size());
     return core::sha256_hex(std::as_bytes(std::span(bytes.data(), bytes.size())));
 }
 
 [[nodiscard]] std::string read(const fs::path& path, std::uintmax_t limit)
 {
-    if (!fs::is_regular_file(path) || fs::file_size(path) > limit)
+    RuntimePreparationTimer timer(RuntimePreparationMetric::runtimeMediaReadMicros);
+    if (!fs::is_regular_file(path))
+        throw VideoError("Video input/output is missing or exceeds the native media limit.");
+    const auto size = fs::file_size(path);
+    if (size > limit)
         throw VideoError("Video input/output is missing or exceeds the native media limit.");
     std::ifstream input(path, std::ios::binary);
     if (!input)
         throw VideoError("Cannot read video input/output.");
-    std::string bytes{std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>()};
-    if (input.bad())
+    std::string bytes(static_cast<std::size_t>(size), '\0');
+    if (!input.read(bytes.data(), static_cast<std::streamsize>(bytes.size())) ||
+        input.peek() != std::char_traits<char>::eof() || input.bad())
         throw VideoError("Could not finish reading video input/output.");
+    runtime_preparation_count(RuntimePreparationMetric::runtimeMediaReadBytes, bytes.size());
     return bytes;
 }
 
@@ -239,6 +248,8 @@ std::wstring quote(std::wstring_view input)
 [[nodiscard]] Output run_ffmpeg(const std::vector<std::string>& args, const fs::path& dir,
                                 const std::function<bool()>& cancelled, bool source_probe = false)
 {
+    RuntimePreparationTimer timer(RuntimePreparationMetric::runtimeMediaFfmpegMicros);
+    runtime_preparation_count(RuntimePreparationMetric::runtimeMediaFfmpegCalls);
     const auto out_path = dir / "ffmpeg.stdout";
     const auto err_path = dir / "ffmpeg.stderr";
     const auto binary = ffmpeg_binary();
@@ -664,9 +675,12 @@ struct ColorConversion {
     fs::create_directories(parent);
     const auto destination = parent / key;
     if (!cache_root.empty()) {
-        if (const auto cached = verified_video_cache(destination, key))
+        if (const auto cached = verified_video_cache(destination, key)) {
+            runtime_preparation_count(RuntimePreparationMetric::runtimeMediaCacheHits);
             return append_prepared_video(request, key, destination, *cached, artifact);
+        }
     }
+    runtime_preparation_count(RuntimePreparationMetric::runtimeMediaCacheMisses);
     fs::path stage;
     const auto nonce = std::chrono::steady_clock::now().time_since_epoch().count();
     bool created = false;

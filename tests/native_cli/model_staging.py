@@ -119,10 +119,28 @@ data:
                        for node in stage_doc["nodes"] if "model" in node]
         assert occurrences[0]["clips"][0]["clip"] == 0
         assert stage.read_text() == original
+        layered_request = {key: value for key, value in request.items() if key != "clip"}
+        layered_request["layers"] = [
+            {"layer": 2, "clip": "Slide", "fadeMs": 250, "mode": "additive",
+             "weight": 0.75, "clock": "ambient", "loopMode": "loop"}]
+        staged = invoke(stage_args, request=layered_request)
+        assert staged["ok"], staged
+        assert staged["document"]["data"]["previewInputs"] == {
+            "modelTarget": ["first"], "modelLayers": [{"layer": 2, "clip": 0, "fadeMs": 250}]}
+        model = next(node["model"] for stage_doc in staged["document"]["data"]["stages"]
+                     for node in stage_doc["nodes"] if "model" in node)
+        assert model["clips"] == [{"clip": 0, "layer": 2, "mode": "additive", "weight": 0.75,
+                                  "clock": "ambient", "loopMode": "loop"}]
+        assert stage.read_text() == original
+        assert not invoke(stage_args, request={**layered_request, "nodePath": ["camera"]})["ok"]
+        assert not invoke(stage_args, request={**layered_request, "clip": "Slide"})["ok"]
+        assert not invoke(stage_args, request={**layered_request, "layers": [
+            {**layered_request["layers"][0], "fadeMs": 10001}]})["ok"]
         assert not invoke(stage_args, request={**request, "sourceRevision": "sha256:" + "0" * 64})["ok"]
         stage.write_text(original.replace("scene: First", "scene: First, excludedClips: [Slide]"))
         denied = invoke(stage_args, request=request)
         assert not denied["ok"], denied
+        assert not invoke(stage_args, request=layered_request)["ok"]
         composition = project / "records/compositions/model-prop.yaml"
         composition.write_text(f"""id: model-prop
 label: Model Prop
@@ -137,8 +155,15 @@ data:
         occurrences = [node["model"] for comp_doc in composition_result["document"]["data"]["compositions"]
                        for node in comp_doc["nodes"] if "model" in node]
         assert occurrences[0]["clips"][0]["clip"] == 0
+        original_composition = composition.read_text()
+        composed = invoke(composition_args, request=layered_request)
+        assert composed["ok"], composed
+        assert composed["document"]["data"]["previewInputs"] == {
+            "modelTarget": ["first"], "modelLayers": [{"layer": 2, "clip": 0, "fadeMs": 250}]}
+        assert composition.read_text() == original_composition
         composition.write_text(composition.read_text().replace("scene: First", "scene: First, excludedClips: [Slide]"))
         assert not invoke(composition_args, request=request)["ok"]
+        assert not invoke(composition_args, request=layered_request)["ok"]
         asset_args = [focused, "--model-audition-witness", project, "model", asset_id, "en"]
         asset_request = {"sceneIndex": 0, "clipIndex": 0,
                          "sourceRevision": inspected["sourceRevision"]}

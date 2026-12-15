@@ -13,10 +13,9 @@ import {
   testDesiredAudioSchema,
   validateTestData,
 } from '../../shared/project-schema/authoring-tests';
-import { buildRuntimePlaybackSpecFromTestData } from '../../shared/project-schema/test-playback-projection';
 
 describe('authoring tests schema', () => {
-  it('lowers strict owner-qualified audio observations and text locale changes', () => {
+  it('admits strict owner-qualified audio observations and text locale changes', () => {
     const filter = defaultTestExpectation('expect-audio-filter');
     filter.audioFilter = {
       target: { kind: 'instance', instanceOwner: { kind: 'session' }, instanceId: 'radio' },
@@ -40,15 +39,12 @@ describe('authoring tests schema', () => {
     step.expectations = [filter, audio];
     const data = parseTestData({ ...defaultTestData(), steps: [step] });
     expect(data).not.toBeNull();
-    expect(buildRuntimePlaybackSpecFromTestData('audio', data!).spec).toMatchObject({
-      steps: [
-        {
-          input: { type: 'set-text-locale', locale: 'fr' },
-          expectations: [
-            { type: 'expect-audio-filter', ...filter.audioFilter },
-            { type: 'expect-desired-audio', ...audio.desiredAudio },
-          ],
-        },
+    expect(data!.steps[0]).toMatchObject({
+      input: 'set-text-locale',
+      setTextLocale: { locale: 'fr' },
+      expectations: [
+        { type: 'expect-audio-filter', audioFilter: filter.audioFilter },
+        { type: 'expect-desired-audio', desiredAudio: audio.desiredAudio },
       ],
     });
     expect(
@@ -75,7 +71,7 @@ describe('authoring tests schema', () => {
     );
   });
 
-  it('lowers player-loop operands and preserves composite Scene choice identity', () => {
+  it('admits player-loop operands and preserves composite Scene choice identity', () => {
     const target = {
       kind: 'scene-choice' as const,
       recordId: 'opening',
@@ -98,24 +94,16 @@ describe('authoring tests schema', () => {
       ],
     });
     expect(data).not.toBeNull();
-    const result = buildRuntimePlaybackSpecFromTestData('player-loop', data!);
-    expect(result.ok).toBe(true);
-    expect(result.spec).toMatchObject({
-      steps: [
-        {
-          input: {
-            type: 'set-profile-state',
-            unlocks: ['ending'],
-            properties: { count: 2 },
-            seen: [target],
-          },
-          expectations: [{ type: 'expect-seen', target, seen: true }],
-        },
-        { input: { type: 'rollback', steps: 2, clamp: true } },
-        { input: { type: 'quick-save' } },
-        { input: { type: 'set-voice-locale', locale: null } },
-      ],
-    });
+    expect(data!.steps).toMatchObject([
+      {
+        input: 'set-profile-state',
+        setProfileState: { unlocks: ['ending'], properties: { count: 2 }, seen: [target] },
+        expectations: [{ type: 'expect-seen', seenContent: { target, seen: true } }],
+      },
+      { input: 'rollback', rollback: { steps: 2, clamp: true } },
+      { input: 'quick-save' },
+      { input: 'set-voice-locale', setVoiceLocale: { locale: null } },
+    ]);
     expect(
       parseTestData({
         ...defaultTestData('Invalid'),
@@ -251,7 +239,7 @@ describe('authoring tests schema', () => {
     ).not.toBeNull();
   });
 
-  it('lowers spatial assertions and preserves an explicit pre-action opt-in', () => {
+  it('admits spatial assertions and preserves an explicit pre-action opt-in', () => {
     const data = defaultTestData('Spatial');
     const expectation = defaultTestExpectation('spatial-clickable');
     expect(expectation.operator).toBe('present');
@@ -272,23 +260,11 @@ describe('authoring tests schema', () => {
     ];
     const parsed = parseTestData(data);
     expect(parsed).not.toBeNull();
-    const result = buildRuntimePlaybackSpecFromTestData('spatial', parsed!);
-    expect(result.ok).toBe(true);
-    expect(result.spec).toMatchObject({
-      steps: [
-        {
-          verifyClickable: true,
-          input: { type: 'primary-activate', subject: { kind: 'interactable', id: 'door' } },
-          expectations: [
-            {
-              type: 'spatial-clickable',
-              targetKind: 'interactable',
-              targetId: 'door',
-              allowInconclusive: true,
-            },
-          ],
-        },
-      ],
+    expect(parsed!.steps[0]).toMatchObject({
+      verifyClickable: true,
+      input: 'primary-activate',
+      subjectAction: { subject: testInteractableSubject('door') },
+      expectations: [{ type: 'spatial-clickable', spatialClickable: expectation.spatialClickable }],
     });
     expect(
       parseTestData({

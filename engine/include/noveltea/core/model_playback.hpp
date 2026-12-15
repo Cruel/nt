@@ -143,15 +143,6 @@ using ModelClipPose = std::vector<TransformOverride>;
 using ModelClipEvaluator =
     std::function<std::optional<ModelClipPose>(std::span<const std::byte>, std::uint32_t, float)>;
 
-// Borrowed only during a command/evaluation. Prepared-model binary ownership
-// stays outside the domain; #809 supplies admitted scalar tracks and defaults.
-struct ModelPlaybackSampleSource {
-    const PreparedModel& model;
-    const ModelClipEvaluator& evaluator;
-    std::span<const std::vector<ModelMorphTrack>> morph_tracks = {};
-    ModelMorphPose morph_defaults = {};
-};
-
 // Sparse pose channels before hierarchy evaluation. Semantic Character
 // composition can interleave clip layers and explicit channel overrides.
 struct ModelComposedChannels {
@@ -167,6 +158,17 @@ struct ModelPoseOverrideStep {
     bool operator==(const ModelPoseOverrideStep&) const = default;
 };
 using ModelPoseCompositionStep = std::variant<ModelPoseLayerStep, ModelPoseOverrideStep>;
+
+// Borrowed only during a command/evaluation. Prepared-model binary ownership
+// stays outside the domain. A semantic compositor may provide the exact
+// displayed prefix through the interrupted layer, including its lower overrides.
+struct ModelPlaybackSampleSource {
+    const PreparedModel& model;
+    const ModelClipEvaluator& evaluator;
+    std::span<const std::vector<ModelMorphTrack>> morph_tracks = {};
+    ModelMorphPose morph_defaults = {};
+    std::function<std::optional<ModelComposedChannels>(std::uint8_t)> capture_layer = {};
+};
 
 struct ModelClipRequest {
     std::uint32_t clip;
@@ -256,6 +258,9 @@ public:
     [[nodiscard]] bool pause(ModelEntryId id, bool paused);
     [[nodiscard]] bool seek(ModelEntryId id, double seconds);
     [[nodiscard]] bool stop(ModelEntryId id);
+    // Remove the durable writer immediately while fading its visual contribution.
+    [[nodiscard]] bool fade_out(ModelEntryId id, std::uint32_t fade_ms,
+                                const ModelPlaybackSampleSource* source = nullptr);
     bool clear_clips() noexcept;
     [[nodiscard]] bool advance(double gameplay, double ambient);
     bool skip();
@@ -281,7 +286,7 @@ public:
     [[nodiscard]] std::optional<ModelMorphPose>
     sample_morphs(const PreparedModel& model, std::span<const std::vector<ModelMorphTrack>> tracks,
                   const ModelMorphPose& defaults, bool visual = false) const;
-    // Apply durable logical weights after clip layers, resolving every mesh target.
+    // Apply durable logical weights after clip layers, resolving every node target.
     [[nodiscard]] std::optional<ModelMorphPose>
     compose_morph_overrides(const ModelPlaybackCatalog& catalog, ModelMorphPose lower) const;
     [[nodiscard]] std::optional<ModelComposedChannels>
@@ -317,6 +322,8 @@ public:
     bool operator==(const ModelPlayback&) const = default;
 
 private:
+    [[nodiscard]] bool capture_fade(ModelLayerCrossfade& fade,
+                                    const ModelPlaybackSampleSource& source) const;
     std::map<std::uint32_t, ModelNodeOverride> m_overrides;
     std::uint64_t m_last_id = 0;
     std::map<ModelEntryId, ModelClipEntry> m_entries;

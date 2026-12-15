@@ -1,13 +1,13 @@
 """Certify a real macOS player template with the direct C++ platform exporter.
 
-All Project, registry, and distribution paths are disposable. This is separate
-from the established editor/TypeScript app-bundle release qualification.
+All Project, registry, and distribution paths are disposable.
 """
 
 import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import struct
 import subprocess
@@ -18,39 +18,23 @@ import time
 import zipfile
 import zlib
 
+from release_player_smoke import launch_player, smoke_receipt_path, write_smoke_receipt
+
 
 cli, archive, repository = (Path(item).resolve() for item in sys.argv[1:4])
 evidence_path = Path(sys.argv[4]).resolve() if len(sys.argv) > 4 else None
+receipt_path = smoke_receipt_path()
 
 
-def png():
+def png(size=1):
     def chunk(kind, body):
         return (struct.pack('>I', len(body)) + kind + body +
                 struct.pack('>I', zlib.crc32(kind + body)))
 
     return (b'\x89PNG\r\n\x1a\n' +
-            chunk(b'IHDR', struct.pack('>IIBBBBB', 1, 1, 8, 6, 0, 0, 0)) +
-            chunk(b'IDAT', zlib.compress(b'\x00\x23\x33\x99\xff')) +
+            chunk(b'IHDR', struct.pack('>IIBBBBB', size, size, 8, 6, 0, 0, 0)) +
+            chunk(b'IDAT', zlib.compress((b'\x00' + b'\x23\x33\x99\xff' * size) * size)) +
             chunk(b'IEND', b''))
-
-
-def check_launch(binary, directory, environment):
-    process = subprocess.Popen([str(binary)], cwd=directory, env=environment,
-                               stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
-    try:
-        time.sleep(5)
-        if process.poll() is not None:
-            assert process.returncode == 0, (
-                'Native macOS player failed to start', process.returncode,
-                process.stderr.read())
-    finally:
-        if process.poll() is None:
-            process.terminate()
-            try:
-                process.wait(timeout=10)
-            except subprocess.TimeoutExpired:
-                process.kill()
-                process.wait(timeout=10)
 
 
 with tempfile.TemporaryDirectory(prefix='noveltea-native-macos-release-') as temporary:
@@ -60,7 +44,7 @@ with tempfile.TemporaryDirectory(prefix='noveltea-native-macos-release-') as tem
     for name in ('app-icon', 'backdrop', 'backdrop-fr'):
         image = project / 'assets/images' / f'{name}.png'
         image.parent.mkdir(parents=True, exist_ok=True)
-        image.write_bytes(png())
+        image.write_bytes(png(1024 if name == 'app-icon' else 1))
     for name in ('body', 'alternate'):
         font = project / 'assets/fonts' / f'{name}.ttf'
         font.parent.mkdir(parents=True, exist_ok=True)
@@ -82,6 +66,7 @@ with tempfile.TemporaryDirectory(prefix='noveltea-native-macos-release-') as tem
     manifest_path = project / 'project.yaml'
     manifest = manifest_path.read_text()
     manifest = manifest.replace('id: canonical-web', 'id: canonical-macos')
+    manifest = manifest.replace('includeDebugSymbols: false', 'includeDebugSymbols: true')
     manifest = manifest.replace('buildFlavor: debug',
                                 'buildFlavor: ' + descriptor['buildFlavor'] +
                                 '\n      playerVariant: ' + descriptor['playerVariant'])
@@ -122,7 +107,7 @@ with tempfile.TemporaryDirectory(prefix='noveltea-native-macos-release-') as tem
         return response
 
     token = invoke('platform', 'template', 'install', archive)['id']
-    output = root / 'Tea Fixture.app'
+    output = root / 'Tea Fixture 茶.app'
     arguments = ('--project', project, 'platform', 'export', '--profile',
                  'canonical-macos', '--template', token, '--output', output,
                  '--allow-untrusted-template', '--allow-localization-warnings')
@@ -153,13 +138,18 @@ with tempfile.TemporaryDirectory(prefix='noveltea-native-macos-release-') as tem
     assert (output / 'Contents/Resources/AppIcon.icns').read_bytes()[:4] == b'icns'
     info = output / 'Contents/Info.plist'
     assert info.is_file() and b'CFBundleIdentifier' in info.read_bytes()
+    assert Path(published['symbolArchivePath']).is_file()
+    subprocess.run(['plutil', '-lint', str(info)], check=True, capture_output=True)
+    dependencies = subprocess.run(['otool', '-L', str(executable)], check=True,
+                                  capture_output=True, text=True, timeout=30)
+    assert not re.search(r'/Users/|/tmp/|/build/', '\n'.join(dependencies.stdout.splitlines()[1:]))
     manifest_artifact = next(
         (item for item in published['artifacts'] if item['kind'] == 'manifest'), None)
     assert manifest_artifact is not None, published
     manifest_file = Path(manifest_artifact['path'])
     # Platform publication resolves the verified macOS /var -> /private/var
     # system alias while preserving rejection of user-controlled symlinks.
-    assert manifest_file.resolve() == (root / 'Tea Fixture-export-manifest.json').resolve(), (
+    assert manifest_file.resolve() == (root / 'Tea Fixture 茶-export-manifest.json').resolve(), (
         manifest_artifact)
     assert manifest_file.is_file(), (manifest_artifact, sorted(p.name for p in root.iterdir()))
     manifest = json.loads(manifest_file.read_text())
@@ -188,7 +178,7 @@ with tempfile.TemporaryDirectory(prefix='noveltea-native-macos-release-') as tem
         alternate_font.write_bytes(original_font)
     files = {item['path']: item for item in manifest['files']}
     assert files and 'Contents/MacOS/game' in files
-    with zipfile.ZipFile(root / 'Tea Fixture.zip') as zipped:
+    with zipfile.ZipFile(root / 'Tea Fixture 茶.zip') as zipped:
         assert zipped.testzip() is None
         assert set(zipped.namelist()) == {f'{output.name}/{name}' for name in files}
         for name, item in files.items():
@@ -203,20 +193,38 @@ with tempfile.TemporaryDirectory(prefix='noveltea-native-macos-release-') as tem
                         '--archive', str(archive), '--export', str(output),
                         '--project', str(project), '--evidence', canonical_evidence], check=True)
 
-    unrelated = root / 'unrelated-working-directory'
+    unrelated = root / 'Unrelated working directory'
     unrelated.mkdir()
-    check_launch(executable, unrelated, environment)
+    launch_player(executable, unrelated, environment)
     # LaunchServices must accept the assembled app too (not just a raw binary).
-    opened = subprocess.run(['open', '-a', str(output)], cwd=unrelated,
+    opened = subprocess.run(['open', '-n', str(output)], cwd=unrelated,
                             capture_output=True, text=True, timeout=30)
     assert opened.returncode == 0, opened.stderr
-    # LaunchServices detaches its application process from the 'open' client.
-    # Do not leave it running when the disposable app bundle is replaced.
-    subprocess.run(['pkill', '-f', str(executable)], capture_output=True, check=False)
+    # open's return code alone does not prove LaunchServices started the player.
+    # Resolve the system /var alias and match only this disposable executable.
+    paths = sorted({str(executable.absolute()), str(executable.resolve())})
+    pattern = '^(' + '|'.join(map(re.escape, paths)) + ')($| )'
+    try:
+        deadline = time.monotonic() + 20
+        while time.monotonic() < deadline:
+            lookup = subprocess.run(['pgrep', '-f', pattern], capture_output=True, text=True)
+            if lookup.returncode == 0 and lookup.stdout.strip():
+                time.sleep(.25)
+                assert subprocess.run(['pgrep', '-f', pattern], capture_output=True).returncode == 0
+                break
+            time.sleep(.25)
+        else:
+            raise AssertionError('LaunchServices did not start the finalized application')
+    finally:
+        subprocess.run(['pkill', '-f', pattern], capture_output=True, check=False)
+        deadline = time.monotonic() + 10
+        while subprocess.run(['pgrep', '-f', pattern], capture_output=True).returncode == 0:
+            assert time.monotonic() < deadline, 'LaunchServices player did not terminate'
+            time.sleep(.1)
 
     dmg_export = invoke(*arguments, '--force', '--dmg')
     assert any(item['kind'] == 'dmg' for item in dmg_export['artifacts'])
-    dmg = root / 'Tea Fixture.dmg'
+    dmg = root / 'Tea Fixture 茶.dmg'
     assert dmg.is_file()
     subprocess.run(['hdiutil', 'verify', str(dmg)], check=True, capture_output=True,
                    timeout=120)
@@ -231,20 +239,24 @@ with tempfile.TemporaryDirectory(prefix='noveltea-native-macos-release-') as tem
     signed = invoke(*arguments, '--force', '--sign', '--config', config_path)
     assert signed['signingApplied']
     assert not dmg.exists(), 'Disabled DMG must retire the prior DMG.'
-    assert (root / 'Tea Fixture-signing-report.json').is_file()
+    assert (root / 'Tea Fixture 茶-signing-report.json').is_file()
     subprocess.run(['codesign', '--verify', '--deep', '--strict', str(output)],
                    check=True, capture_output=True)
     assert (output / 'Contents/_CodeSignature/CodeResources').is_file()
     assert manifest_file.is_file(), 'Signed macOS export lost its manifest sidecar.'
     manifest = json.loads(manifest_file.read_text())
     assert any('CodeSignature' in item['path'] for item in manifest['files'])
-    check_launch(output / 'Contents/MacOS/game', unrelated, environment)
+    launch_player(output / 'Contents/MacOS/game', unrelated, environment)
 
     # A later unsigned --force must retire the now-obsolete signing report.
     invoke(*arguments, '--force')
-    assert not (root / 'Tea Fixture-signing-report.json').exists()
-    assert not list(root.glob('Tea Fixture.app.previous-*'))
-    assert not list(root.glob('Tea Fixture.app.noveltea-publication-transaction.json'))
+    assert not (root / 'Tea Fixture 茶-signing-report.json').exists()
+    assert not list(root.glob('Tea Fixture 茶.app.previous-*'))
+    assert not list(root.glob('Tea Fixture 茶.app.noveltea-publication-transaction.json'))
+    write_smoke_receipt(receipt_path, 'macos',
+                        ['macos-native-launch', 'macos-launchservices-launch'],
+                        'Native CLI finalized unsigned and ad-hoc signed app bundles reached the gameplay loop; LaunchServices started the unsigned application from a Unicode/space path.',
+                        'tests/native_cli/macos_release_smoke.py')
     if evidence_path:
         evidence_path.parent.mkdir(parents=True, exist_ok=True)
         evidence_path.write_text(json.dumps({

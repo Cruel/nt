@@ -5,6 +5,15 @@
 
 namespace noveltea::cli {
 
+// The export workflow diagnostics need only these three products of native
+// message lowering. Retain them with the admitted compiled generation rather
+// than rebuilding the lowered Project and all locale catalogs for Play.
+struct NativeMessageWorkflowEvidence {
+    nlohmann::json ids;
+    nlohmann::json managed_lua_local_ids;
+    nlohmann::json rml_workflow_fingerprints;
+};
+
 // A nonpublishable projection from one native-admitted, normalized Project.
 // `ids` maps stable Message identities to package-local numeric identities;
 // `sourceEntries` and `translatedEntries` are compiled catalog entries, not

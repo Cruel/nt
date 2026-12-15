@@ -34,6 +34,30 @@ const retiredAuthority = new Set([
   'src/main/services/legacy-native-authoring-preview.ts',
   'src/shared/legacy-runtime-artifact-preparation.ts',
   'src/shared/legacy-runtime-build-cache.ts',
+  // #832: retained native preparation owns these semantics. Reject any
+  // reintroduction of the deleted implementations in emitted bundles.
+  'src/shared/authoring-compiler-lowering.ts',
+  'src/shared/authoring-compiler-dialogue-interaction-lowering.ts',
+  'src/shared/authoring-compiler-scene-room-lowering.ts',
+  'src/shared/authoring-compiler-shared-lowering.ts',
+  'src/shared/authoring-condition-lowering.ts',
+  'src/shared/authoring-lua-localization-lowering.ts',
+  'src/shared/authoring-rml-localization-lowering.ts',
+  'src/shared/authoring-message-lowering.ts',
+  'src/shared/export-localization-closure.ts',
+  'src/shared/flow-prediction-index-compiler.ts',
+  'src/shared/runtime-artifact-preparation.ts',
+  'src/shared/runtime-distribution-notices.ts',
+  'src/main/services/node-runtime-artifact-adapters.ts',
+  'src/renderer/export/runtime-artifact-adapters.ts',
+  'src/shared/runtime-build-cache.ts',
+  'src/shared/runtime-test-catalog.ts',
+  'src/shared/project-schema/test-playback-projection.ts',
+  'src/main/services/android-artifact-inspection-service.ts',
+  'src/main/services/opaque-video-preparation-service.ts',
+  'src/main/services/transparent-video-tracer.ts',
+  'src/main/services/animated-webp-alpha-encoder.ts',
+  'src/main/services/alpha-ffmpeg-stream.ts',
   'scripts/noveltea.ts',
   'scripts/compile-project.ts',
   'scripts/materialize-platform-export-fixture.ts',
@@ -41,7 +65,11 @@ const retiredAuthority = new Set([
 ]);
 
 // #551 retired every TypeScript CLI adapter, not just the old entrypoint.
-const isRetiredSource = (module) => module.startsWith('src/cli/') || retiredAuthority.has(module);
+const isRetiredSource = (module) =>
+  module.startsWith('src/cli/') ||
+  module.startsWith('src/test-support/legacy-platform-export/') ||
+  module.startsWith('src/test-support/media-qualification/') ||
+  retiredAuthority.has(module);
 
 const bundledExtensions = new Set(['.js', '.mjs', '.cjs']);
 

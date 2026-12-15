@@ -385,7 +385,34 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND TARGET noveltea-stage-engine-worker AN
                 "${CMAKE_SOURCE_DIR}" "$<TARGET_FILE:noveltea-native-cli>")
         set_tests_properties(noveltea_material_live_cli_parity PROPERTIES
             LABELS "gpu;presentation;material" TIMEOUT 180)
+        if(NOVELTEA_ENABLE_MODEL_3D AND NOVELTEA_ENABLE_OZZ_ANIMATION)
+            add_test(NAME animated_model_reference_wasm
+                COMMAND "${NOVELTEA_STAGE_TEXT_XVFB_RUN}" -a "${Python3_EXECUTABLE}"
+                    "${CMAKE_SOURCE_DIR}/tests/native_cli/animated_model_reference_wasm.py"
+                    --cli "$<TARGET_FILE:noveltea-native-cli>"
+                    --preparation "$<TARGET_FILE:noveltea-focused-preparation-certify>"
+                    --web "${CMAKE_SOURCE_DIR}/build/web-editor-preview/apps/editor_preview"
+                    --output-root "${CMAKE_BINARY_DIR}/reports/animated-model-reference"
+                    --skip-unbuilt-web)
+            set_tests_properties(animated_model_reference_wasm PROPERTIES
+                LABELS "gpu;presentation;model;wasm" TIMEOUT 1200 SKIP_RETURN_CODE 77)
+        endif()
     endif()
+endif()
+
+if(TARGET noveltea-native-cli AND NOVELTEA_ENABLE_MODEL_3D AND NOVELTEA_ENABLE_OZZ_ANIMATION)
+    find_package(Python3 COMPONENTS Interpreter REQUIRED)
+    set(_animated_model_reference_options)
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND TARGET noveltea-stage-engine-worker)
+        list(APPEND _animated_model_reference_options --render)
+    endif()
+    add_test(NAME animated_model_reference_native
+        COMMAND "${Python3_EXECUTABLE}"
+            "${CMAKE_SOURCE_DIR}/tests/native_cli/animated_model_reference.py"
+            --cli "$<TARGET_FILE:noveltea-native-cli>" ${_animated_model_reference_options})
+    set_tests_properties(animated_model_reference_native PROPERTIES
+        LABELS "presentation;model" TIMEOUT 600)
+    unset(_animated_model_reference_options)
 endif()
 
 add_library(noveltea_player_bootstrap_test_support OBJECT

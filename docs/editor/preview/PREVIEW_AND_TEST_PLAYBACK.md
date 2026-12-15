@@ -2,13 +2,13 @@
 
 ## Shared Compiled Artifact
 
-Full-game preview, authoring-test playback, and `.ntpkg` export use `prepareRuntimeArtifact` as their
-single project-derived compilation and runtime-readiness interface. Play and test-playback intents
-are effect-free; shader compiler effects are reserved for explicit export intents. The published
-value is canonical `noveltea.compiled.project` Format V1 plus deterministic diagnostics. Preview sends that compiled object to the engine; it does not build
-a second runtime-project shape.
+Full-game Play and authored Test playback consume the retained native working-generation
+compiler and immutable runtime artifacts. Runtime package export uses the same canonical
+compiled Project format. Neither Play nor Tests reconstruct a second runtime-project shape
+in Electron. The published gameplay bytes use canonical `noveltea.compiled.project` Format V1
+plus deterministic diagnostics.
 
-The native C++ CLI and Electron main process persist canonical runtime/test preparation under
+The standalone native C++ CLI persists canonical saved runtime/test preparation under
 `.noveltea/cache/runtime/`. Each disposable Project-local generation contains the canonical prepared
 runtime artifact plus a lowered authored-test catalog. Runtime freshness and Test-catalog freshness
 are independent: runtime freshness uses exact relevant Project Workspace files, declared Asset source
@@ -21,17 +21,15 @@ runtime-affecting change causes normal runtime preparation and regenerates the c
 new Project state. General persistent incremental runtime compilation remains deferred: only the
 Test-catalog/runtime-artifact split is independently refreshable in this cache version.
 
-Electron persistent-cache admission and publication are main-process responsibilities. The active
-Project session supplies the authoritative saved Workspace snapshot; renderer tab dirtiness is not an
-admission signal. Clean full-game Play compares only runtime-compilation content, so editor-local and
-Test-only in-memory changes may still reuse the saved canonical runtime artifact. Clean authored-test
-execution additionally requires the current Test content to match the saved Workspace before it can
-consume/publish the saved lowered catalog. Pending raw inputs follow the same distinction: Test-only
-pending input does not disqualify Play, while any pending runtime-compilation input keeps Play
-session-local. A dirty/recovered Test or runtime input is prepared from the current in-memory Project
-for that invocation and is never published over the canonical generation. Successful canonical
-preparation may be published before the preview/native runner is launched; a later window, GPU, UI
-runner, or other environment failure does not invalidate already-certified compiled cache state.
+The editor instead admits the current native working revision and exact source proofs through
+the persistent working-validation worker. Saved and dirty Tests use the same path. A Test-only
+edit refreshes the retained native Test catalog independently of compatible gameplay and physical
+runtime artifacts. Dirty text and shader inputs are pinned in a private immutable resource tree,
+never published over the saved canonical generation. Readiness admits that tree without running
+the Test. Run Test and Run Suite dispatch within the native worker to the existing semantic runner
+or private engine UI worker; Electron receives results and diagnostics, not the compiled Project,
+prepared resource inventory or lowered catalog. Test leases are released before publication,
+and stale or cancelled generations cannot publish their results.
 
 The catalog is the native-facing Test boundary. Every authored Test ID is emitted deterministically as
 either `runnable`, with its runner kind and already-lowered `noveltea.editor.playback` specification,
@@ -47,8 +45,8 @@ are stale. A runtime miss, stale/unusable generation, or conservative Project-ro
 native source validation and the normal preparation/publication path instead. Cached
 prepared-artifact diagnostics and shader/material metadata are carried through the static path so a
 cache hit preserves the same public warnings and UI runtime inputs as canonical fallback execution.
-Bare CLI `test run` and the editor's `Run All` action both hand
-the complete lowered catalog to the same native `run-test-suite` operation. That operation executes
+Bare CLI `test run` and the editor's `Run All` action both consume
+the native lowered catalog through the same suite runner. That operation executes
 runnable Tests sequentially in deterministic Test-ID order, continues after independent failures,
 keeps complete playback reports for executed entries, and returns aggregate
 `passed`/`failed`/`blocked`/`error` statuses with blocked readiness diagnostics.
@@ -67,27 +65,28 @@ package metadata; it never writes those fallbacks into authoring content or reco
 ## Preview Runtime
 
 The dedicated Play preview owns its engine iframe for the open-tab lifetime. A
-`runtime-load-compiled-project` transport message stages the canonical compiled value and referenced
-preview assets, then invokes the narrow preview C ABI. `PreviewHost` uses the same `GameHost` load
+`runtime-load-compiled-project` transport message carries an opaque native artifact capability.
+The widget stages the canonical compiled bytes and referenced resources from that capability,
+then invokes the narrow preview C ABI. `PreviewHost` uses the same `GameHost` load
 path as packaged playback;
 `runtime::RunningGame::create` receives only the validated typed package and constructs one
 `runtime::RuntimeSession`.
 
-Native runtime preparation retains physical source filenames for export, including absolute
-Project paths and disposable dirty text/shader overlays. Play does not pass these physical
-filenames as preview asset fetch paths. Electron main registers the prepared package file entries
-and compiled shader binaries with the loopback `EnginePreviewServer`, which returns opaque,
-Project-relative `__runtime-prepared/<token>/<index>` fetch identities. The renderer forwards this
-mapping unchanged in `runtime-load-compiled-project`; the widget validates both relative paths
-and stages the verified bytes into their compiled runtime destinations. The prepared runtime
-artifact's `assets/.prepared-media/manifest.json` text entry is also carried into the Play
-message and staged alongside video streams; the C++ loose-project loader decodes that existing
-catalog and admits its browser/alpha stream paths into the same synthetic runtime package
-inventory. A subsequent load without prepared video removes the previous catalog so stale
-motions cannot affect another session. The server serves only explicitly registered sources,
-retains a bounded number of generations for simultaneous preview tabs, and revokes its
-registrations on Project switch and shutdown. A file that disappears from a retired native
-preparation is not silently replaced by a same-named Project file.
+The persistent native working-validation worker owns immutable runtime artifact
+leases, including acknowledged dirty records, text and shader sources. Electron main
+registers a lease with the loopback `EnginePreviewServer`; neither the renderer nor
+the iframe receives host filenames or a compiled Project object. The widget fetches
+the manifest and resources via `__runtime-prepared/<handle>/<index>` with the
+active Project capability. It checks each destination, byte count and SHA-256
+digest, stages the bytes privately and installs them only after all fetches verify.
+Gameplay, shader metadata, notice indexes, localization catalogs and prepared-media
+manifests use the same delivery path. A subsequent load removes obsolete files
+from the previous runtime generation. Independent preview leases remain available
+until release or Project rotation; neither eviction of an unleased generation
+nor a newer edit substitutes bytes for an older lease.
+An in-flight widget load holds a separate reference until its response settles;
+retiring a preparation after an edit cannot revoke that transfer. After
+installation, the iframe owns its verified bytes even if its worker exits.
 
 The transport message name is an external protocol operation, not a schema name. Its `project`
 payload must be `noveltea.compiled.project` format version 1.

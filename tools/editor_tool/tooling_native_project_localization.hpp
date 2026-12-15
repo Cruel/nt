@@ -1,14 +1,39 @@
 #pragma once
 
+#include "../project_authoring/localization_semantics.hpp"
+
 #include <nlohmann/json.hpp>
 
 #include <filesystem>
+#include <map>
+#include <set>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace noveltea::authoring {
 class ProjectSession;
 }
+
+struct WorkingFontLocalizationCache {
+    struct RecordProjection {
+        std::string identity;
+        std::map<std::string, nlohmann::json> messages;
+        std::map<std::string, std::set<std::string>> usages;
+        nlohmann::json usage_formats = nlohmann::json::object();
+        std::vector<noveltea::authoring::NativeLocalizationTrackingSource> inline_sources;
+    };
+    std::string dependencies_hash;
+    std::map<std::string, RecordProjection> records;
+    std::map<std::string, RecordProjection> archetypes;
+
+    void clear()
+    {
+        dependencies_hash.clear();
+        records.clear();
+        archetypes.clear();
+    }
+};
 
 // Certification-only native workflow for named Message targets. Structured,
 // free-form and ambiguous Message identity stays a separately certified source
@@ -20,6 +45,9 @@ nlohmann::json native_project_localization_view(const nlohmann::json& request,
                                                 noveltea::authoring::ProjectSession& session,
                                                 bool validated_preparation = false);
 nlohmann::json native_working_localization_view(const nlohmann::json& project);
+nlohmann::json native_working_font_localization_view(
+    const nlohmann::json& project, const std::map<std::string, std::string>* fragment_identities,
+    WorkingFontLocalizationCache* cache);
 
 // Pure authoring Message freshness contract shared by native localization
 // editing and cold runtime export diagnostics.

@@ -13,25 +13,18 @@ import type { NativeAuthoringWorkingProject } from './native-authoring-working-p
 import type { ActiveProjectSessionService } from './active-project-session-service';
 import type { JsonPatchOperation } from '../../renderer/project/json-patch';
 import {
-  NativeWorkingRuntimePreparationCache,
-  runNativeWorkingTest,
-} from './native-authoring-runtime-preparation';
-import { projectWithPreviewLocale, effectivePreviewLocale } from '../../shared/preview-locale';
-import { PSEUDO_PREVIEW_LOCALE } from '../../shared/pseudo-localization';
-import {
   prepareNativeFocusedWorking,
   type PreparedFocusedWorking,
 } from './native-focused-preview-preparation';
 import type { EnginePreviewServer } from '../engine-preview-server';
 import type { ShaderVariant } from '../../shared/shader-variants';
-import type { EditorRuntimePreparationResult } from '../../shared/editor-runtime-cache';
 import type {
   PlaybackReportResponse,
+  NativeTestProgress,
   NativeRecoveredInvalidDrafts,
   NativeProjectValidationResponse,
   NativeValidationStatus,
 } from '../../shared/editor-tooling';
-import { buildRuntimeTestCatalog } from '../../shared/runtime-test-catalog';
 import { invokeNovelTeaNativeOperation } from '../../shared/noveltea-cli-subprocess';
 import {
   modelAssetInspectionSchema,
@@ -52,8 +45,15 @@ import { projectSourceUsages } from './project-source-usage-reader';
 import { diffJsonDocuments } from '../../renderer/project/project-external-reconciliation';
 import { jsonValuesEqual, type JsonValue } from '../../renderer/project/json-value';
 import { nativeAssetContentHashes, verifyNativeSourceBytes } from './native-authoring-source-proof';
-import { classifyProjectValidationDiagnostics } from '../../shared/project-schema/project-diagnostic-projection';
+import {
+  classifyProjectValidationDiagnostics,
+  collectProjectValidationDiagnostics,
+  projectValidationBlocksBoundary,
+} from '../../shared/project-schema/project-diagnostic-projection';
+import type { NativeExportAssessmentResult } from '../../shared/native-export-assessment';
 import { NativeWorkingValidationWorker } from './native-working-validation-worker';
+import { projectFlowPredictionIndexForTooling } from '../../shared/flow-prediction-tooling';
+import { flowPredictionIndexSchema } from '../../shared/project-schema/compiled-project';
 import {
   workingValidationFailureCode,
   workingValidationSourceConflict,
@@ -65,6 +65,12 @@ import {
 import type {
   WorkingValidationDiagnostic,
   WorkingValidationProjection,
+  WorkingRuntimeArtifactLease,
+  WorkingRuntimePreparation,
+  WorkingTestOperation,
+  WorkingTestResult,
+  WorkingTestResponse,
+  WorkingValidationAck,
 } from '../../shared/working-validation-worker-contract';
 import {
   NativeWorkingSourcePublisher,
@@ -100,7 +106,6 @@ export class NativeEditorSessionController {
   private activeId: string | null = null;
   private generation = 0;
   private readonly unsubscribeFailure: () => void;
-  private readonly runtimeCache = new NativeWorkingRuntimePreparationCache();
   private checkpointWrites: Promise<void> = Promise.resolve();
   private recoveredProject: AuthoringProject | null = null;
   private recoveryFailure: string | null = null;
@@ -108,7 +113,26 @@ export class NativeEditorSessionController {
   private readonly modelTextureClaims = new Set<string>();
   private readonly workingSourcePublisher: NativeWorkingSourcePublisher;
   private validationWorker: NativeWorkingValidationWorker | null = null;
+  private readonly testFlights = new Map<
+    string,
+    Promise<
+      | Exclude<WorkingTestResult, { status: 'executed' }>
+      | { status: 'executed'; response: WorkingTestResponse }
+      | { status: 'blocked'; diagnostics: NativeProjectValidationResponse['diagnostics'] }
+    >
+  >();
   private validationSequence = 0;
+  private validationFlight: {
+    sessionId: string;
+    generation: number;
+    workingRevision: number;
+    projectionRevision: number;
+    physicalSequence: number;
+    includePrediction: boolean;
+    immediate: boolean;
+    publish?: (result: NativeProjectValidationResponse) => void;
+    promise?: Promise<NativeProjectValidationResponse>;
+  } | null = null;
   private validationDiagnosticSequence = 0;
   private retainedValidationDiagnostics: {
     projection: WorkingValidationProjection;
@@ -174,7 +198,10 @@ export class NativeEditorSessionController {
       NativeDirtyCheckpointStore,
       'readResult' | 'write'
     > = new NativeDirtyCheckpointStore(),
-    private readonly validationOptions: { reconcileThroughRenderer?: boolean } = {},
+    private readonly validationOptions: {
+      reconcileThroughRenderer?: boolean;
+      publishTestProgress?: (event: NativeTestProgress) => void;
+    } = {},
   ) {
     this.workingSourcePublisher = new NativeWorkingSourcePublisher(
       200,
@@ -199,6 +226,12 @@ export class NativeEditorSessionController {
     this.unsubscribeSourceObservation = bridge.subscribe?.((delta) => {
       if (delta.sessionId !== this.activeId || !this.isAdmitted(delta.sessionId)) return;
       this.validationPhysicalSequence++;
+      if (
+        delta.changedSourcePaths.length ||
+        !delta.observation.authoritative ||
+        !delta.observation.scopedAuthority
+      )
+        this.validationWorker?.supersede();
       if (!delta.observation.authoritative || !delta.observation.scopedAuthority) return;
       const owners = new Set(nativeOwnersForChangedSources(delta.changedSourcePaths));
       for (const path of delta.changedSourcePaths) {
@@ -245,11 +278,14 @@ export class NativeEditorSessionController {
    * Main-only callers instead reconcile directly against the same native owner. */
   private async reconcileValidationSources(
     sessionId: string,
-    sequence: number,
+    sequence: number | undefined,
     expectedRevision: number,
   ): Promise<number | undefined> {
     await this.working.observeValidationSources?.();
-    if (!this.isAdmitted(sessionId) || sequence !== this.validationSequence) return;
+    const superseded = () =>
+      !this.isAdmitted(sessionId) ||
+      (sequence !== undefined && sequence !== this.validationSequence);
+    if (superseded()) return;
     const failure = () => {
       const error = this.validationSourceFailures.values().next().value;
       if (error)
@@ -260,7 +296,7 @@ export class NativeEditorSessionController {
     if (!this.validationOptions.reconcileThroughRenderer) {
       let revision = expectedRevision;
       for (const owner of [...this.validationSourceOwners.keys()].sort()) {
-        if (!this.isAdmitted(sessionId) || sequence !== this.validationSequence) return;
+        if (superseded()) return;
         const result = await this.reconcile(sessionId, revision, owner);
         if (!result.accepted)
           throw workingValidationSourceConflict(
@@ -281,12 +317,7 @@ export class NativeEditorSessionController {
         else resolve();
       };
       const check = () => {
-        if (
-          sequence !== this.validationSequence ||
-          !this.isAdmitted(sessionId) ||
-          !this.validationSourceOwners.size ||
-          this.validationSourceFailures.size
-        )
+        if (superseded() || !this.validationSourceOwners.size || this.validationSourceFailures.size)
           finish();
       };
       const timer = setTimeout(
@@ -654,15 +685,8 @@ export class NativeEditorSessionController {
       this.publicationDrain,
       drainPublication,
       validationDrain,
-    ]).then(async () => {
+    ]).then(() => {
       this.bridge.close();
-      // Teardown cannot leave an untracked cache deletion racing a caller
-      // removing the Project after close()/waitForShutdown() resolves.
-      try {
-        await this.runtimeCache.clear();
-      } catch (error) {
-        console.error('Failed to release native Project runtime cache:', error);
-      }
     });
   }
 
@@ -1476,7 +1500,10 @@ export class NativeEditorSessionController {
     const staged = await this.working.stageTextSource(path, text, diskRevision);
     if (generation !== this.generation || !this.isAdmitted(projectSessionId))
       throw new Error('Native text source stage completed for a superseded Project.');
-    if (staged.accepted) await this.persistAcknowledged(projectSessionId, generation);
+    if (staged.accepted) {
+      if (this.working.workingRevision() !== expectedRevision) this.validationWorker?.supersede();
+      await this.persistAcknowledged(projectSessionId, generation);
+    }
     return staged.accepted
       ? { ...staged, dirtyOwnerPaths: this.working.dirtyOwnerPaths?.() }
       : staged;
@@ -1507,7 +1534,10 @@ export class NativeEditorSessionController {
       const result = await this.working.reconcile(owner, expectedRevision);
       if (generation !== this.generation || !this.isAdmitted(projectSessionId))
         throw new Error('Native reconciliation completed for a superseded Project.');
-      if (result.accepted) await this.persistAcknowledged(projectSessionId, generation);
+      if (result.accepted) {
+        if (this.working.workingRevision() !== expectedRevision) this.validationWorker?.supersede();
+        await this.persistAcknowledged(projectSessionId, generation);
+      }
       acknowledge(result.accepted ? undefined : result.error);
       return result.accepted
         ? { ...result, dirtyOwnerPaths: this.working.dirtyOwnerPaths?.() }
@@ -1547,7 +1577,51 @@ export class NativeEditorSessionController {
     fullStages = false,
     projectionRevision = expectedRevision,
     publish?: (result: NativeProjectValidationResponse) => void,
+    includePrediction = false,
   ): Promise<NativeProjectValidationResponse> {
+    if (!this.isAdmitted(projectSessionId))
+      throw new Error('Native Project is not admitted for this editor session.');
+    if (this.working.workingRevision() !== expectedRevision)
+      throw new Error('Stale native validation working revision.');
+    const prior = this.validationFlight;
+    if (
+      prior?.promise &&
+      prior.sessionId === projectSessionId &&
+      prior.generation === this.generation &&
+      prior.workingRevision === expectedRevision &&
+      prior.projectionRevision === projectionRevision &&
+      prior.physicalSequence === this.validationPhysicalSequence &&
+      prior.includePrediction === includePrediction
+    ) {
+      if (fullStages) {
+        prior.immediate = true;
+        this.validationWorker?.prioritizePending();
+      }
+      prior.publish ??= publish;
+      return prior.promise;
+    }
+    const flight: NonNullable<NativeEditorSessionController['validationFlight']> = {
+      sessionId: projectSessionId,
+      generation: this.generation,
+      workingRevision: expectedRevision,
+      projectionRevision,
+      physicalSequence: this.validationPhysicalSequence,
+      includePrediction,
+      immediate: fullStages,
+      publish,
+    };
+    this.validationFlight = flight;
+    flight.promise = this.validateGeneration(flight).finally(() => {
+      if (this.validationFlight === flight) this.validationFlight = null;
+    });
+    return flight.promise;
+  }
+
+  private async validateGeneration(
+    flight: NonNullable<NativeEditorSessionController['validationFlight']>,
+  ): Promise<NativeProjectValidationResponse> {
+    const { sessionId: projectSessionId, includePrediction } = flight;
+    let { workingRevision: expectedRevision, projectionRevision } = flight;
     if (!this.isAdmitted(projectSessionId))
       throw new Error('Native Project is not admitted for this editor session.');
     const generation = this.generation;
@@ -1556,10 +1630,11 @@ export class NativeEditorSessionController {
       throw new Error('Stale native validation working revision.');
     const sequence = ++this.validationSequence;
     this.notifyValidationSourceWaiters();
-    this.validationWorker?.supersede();
+    this.validationWorker?.supersedeValidation();
     let projectionId: string | null = null;
     let semanticValid = false;
     let entrypointConfigured = false;
+    let prediction: NativeProjectValidationResponse['prediction'] = null;
     const current = () =>
       generation === this.generation &&
       this.isAdmitted(projectSessionId) &&
@@ -1601,8 +1676,11 @@ export class NativeEditorSessionController {
         ...(validationStatus === 'complete'
           ? { diagnosticsId: retained?.id ?? String(++this.validationDiagnosticSequence) }
           : {}),
+        ...(includePrediction && validationStatus === 'complete'
+          ? { prediction: success ? prediction : null }
+          : {}),
       };
-      if (current() && validationStatus !== 'superseded') publish?.(response);
+      if (current() && validationStatus !== 'superseded') flight.publish?.(response);
       return response;
     };
     for (let attempt = 0; attempt < 2; attempt++) {
@@ -1696,26 +1774,32 @@ export class NativeEditorSessionController {
         this.validationWorker ??= new NativeWorkingValidationWorker(root, projectSessionId);
         const admission: { projection?: WorkingValidationProjection } = {};
         const downstream = await this.validationWorker
-          .validate(async () => {
-            if (!current()) return null;
-            const projection =
-              reuse?.projection ?? (await this.working.workingValidationProjection!());
-            if (!current() || projection.workingRevision !== expectedRevision) return null;
-            if (
-              !projection.semanticValid ||
-              projection.entrypointConfigured !== entrypointConfigured
-            )
-              throw workingValidationSourceConflict(
-                'Working validation sources changed during projection.',
-              );
-            await this.fenceValidationObservation(physicalSequence, true);
-            if (!current()) return null;
-            projectionId = projection.projectionId;
-            admission.projection = projection;
-            // Expose the detached native projection identity before dispatch.
-            result('pending', validated.diagnostics);
-            return projection;
-          }, fullStages)
+          .validate(
+            async (baseProjectionId) => {
+              if (!current()) return null;
+              const projection = await this.working.workingValidationProjection!(baseProjectionId);
+              if (!current() || projection.workingRevision !== expectedRevision) return null;
+              if (projection.status === 'resync-required') return projection;
+              if (
+                projection.status !== 'ok' ||
+                !projection.semanticValid ||
+                projection.entrypointConfigured !== entrypointConfigured
+              )
+                throw workingValidationSourceConflict(
+                  'Working validation sources changed during projection.',
+                );
+              await this.fenceValidationObservation(physicalSequence, true);
+              if (!current()) return null;
+              const { payload: _payload, ...metadata } = projection;
+              projectionId = metadata.projectionId;
+              admission.projection = metadata;
+              // Expose the detached native projection identity before dispatch.
+              result('pending', validated.diagnostics);
+              return projection;
+            },
+            flight.immediate,
+            includePrediction,
+          )
           .catch(async (error: unknown) => {
             // The detached pipeline can reject a stale physical read before
             // returning findings. Ask the native owner to prove the generation:
@@ -1742,6 +1826,10 @@ export class NativeEditorSessionController {
         const locatedStage1 = reuse?.stage1 ?? newlyLocated;
         await this.fenceValidationObservation(physicalSequence, true);
         if (!current()) return result('superseded', []);
+        if (includePrediction)
+          prediction = projectFlowPredictionIndexForTooling(
+            flowPredictionIndexSchema.nullable().parse(downstream.ack.prediction),
+          );
         const prior = this.retainedValidationDiagnostics;
         if (
           prior?.downstream === downstream.ack.diagnostics &&
@@ -1834,6 +1922,117 @@ export class NativeEditorSessionController {
         ...Object.keys(dirty.pendingFields).map(patchOwner),
       ]),
     ].sort();
+  }
+
+  /** A saved native CLI operation reads physical sources itself. Pin the
+   * interactive session and its source observation without materializing a
+   * complete Project in JavaScript or authorizing a dirty working generation. */
+  async prepareCleanExportFence(projectSessionId: string, expectedRevision: number) {
+    if (!this.working.observeValidationSources || !this.bridge.subscribe)
+      throw new Error('Native export source observation is unavailable.');
+    const generation = this.generation;
+    const assertClean = () => {
+      if (generation !== this.generation)
+        throw new Error(
+          'Native Project sources changed during export; retry with current sources.',
+        );
+      if (this.pendingExportOwners(projectSessionId, expectedRevision).length)
+        throw new Error('Save or resolve all dirty Project and source files before exporting.');
+      if (this.working.dirtyCheckpoint().batches.length)
+        throw new Error('Save or resolve all dirty Project and source files before exporting.');
+    };
+    assertClean();
+    await this.reconcileValidationSources(projectSessionId, undefined, expectedRevision);
+    assertClean();
+    const physicalSequence = this.validationPhysicalSequence;
+    const assertPublicationCurrent = async () => {
+      assertClean();
+      await this.fenceValidationObservation(physicalSequence, true);
+      assertClean();
+    };
+    await assertPublicationCurrent();
+    return assertPublicationCurrent;
+  }
+
+  /** Non-publishing projection from the same retained native compilation as
+   * validation and Play. Only the profile selector and compact summary travel. */
+  async assessCleanExport(
+    projectSessionId: string,
+    expectedRevision: number,
+    profileId: string | null,
+  ): Promise<NativeExportAssessmentResult> {
+    const assertCurrent = await this.prepareCleanExportFence(projectSessionId, expectedRevision);
+    if (!this.working.workingValidationProjection || !this.working.locateWorkingDiagnostics)
+      throw new Error('Native export assessment is unavailable.');
+    const validated = await this.working.validateWorking();
+    await assertCurrent();
+    const finish = (
+      status: 'prepared' | 'blocked',
+      findings: Parameters<typeof classifyProjectValidationDiagnostics>[0],
+      summary?: import('../../shared/working-validation-worker-contract').NativeExportSummary,
+    ): NativeExportAssessmentResult => {
+      const diagnostics = collectProjectValidationDiagnostics(
+        classifyProjectValidationDiagnostics(findings, { producer: 'runtime-export' }),
+      );
+      const runtimeDiagnostics = diagnostics.filter((item) =>
+        item.boundaries.includes('runtime-package'),
+      );
+      const runtimeBlockers = runtimeDiagnostics.filter((item) =>
+        projectValidationBlocksBoundary(item, 'runtime-package'),
+      );
+      if (status === 'blocked' && runtimeBlockers.length === 0) {
+        const blocker = classifyProjectValidationDiagnostics(
+          [
+            {
+              code: 'native.export.assessment.blocked',
+              severity: 'error',
+              path: '/export',
+              message: 'Native runtime export assessment did not admit this Project.',
+            },
+          ],
+          { producer: 'runtime-export' },
+        )[0];
+        diagnostics.push(blocker);
+        runtimeDiagnostics.push(blocker);
+        runtimeBlockers.push(blocker);
+      }
+      return {
+        status,
+        assessment: {
+          sourceFingerprint: '',
+          ...summary,
+          diagnostics,
+          runtimeDiagnostics,
+          runtimeBlockers,
+        },
+      };
+    };
+    if (!validated.semanticValid) return finish('blocked', validated.diagnostics);
+    const root = this.authority.requireActiveProjectRoot(projectSessionId);
+    this.validationWorker ??= new NativeWorkingValidationWorker(root, projectSessionId);
+    const projectionFor = this.working.workingValidationProjection.bind(this.working);
+    const outcome = await this.validationWorker.assessExport(
+      async (base) => {
+        await assertCurrent();
+        const projection = await projectionFor(base);
+        await assertCurrent();
+        return projection.workingRevision === expectedRevision ? projection : null;
+      },
+      { profileId },
+    );
+    if (outcome.status !== 'complete') return { status: 'superseded' };
+    const assessment = outcome.ack.exportAssessment;
+    if (!assessment) throw new Error('Native export assessment response missing.');
+    const stage1 = await this.working.locateWorkingDiagnostics(
+      outcome.projection,
+      validated.diagnostics,
+    );
+    await assertCurrent();
+    return finish(
+      assessment.status,
+      [...stage1, ...outcome.ack.diagnostics, ...assessment.diagnostics],
+      assessment.status === 'prepared' ? assessment.summary : undefined,
+    );
   }
 
   /** Export uses admitted, *saved* native source, never a renderer document or
@@ -2007,134 +2206,183 @@ export class NativeEditorSessionController {
     });
   }
 
-  /** Prepare playable content from the native complete Project, including
-   * acknowledged dirty YAML and text/shader overlays. No renderer Project
-   * argument is used to fill missing records or compile a separate copy. */
+  /** Demand a lease from the retained native working generation. Only the
+   * admitted delta and source fences cross the authoring owner boundary. */
   async prepareRuntime(
     projectSessionId: string,
     expectedRevision: number,
     shaderVariant: ShaderVariant,
     previewLocale: string | null = null,
-  ): Promise<EditorRuntimePreparationResult> {
+  ): Promise<
+    | {
+        status: 'prepared';
+        lease: WorkingRuntimeArtifactLease;
+        release: () => Promise<boolean>;
+        assertPublicationCurrent: () => Promise<void>;
+      }
+    | { status: 'blocked'; diagnostics: NativeProjectValidationResponse['diagnostics'] }
+  > {
+    const result = await this.requestRetainedWorking(projectSessionId, expectedRevision, {
+      runtime: { shaderVariant, previewLocale },
+    });
+    if (result.status === 'blocked') return result;
+    const artifact = result.ack.runtimeArtifact;
+    if (!artifact) throw new Error('Native runtime preparation did not return an artifact result.');
+    if (artifact.status === 'blocked')
+      return {
+        status: 'blocked',
+        diagnostics: classifyProjectValidationDiagnostics(
+          [...result.diagnostics, ...artifact.diagnostics],
+          { producer: 'runtime-export' },
+        ),
+      };
+    return {
+      status: 'prepared',
+      lease: artifact,
+      release: result.release,
+      assertPublicationCurrent: result.assertPublicationCurrent,
+    };
+  }
+
+  private async requestRetainedWorking(
+    projectSessionId: string,
+    expectedRevision: number,
+    operation: { runtime: WorkingRuntimePreparation } | { test: WorkingTestOperation },
+  ): Promise<
+    | {
+        status: 'complete';
+        ack: WorkingValidationAck;
+        testResponse?: WorkingTestResponse;
+        diagnostics: WorkingValidationDiagnostic[];
+        release: () => Promise<boolean>;
+        assertPublicationCurrent: () => Promise<void>;
+      }
+    | { status: 'blocked'; diagnostics: NativeProjectValidationResponse['diagnostics'] }
+  > {
     if (!this.isAdmitted(projectSessionId))
       throw new Error('Native Project is not admitted for this editor session.');
     const generation = this.generation;
     const root = this.authority.requireActiveProjectRoot(projectSessionId);
     if (this.working.workingRevision() !== expectedRevision)
       throw new Error('Stale native runtime preparation revision.');
-    const prepared = await this.working.prepareCompleteWorking();
-    const effective = prepared.accepted ? projectFromNativeCompletePreparation(prepared) : null;
-    const project = effective
-      ? projectWithPreviewLocale({ ...effective, editor: { ...effective.editor, previewLocale } })
-      : null;
-    const locale = project ? effectivePreviewLocale(project) : null;
-    const buildContext: EditorRuntimePreparationResult['buildContext'] =
-      effective && locale !== effective.localization.defaultLocale && locale
-        ? locale === PSEUDO_PREVIEW_LOCALE
-          ? { kind: 'pseudo-preview-locale', locale, shaderVariant }
-          : { kind: 'preview-locale', locale, shaderVariant }
-        : { kind: 'canonical', shaderVariant };
-    const result = await this.runtimeCache.prepare({
-      prepared,
-      projectRoot: root,
-      sourceRevisionFor: this.sourceRevisionFor(),
-      shaderVariant,
-      previewLocale,
-    });
-    if (
-      generation !== this.generation ||
-      !this.isAdmitted(projectSessionId) ||
-      this.working.workingRevision() !== expectedRevision
-    ) {
-      if (result.status === 'prepared') await result.dispose();
-      throw new Error('Native runtime preparation was superseded by another edit or Project.');
-    }
-    if (result.status === 'blocked') {
-      return {
-        status: 'blocked',
-        diagnostics: result.diagnostics.map((diagnostic) => ({
-          code: 'native.runtime.prepare',
-          severity: 'error' as const,
-          category: 'Native runtime preparation',
-          path: diagnostic.path,
-          message: diagnostic.message,
-          boundaries: ['runtime-package'] as const,
-          ownerPaths: [diagnostic.path],
-        })),
-        buildContext,
-        cache: { scope: 'session-local', status: 'prepared' },
-      };
-    }
-    // The cache retains the prepared input roots until eviction or close.
-    // Release the caller lease, not the verified backing files.
-    const artifact = result.artifact;
-    await result.dispose();
-    if (
-      generation !== this.generation ||
-      !this.isAdmitted(projectSessionId) ||
-      this.working.workingRevision() !== expectedRevision
-    )
-      throw new Error('Native runtime preparation was superseded during publication.');
-    return {
-      status: 'prepared',
-      artifact,
-      buildContext,
-      cache: { scope: 'session-local', status: 'prepared' },
+    const current = () =>
+      generation === this.generation &&
+      this.isAdmitted(projectSessionId) &&
+      this.working.workingRevision() === expectedRevision;
+    const assertCurrent = () => {
+      if (!current())
+        throw new Error('Native runtime preparation was superseded by another edit or Project.');
     };
+    const blocked = (diagnostics: Parameters<typeof classifyProjectValidationDiagnostics>[0]) => ({
+      status: 'blocked' as const,
+      diagnostics: classifyProjectValidationDiagnostics(diagnostics, {
+        producer: 'runtime-export',
+      }),
+    });
+    if (!this.working.workingValidationProjection || !this.working.locateWorkingDiagnostics)
+      throw new Error('Native downstream runtime preparation is unavailable.');
+    const locate = this.working.locateWorkingDiagnostics.bind(this.working);
+    const projectionFor = this.working.workingValidationProjection.bind(this.working);
+    // Use the same reconciliation and physical fence as explicit Validate.
+    await this.reconcileValidationSources(projectSessionId, undefined, expectedRevision);
+    assertCurrent();
+    const physicalSequence = this.validationPhysicalSequence;
+    const validated = await this.working.validateWorking();
+    assertCurrent();
+    await this.fenceValidationObservation(physicalSequence, validated.semanticValid);
+    assertCurrent();
+    if (!validated.semanticValid) return blocked(validated.diagnostics);
+    if (!validated.entrypointConfigured)
+      return blocked([
+        {
+          code: 'runtime-package.entrypoint.required',
+          severity: 'error',
+          path: '/entrypoint',
+          message: 'Choose a gameplay entrypoint before running or packaging the project.',
+        },
+      ]);
+    this.validationWorker ??= new NativeWorkingValidationWorker(root, projectSessionId);
+    const worker = this.validationWorker;
+    const prepareProjection = async (base: string | null) => {
+      if (!current()) return null;
+      const projection = await projectionFor(base);
+      if (!current() || projection.workingRevision !== expectedRevision) return null;
+      if (projection.status === 'resync-required') return projection;
+      if (
+        projection.status !== 'ok' ||
+        !projection.semanticValid ||
+        !projection.entrypointConfigured
+      )
+        throw workingValidationSourceConflict('Working runtime sources changed during projection.');
+      await this.fenceValidationObservation(physicalSequence, true);
+      return current() ? projection : null;
+    };
+    const downstream = await ('runtime' in operation
+      ? worker.prepareRuntime(prepareProjection, operation.runtime)
+      : operation.test.execute
+        ? worker.requestTest(prepareProjection, operation.test, (progress) => {
+            if (!current() || physicalSequence !== this.validationPhysicalSequence) return;
+            this.validationOptions.publishTestProgress?.({
+              projectSessionId,
+              workingRevision: expectedRevision,
+              requestedTestId: operation.test.testId,
+              testId: progress.testId,
+              completed: progress.completed,
+              total: progress.total,
+            });
+          })
+        : worker.requestTest(prepareProjection, operation.test));
+    if (downstream.status !== 'complete')
+      throw new Error('Native runtime preparation was superseded.');
+    const artifact = downstream.ack.runtimeArtifact;
+    const release = () =>
+      artifact?.status === 'prepared'
+        ? worker.releaseRuntimeArtifact(artifact.leaseId)
+        : Promise.resolve(false);
+    try {
+      assertCurrent();
+      const stage1 = await locate(downstream.projection, validated.diagnostics);
+      await this.fenceValidationObservation(physicalSequence, true);
+      assertCurrent();
+      const assertPublicationCurrent = async () => {
+        assertCurrent();
+        await this.fenceValidationObservation(physicalSequence, true);
+        assertCurrent();
+      };
+      return {
+        status: 'complete',
+        ack: downstream.ack,
+        testResponse: downstream.testResponse,
+        diagnostics: stage1,
+        release,
+        assertPublicationCurrent,
+      };
+    } catch (error) {
+      await release();
+      throw error;
+    }
   }
 
   async testReadiness(
     projectSessionId: string,
     expectedRevision: number,
     testId: string,
-  ): Promise<import('../../shared/project-schema/test-playback-projection').TestRunReadiness> {
-    if (!this.isAdmitted(projectSessionId))
-      throw new Error('Native Project is not admitted for this editor session.');
-    const generation = this.generation;
-    const root = this.authority.requireActiveProjectRoot(projectSessionId);
+  ): Promise<import('../../shared/project-schema/test-run-readiness').TestRunReadiness> {
     if (this.working.workingRevision() !== expectedRevision)
       throw new Error('Stale native Test readiness revision.');
-    const prepared = await this.working.prepareCompleteWorking(testId);
-    const result = await this.runtimeCache.prepare({
-      prepared,
-      projectRoot: root,
+    const result = await this.requestTestOperation(projectSessionId, expectedRevision, {
       testId,
-      sourceRevisionFor: this.sourceRevisionFor(),
+      execute: false,
     });
-    let readiness: import('../../shared/project-schema/test-playback-projection').TestRunReadiness;
-    try {
-      if (
-        generation !== this.generation ||
-        !this.isAdmitted(projectSessionId) ||
-        this.working.workingRevision() !== expectedRevision
-      )
-        throw new Error('Native Test readiness was superseded.');
-      readiness =
-        result.status === 'blocked'
-          ? {
-              runnable: false,
-              reason: 'not-runnable-project-compilation-failed',
-              diagnostics: result.diagnostics.map((diagnostic) => ({
-                code: 'native.test.prepare',
-                severity: 'error' as const,
-                path: diagnostic.path,
-                message: diagnostic.message,
-              })),
-            }
-          : { runnable: true, reason: 'runnable', diagnostics: [] };
-    } finally {
-      if (result.status === 'prepared') await result.dispose();
-    }
-    // Disposing the caller's runtime lease is asynchronous. A Project switch,
-    // worker failure or further edit during disposal must not publish a stale
-    // runnable status back to an editor tab that has already changed.
-    if (
-      generation !== this.generation ||
-      !this.isAdmitted(projectSessionId) ||
-      this.working.workingRevision() !== expectedRevision
-    )
-      throw new Error('Native Test readiness was superseded during lease release.');
-    return readiness;
+    if (result.status === 'blocked')
+      return {
+        runnable: false,
+        reason: 'not-runnable-project-compilation-failed',
+        diagnostics: result.diagnostics,
+      };
+    if (result.status !== 'ready')
+      throw new Error('Native Test readiness returned an execution result.');
+    return { runnable: true, reason: 'runnable', diagnostics: [] };
   }
 
   async runTest(
@@ -2142,118 +2390,83 @@ export class NativeEditorSessionController {
     expectedRevision: number,
     testId: string,
   ): Promise<PlaybackReportResponse> {
-    if (!this.isAdmitted(projectSessionId))
-      throw new Error('Native Project is not admitted for this editor session.');
-    const generation = this.generation;
-    const root = this.authority.requireActiveProjectRoot(projectSessionId);
     if (this.working.workingRevision() !== expectedRevision)
       throw new Error('Stale native Test execution revision.');
-    const prepared = await this.working.prepareCompleteWorking(testId);
-    const result = await this.runtimeCache.prepare({
-      prepared,
-      projectRoot: root,
-      sourceRevisionFor: this.sourceRevisionFor(),
-      testId,
-    });
-    try {
-      if (
-        generation !== this.generation ||
-        !this.isAdmitted(projectSessionId) ||
-        this.working.workingRevision() !== expectedRevision
-      )
-        throw new Error('Native Test preparation was superseded.');
-      if (result.status === 'blocked')
-        return {
-          ok: false,
-          success: false,
-          diagnostics: result.diagnostics.map((diagnostic) => ({
-            code: 'native.test.prepare',
-            severity: 'error' as const,
-            category: 'Native authored Test',
-            path: diagnostic.path,
-            message: diagnostic.message,
-          })),
-        };
-      const outcome = await runNativeWorkingTest(result, root);
-      if (
-        generation !== this.generation ||
-        !this.isAdmitted(projectSessionId) ||
-        this.working.workingRevision() !== expectedRevision
-      )
-        throw new Error('Native Test result was superseded by a Project edit.');
-      if (
-        !outcome ||
-        typeof outcome !== 'object' ||
-        !('ok' in outcome) ||
-        typeof outcome.ok !== 'boolean'
-      )
-        throw new Error('Native Test runner returned an invalid response.');
-      return outcome as PlaybackReportResponse;
-    } finally {
-      if (result.status === 'prepared') await result.dispose();
-    }
+    return this.executeTestOperation(projectSessionId, expectedRevision, testId);
   }
 
   async runSuite(
     projectSessionId: string,
     expectedRevision: number,
   ): Promise<PlaybackReportResponse> {
-    if (!this.isAdmitted(projectSessionId))
-      throw new Error('Native Project is not admitted for this editor session.');
-    const generation = this.generation;
-    const root = this.authority.requireActiveProjectRoot(projectSessionId);
     if (this.working.workingRevision() !== expectedRevision)
       throw new Error('Stale native Test-suite execution revision.');
-    const prepared = await this.working.prepareCompleteWorking();
-    const result = await this.runtimeCache.prepare({
-      prepared,
-      projectRoot: root,
-      sourceRevisionFor: this.sourceRevisionFor(),
-      testSuite: true,
-    });
+    return this.executeTestOperation(projectSessionId, expectedRevision, null);
+  }
+
+  private async requestTestOperation(
+    projectSessionId: string,
+    expectedRevision: number,
+    test: WorkingTestOperation,
+  ) {
+    if (!this.isAdmitted(projectSessionId))
+      throw new Error('Native Project is not admitted for this editor session.');
+    // Join only concurrent requests for the same admitted generation, source
+    // observation and operation. A completed execution is never cached.
+    const key = JSON.stringify([
+      projectSessionId,
+      this.generation,
+      expectedRevision,
+      this.validationPhysicalSequence,
+      test.testId,
+      test.execute,
+    ]);
+    const active = this.testFlights.get(key);
+    if (active) return active;
+    const flight = this.performTestOperation(projectSessionId, expectedRevision, test);
+    this.testFlights.set(key, flight);
     try {
-      if (
-        generation !== this.generation ||
-        !this.isAdmitted(projectSessionId) ||
-        this.working.workingRevision() !== expectedRevision
-      )
-        throw new Error('Native Test suite preparation was superseded.');
-      if (result.status === 'blocked')
-        return {
-          ok: false,
-          success: false,
-          diagnostics: result.diagnostics.map((diagnostic) => ({
-            code: 'native.test-suite.prepare',
-            severity: 'error' as const,
-            category: 'Native authored Tests',
-            path: diagnostic.path,
-            message: diagnostic.message,
-          })),
-        };
-      const outcome = await invokeNovelTeaNativeOperation('run-test-suite', {
-        project: result.artifact.compiledProject,
-        catalog: buildRuntimeTestCatalog(projectFromNativeCompletePreparation(prepared)),
-        projectRoot: root,
-        shaderMaterialMetadata: result.artifact.shaderMaterialMetadata ?? null,
-        shaderVariants: result.artifact.packageOptions.shaderVariants,
-      });
-      if (
-        generation !== this.generation ||
-        !this.isAdmitted(projectSessionId) ||
-        this.working.workingRevision() !== expectedRevision
-      )
-        throw new Error('Native Test-suite result was superseded by a Project edit.');
-      if (
-        !outcome ||
-        typeof outcome !== 'object' ||
-        !('ok' in outcome) ||
-        typeof outcome.ok !== 'boolean'
-      )
-        throw new Error('Native Test-suite runner returned an invalid response.');
-      return outcome as PlaybackReportResponse;
+      return await flight;
     } finally {
-      if (result.status === 'prepared') await result.dispose();
+      if (this.testFlights.get(key) === flight) this.testFlights.delete(key);
     }
+  }
+
+  private async performTestOperation(
+    projectSessionId: string,
+    expectedRevision: number,
+    test: WorkingTestOperation,
+  ) {
+    const result = await this.requestRetainedWorking(projectSessionId, expectedRevision, {
+      test,
+    });
+    if (result.status === 'blocked') return result;
+    const testResult = result.ack.testResult;
+    if (!testResult) throw new Error('Native Test operation did not return a result.');
+    // The worker has already released its private lease. Fence again after
+    // all native execution and release work, including source reconciliation.
+    await result.assertPublicationCurrent();
+    if (testResult.status === 'executed') {
+      if (!result.testResponse) throw new Error('Native Test operation did not return a report.');
+      return { status: 'executed' as const, response: result.testResponse };
+    }
+    return testResult;
+  }
+
+  private async executeTestOperation(
+    projectSessionId: string,
+    expectedRevision: number,
+    testId: string | null,
+  ): Promise<PlaybackReportResponse> {
+    const result = await this.requestTestOperation(projectSessionId, expectedRevision, {
+      testId,
+      execute: true,
+    });
+    if (result.status === 'blocked')
+      return { ok: false, success: false, diagnostics: result.diagnostics };
+    if (result.status !== 'executed')
+      throw new Error('Native Test execution returned a readiness result.');
+    return result.response;
   }
 
   dispose(): void {
@@ -2271,7 +2484,6 @@ export class NativeEditorSessionController {
     // close. The worker can still write .noveltea/cache while terminating;
     // callers deleting/reusing the Project must wait for its actual exit.
     await this.bridge.closeAndWait?.();
-    await this.runtimeCache.clear();
   }
 
   async disposeAndWait(): Promise<void> {

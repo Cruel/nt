@@ -9,7 +9,7 @@ automatically included when a configured native build runs CTest with
 Run the native CLI cases with:
 
 ```sh
-ctest --test-dir build/linux-debug -R '^native_cli_|^native_compiled_project_parity$|^native_runtime_(artifact_parity|physical)$' --output-on-failure
+ctest --test-dir build/linux-debug -R '^native_cli_|^native_compiled_project_certification$|^native_runtime_(artifact_certification|physical)$' --output-on-failure
 ```
 
 `narrative.py` exercises `noveltea narrative validate` and
@@ -40,11 +40,12 @@ claims, nested Choice/Scene locations, dangling/duplicate links and separate
 untrusted headless Test report attachments. Run with
 `ctest --test-dir build/linux-debug -R '^native_cli_narrative_coverage$' --output-on-failure`.
 
-The `compiled_project_parity.py` and `runtime_artifact_parity.py` drivers
-compare native outputs with temporary TypeScript reference implementations.
-Review these for retirement after native cutover, once independent native-only
-coverage replaces them. The other drivers certify ongoing CLI/runtime behavior
-and should not be removed simply because the CLI migration is complete.
+The `compiled_project_certification.py` and `runtime_artifact_certification.py`
+drivers certify the native compiler and preparation owner without a TypeScript
+compiler. They exercise deterministic complete-wire lowering, source admission,
+pinned Save Contracts, native runtime execution, package invariants and locale
+resource closure. The separate physical runtime driver exercises actual package
+writing, asset drift, and physical media and shader preparation.
 
 Keep browser/Electron-specific tests in their existing Node/Vitest suites;
 keep native C++ unit tests in their existing CTest targets. Add future native
