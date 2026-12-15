@@ -1420,7 +1420,8 @@ bool Engine::Impl::load_compiled_project(const std::string& logical_path, bool l
                         auto sampled = core::sample_model_pose_inputs(
                             snapshot, node, input->second->model, input->second->mesh_bounds,
                             core::default_model_clip_evaluator(), input->second->morph_tracks,
-                            input->second->morph_defaults, input->second->animation_libraries);
+                            input->second->morph_defaults, input->second->animation_libraries,
+                            input->second->ik_evaluator);
                         if (sampled)
                             result.emplace(node.occurrence, std::move(sampled).value());
                     }

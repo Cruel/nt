@@ -1152,6 +1152,203 @@ TEST_CASE("Mounted Model Motion Track scrubs mesh and bounds without moving the 
     CHECK(invalid.error().front().code == "motion.model_ambient_tracked_region");
 }
 
+TEST_CASE("Stage 4.5 IK targets settle before mutually targeting Models are evaluated",
+          "[vrm][model-ozz]")
+{
+    SpatialDefinitions definitions;
+    const auto stage_id = id<StageId>("world");
+    auto camera = node("camera");
+    camera.attachments.emplace_back(Camera{Perspective3D{60, 1, 20}});
+    auto a = node("a");
+    auto b = node("b");
+    a.transform.position = {-2, 0, -6};
+    b.transform.position = {2, 0, -6};
+    const auto attachment = [&](const char* target) {
+        Model model{id<AssetId>("rig"), {.scene = 0}, {}, {}};
+        model.playback_catalog = ModelPlaybackCatalog{{}, {}, {true, true, true}};
+        model.playback_catalog->parents =
+            std::vector<std::optional<std::uint32_t>>{std::nullopt, 0, 1};
+        model.ik = {{{ModelIkNodes{0, 1, 2}, ModelStageNodeTarget{address({target})}}}};
+        return model;
+    };
+    a.attachments.emplace_back(attachment("b"));
+    b.attachments.emplace_back(attachment("a"));
+    auto prepared = std::make_shared<PreparedModel>();
+    prepared->scenes = {{"rig", {0}}};
+    prepared->nodes.resize(3);
+    prepared->nodes[0].children = {1};
+    prepared->nodes[1].children = {2};
+    for (auto& joint : prepared->nodes)
+        joint.rest_trs = Transform{};
+    for (auto index : {1u, 2u}) {
+        prepared->nodes[index].rest_trs->position = {0, 1, 0};
+        prepared->nodes[index].local = *local_matrix(*prepared->nodes[index].rest_trs);
+    }
+    auto bounds = std::make_shared<std::vector<std::optional<PreparedModelBounds>>>();
+    const auto mounted = mount(shell(), "main", "world");
+    const auto run = [&](std::vector<StageNode> nodes, bool missing = false) {
+        definitions.stages.insert_or_assign(stage_id,
+                                            Stage{stage_id,
+                                                  StageSpace::World3D,
+                                                  std::move(nodes),
+                                                  {{address({"camera"}), ViewportOutput{}}}});
+        StageOccurrences occurrences;
+        REQUIRE(occurrences.recompose(definitions, {mounted}));
+        const auto& snapshot = occurrences.snapshot();
+        StageEvaluationSamples samples;
+        std::map<std::string, Vec3> observed;
+        for (const auto& n : snapshot.stages.front().nodes) {
+            const auto name = n.key.address.terminal.back().text();
+            if (name == "camera")
+                continue;
+            auto inputs =
+                std::make_shared<ModelPoseInputs>(ModelPoseInputs{prepared, bounds, {}, {}});
+            inputs->ik_evaluator.two_bone = [&, name](const ModelTwoBoneIkInput& request) {
+                observed.insert_or_assign(name, request.target);
+                return std::optional{ModelTwoBoneIkResult{
+                    euler_yxz_degrees({0, 0, request.target.x > 0 ? -45.f : 45.f}), {}, true}};
+            };
+            samples.model_pose_inputs[n.occurrence] = inputs;
+        }
+        const auto frame = evaluate_world_output(snapshot.stages.front(), snapshot.outputs.front(),
+                                                 {0, 0, 100, 100}, {}, samples);
+        REQUIRE(frame);
+        std::map<std::string, Mat4> matrices;
+        for (const auto& n : snapshot.stages.front().nodes)
+            if (const auto found = frame.value().model_poses.find(n.occurrence);
+                found != frame.value().model_poses.end())
+                matrices.emplace(n.key.address.terminal.back().text(),
+                                 found->second.nodes.back().world);
+        if (missing) {
+            CHECK(observed.empty());
+        } else {
+            CHECK(observed.at("a") == Vec3{4, 0, 0});
+            CHECK(observed.at("b") == Vec3{-4, 0, 0});
+        }
+        return matrices;
+    };
+    const auto first = run({camera, a, b});
+    CHECK(first == run({camera, b, a}));
+    const auto absent = run({camera, a}, true);
+    CHECK(absent.at("a")[13] == Approx(2));
+    a.attachments[0] = attachment("a");
+    CHECK(absent == run({camera, a}, true));
+}
+
+TEST_CASE("Stage 4.5 gaze overrides VRMA baseline while pointer gaze is visual only",
+          "[vrm][model-ozz]")
+{
+    Model model{id<AssetId>("avatar"), {.scene = 0}, {}, {}};
+    model.playback_catalog = ModelPlaybackCatalog{{}, {}, {true}};
+    auto prepared = std::make_shared<PreparedModel>();
+    prepared->scenes = {{"avatar", {0}}};
+    prepared->nodes.resize(1);
+    prepared->nodes[0].rest_trs = Transform{};
+    auto& avatar = prepared->vrm.emplace();
+    avatar.humanoid.bones.emplace("head", PreparedHumanoidBone{0, {}, {}});
+    auto& look_at = avatar.look_at.emplace();
+    look_at.type = ModelLookAtType::Expression;
+    look_at.horizontal_outer = {90, 1};
+    avatar.expressions.emplace("lookLeft", PreparedVrmExpression{});
+    avatar.expressions.emplace("lookRight", PreparedVrmExpression{});
+    auto bounds = std::make_shared<std::vector<std::optional<PreparedModelBounds>>>();
+    auto inputs = std::make_shared<ModelPoseInputs>(ModelPoseInputs{prepared, bounds, {}, {}});
+    inputs->ik_evaluator.aim = [](const ModelAimInput&) {
+        return std::optional{ModelAimResult{std::nullopt, std::nullopt, Quaternion{}}};
+    };
+    inputs->humanoid.look_at = euler_yxz_degrees({0, 45, 0});
+    const auto occurrence = StageOccurrenceId::from_number(1);
+    StageEvaluationSamples samples;
+    samples.model_pose_inputs[occurrence] = inputs;
+    ModelPoseTargetContext context;
+    context.active_camera = Vec3{-1, 0, 1};
+    context.pointer = Vec3{1, 0, 1};
+    const auto evaluate = [&](bool visual = false) {
+        ModelHumanoidChannels channels;
+        REQUIRE(evaluate_sampled_model_pose(model, occurrence, samples, identity_matrix, {}, visual,
+                                            &context, &channels));
+        return channels.expressions;
+    };
+    CHECK(evaluate().at("lookLeft") == Approx(.5));
+    model.gaze = ModelGazeIntent{ModelGazeNone{}};
+    CHECK(evaluate().empty());
+    inputs->gaze = ModelGazeActiveCamera{};
+    CHECK(evaluate().at("lookRight") == Approx(.5));
+    inputs->pointer_gaze = ModelGazeIntent{ModelGazePointer{}};
+    CHECK(evaluate().at("lookRight") == Approx(.5));
+    CHECK(evaluate(true).at("lookLeft") == Approx(.5));
+    context.pointer.reset();
+    CHECK(evaluate(true).at("lookRight") == Approx(.5));
+    inputs->gaze = ModelGazeNone{};
+    CHECK(evaluate().empty());
+    context.pointer = Vec3{1, 0, 1};
+    CHECK(evaluate(true).at("lookLeft") == Approx(.5));
+}
+
+TEST_CASE(
+    "Weighted VRM constraints re-evaluate disposable sources without changing tracked picking",
+    "[vrm][model-ozz]")
+{
+    SpatialDefinitions definitions;
+    const auto stage_id = id<StageId>("world");
+    auto camera = node("camera");
+    camera.attachments.emplace_back(Camera{Perspective3D{60, 1, 20}});
+    auto prop = node("prop");
+    prop.transform.position = {0, 0, -6};
+    Model model{id<AssetId>("rig"), {.scene = 0}, {}, {}};
+    model.playback_catalog = ModelPlaybackCatalog{{}, {}, {true, true, true}};
+    model.playback_catalog->parents = std::vector<std::optional<std::uint32_t>>{std::nullopt, 0, 0};
+    model.playback_catalog->gameplay_tracked_ancestors = {0, 2};
+    InputRegion region{id<InputRegionId>("tracked"), Rect{-.5f, -.5f, 1, 1}};
+    region.model_node = 2;
+    prop.attachments.emplace_back(region);
+    prop.attachments.emplace_back(model);
+    definitions.stages.emplace(stage_id, Stage{stage_id,
+                                               StageSpace::World3D,
+                                               {camera, prop},
+                                               {{address({"camera"}), ViewportOutput{}}}});
+    StageOccurrences occurrences;
+    const auto mounted = mount(shell(), "main", "world");
+    REQUIRE(occurrences.recompose(definitions, {mounted}));
+    const auto& snapshot = occurrences.snapshot();
+    const auto occurrence = occurrences.resolve({mounted.key, address({"prop"})})->occurrence;
+    auto prepared = std::make_shared<PreparedModel>();
+    prepared->scenes = {{"rig", {0}}};
+    prepared->nodes.resize(3);
+    prepared->nodes[0].children = {1, 2};
+    for (auto& n : prepared->nodes)
+        n.rest_trs = Transform{};
+    prepared->nodes[2].mesh = 0;
+    prepared->meshes.resize(1);
+    prepared->constraints.push_back(
+        {2, 1, ModelConstraintType::Rotation, ModelConstraintAxis::PositiveY, .5f});
+    const PreparedModelBounds bounds{{-1, -1, -1}, {1, 1, 1}};
+    auto mesh_bounds = std::make_shared<std::vector<std::optional<PreparedModelBounds>>>(1, bounds);
+    auto inputs = std::make_shared<ModelPoseInputs>(ModelPoseInputs{prepared, mesh_bounds, {}, {}});
+    StageEvaluationSamples samples;
+    samples.model_pose_inputs[occurrence] = inputs;
+    samples.models[occurrence] = std::make_shared<std::vector<WorldModelPrimitive>>(
+        std::vector<WorldModelPrimitive>{{2, 0, 0, identity_matrix, bounds, false}});
+    samples.model_motion_replace[occurrence][1].rotation = euler_yxz_degrees({0, 60, 0});
+    const auto eval = [&] {
+        return evaluate_world_output(snapshot.stages.front(), snapshot.outputs.front(),
+                                     {0, 0, 100, 100}, {}, samples);
+    };
+    const auto baseline = eval();
+    REQUIRE(baseline);
+    REQUIRE(baseline.value().regions.size() == 1);
+    REQUIRE(baseline.value().draws.size() == 1);
+    CHECK(baseline.value().regions.front().world[0] ==
+          Approx(std::cos(30.f * 3.14159265f / 180.f)));
+    samples.controllers[occurrence].model_nodes[1].rotation = euler_yxz_degrees({0, 100, 0});
+    const auto visual = eval();
+    REQUIRE(visual);
+    CHECK(visual.value().regions.front().world == baseline.value().regions.front().world);
+    CHECK(visual.value().draws.front().world[0] == Approx(std::cos(50.f * 3.14159265f / 180.f)));
+    CHECK(visual.value().draws.front().world != baseline.value().draws.front().world);
+    CHECK(eval().value().draws.front().world == visual.value().draws.front().world);
+}
+
 TEST_CASE("Model morph pose composes defaults, clips, overrides, motion and visual-only writes",
           "[model-ozz][spatial-stage]")
 {

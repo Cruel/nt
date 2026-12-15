@@ -198,6 +198,15 @@ animation libraries and verifies their resolved catalogs before composing the po
 Expression and look-at clip samples follow the layer weights and disposable fades;
 node subtree masks filter only skeletal channels, not the non-node VRMA channels.
 
+The World Stage evaluator snapshots logical Stage Node and Anchor transforms before
+visiting individual Model occurrences. Model evaluation then resolves IK and gaze
+against that immutable target snapshot, using the narrow Model IK evaluator seam
+for limb and head-chain corrections. VRM look-at runs before node constraints.
+The authoritative pose feeds tracked Input Regions; visual-only source overrides
+re-evaluate affected constraints from the upstream pose, not from an already
+weighted correction. Intermediate IK corrections update joint matrices without
+rebuilding geometry bounds at each solver step.
+
 ## Agent Rules
 
 Keep backend-neutral text/layout/state separate from bgfx submission and platform windowing details.

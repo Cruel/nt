@@ -2541,8 +2541,11 @@ pinned_model_attachment_lowerer(const Json& project, const std::filesystem::path
                 ModelPlayback expression_probe;
                 for (const auto& [key, weight] : object(authored, "expressionWeights").items()) {
                     const auto value = weight.get<double>();
-                    if (!expression_probe.set_expression_weight(key, value))
-                        fail("model.invalid_expression", "Invalid Model expression weight.");
+                    if (!record.prepared.model.vrm ||
+                        !record.prepared.model.vrm->expressions.contains(key) ||
+                        !expression_probe.set_expression_weight(key, value))
+                        fail("model.invalid_expression",
+                             "Unknown or invalid Model expression '" + key + "'.");
                     result["expressionWeights"][key] = value;
                 }
                 if (authored.contains("gaze"))

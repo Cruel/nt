@@ -1,5 +1,6 @@
 #include "noveltea/stage_presentation.hpp"
 #include "noveltea/core/model_ozz_evaluator.hpp"
+#include "noveltea/core/model_ik_evaluator.hpp"
 #include "noveltea/core/model_playback_catalog.hpp"
 #include "noveltea/core/spatial_region_coverage.hpp"
 #include "noveltea/active_text_layout.hpp"
@@ -593,6 +594,7 @@ StagePresentationBackend::prepare(std::shared_ptr<const core::StageSnapshot> sna
                         {},
                         {},
                         core::default_model_clip_evaluator()});
+                    inputs->ik_evaluator = core::default_model_ik_evaluator();
                     inputs->morph_tracks =
                         std::shared_ptr<const std::vector<std::vector<core::ModelMorphTrack>>>(
                             pin, &asset.morph_tracks);

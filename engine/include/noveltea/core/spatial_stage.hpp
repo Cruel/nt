@@ -4,6 +4,7 @@
 #include "noveltea/core/composition_contract.hpp"
 #include "noveltea/core/input_region_mask.hpp"
 #include "noveltea/core/model_playback.hpp"
+#include "noveltea/core/model_ik.hpp"
 #include "noveltea/core/model_binding.hpp"
 #include "noveltea/core/motion_track.hpp"
 #include "noveltea/core/prepared_model.hpp"
@@ -733,6 +734,7 @@ struct MountedStageNode {
     // Presentation-local occurrence: its synthetic address is never a durable target.
     bool transient = false;
     LightOverride desired_light = {};
+    bool anchor = false;
 };
 
 struct MountedStage {
@@ -1052,6 +1054,10 @@ struct ModelPoseInputs {
     ModelHumanoidChannels humanoid = {};
     std::optional<ModelHumanoidChannels> visual_humanoid = std::nullopt;
     std::map<std::string, double> expression_weights = {};
+    ModelIkEvaluator ik_evaluator = {};
+    std::optional<ModelAuthoritativeGaze> gaze = std::nullopt;
+    std::vector<ModelIkIntent> ik = {};
+    std::optional<ModelGazeIntent> pointer_gaze = std::nullopt;
 };
 using ModelPoseInputMap = std::map<StageOccurrenceId, std::shared_ptr<const ModelPoseInputs>>;
 
@@ -1074,7 +1080,17 @@ sample_character_model_playback_inputs(ModelPoseInputs& inputs,
     std::shared_ptr<const std::vector<std::optional<PreparedModelBounds>>> bounds,
     const ModelClipEvaluator& evaluator,
     std::shared_ptr<const std::vector<std::vector<ModelMorphTrack>>> morph_tracks = {},
-    ModelMorphPose morph_defaults = {}, ModelAnimationLibraries libraries = {});
+    ModelMorphPose morph_defaults = {}, ModelAnimationLibraries libraries = {},
+    ModelIkEvaluator ik_evaluator = {});
+
+// Immutable target sample for a single occurrence. Target resolution must use
+// settled Stage transforms, not the partially evaluated humanoid pose.
+struct ModelPoseTargetContext {
+    Mat4 model_to_world = identity_matrix;
+    std::optional<Vec3> active_camera = std::nullopt;
+    std::function<std::optional<Vec3>(const ModelIkTarget&)> resolve = {};
+    std::optional<Vec3> pointer = std::nullopt;
+};
 
 struct StageEvaluationSamples {
     std::map<StageOccurrenceId, std::shared_ptr<const std::vector<WorldModelPrimitive>>> models =
@@ -1116,10 +1132,12 @@ struct StageEvaluationSamples {
 evaluate_sampled_model_pose(const Model& model, StageOccurrenceId occurrence,
                             const StageEvaluationSamples& samples, const Mat4& world,
                             const std::map<std::uint32_t, TransformOverride>& disposable = {},
-                            bool visual = false);
+                            bool visual = false, const ModelPoseTargetContext* targets = nullptr,
+                            ModelHumanoidChannels* humanoid = nullptr);
 [[nodiscard]] DiagnosticResult<ModelMorphPose>
 evaluate_sampled_model_morphs(const Model& model, StageOccurrenceId occurrence,
-                              const StageEvaluationSamples& samples, bool visual = false);
+                              const StageEvaluationSamples& samples, bool visual = false,
+                              const ModelHumanoidChannels* humanoid = nullptr);
 
 [[nodiscard]] Result<std::vector<EvaluatedStageNode>, Diagnostics>
 evaluate_stage(const MountedStage& stage, const StageDesiredState& desired,
