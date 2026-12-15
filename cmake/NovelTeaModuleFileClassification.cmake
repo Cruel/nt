@@ -81,6 +81,9 @@ set(NOVELTEA_MODULE_FILES_noveltea_domain
     engine/include/noveltea/core/utf8_validation.hpp
     engine/include/noveltea/core/wait.hpp
     engine/include/noveltea/math/geometry.hpp
+    engine/include/noveltea/vrm/humanoid.hpp
+    engine/include/noveltea/vrm/constraints.hpp
+    engine/include/noveltea/vrm/spring_bones.hpp
     engine/include/noveltea/render/material.hpp
     engine/include/noveltea/render/material_contract.hpp
     engine/include/noveltea/render/shader.hpp
@@ -106,6 +109,10 @@ set(NOVELTEA_MODULE_FILES_noveltea_domain
     engine/src/core/save_state.cpp
     engine/src/core/session_state.cpp
     engine/src/core/spatial_math.cpp
+    engine/src/vrm/humanoid.cpp
+    engine/src/vrm/constraints.cpp
+    engine/src/vrm/spring_bones.cpp
+    engine/src/vrm/pose_math.hpp
     engine/src/core/spatial_region_coverage.cpp
     engine/src/core/spatial_region_coverage_internal.hpp
     engine/src/core/spatial_stage.cpp
