@@ -609,7 +609,21 @@ describe('CharacterEditor', () => {
     project.characters.iris = {
       id: 'iris',
       label: 'Iris',
-      data: { ...data, profiles: [...data.profiles, profile] },
+      data: {
+        ...data,
+        profiles: [...data.profiles, profile],
+        gestures: [{ id: 'wave', label: 'Wave', profiles: [] }],
+        idles: [
+          {
+            id: 'idle',
+            label: 'Idle',
+            kind: 'bob',
+            amplitude: 0.01,
+            periodMs: 2000,
+            clock: 'gameplay',
+          },
+        ],
+      },
     };
     for (const [id, path] of [
       ['hero', 'hero.vrm'],
@@ -773,5 +787,70 @@ describe('CharacterEditor', () => {
     for (let i = 0; i < 7; i++)
       await act(async () => expect((await useCommandStore.getState().redoAsync()).ok).toBe(true));
     expect(read()).toEqual(final);
-  });
+    const readCharacter = () =>
+      parseCharacterData(useProjectStore.getState().admittedProject!.characters.iris!.data)!;
+    const beforeMappings = structuredClone(readCharacter());
+    const scope = (anchor: string) =>
+      within(document.querySelector<HTMLElement>(`[data-workbench-anchor="${anchor}"]`)!);
+    const selectExternal = async (anchor: string, collection: string) => {
+      const fields = scope(anchor);
+      await waitFor(() =>
+        expect(
+          within(fields.getByLabelText('External VRMA clip')).getByRole('option', {
+            name: 'dance · Dance',
+          }),
+        ).toBeInTheDocument(),
+      );
+      fireEvent.change(fields.getByLabelText('External VRMA clip'), {
+        target: { value: JSON.stringify({ assetId: 'dance', clip: 'Dance' }) },
+      });
+      await act(async () => {
+        projectEdits.endFieldSession('/characters/iris/data/' + collection);
+        await projectEdits.flushField('/characters/iris/data/' + collection);
+      });
+    };
+    const expression = scope('character.expression.neutral');
+    await waitFor(() => expect(expression.getByLabelText('Add VRM expression')).toBeEnabled());
+    fireEvent.change(expression.getByLabelText('Add VRM expression'), {
+      target: { value: 'happy' },
+    });
+    await waitFor(() =>
+      expect(readCharacter().expressions[0]?.profiles).toContainEqual(
+        expect.objectContaining({ profileId: 'world', expressionWeights: { happy: 0 } }),
+      ),
+    );
+    await act(async () => {
+      projectEdits.endFieldSession('/characters/iris/data/expressions');
+      await projectEdits.flushField('/characters/iris/data/expressions');
+    });
+    fireEvent.change(expression.getByLabelText('happy'), { target: { value: '0.8' } });
+    fireEvent.blur(expression.getByLabelText('happy'));
+    await act(async () => {
+      projectEdits.endFieldSession('/characters/iris/data/expressions');
+      await projectEdits.flushField('/characters/iris/data/expressions');
+    });
+    await selectExternal('character.expression.neutral', 'expressions');
+    await selectExternal('character.gesture.wave', 'gestures');
+    await selectExternal('character.idle.idle', 'idles');
+    const mapping = {
+      profileId: 'world',
+      clip: 'Dance',
+      clipAsset: { $ref: { collection: 'assets', id: 'dance' } },
+    };
+    expect(readCharacter().expressions[0]?.profiles).toContainEqual(
+      expect.objectContaining({
+        ...mapping,
+        expressionWeights: { happy: 0.8 },
+      }),
+    );
+    expect(readCharacter().gestures[0]?.profiles).toContainEqual(expect.objectContaining(mapping));
+    expect(readCharacter().idles[0]?.profiles).toContainEqual(expect.objectContaining(mapping));
+    const afterMappings = structuredClone(readCharacter());
+    for (let i = 0; i < 5; i++)
+      await act(async () => expect((await useCommandStore.getState().undoAsync()).ok).toBe(true));
+    expect(readCharacter()).toEqual(beforeMappings);
+    for (let i = 0; i < 5; i++)
+      await act(async () => expect((await useCommandStore.getState().redoAsync()).ok).toBe(true));
+    expect(readCharacter()).toEqual(afterMappings);
+  }, 15_000);
 });
