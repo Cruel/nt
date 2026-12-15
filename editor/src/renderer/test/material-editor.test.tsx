@@ -55,6 +55,34 @@ beforeEach(() => {
 });
 
 describe('focused Material editor', () => {
+  it('authors the coupled MToon pipeline through native history', async () => {
+    const project = createAuthoringProject();
+    project.materials.toon = {
+      id: 'toon',
+      label: 'Toon',
+      data: defaultMaterialData('Toon', 'engine-3d-mtoon'),
+    };
+    admitNativeRendererCommandFixture(project);
+    render(<MaterialEditor tab={materialTab('toon')} />);
+    const read = () =>
+      useProjectStore.getState().admittedProject!.materials.toon!.data.parameters.u_mtoonPipeline
+        ?.value;
+    expect(screen.getByText('native:material-preview:toon:cube')).toBeInTheDocument();
+    fireEvent.click(screen.getByLabelText('Transparent with Z write'));
+    await waitFor(() => expect(read()).toEqual([1, 0, 0, 0]));
+    fireEvent.change(screen.getByLabelText('Render queue offset'), { target: { value: '5' } });
+    await waitFor(() => expect(read()).toEqual([1, 5, 0, 0]));
+    fireEvent.change(screen.getByLabelText('Outline mode'), { target: { value: '2' } });
+    await waitFor(() => expect(read()).toEqual([1, 5, 2, 0]));
+    fireEvent.change(screen.getByLabelText('Outline width'), { target: { value: '0.05' } });
+    await waitFor(() => expect(read()).toEqual([1, 5, 2, 0.05]));
+    fireEvent.click(screen.getByLabelText('Transparent with Z write'));
+    await waitFor(() => expect(read()).toEqual([0, 0, 2, 0.05]));
+    await act(async () => expect((await useCommandStore.getState().undoAsync()).ok).toBe(true));
+    expect(read()).toEqual([1, 5, 2, 0.05]);
+    await act(async () => expect((await useCommandStore.getState().redoAsync()).ok).toBe(true));
+    expect(read()).toEqual([0, 0, 2, 0.05]);
+  });
   it('edits sparse Engine3D pipeline fields and resets them through native history', async () => {
     const project = createAuthoringProject();
     project.materials.base = {

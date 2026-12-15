@@ -36,8 +36,8 @@ import {
   ModelAppearanceFields,
   ModelGestureFields,
   ModelIdleFields,
-  useModelCharacterInspections,
 } from './ModelCharacterFields';
+import { useModelAssetCatalog } from '../assets/useVrmaClips';
 import { useEntityUsagesStore } from '@/project/entity-usages-store';
 import {
   ownerLocalPropertyReferences,
@@ -321,9 +321,14 @@ export function CharacterEditor({ tab }: WorkbenchEditorProps) {
     idles: idlesDraft.value as CharacterData['idles'],
     gestures: gesturesDraft.value as typeof acknowledgedData.gestures,
   };
-  const inspections = useModelCharacterInspections(draftData.profiles);
   const [newModelAsset, setNewModelAsset] = useState('');
   const [newProfileKind, setNewProfileKind] = useState<'layered-2d' | 'model-3d'>('layered-2d');
+  const [modelCatalogRequested, setModelCatalogRequested] = useState(false);
+  const { inspections, renderableAssetIds, vrmaClips } = useModelAssetCatalog(
+    modelCatalogRequested ||
+      newProfileKind === 'model-3d' ||
+      draftData.profiles.some((profile) => profile.kind === 'model-3d'),
+  );
   const [previewSelection, setPreviewSelection] = useState<{
     characterId?: string;
     profileId?: string;
@@ -335,7 +340,7 @@ export function CharacterEditor({ tab }: WorkbenchEditorProps) {
     speechPreviewLevel?: number;
   }>({});
   const modelAssets = Object.entries(project?.assets ?? {})
-    .filter(([, asset]) => asset.data.kind === 'model')
+    .filter(([id, asset]) => asset.data.kind === 'model' && renderableAssetIds.includes(id))
     .map(([id, asset]) => ({ id, label: asset.label }));
   const modelAssetId = modelAssets.some((asset) => asset.id === newModelAsset)
     ? newModelAsset
@@ -1586,6 +1591,8 @@ export function CharacterEditor({ tab }: WorkbenchEditorProps) {
                   project={activeProject}
                   profile={profile}
                   inspection={inspections[profile.asset.$ref.id]}
+                  externalClips={vrmaClips}
+                  renderableAssetIds={renderableAssetIds}
                   onChange={(patch) => replaceProfile(profile.id, patch)}
                 />
               </div>
@@ -1601,6 +1608,7 @@ export function CharacterEditor({ tab }: WorkbenchEditorProps) {
                   <select
                     className="block w-full rounded border bg-background p-1"
                     value="layered-2d"
+                    onFocus={() => setModelCatalogRequested(true)}
                     onChange={() => changeProfileKind(profile, 'model-3d')}
                   >
                     <option value="layered-2d">Layered 2D</option>
@@ -2311,6 +2319,7 @@ export function CharacterEditor({ tab }: WorkbenchEditorProps) {
                       project={activeProject}
                       profile={profile}
                       inspection={inspections[profile.asset.$ref.id]}
+                      externalClips={vrmaClips}
                       value={expression.profiles
                         .filter((mapping) => !('layers' in mapping))
                         .find((mapping) => mapping.profileId === profile.id)}
@@ -2712,6 +2721,7 @@ export function CharacterEditor({ tab }: WorkbenchEditorProps) {
                               project={activeProject}
                               profile={profile}
                               inspection={inspections[profile.asset.$ref.id]}
+                              externalClips={vrmaClips}
                               value={mapping && 'clip' in mapping ? mapping : undefined}
                               onChange={(next) =>
                                 replaceGesture(gesture.id, {
@@ -2990,6 +3000,7 @@ export function CharacterEditor({ tab }: WorkbenchEditorProps) {
                       project={activeProject}
                       profile={profile}
                       inspection={inspections[profile.asset.$ref.id]}
+                      externalClips={vrmaClips}
                       value={idle.profiles?.find((mapping) => mapping.profileId === profile.id)}
                       onChange={(mapping) =>
                         replaceIdle(idle.id, {

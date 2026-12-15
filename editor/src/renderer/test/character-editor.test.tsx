@@ -76,12 +76,32 @@ describe('CharacterEditor', () => {
       },
     };
     admitNativeRendererCommandFixture(project);
+    Object.defineProperty(window.noveltea, 'nativeProjectInspectModelAsset', {
+      configurable: true,
+      value: vi.fn(async () => ({
+        ok: true,
+        diagnostics: [],
+        model: {
+          sourceRevision: 'sha256:' + 'a'.repeat(64),
+          defaultScene: 0,
+          scenes: [{ name: 'Main', roots: [] }],
+          nodes: [],
+          clips: [],
+          cameras: [],
+          materials: [],
+          images: [],
+          dependencies: [],
+          bindings: [],
+        },
+      })),
+    });
     render(<CharacterEditor tab={tab} />);
     expect(screen.getByTestId('character-derived-preview')).toHaveAttribute(
       'data-preview-kind',
       'legacy',
     );
     fireEvent.change(screen.getByLabelText('New profile type'), { target: { value: 'model-3d' } });
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Add Profile' })).toBeEnabled());
     fireEvent.click(screen.getByRole('button', { name: 'Add Profile' }));
     const read = () =>
       parseCharacterData(useProjectStore.getState().admittedProject!.characters.iris!.data)!;

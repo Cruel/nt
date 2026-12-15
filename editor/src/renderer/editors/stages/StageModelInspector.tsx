@@ -9,6 +9,8 @@ import type { StageNodeData } from '../../../shared/project-schema/authoring-spa
 import { modelTextureChannelValues } from '../../../shared/project-schema/authoring-assets';
 import { resolveMaterialData } from '../../../shared/project-schema/authoring-materials';
 import { MaterialApplicationEditor } from '@/components/materials/MaterialApplicationEditor';
+import { useModelAssetCatalog, vrmaClipOptionKey } from '../assets/useVrmaClips';
+import { HumanoidModelFields } from './HumanoidModelFields';
 import {
   ModelMorphWeightsFields,
   ModelPlaybackFields,
@@ -194,6 +196,7 @@ export function StageModelInspector({
       : null;
   const metadata = result?.model;
   const model = node.model;
+  const { renderableAssetIds, vrmaClips } = useModelAssetCatalog(!model || !!metadata?.meta);
   const selection = model ?? pendingScene;
   const scene = metadata
     ? modelSceneIndex(metadata, selection.scene, selection.sceneOrdinal)
@@ -208,7 +211,7 @@ export function StageModelInspector({
       /* retain repair controls */
     }
   }
-  const writable = !disabled && !busy && !!result?.ok;
+  const writable = !disabled && !busy && !!result?.ok && !metadata?.animationOnly;
   const auditionDuration = (layers: ModelOccurrenceAuditionLayers) =>
     Math.min(
       86_400_000,
@@ -328,7 +331,7 @@ export function StageModelInspector({
           label={t('stageModel.asset')}
           value={pendingAsset}
           options={Object.values(project.assets)
-            .filter((item) => item.data.kind === 'model')
+            .filter((item) => item.data.kind === 'model' && renderableAssetIds.includes(item.id))
             .map((item, index) => ({ key: item.id, index, label: item.label }))}
           disabled={busy}
           onChange={(key) => {
@@ -799,79 +802,110 @@ export function StageModelInspector({
                   }
                 />
               </details>
+              {metadata.expressions?.length ? (
+                <ModelMorphWeightsFields
+                  expression
+                  min={0}
+                  max={1}
+                  options={metadata.expressions.map(({ name }) => ({
+                    key: name,
+                    label: name,
+                    defaultWeight: 0,
+                  }))}
+                  value={model.expressionWeights ?? {}}
+                  disabled={!writable}
+                  onChange={(expressionWeights) =>
+                    edit({
+                      expressionWeights: Object.keys(expressionWeights).length
+                        ? expressionWeights
+                        : undefined,
+                    })
+                  }
+                />
+              ) : null}
+              <HumanoidModelFields
+                value={model}
+                nodes={resolved?.writable ?? []}
+                humanoid={!!metadata.meta}
+                disabled={!writable || !resolved}
+                onChange={edit}
+              />
               <details>
                 <summary>{t('stageModel.initialClips')}</summary>
-                {onAuditionLayers && metadata && resolved && (
-                  <div className="space-y-2">
-                    {auditionLayers === undefined ? (
-                      <button
-                        type="button"
-                        className={button}
-                        disabled={busy || !result?.ok}
-                        onClick={() => {
-                          const layers = (model.clips ?? []).map((clip) => ({
-                            ...clip,
-                            layer: clip.layer ?? 0,
-                          }));
-                          onAuditionLayers(
-                            layers,
-                            asset,
-                            metadata.sourceRevision,
-                            auditionDuration(layers),
-                          );
-                        }}
-                      >
-                        {t('stageModel.auditionLayers')}
-                      </button>
-                    ) : (
-                      <fieldset className="space-y-2 rounded border p-2">
-                        <legend>{t('stageModel.auditionControls')}</legend>
-                        <p className="text-xs text-muted-foreground">
-                          {t('stageModel.layerAuditionHelp')}
-                        </p>
-                        {auditionLayers.map((clip, index) => (
-                          <ModelPlaybackFields
-                            key={index}
-                            value={clip}
-                            clips={resolved.clips}
-                            nodes={resolved.writable}
-                            disabled={busy || !result?.ok}
-                            audition
-                            auditionClock
-                            onChange={(patch) =>
-                              submitAuditionLayers(
-                                auditionLayers.map((item, i) =>
-                                  i === index
-                                    ? { ...item, ...patch, layer: patch.layer ?? item.layer }
-                                    : item,
-                                ),
-                              )
-                            }
-                            onRemove={() =>
-                              submitAuditionLayers(auditionLayers.filter((_, i) => i !== index))
-                            }
-                          />
-                        ))}
-                        <Selector
-                          label={t('stageModel.addAuditionClip')}
-                          value=""
-                          options={resolved.clips}
+                {onAuditionLayers &&
+                  metadata &&
+                  resolved &&
+                  !model.clips?.some((clip) => clip.clipAsset) && (
+                    <div className="space-y-2">
+                      {auditionLayers === undefined ? (
+                        <button
+                          type="button"
+                          className={button}
                           disabled={busy || !result?.ok}
-                          onChange={(key) => {
-                            const layer = Array.from({ length: 8 }, (_, i) => i).find(
-                              (i) => !auditionLayers.some((item) => item.layer === i),
+                          onClick={() => {
+                            const layers = (model.clips ?? []).map((clip) => ({
+                              ...clip,
+                              layer: clip.layer ?? 0,
+                            }));
+                            onAuditionLayers(
+                              layers,
+                              asset,
+                              metadata.sourceRevision,
+                              auditionDuration(layers),
                             );
-                            if (key && layer !== undefined)
-                              submitAuditionLayers([
-                                ...auditionLayers,
-                                { clip: key, layer, loopMode: 'loop' },
-                              ]);
                           }}
-                        />
-                      </fieldset>
-                    )}
-                  </div>
-                )}
+                        >
+                          {t('stageModel.auditionLayers')}
+                        </button>
+                      ) : (
+                        <fieldset className="space-y-2 rounded border p-2">
+                          <legend>{t('stageModel.auditionControls')}</legend>
+                          <p className="text-xs text-muted-foreground">
+                            {t('stageModel.layerAuditionHelp')}
+                          </p>
+                          {auditionLayers.map((clip, index) => (
+                            <ModelPlaybackFields
+                              key={index}
+                              value={clip}
+                              clips={resolved.clips}
+                              nodes={resolved.writable}
+                              disabled={busy || !result?.ok}
+                              audition
+                              auditionClock
+                              onChange={(patch) =>
+                                submitAuditionLayers(
+                                  auditionLayers.map((item, i) =>
+                                    i === index
+                                      ? { ...item, ...patch, layer: patch.layer ?? item.layer }
+                                      : item,
+                                  ),
+                                )
+                              }
+                              onRemove={() =>
+                                submitAuditionLayers(auditionLayers.filter((_, i) => i !== index))
+                              }
+                            />
+                          ))}
+                          <Selector
+                            label={t('stageModel.addAuditionClip')}
+                            value=""
+                            options={resolved.clips}
+                            disabled={busy || !result?.ok}
+                            onChange={(key) => {
+                              const layer = Array.from({ length: 8 }, (_, i) => i).find(
+                                (i) => !auditionLayers.some((item) => item.layer === i),
+                              );
+                              if (key && layer !== undefined)
+                                submitAuditionLayers([
+                                  ...auditionLayers,
+                                  { clip: key, layer, loopMode: 'loop' },
+                                ]);
+                            }}
+                          />
+                        </fieldset>
+                      )}
+                    </div>
+                  )}
                 {onAudition && metadata && (
                   <Selector
                     label={t('stageModel.audition')}
@@ -898,6 +932,7 @@ export function StageModelInspector({
                     key={index}
                     value={clip}
                     clips={resolved?.clips ?? []}
+                    externalClips={metadata.meta ? vrmaClips : []}
                     nodes={resolved?.writable ?? []}
                     disabled={!writable}
                     onChange={({ fadeMs: _fade, ...patch }) =>
@@ -922,6 +957,30 @@ export function StageModelInspector({
                       setClip(model.clips?.length ?? 0, { clip: key, ...(layer ? { layer } : {}) });
                   }}
                 />
+                {!!metadata.meta && vrmaClips.length > 0 && (
+                  <Selector
+                    label={t('humanoidModel.addVrma')}
+                    value=""
+                    disabled={!writable}
+                    options={vrmaClips.map((item, index) => ({
+                      key: vrmaClipOptionKey(item),
+                      index,
+                      label: item.label,
+                    }))}
+                    onChange={(key) => {
+                      const item = vrmaClips.find((option) => vrmaClipOptionKey(option) === key);
+                      const layer = Array.from({ length: 8 }, (_, index) => index).find(
+                        (index) => !model.clips?.some((clip) => (clip.layer ?? 0) === index),
+                      );
+                      if (item && layer !== undefined)
+                        setClip(model.clips?.length ?? 0, {
+                          clip: item.clip,
+                          clipAsset: ref(item.assetId),
+                          ...(layer ? { layer } : {}),
+                        });
+                    }}
+                  />
+                )}
               </details>
               <details>
                 <summary>{t('stageModel.tracking')}</summary>

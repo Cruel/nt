@@ -1023,6 +1023,7 @@ describe('Stage editor viewport command boundary', () => {
       render(<StageEditor tab={tab} />);
       fireEvent.click(screen.getByRole('button', { name: 'sprite' }));
       fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
+      await screen.findByRole('option', { name: 'Cabinet' });
       fireEvent.change(screen.getByLabelText('Model Asset'), { target: { value: 'cabinet' } });
       await waitFor(() =>
         expect(screen.getByRole('button', { name: 'Attach Model' })).toBeEnabled(),
