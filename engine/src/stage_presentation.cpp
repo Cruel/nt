@@ -158,7 +158,8 @@ class ModelVisualPass {
 public:
     ModelVisualPass(const RealizedStageFrame& frame,
                     const std::optional<core::RuntimeClockUpdate>& clock, bool advance)
-        : m_frame(frame), m_clock(clock), m_advance(advance), m_states(frame.model_springs)
+        : m_frame(frame), m_clock(clock), m_advance(advance),
+          m_states(frame.neutral_model_springs ? decltype(m_states){} : frame.model_springs)
     {
         if (frame.ambient_samples.eval.model_pose_inputs.empty())
             return;
@@ -289,6 +290,10 @@ private:
             return invalid("Missing retained spring Model.");
         if (!model.spring_bones)
             return R::success({});
+        if (m_frame.neutral_model_springs) {
+            m_states.erase(occurrence);
+            return R::success({});
+        }
         const auto root = core::decompose_model_rest_matrix(world);
         if (!root)
             return invalid("Spring Model world transform must have a valid TRS.");
@@ -752,6 +757,8 @@ StagePresentationBackend::prepare(std::shared_ptr<const core::StageSnapshot> sna
     candidate->snapshot = std::move(snapshot);
     candidate->viewport = viewport;
     candidate->workspace_viewport = workspace_viewport;
+    candidate->neutral_model_springs =
+        m_focused_replacement && (!m_live_spring_preview || !m_focused_live_mode || m_fixed_sample);
     candidate->focused_model_sample_clips =
         m_focused_model_live || m_fixed_sample || m_character_audition || m_model_preview_fades;
     const auto* admitted_metadata = this->snapshot(revision);
@@ -1335,7 +1342,7 @@ StagePresentationBackend::prepare(std::shared_ptr<const core::StageSnapshot> sna
             return Result::failure(std::move(sampled).error());
     }
     candidate->ambient_samples.eval.controllers = std::move(retained_controllers);
-    if (previous && !m_fixed_sample && !snap_springs)
+    if (previous && !m_fixed_sample && !snap_springs && !candidate->neutral_model_springs)
         for (const auto& [occurrence, state] : previous->model_springs) {
             const auto input = candidate->ambient_samples.eval.model_pose_inputs.find(occurrence);
             if (input != candidate->ambient_samples.eval.model_pose_inputs.end() && input->second &&
@@ -1803,7 +1810,7 @@ StagePresentationBackend::prepare(std::shared_ptr<const core::StageSnapshot> sna
             auto& batch = std::get<WorldMeshBatch>(realized.world->pass.content);
             batch.shadow_stage = output.stage;
             batch.shadow_revision = revision;
-            if (previous) {
+            if (previous && (!m_focused_replacement || m_focused_live_mode) && !m_fixed_sample) {
                 const auto retained =
                     std::ranges::find_if(previous->outputs, [&](const auto& prior) {
                         return prior.world && prior.world->definition.stage == output.stage;
@@ -2252,12 +2259,13 @@ StagePresentationBackend::prepare_replacement(
     SpriteResourceResolver& resources, const core::RuntimePresentationSnapshot& snapshot,
     Size viewport, const Admission& admit, std::optional<std::uint64_t> sample_time_ms,
     std::optional<core::FocusedModelPreviewFadePolicy> model_preview_fades,
-    std::optional<FocusedCharacterAudition> character_audition)
+    std::optional<FocusedCharacterAudition> character_audition, bool live_spring_preview)
 {
     using Result = core::Result<std::unique_ptr<StagePresentationBackend>, core::Diagnostics>;
     auto candidate =
         std::make_unique<StagePresentationBackend>(resources, m_surfaces, m_depth_surfaces);
     candidate->m_focused_replacement = true;
+    candidate->m_live_spring_preview = live_spring_preview;
     candidate->m_model_preview_fades = std::move(model_preview_fades);
     candidate->m_character_audition = std::move(character_audition);
     candidate->m_character_audition_live = candidate->m_character_audition && !sample_time_ms;
@@ -2339,6 +2347,7 @@ bool StagePresentationBackend::set_focused_preview_sample_time(std::optional<std
         return false;
     auto& frame = *found->second;
     m_character_audition_live = m_character_audition && !time_ms;
+    frame.neutral_model_springs = time_ms || !m_live_spring_preview || !m_focused_live_mode;
     frame.focused_model_sample_clips = time_ms.has_value() || m_focused_model_live ||
                                        m_character_audition || m_model_preview_fades;
     if (!time_ms && !m_fixed_sample)
@@ -2403,13 +2412,23 @@ bool StagePresentationBackend::set_focused_preview_sample_time(std::optional<std
 
 void StagePresentationBackend::set_focused_model_live(bool live)
 {
-    if (!m_focused_replacement || !m_revision || m_focused_model_live == live)
+    if (!m_focused_replacement || !m_revision ||
+        (m_focused_live_mode == live && m_focused_model_live == live))
         return;
+    m_focused_live_mode = live;
     m_focused_model_live = live;
     const auto found = m_frames.find(*m_revision);
     if (found == m_frames.end())
         return;
     auto& frame = *found->second;
+    frame.neutral_model_springs = !live || !m_live_spring_preview || m_fixed_sample;
+    if (!live)
+        for (auto& output : frame.outputs)
+            if (output.world) {
+                auto& batch = std::get<WorldMeshBatch>(output.world->pass.content);
+                batch.mtoon_elapsed_seconds = 0;
+                batch.mtoon_clock_epoch.reset();
+            }
     frame.focused_model_sample_clips =
         live || m_fixed_sample || m_character_audition || m_model_preview_fades;
     for (auto& [_, playback] : frame.focused_model_playbacks)
@@ -2449,6 +2468,8 @@ void StagePresentationBackend::adopt_replacement(StagePresentationBackend& prepa
     m_revision = revision;
     m_fixed_sample = prepared.m_fixed_sample;
     m_focused_model_live = prepared.m_focused_model_live;
+    m_live_spring_preview = prepared.m_live_spring_preview;
+    m_focused_live_mode = prepared.m_focused_live_mode;
     m_model_preview_fades = std::move(prepared.m_model_preview_fades);
     m_character_audition = std::move(prepared.m_character_audition);
     m_character_audition_live = prepared.m_character_audition_live;
@@ -2601,6 +2622,8 @@ void StagePresentationBackend::reset() noexcept
     m_fixed_sample = false;
     m_focused_replacement = false;
     m_focused_model_live = false;
+    m_live_spring_preview = false;
+    m_focused_live_mode = false;
     m_model_preview_fades.reset();
     m_character_audition.reset();
     m_character_audition_live = false;
@@ -2675,7 +2698,11 @@ void StagePresentationBackend::realize(const core::RuntimeClockUpdate& live_cloc
             return;
     }
     auto clock = m_fixed_sample ? *m_clock : live_clock;
-    if (!m_fixed_sample && (m_character_audition_live || m_model_preview_fades)) {
+    // Edit auditions use the host's unscaled clock. Explicit Live Play/Pause
+    // already supplies independent clocks; never turn a paused gameplay clock
+    // into an advancing presentation clock for a Character or layer audition.
+    if (!m_fixed_sample && !m_focused_live_mode &&
+        (m_character_audition_live || m_model_preview_fades)) {
         clock.gameplay_time = clock.unscaled_presentation_time;
         clock.gameplay_delta = clock.unscaled_presentation_delta;
         clock.gameplay_paused = false;
@@ -2708,7 +2735,7 @@ void StagePresentationBackend::realize(const core::RuntimeClockUpdate& live_cloc
         for (auto& output : frame->outputs) {
             sample_canvas_groups(output, clock);
             if (output.world && !m_fixed_sample &&
-                (!m_focused_replacement || m_focused_model_live || m_character_audition_live)) {
+                (!m_focused_replacement || m_focused_live_mode)) {
                 auto& batch = std::get<WorldMeshBatch>(output.world->pass.content);
                 if (!batch.mtoon_clock_epoch ||
                     clock.unscaled_presentation_time < *batch.mtoon_clock_epoch)
@@ -2798,14 +2825,19 @@ void StagePresentationBackend::realize(const core::RuntimeClockUpdate& live_cloc
             pointer_targets != frame->ambient_samples.eval.model_pointer_targets;
         const bool spring_tick =
             !m_fixed_sample &&
-            std::ranges::any_of(
-                frame->ambient_samples.eval.model_pose_inputs, [&](const auto& entry) {
-                    if (!entry.second || !entry.second->model || !entry.second->model->spring_bones)
-                        return false;
-                    const auto state = frame->model_springs.find(entry.first);
-                    return state == frame->model_springs.end() || !state->second.sampled_at ||
-                           *state->second.sampled_at != clock_time(clock, state->second.clock);
-                });
+            (frame->neutral_model_springs
+                 ? !frame->model_springs.empty()
+                 : std::ranges::any_of(
+                       frame->ambient_samples.eval.model_pose_inputs, [&](const auto& entry) {
+                           if (!entry.second || !entry.second->model ||
+                               !entry.second->model->spring_bones)
+                               return false;
+                           const auto state = frame->model_springs.find(entry.first);
+                           return state == frame->model_springs.end() ||
+                                  !state->second.sampled_at ||
+                                  *state->second.sampled_at !=
+                                      clock_time(clock, state->second.clock);
+                       }));
         const bool damping_tick =
             !m_fixed_sample &&
             (frame->model_damping.size() != frame->ambient_samples.eval.model_pose_inputs.size() ||

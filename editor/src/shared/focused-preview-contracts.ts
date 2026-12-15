@@ -89,6 +89,19 @@ const spatialPreviewInputsSchema = strict({
   displayPreference: previewDisplayPreferenceSchema,
   sampleTimeMs: z.number().int().nonnegative().max(86_400_000).nullable().default(null),
 });
+const springBonePreviewSchema = z.enum(['neutral', 'live']);
+const expressionWeightsSchema = z
+  .record(z.string().min(1).max(1024), z.number().finite().min(0).max(1))
+  .refine((values) => Object.keys(values).length <= 8192);
+const externalVrmaSchema = strict({
+  assetId: entityIdSchema,
+  clip: z.string().min(1).max(1024),
+});
+const humanoidAuditionFields = {
+  springBonePreview: springBonePreviewSchema.optional(),
+  expressionWeights: expressionWeightsSchema.optional(),
+  externalVrma: externalVrmaSchema.optional(),
+};
 const modelAuditionLayerSchema = strict({
   layer: z.number().int().min(0).max(7),
   clip: z.string().min(1).max(1024),
@@ -121,6 +134,7 @@ export const modelAuditionSchema = z.union([
 export type ModelAudition = z.infer<typeof modelAuditionSchema>;
 export type ModelOccurrenceAuditionLayers = Extract<ModelAudition, { layers: unknown }>['layers'];
 export const stagePreviewInputsSchema = spatialPreviewInputsSchema.extend({
+  springBonePreview: springBonePreviewSchema.optional(),
   modelAudition: modelAuditionSchema.optional(),
   hotspotFocus: strict({
     nodePath: z.array(entityIdSchema).min(1).max(128),
@@ -130,7 +144,8 @@ export const stagePreviewInputsSchema = spatialPreviewInputsSchema.extend({
     motionId: entityIdSchema.optional(),
   }).optional(),
 });
-export const modelPreviewInputsSchema = strict({
+const modelPreviewInputsBaseSchema = strict({
+  ...humanoidAuditionFields,
   displayPreference: previewDisplayPreferenceSchema,
   sampleTimeMs: z.number().int().nonnegative().max(86_400_000).nullable().default(null),
   sceneIndex: z.number().int().min(0).max(0xffffffff),
@@ -146,11 +161,25 @@ export const modelPreviewInputsSchema = strict({
     .optional(),
   layers: z.array(modelAuditionLayerSchema).max(128).optional(),
 });
+const exclusiveModelClip = (value: {
+  externalVrma?: unknown;
+  clipIndex?: number | null;
+  layers?: unknown;
+}) => !value.externalVrma || (value.clipIndex == null && value.layers === undefined);
+const exclusiveModelClipMessage = 'External VRMA audition conflicts with local Model clips.';
+export const modelPreviewInputsSchema = modelPreviewInputsBaseSchema.refine(
+  exclusiveModelClip,
+  exclusiveModelClipMessage,
+);
+export const modelPreviewWorkingInputsSchema = modelPreviewInputsBaseSchema
+  .omit({ displayPreference: true })
+  .refine(exclusiveModelClip, exclusiveModelClipMessage);
 export type ModelPreviewInputs = z.infer<typeof modelPreviewInputsSchema>;
 export const materialPreviewInputsSchema = spatialPreviewInputsSchema.extend({
   shape: z.enum(['cube', 'plane']).default('cube'),
 });
 export const characterPreviewInputsSchema = spatialPreviewInputsSchema.extend({
+  ...humanoidAuditionFields,
   characterId: entityIdSchema,
   profileId: entityIdSchema,
   poseId: entityIdSchema,
@@ -162,6 +191,7 @@ export const characterPreviewInputsSchema = spatialPreviewInputsSchema.extend({
 });
 export type CharacterPreviewInputs = z.infer<typeof characterPreviewInputsSchema>;
 export const compositionPreviewInputsSchema = spatialPreviewInputsSchema.extend({
+  springBonePreview: springBonePreviewSchema.optional(),
   modelAudition: modelAuditionSchema.optional(),
   space: z.enum(['canvas-2d', 'world-3d']).default('canvas-2d'),
   testInputs: compositionSchemas.values.default({}),

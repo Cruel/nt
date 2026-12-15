@@ -226,6 +226,7 @@ struct RealizedStageFrame {
     };
     std::map<core::StageOccurrenceId, ModelDampingState> model_damping = {};
     bool focused_model_sample_clips = false;
+    bool neutral_model_springs = false;
     StageMotionNodeSamples ambient_samples = {};
     // Hidden mounted Animation occurrences retain clock anchors, not media
     // leases or decoders. A reappearance resumes its elapsed phase without keeping an
@@ -339,7 +340,8 @@ public:
         Size viewport, const Admission& admit = {},
         std::optional<std::uint64_t> sample_time_ms = std::nullopt,
         std::optional<core::FocusedModelPreviewFadePolicy> model_preview_fades = std::nullopt,
-        std::optional<FocusedCharacterAudition> character_audition = std::nullopt);
+        std::optional<FocusedCharacterAudition> character_audition = std::nullopt,
+        bool live_spring_preview = false);
     void adopt_replacement(StagePresentationBackend& prepared);
     // Focused-only publication: evaluate new authored transforms using the
     // current frame's leases, without changing its resource generation.
@@ -490,6 +492,8 @@ private:
     bool m_fixed_sample = false;
     bool m_focused_replacement = false;
     bool m_focused_model_live = false;
+    bool m_live_spring_preview = false;
+    bool m_focused_live_mode = false;
     std::optional<core::FocusedModelPreviewFadePolicy> m_model_preview_fades;
     std::optional<FocusedCharacterAudition> m_character_audition;
     bool m_character_audition_live = false;

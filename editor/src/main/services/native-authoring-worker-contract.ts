@@ -5,7 +5,7 @@ import {
   compositionPreviewInputsSchema,
   previewDisplayPreferenceSchema,
   stagePreviewInputsSchema,
-  modelPreviewInputsSchema,
+  modelPreviewWorkingInputsSchema,
   characterPreviewInputsSchema,
   materialPreviewInputsSchema,
   textStylePreviewInputsSchema,
@@ -277,7 +277,7 @@ export const nativeFocusedWorkingRequestSchema = z.discriminatedUnion('subject',
     .object({
       ...focusedWorkingRequestFields,
       subject: z.literal('model'),
-      previewInputs: modelPreviewInputsSchema.omit({ displayPreference: true }),
+      previewInputs: modelPreviewWorkingInputsSchema,
     })
     .strict(),
   z

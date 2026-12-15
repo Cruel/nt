@@ -168,6 +168,8 @@ private:
         core::StageOccurrences occurrences;
         std::optional<std::uint64_t> sample_time_ms;
         std::optional<core::FocusedModelPreviewFadePolicy> model_preview_fades;
+        core::editor::FocusedSpringBonePreview spring_bone_preview =
+            core::editor::FocusedSpringBonePreview::Neutral;
         std::optional<FocusedCharacterAudition> character_audition;
         std::optional<core::editor::TypedEditorStagePreviewDocument::HotspotFocus> hotspot_focus;
         bool static_only = false;

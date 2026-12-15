@@ -281,6 +281,54 @@ int main(int argc, char** argv)
             std::cout << prepared.prepared->request_wire.dump();
             return 0;
         }
+        if (argc == 6 && std::string_view(argv[1]) == "--humanoid-audition-witness") {
+            Fixture fixture(fs::canonical(argv[2]));
+            const auto root = fixture.directory / "project";
+            const std::string input{std::istreambuf_iterator<char>(std::cin),
+                                    std::istreambuf_iterator<char>()};
+            const auto inputs = nlohmann::json::parse(input);
+            std::string error;
+            auto session = authoring::ProjectSession::open_editor(root, error);
+            require(session != nullptr, error);
+            std::set<std::string> extra_owners;
+            if (inputs.contains("externalVrma"))
+                extra_owners.insert("assets/" +
+                                    inputs.at("externalVrma").at("assetId").get<std::string>());
+            const auto admitted =
+                session->prepare_focused_working(0, argv[3], argv[4], argv[5], extra_owners, true);
+            require(admitted.accepted, admitted.error);
+            const nlohmann::json request{
+                {"expectedWorkingRevision", admitted.working_revision},
+                {"requestId", "humanoid-audition"},
+                {"shaderVariant", "glsl-330"},
+                {"projectRoot", root.string()},
+                {"privateRoot", (fixture.directory / "private").string()},
+                {"snapshot",
+                 {{"accepted", true},
+                  {"workingRevision", admitted.working_revision},
+                  {"sourceRevision", "xxh3-128:" + std::string(32, 'a')},
+                  {"graphGeneration", *admitted.graph_generation},
+                  {"project", nlohmann::json::parse(admitted.project_json)},
+                  {"sourceRevisions", admitted.source_revisions},
+                  {"textOverlays", admitted.text_overlays},
+                  {"shaderOverlays", admitted.shader_overlays},
+                  {"localizedAssets", admitted.localized_assets},
+                  {"owners", admitted.owners},
+                  {"locale", admitted.locale}}},
+                {"request",
+                 {{"subject", argv[3]},
+                  {"recordId", argv[4]},
+                  {"locale", admitted.locale},
+                  {"displayPreference", {{"mode", "project"}}},
+                  {"previewInputs", inputs}}}};
+            const auto reply = cli::prepare_editor_focused_working(request.dump());
+            const auto after =
+                session->prepare_focused_working(0, argv[3], argv[4], argv[5], extra_owners, true);
+            require(after.accepted && admitted.project_json == after.project_json,
+                    "Humanoid audition changed authored records.");
+            std::cout << reply.dump();
+            return 0;
+        }
         if ((argc == 6 || argc == 7) && std::string_view(argv[1]) == "--model-audition-witness") {
             Fixture fixture(fs::canonical(argv[2]));
             const auto root = fixture.directory / "project";
@@ -576,7 +624,8 @@ int main(int argc, char** argv)
             const auto material_root = material_fixture.directory / "project";
             fs::create_directories(material_root / "records/materials");
             for (const auto& [id, preset] :
-                 {std::pair{"lit", "engine-3d-pbr"}, std::pair{"flat", "engine-2d"}})
+                 {std::pair{"lit", "engine-3d-pbr"}, std::pair{"toon", "engine-3d-mtoon"},
+                  std::pair{"flat", "engine-2d"}})
                 std::ofstream(material_root / "records/materials" / (std::string(id) + ".yaml"))
                     << "id: " << id
                     << "\nlabel: Preview\ndata:\n  base:\n    kind: preset\n    preset: " << preset
@@ -620,6 +669,25 @@ int main(int argc, char** argv)
                         stage.at("nodes").at(2).at("light").at("skyColor") == "#b8d0ff" &&
                         stage.at("nodes").at(3).at("light").at("intensity") == 1.8,
                     "Material swatch did not preserve its deterministic mesh and lighting rig.");
+            }
+            const auto toon = session->prepare_focused_working(0, "material", "toon");
+            require(toon.accepted, toon.error);
+            options.id = "toon";
+            for (const auto* shape : {"cube", "plane"}) {
+                options.material_shape = shape;
+                const auto directory = material_fixture.directory / (std::string("toon-") + shape);
+                fs::create_directory(directory);
+                const auto candidate =
+                    cli::prepare_focused_stage(toon, material_root, directory, options);
+                require(candidate.prepared.has_value(),
+                        candidate.diagnostics.empty() ? "MToon swatch failed."
+                                                      : candidate.diagnostics.front().message);
+                const auto& data = candidate.prepared->request_wire.at("data");
+                require(data.at("shaderMaterials").dump().find("engine-3d-mtoon") !=
+                                std::string::npos &&
+                            data.at("stages").at(0).at("nodes").at(1).at("mesh").at("primitive") ==
+                                (std::string_view(shape) == "cube" ? "box" : "plane"),
+                        "MToon swatch did not retain the native material and selected primitive.");
             }
             const auto flat = session->prepare_focused_working(0, "material", "flat");
             require(flat.accepted, flat.error);

@@ -1542,10 +1542,18 @@ TEST_CASE("Dynamic zero-mesh VRMA failure preserves committed Model pixels picki
     avatar.model.materials[0].base_color = {1, 1, 1, 1};
     avatar.model.vrm->expressions["happy"].color_binds.push_back(
         {0, ModelExpressionColor::Color, {1, 0, 0, 1}});
+    auto& happy = avatar.model.vrm->expressions["happy"];
+    happy.morph_binds.push_back({0, 0, 1});
+    happy.texture_binds.push_back({0, {2, 2}, {.4f, .8f}});
+    happy.override_blink = ModelExpressionOverride::Blend;
+    auto& blink = avatar.model.vrm->expressions["blink"];
+    blink.is_binary = true;
+    blink.morph_binds.push_back({0, 1, 1});
     PreparedModelPrimitive primitive{.material = 0};
     primitive.vertices = {{{-.5f, -.5f, 0}}, {{.5f, -.5f, 0}}, {{0, .5f, 0}}};
     primitive.indices = {0, 1, 2};
-    avatar.model.meshes.push_back({{primitive}});
+    primitive.morph_deltas = {{{2, {0, .1f, 0}}}, {{2, {0, .2f, 0}}}};
+    avatar.model.meshes.push_back({{primitive}, {{"happy", 0}, {"blink", 0}}});
     avatar.mesh_bounds = prepared_model_geometry_bounds(avatar.model);
     avatar.buffers = {{{10, 12}}};
     avatar.buffers[0][0].bounds = prepared_model_primitive_bounds(primitive);
@@ -1677,6 +1685,49 @@ TEST_CASE("Dynamic zero-mesh VRMA failure preserves committed Model pixels picki
     REQUIRE(publish(7));
     backend.retain_only({});
     CHECK(character_library->pins() == 0);
+
+    // Focused preparation consumes the same native expression evaluator and
+    // retargeted external clips as runtime publication. Inspect the actual
+    // draw commands, including binary conversion after override attenuation.
+    model.character.reset();
+    model.expression_weights = {{"happy", .25}, {"blink", .8}};
+    resources.animation_libraries.insert_or_assign(motion, lease);
+    const auto focused = [&](std::uint64_t revision, std::uint64_t time) {
+        recompose_character();
+        RuntimePresentationSnapshot snapshot;
+        snapshot.revision = PresentationSnapshotRevision::from_number(revision);
+        snapshot.stages = std::make_shared<const StageSnapshot>(occurrences.snapshot());
+        auto candidate = backend.prepare_replacement(resources, snapshot, {100, 100}, {}, time);
+        REQUIRE(candidate);
+        backend.adopt_replacement(*candidate.value());
+    };
+    const auto check_audition = [&](float weight, float binary) {
+        const auto& command =
+            std::get<WorldMeshBatch>(backend.frame()->outputs.front().world->pass.content)
+                .commands.front();
+        REQUIRE(command.model);
+        REQUIRE(command.model->material_expression);
+        REQUIRE(command.model->material_expression->uv_transform);
+        CHECK(command.color.g == Catch::Approx(1 - weight));
+        CHECK(command.model->morph_weights.at(0) == Catch::Approx(weight));
+        const auto blink_weight = command.model->morph_weights.find(1);
+        CHECK((blink_weight == command.model->morph_weights.end() ? 0.f : blink_weight->second) ==
+              Catch::Approx(binary));
+        const auto& uv = *command.model->material_expression->uv_transform;
+        CHECK(uv[0] == Catch::Approx(.4f * weight));
+        CHECK(uv[1] == Catch::Approx(.8f * weight));
+        CHECK(uv[2] == Catch::Approx(1 + weight));
+    };
+    focused(8, 250);
+    check_audition(.25f, 1);
+    // An explicit authored expression wins over a raw Model clip channel.
+    // Release that one manual weight before auditioning the clip itself.
+    model.expression_weights.erase("happy");
+    model.initial_clips = {{.clip = 0, .layer = 0, .clip_asset = motion}};
+    focused(9, 750);
+    check_audition(.75f, 0);
+    REQUIRE(backend.set_focused_preview_sample_time(250));
+    check_audition(.25f, 1);
 }
 
 TEST_CASE("Retained humanoid damping precedes weighted constraints and never changes picking",
@@ -1938,6 +1989,51 @@ TEST_CASE("Retained Stage spring tails obey clocks, admission and reset boundari
     backend.reset_speech();
     tick(34ms, 51ms);
     CHECK(visual() == rest);
+
+    // The same admitted Model is used in all focused mode/policy combinations.
+    auto snapshot = *backend.snapshot(PresentationSnapshotRevision::from_number(4));
+    snapshot.snap_audio_filters = false;
+    const auto focused = [&](std::uint64_t revision, bool live) {
+        snapshot.revision = PresentationSnapshotRevision::from_number(revision);
+        auto candidate = backend.prepare_replacement(
+            resources, snapshot, {100, 100}, {}, std::nullopt, std::nullopt, std::nullopt, live);
+        REQUIRE(candidate);
+        backend.adopt_replacement(*candidate.value());
+    };
+    const auto uv_time = [&] {
+        return std::get<WorldMeshBatch>(backend.frame()->outputs.front().world->pass.content)
+            .mtoon_elapsed_seconds;
+    };
+    for (const bool live : {true, false}) {
+        focused(live ? 5 : 6, live);
+        tick(0ms, 0ms);
+        tick(17ms, 17ms);
+        CHECK(visual() == rest);
+        CHECK(uv_time() == 0);
+        REQUIRE(backend.set_focused_preview_sample_time(700));
+        CHECK(visual() == rest);
+        CHECK(uv_time() == 0);
+        REQUIRE(backend.set_focused_preview_sample_time(13));
+        CHECK(visual() == rest);
+        CHECK(uv_time() == 0);
+        REQUIRE(backend.set_focused_preview_sample_time(std::nullopt));
+        backend.set_focused_model_live(true);
+        tick(0ms, 0ms);
+        tick(17ms, 17ms);
+        const auto played = visual();
+        CHECK((played != rest) == live);
+        CHECK(uv_time() == Catch::Approx(.017f));
+        tick(17ms, 34ms, true);
+        CHECK((visual() == played) == (!live || domain == LayoutClockDomain::Gameplay));
+        CHECK(uv_time() == Catch::Approx(.034f));
+        tick(34ms, 51ms);
+        CHECK((visual() != rest) == live);
+        CHECK(uv_time() == Catch::Approx(.051f));
+        backend.set_focused_model_live(false);
+        tick(51ms, 68ms);
+        CHECK(visual() == rest);
+        CHECK(uv_time() == 0);
+    }
 }
 
 TEST_CASE("Focused Model auditions crossfade across publications and scrub without history",

@@ -747,33 +747,60 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
                              {"clipAsset", {{"$ref", {{"collection", "assets"}, {"id", id}}}}},
                              {"loopMode", "once"}};
         }
-        const auto override_character = [&](const std::string& id, const std::string& profile_id,
-                                            const std::string& pose_id) {
-            auto effective = effective_focused_authoring_record(project, "characters", id);
-            auto& data = effective.at("data");
-            auto& profiles = data.at("profiles");
-            auto profile = std::ranges::find_if(
-                profiles, [&](const auto& p) { return p.at("id") == profile_id; });
-            if (profile == profiles.end() || profile->value("kind", "layered-2d") != "model-3d")
-                throw Failure(4, "Humanoid overrides require a model-3d Character Profile.");
-            if (!gaze_override.is_null())
-                (*profile)["gaze"] = gaze_override;
-            if (!vrma_override.is_null()) {
-                auto& poses = profile->at("poses");
-                auto pose = std::ranges::find_if(
-                    poses, [&](const auto& p) { return p.at("id") == pose_id; });
-                if (pose == poses.end())
-                    throw Failure(4, "Unknown Character Pose: " + pose_id);
-                for (const auto& [key, value] : vrma_override.items())
-                    (*pose)[key] = value;
-            }
-            auto& record = project.at("characters").at(id);
-            // Preserve archetype property inheritance and change only the private Profile override.
-            if (record.contains("archetype") && !record.at("archetype").is_null())
-                record["archetypeOverrides"]["/data/profiles"] = profiles;
-            else
-                record["data"]["profiles"] = profiles;
-        };
+        const auto override_character =
+            [&](const std::string& id, const std::string& profile_id, const std::string& pose_id,
+                std::optional<std::string> expression_id = std::nullopt) {
+                auto effective = effective_focused_authoring_record(project, "characters", id);
+                auto& data = effective.at("data");
+                auto& profiles = data.at("profiles");
+                auto profile = std::ranges::find_if(
+                    profiles, [&](const auto& p) { return p.at("id") == profile_id; });
+                if (profile == profiles.end() || profile->value("kind", "layered-2d") != "model-3d")
+                    throw Failure(4, "Humanoid overrides require a model-3d Character Profile.");
+                if (!gaze_override.is_null())
+                    (*profile)["gaze"] = gaze_override;
+                if (!vrma_override.is_null()) {
+                    auto& poses = profile->at("poses");
+                    auto pose = std::ranges::find_if(
+                        poses, [&](const auto& p) { return p.at("id") == pose_id; });
+                    if (pose == poses.end())
+                        throw Failure(4, "Unknown Character Pose: " + pose_id);
+                    for (const auto& [key, value] : vrma_override.items())
+                        (*pose)[key] = value;
+                }
+                auto& record = project.at("characters").at(id);
+                const bool inherited =
+                    record.contains("archetype") && !record.at("archetype").is_null();
+                // Preserve archetype property inheritance in the private preview projection.
+                if (inherited)
+                    record["archetypeOverrides"]["/data/profiles"] = profiles;
+                else
+                    record["data"]["profiles"] = profiles;
+                if (!options.expression_weights.is_null()) {
+                    auto& expressions = data.at("expressions");
+                    auto expression = std::ranges::find_if(expressions, [&](const auto& item) {
+                        return expression_id && item.at("id") == *expression_id;
+                    });
+                    if (expression == expressions.end())
+                        throw Failure(4, "Unknown Character Expression for humanoid audition.");
+                    auto& mappings = (*expression)["profiles"];
+                    if (mappings.is_null())
+                        mappings = Json::array();
+                    auto mapping = std::ranges::find_if(mappings, [&](const auto& item) {
+                        return item.at("profileId") == profile_id;
+                    });
+                    if (mapping == mappings.end()) {
+                        mappings.push_back({{"profileId", profile_id}, {"fadeMs", 0}});
+                        mapping = std::prev(mappings.end());
+                    }
+                    (*mapping)["expressionWeights"] = options.expression_weights;
+                    (*mapping)["fadeMs"] = 0;
+                    if (inherited)
+                        record["archetypeOverrides"]["/data/expressions"] = expressions;
+                    else
+                        record["data"]["expressions"] = expressions;
+                }
+            };
         // Static Character previews deliberately reuse the isolated Room
         // realization route. The synthetic cast is private to this prepared
         // document; neither the source records nor their proof are changed.
@@ -821,8 +848,9 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
                 !contains_id(data.at("appearances"), *options.character_appearance))
                 throw Failure(4, "Unknown Character Appearance: " + *options.character_appearance);
             const bool world = profile->value("kind", "layered-2d") == "model-3d";
-            if (!gaze_override.is_null() || !vrma_override.is_null())
-                override_character(options.id, profile_id, pose_id);
+            if (!gaze_override.is_null() || !vrma_override.is_null() ||
+                !options.expression_weights.is_null())
+                override_character(options.id, profile_id, pose_id, expression_id);
             if (interactive && !world)
                 throw Failure(4, "Native Character audition requires a model-3d Profile.");
             if (options.character_idle &&
@@ -996,6 +1024,8 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
                 object_node["model"]["gaze"] = gaze_override;
             if (!vrma_override.is_null())
                 object_node["model"]["clips"] = Json::array({vrma_override});
+            if (!options.expression_weights.is_null())
+                object_node["model"]["expressionWeights"] = options.expression_weights;
             if (!options.model_preview_inputs.is_null()) {
                 if (!interactive || !options.model_scene ||
                     !options.model_preview_inputs.is_object())
@@ -1803,6 +1833,8 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
         else if (!audition_path.empty() && options.model_audition.contains("layers"))
             data["previewInputs"] = {{"modelLayers", std::move(model_preview_fades)},
                                      {"modelTarget", options.model_audition.at("nodePath")}};
+        if (options.spring_bone_preview && !character)
+            data["previewInputs"]["springBonePreview"] = *options.spring_bone_preview;
         if (project.contains("typography"))
             data["typography"] = lower_typography(project.at("typography"));
         if (text_style && interactive && options.text_playback)
@@ -2289,6 +2321,8 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
                   {"speechPreviewLevel", options.character_speech_preview
                                              ? Json(*options.character_speech_preview)
                                              : Json(nullptr)}}}};
+            if (options.spring_bone_preview)
+                data["previewInputs"]["springBonePreview"] = *options.spring_bone_preview;
             const auto decoded =
                 core::editor::decode_editor_stage_preview_document_text(data.dump());
             if (!decoded)
@@ -2535,6 +2569,37 @@ nlohmann::json prepare_editor_focused_working(std::string_view request_text)
         }
         if (options.subject == "material")
             options.material_shape = string(inputs, "shape");
+        if (inputs.contains("springBonePreview")) {
+            if (options.subject != "model" && options.subject != "character" &&
+                options.subject != "stage" && options.subject != "composition")
+                throw Failure(4, "SpringBone audition requires a spatial preview.");
+            options.spring_bone_preview = string(inputs, "springBonePreview");
+            if (*options.spring_bone_preview != "neutral" && *options.spring_bone_preview != "live")
+                throw Failure(4, "Invalid SpringBone preview policy.");
+        }
+        if (inputs.contains("externalVrma") || inputs.contains("expressionWeights")) {
+            if (options.subject != "model" && options.subject != "character")
+                throw Failure(4, "Humanoid audition requires a Model or Character preview.");
+            if (inputs.contains("externalVrma")) {
+                const auto& vrma = object(inputs, "externalVrma");
+                const auto id = string(vrma, "assetId");
+                const auto clip = string(vrma, "clip");
+                if (vrma.size() != 2 || id.empty() || id.find(':') != std::string::npos ||
+                    clip.empty() || clip.size() > 1024)
+                    throw Failure(4, "Invalid external VRMA audition selector.");
+                options.vrma = id + ":" + clip;
+            }
+            if (inputs.contains("expressionWeights")) {
+                options.expression_weights = object(inputs, "expressionWeights");
+                if (options.expression_weights.size() > 8192)
+                    throw Failure(4, "Too many VRM expression audition weights.");
+                for (const auto& [name, weight] : options.expression_weights.items())
+                    if (name.empty() || name.size() > 1024 || !weight.is_number() ||
+                        !std::isfinite(weight.get<double>()) || weight.get<double>() < 0 ||
+                        weight.get<double>() > 1)
+                        throw Failure(4, "Invalid VRM expression audition weight.");
+            }
+        }
         if (options.subject == "model") {
             const auto index = integer(inputs, "sceneIndex");
             if (index > UINT32_MAX)
@@ -2547,6 +2612,8 @@ nlohmann::json prepare_editor_focused_working(std::string_view request_text)
                     throw Failure(4, "Invalid Model preview clip.");
                 options.model_clip = static_cast<std::uint32_t>(clip);
             }
+            if (options.vrma && (options.model_clip || inputs.contains("layers")))
+                throw Failure(4, "External VRMA audition conflicts with local Model clips.");
             for (const auto* key : {"morphWeights", "nodeVisibility", "layers"})
                 if (inputs.contains(key))
                     options.model_preview_inputs[key] = inputs.at(key);

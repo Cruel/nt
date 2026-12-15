@@ -165,6 +165,17 @@ export class FocusedPreviewFreshnessCoordinator {
       this.lastApplied.graphRevision === (state.graph?.graphRevision ?? null)
     )
       return false;
+    // A transient external clip is an additional graph root, not an authored
+    // edge of the previewed record. Conservatively refresh its pinned closure
+    // when the project or physical-source graph changes.
+    if (
+      (state.root.kind === 'model-preview' || state.root.kind === 'character-preview') &&
+      typeof state.inputs === 'object' &&
+      state.inputs !== null &&
+      'externalVrma' in state.inputs &&
+      state.inputs.externalVrma
+    )
+      return true;
     // A native observer can refresh physical sources without changing the
     // structured Project revision or its mutation publication. Compare the
     // source-proof revisions against the last *applied* graph, not merely the

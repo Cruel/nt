@@ -255,6 +255,51 @@ describe('native focused working transport admission', () => {
     ).toBe(false);
   });
 
+  it('admits bounded transient humanoid audition fields only for spatial subjects', () => {
+    const request = {
+      ...stageRequest,
+      subject: 'model',
+      previewInputs: {
+        sceneIndex: 0,
+        sourceRevision: 'sha256:' + 'a'.repeat(64),
+        sampleTimeMs: 125,
+        expressionWeights: { happy: 0.5, blink: 1 },
+        externalVrma: { assetId: 'walk', clip: 'Walk' },
+        springBonePreview: 'live',
+      },
+    };
+    expect(nativeFocusedWorkingRequestSchema.safeParse(request).success).toBe(true);
+    for (const patch of [
+      { expressionWeights: { happy: -0.1 } },
+      { expressionWeights: { happy: 1.1 } },
+      { expressionWeights: { happy: Infinity } },
+      { externalVrma: { assetId: 'walk', clip: '' } },
+      { externalVrma: { assetId: 'walk', clip: 'Walk', extra: true } },
+      { clipIndex: 0 },
+      { layers: [] },
+      { springBonePreview: 'automatic' },
+    ]) {
+      expect(
+        nativeFocusedWorkingRequestSchema.safeParse({
+          ...request,
+          previewInputs: { ...request.previewInputs, ...patch },
+        }).success,
+      ).toBe(false);
+    }
+    expect(
+      nativeFocusedWorkingRequestSchema.safeParse({
+        ...stageRequest,
+        previewInputs: { springBonePreview: 'neutral' },
+      }).success,
+    ).toBe(true);
+    expect(
+      nativeFocusedWorkingRequestSchema.safeParse({
+        ...stageRequest,
+        previewInputs: { expressionWeights: { happy: 1 } },
+      }).success,
+    ).toBe(false);
+  });
+
   it('cannot admit detached content without graph and physical overlay proof', () => {
     const reply = {
       accepted: true,

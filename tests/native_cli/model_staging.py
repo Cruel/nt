@@ -116,6 +116,39 @@ data:
     records = (humanoid_record, humanoid_stage, composition, nested_stage)
     authored = tuple(record.read_bytes() for record in records)
 
+    inspected = invoke([*base, "asset", "inspect", avatar_id])["model"]
+    common_inputs = {
+        "sampleTimeMs": 500,
+        "springBonePreview": "live",
+        "expressionWeights": {"happy": 0.75},
+        "externalVrma": {"assetId": motion_id, "clip": "Mixed"},
+    }
+    for subject, identity, selection in [
+        ("model", avatar_id, {"sceneIndex": 0, "sourceRevision": inspected["sourceRevision"]}),
+        ("character", "humanoid-hero",
+         {"characterId": "humanoid-hero", "profileId": "world", "poseId": "rest",
+          "expressionId": "happy"}),
+    ]:
+        args = [focused, "--humanoid-audition-witness", project, subject, identity, "en"]
+        request = {**selection, **common_inputs}
+        result = invoke(args, request=request)
+        assert result["ok"], result
+        data = result["document"]["data"]
+        assert data["sampleTimeMs"] == 500
+        assert data["previewInputs"]["springBonePreview"] == "live"
+        assert "expressionWeights" in json.dumps(data) and "0.75" in json.dumps(data)
+        assert any(motion_id in resource["logicalPath"]
+                   for resource in result["document"]["resources"]), result
+        for patch in [{"expressionWeights": {"happy": 1.1}},
+                      {"expressionWeights": {"missing-expression": 1}},
+                      {"externalVrma": {"assetId": motion_id, "clip": "absent"}},
+                      {"springBonePreview": "automatic"}]:
+            rejected = invoke(args, request={**request, **patch})
+            assert not rejected["ok"], (subject, patch, rejected)
+    print("Detached humanoid audition admission and isolation passed.")
+    if "--humanoid-audition-only" in sys.argv:
+        return
+
     def render_humanoid(subject, identity, name, *args):
         output = root / f"{name}.png"
         result = invoke([*base, "render", subject, identity, "--width", "320", "--backend", "software",
@@ -151,7 +184,7 @@ with tempfile.TemporaryDirectory(prefix="noveltea-model-staging-") as folder:
     project = root / "project"
     shutil.copytree(repo / "tests/projects/spatial-reference-a", project,
                     ignore=shutil.ignore_patterns(".noveltea"))
-    if "--humanoid-only" in sys.argv:
+    if "--humanoid-only" in sys.argv or "--humanoid-audition-only" in sys.argv:
         verify_humanoid_render(root, project, [cli, "--json", "--project", project])
         sys.exit(0)
     image = (repo / "tests/projects/feature-lab/assets/images/ui-pattern.png").read_bytes()
