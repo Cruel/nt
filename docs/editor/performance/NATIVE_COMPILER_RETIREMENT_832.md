@@ -307,3 +307,25 @@ required tier checks, and complete the comparative certification against
 the #828 baseline and #829 budgets. See `NATIVE_SEMANTIC_RETENTION_BUDGET_829.md`
 for the baseline limitations and existing budgets. No schema or protocol
 versions changed in this slice.
+
+### Maintainer-approved follow-up ownership (2026-12-15)
+
+The native cutover remains the V2 integration owner. The residual internal
+authoring latency/scaling work and unmet corresponding measured latency budgets
+are transferred to #838, following native JSON library consolidation (#837).
+Neither follow-up blocks #817/#832 closure once retained acceptance is met.
+This is not a performance pass: #832 still measures and evaluates the established
+budgets on the original four workloads, reports failures and missing evidence,
+certifies the structural transfer/cache gates, and verifies actual editor
+responsiveness (including absence of cutover-induced material regression).
+
+The earlier 5,000-record Debug text-patch sample (22.30 s) included #834,
+but not #835. Its native profile counted three Project snapshot assemblies
+(17.84 s aggregate), one full semantic graph assembly with 5,000 record
+contributions, one editor record contribution check and only 2,167 bytes
+transferred downstream. The addon response serialization was approximately
+8.6 KB. The precise resident-graph fallback cause and exclusive CPU cost of
+JSON parsing versus copying, traversal and other processing remain open;
+do not infer Release or renderer input latency from that sample. #838 owns
+remediation, while #837 owns library consolidation and its own compatibility
+and performance evidence. See the revised #817/#832 issue acceptance criteria.
