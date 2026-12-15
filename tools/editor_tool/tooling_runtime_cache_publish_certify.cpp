@@ -548,15 +548,22 @@ int main(int argc, char** argv)
                    Json{{"action", "runtime-package-preparation"}, {"projectRoot", root.string()}});
         require(source.value("ok", false),
                 "Small cache-publish fixture runtime-package-preparation failed.");
+        noveltea::cli::NativeMessageWorkflowEvidence workflow;
         const auto compiled = noveltea::cli::compile_native_compiled_project(
             source.at("project"), &source.at("sourceRevisions"), {},
             noveltea::cli::pinned_model_attachment_lowerer(source.at("project"), root,
-                                                           source.at("sourceRevisions")));
+                                                           source.at("sourceRevisions")),
+            nullptr, nullptr, nullptr, {}, &workflow);
         auto prepared = noveltea::cli::prepare_native_runtime_artifact(
             source.at("project"), compiled, source.at("referencedAssetIds"), source.at("profile"),
             source.at("materialEffectiveInputs"), root.string());
         require(prepared.value("status", "") == "prepared",
                 "Small cache-publish fixture artifact preparation failed.");
+        require(noveltea::cli::prepare_native_runtime_artifact(
+                    source.at("project"), compiled, source.at("referencedAssetIds"),
+                    source.at("profile"), source.at("materialEffectiveInputs"), root.string(),
+                    nullptr, {}, {}, &workflow) == prepared,
+                "Retained workflow evidence must produce identical artifact and diagnostics.");
         {
             namespace fs = std::filesystem;
             const auto private_cache = fs::canonical(root) / ".working-physical-test";
@@ -578,47 +585,76 @@ int main(int argc, char** argv)
             const auto result = noveltea::cli::prepare_native_runtime_physical(
                 prepared.at("artifact"), working_source, root.string(), {}, &working);
             if (result.value("status", "") != "prepared")
-                throw std::runtime_error("Working physical preparation must read an admitted unsaved script: " + result.dump());
+                throw std::runtime_error(
+                    "Working physical preparation must read an admitted unsaved script: " +
+                    result.dump());
             std::string pinned_source;
-            for (const auto* entries : {&result.at("artifact").at("fileEntries"),
-                                        &result.at("artifact").at("packageOptions").at("fileEntries")}) {
+            for (const auto* entries :
+                 {&result.at("artifact").at("fileEntries"),
+                  &result.at("artifact").at("packageOptions").at("fileEntries")}) {
                 const auto found = std::ranges::find_if(*entries, [&](const Json& entry) {
                     return entry.at("packagePath") == relative;
                 });
-                require(found != entries->end() && found->at("expectedSha256") == digest(dirty_bytes),
+                require(found != entries->end() &&
+                            found->at("expectedSha256") == digest(dirty_bytes),
                         "Both physical manifests must pin the dirty source digest.");
                 const auto path = found->at("source").get<std::string>();
-                require(read(path) == dirty_bytes && fs::path(path).parent_path() ==
-                                                        private_cache / ".noveltea/build/working-text",
+                require(read(path) == dirty_bytes &&
+                            fs::path(path).parent_path() ==
+                                private_cache / ".noveltea/build/working-text",
                         "Dirty source must reside in the isolated working cache.");
                 pinned_source = path;
             }
-            require(read(root / relative) == saved_bytes &&
-                        !fs::exists(root / ".noveltea/build"),
+            require(read(root / relative) == saved_bytes && !fs::exists(root / ".noveltea/build"),
                     "Working preparation must not publish to saved sources or build outputs.");
+            std::map<std::string, std::string> pinned;
+            const noveltea::cli::WorkingRuntimePhysicalInputs pinning{
+                private_cache, overlays, deletions,
+                [&](const std::string& path, const std::string& revision, std::string_view bytes) {
+                    require(noveltea::authoring::source_revision_matches(bytes, revision),
+                            "The pin callback must receive exactly admitted bytes.");
+                    require(pinned.emplace(path, bytes).second,
+                            "Ordinary source must be proved only once per artifact.");
+                    return digest(std::string(bytes));
+                }};
+            const auto pinned_result = noveltea::cli::prepare_native_runtime_physical(
+                prepared.at("artifact"), working_source, root.string(), {}, &pinning);
+            require(pinned_result.value("status", "") == "prepared" &&
+                        pinned.at(relative) == dirty_bytes,
+                    "One-pass working preparation must pin the dirty overlay bytes.");
+            pinned.clear();
             overlays[relative] += "-- second edit\n";
             require(noveltea::cli::prepare_native_runtime_physical(
+                        prepared.at("artifact"), working_source, root.string(), {}, &pinning)
+                            .value("status", "") == "blocked",
+                    "One-pass preparation must reject unproved dirty bytes.");
+            require(noveltea::cli::prepare_native_runtime_physical(
                         prepared.at("artifact"), working_source, root.string(), {}, &working)
-                        .value("status", "") == "blocked",
+                            .value("status", "") == "blocked",
                     "Unproved dirty text must not be prepared.");
             working_source["sourceRevisions"][relative] =
                 noveltea::authoring::exact_source_revision(overlays.at(relative));
             require(noveltea::cli::prepare_native_runtime_physical(
                         prepared.at("artifact"), working_source, root.string(), {}, &working)
-                        .value("status", "") == "prepared" &&
+                                .value("status", "") == "prepared" &&
                         read(pinned_source) == dirty_bytes,
                     "A later overlay must not replace previously prepared source bytes.");
             overlays.clear();
             deletions.insert(relative);
             working_source["sourceRevisions"][relative] = "absent";
+            pinned.clear();
+            require(noveltea::cli::prepare_native_runtime_physical(
+                        prepared.at("artifact"), working_source, root.string(), {}, &pinning)
+                            .value("status", "") == "blocked",
+                    "One-pass preparation must reject an explicitly deleted source.");
             require(noveltea::cli::prepare_native_runtime_physical(
                         prepared.at("artifact"), working_source, root.string(), {}, &working)
-                        .value("status", "") == "blocked",
+                            .value("status", "") == "blocked",
                     "A working deletion must not fall back to the saved source.");
             require(noveltea::cli::prepare_native_runtime_physical(
                         prepared.at("artifact"), working_source, root.string(), [] { return true; },
                         &working)
-                        .value("status", "") == "cancelled",
+                            .value("status", "") == "cancelled",
                     "Cancelled working preparation must not publish.");
             fs::remove_all(private_cache);
         }

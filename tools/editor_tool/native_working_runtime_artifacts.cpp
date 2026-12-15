@@ -185,11 +185,24 @@ WorkingRuntimeArtifacts::pin(std::string_view bytes, const std::string& expected
 {
     if (digest(bytes) != expected)
         throw std::runtime_error("Native runtime resource changed after physical preparation.");
+    return pin_verified(bytes, expected);
+}
+
+std::shared_ptr<WorkingRuntimeArtifacts::Content>
+WorkingRuntimeArtifacts::retained_content(const std::string& expected) const
+{
     if (const auto found = content_.find(expected); found != content_.end())
-        if (const auto retained = found->second.lock()) {
-            runtime_preparation_count(RuntimePreparationMetric::runtimeArtifactContentHits);
-            return retained;
-        }
+        return found->second.lock();
+    return {};
+}
+
+std::shared_ptr<WorkingRuntimeArtifacts::Content>
+WorkingRuntimeArtifacts::pin_verified(std::string_view bytes, const std::string& expected)
+{
+    if (const auto retained = retained_content(expected)) {
+        runtime_preparation_count(RuntimePreparationMetric::runtimeArtifactContentHits);
+        return retained;
+    }
     runtime_preparation_count(RuntimePreparationMetric::runtimeArtifactContentMisses);
     const auto path = root_ / "content" / expected.substr(7);
     // Never hard-link from a mutable Project source. Only links to our
@@ -240,6 +253,7 @@ void WorkingRuntimeArtifacts::evict()
             ++it;
     }
     std::erase_if(content_, [](const auto& entry) { return entry.second.expired(); });
+    std::erase_if(source_pins_, [](const auto& entry) { return entry.second.content.expired(); });
 }
 
 bool WorkingRuntimeArtifacts::release(const std::string& lease)
@@ -281,6 +295,8 @@ Json WorkingRuntimeArtifacts::prepare(const Inputs& inputs, const std::function<
             }
         }
         ensure_root();
+        std::erase_if(source_pins_,
+                      [](const auto& entry) { return entry.second.content.expired(); });
         const auto fingerprint = digest(key.dump());
         timer.finish();
         const auto assemble = [&](const Json& project, const Json& compiled) {
@@ -289,7 +305,7 @@ Json WorkingRuntimeArtifacts::prepare(const Inputs& inputs, const std::function<
             return cli::prepare_native_runtime_artifact(
                 project, compiled, cli::native_runtime_asset_references(inputs.project),
                 inputs.profile, inputs.effective_materials, inputs.project_root.generic_string(),
-                nullptr, fingerprint, inputs.preview_locale);
+                nullptr, fingerprint, inputs.preview_locale, &inputs.message_workflow);
         };
         Json assembled;
         if (inputs.preview_locale == authoring::pseudo_preview_locale) {
@@ -360,8 +376,29 @@ Json WorkingRuntimeArtifacts::prepare(const Inputs& inputs, const std::function<
                             {"materialEffectiveInputs", inputs.effective_materials}};
         const PhysicalCacheBudget budget{root_ / "physical"};
         fs::create_directories(budget.root);
-        const cli::WorkingRuntimePhysicalInputs physical{budget.root, inputs.overlays,
-                                                         inputs.deletions};
+        // Pin each proved source at the moment its admitted bytes are read.
+        // Hold these pins until all manifest links are installed. Reusing a
+        // cryptographic digest requires exact byte equality with the prior
+        // private copy, not just matching an XXH admission identity.
+        std::map<std::string, std::shared_ptr<Content>> source_pins;
+        const cli::WorkingRuntimePhysicalInputs physical{
+            budget.root, inputs.overlays, inputs.deletions,
+            [&](const std::string& relative, const std::string& revision, std::string_view bytes) {
+                if (const auto found = source_pins_.find(relative);
+                    found != source_pins_.end() && found->second.revision == revision) {
+                    if (const auto retained = found->second.content.lock();
+                        retained && retained->size == bytes.size() &&
+                        read_bytes(retained->path) == bytes) {
+                        source_pins.emplace(found->second.sha256, retained);
+                        return found->second.sha256;
+                    }
+                }
+                const auto hash = digest(bytes);
+                auto pinned = pin_verified(bytes, hash);
+                source_pins.emplace(hash, pinned);
+                source_pins_.insert_or_assign(relative, SourcePin{revision, hash, pinned});
+                return hash;
+            }};
         timer.next(RuntimePreparationMetric::runtimeArtifactPhysicalMicros);
         auto prepared = cli::prepare_native_runtime_physical(assembled.at("artifact"), admitted,
                                                              inputs.project_root.generic_string(),
@@ -392,11 +429,10 @@ Json WorkingRuntimeArtifacts::prepare(const Inputs& inputs, const std::function<
         fs::create_directory(entry->path / "resources");
         Json files = Json::array();
         std::set<std::string> paths;
-        const auto add = [&](const std::string& relative, std::string_view bytes,
+        const auto add = [&](const std::string& relative, const std::shared_ptr<Content>& content,
                              const std::string& expected) {
             if (!safe_runtime_path(relative) || !paths.insert(relative).second)
                 throw std::runtime_error("Invalid or duplicate native runtime resource path.");
-            const auto content = pin(bytes, expected);
             RuntimePreparationTimer link(RuntimePreparationMetric::runtimeArtifactLinkMicros);
             const auto path = entry->path / "resources" / relative;
             fs::create_directories(path.parent_path());
@@ -412,15 +448,24 @@ Json WorkingRuntimeArtifacts::prepare(const Inputs& inputs, const std::function<
         for (const auto& file : options.at("fileEntries")) {
             if (stopped())
                 return cancelled_result();
-            const auto bytes = read_bytes(file.at("source").get<std::string>());
-            add(file.at("packagePath").get<std::string>(), bytes,
-                file.at("expectedSha256").get<std::string>());
+            const auto& expected = file.at("expectedSha256").get_ref<const std::string&>();
+            // Every ordinary file has been pinned from admitted bytes above;
+            // derived model/media files have an actual SHA-256 proof from
+            // physical preparation. A retained immutable copy with that
+            // digest is already the exact payload this artifact needs.
+            auto content = retained_content(expected);
+            if (content)
+                runtime_preparation_count(RuntimePreparationMetric::runtimeArtifactContentHits);
+            else
+                content = pin(read_bytes(file.at("source").get<std::string>()), expected);
+            add(file.at("packagePath").get<std::string>(), content, expected);
         }
         for (const auto& text : options.at("textEntries")) {
             if (stopped())
                 return cancelled_result();
             const auto& bytes = text.at("text").get_ref<const std::string&>();
-            add(text.at("packagePath").get<std::string>(), bytes, digest(bytes));
+            const auto hash = digest(bytes);
+            add(text.at("packagePath").get<std::string>(), pin_verified(bytes, hash), hash);
         }
         const auto required = artifact.at("requiredShaderBinaryPaths").get<std::set<std::string>>();
         const auto shader_metadata = artifact.value("shaderMaterialMetadata", Json(nullptr));
@@ -430,11 +475,19 @@ Json WorkingRuntimeArtifacts::prepare(const Inputs& inputs, const std::function<
         for (const auto& [relative, proof] : *shader_revisions) {
             if (stopped())
                 return cancelled_result();
-            const auto bytes =
-                read_bytes(fs::path(options.at("shaderAssetRoot").get<std::string>()) / relative);
-            if (bytes.size() != proof.byte_size)
+            auto content = inputs.profile.value("compileShadersBeforeExport", true)
+                               ? retained_content(proof.sha256)
+                               : nullptr;
+            if (content)
+                runtime_preparation_count(RuntimePreparationMetric::runtimeArtifactContentHits);
+            else
+                content =
+                    pin(read_bytes(fs::path(options.at("shaderAssetRoot").get<std::string>()) /
+                                   relative),
+                        proof.sha256);
+            if (content->size != proof.byte_size)
                 throw std::runtime_error("Native runtime shader size changed after preparation.");
-            add(relative, bytes, proof.sha256);
+            add(relative, content, proof.sha256);
         }
         timer.next(RuntimePreparationMetric::runtimeArtifactManifestMicros);
         const auto& gameplay = artifact.at("gameplayJson").get_ref<const std::string&>();

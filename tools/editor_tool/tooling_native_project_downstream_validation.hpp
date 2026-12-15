@@ -6,6 +6,7 @@
 #include "tooling_native_project_model.hpp"
 #include "tooling_native_project_shader_validation.hpp"
 #include "../project_authoring/validation_work_instrumentation.hpp"
+#include "../project_authoring/native_authoring_messages.hpp"
 
 #include <nlohmann/json.hpp>
 #include <array>
@@ -183,6 +184,7 @@ struct NativeDownstreamValidationCache {
         Json material_inputs;
         Json shader_evidence;
         Json wire;
+        cli::NativeMessageWorkflowEvidence message_workflow;
         Json diagnostics;
     };
     std::optional<RetainedSemanticCompilation> semantic_compilation;

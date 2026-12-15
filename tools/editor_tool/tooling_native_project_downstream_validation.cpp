@@ -128,8 +128,8 @@ bool font_projection_keys_match(const FontCoverageProjection& left,
         const auto& a = left.locales[i];
         const auto& b = right.locales[i];
         if (a.locale != b.locale || a.supported != b.supported ||
-            a.has_active_text != b.has_active_text || a.locale_fingerprint != b.locale_fingerprint ||
-            a.font_sources != b.font_sources)
+            a.has_active_text != b.has_active_text ||
+            a.locale_fingerprint != b.locale_fingerprint || a.font_sources != b.font_sources)
             return false;
     }
     return true;
@@ -218,8 +218,9 @@ Json font_coverage_projection_to_json(const FontCoverageProjection& projection)
 
 } // namespace
 
-FontCoverageProjection native_font_coverage_projection(const NativeDownstreamValidationSource& source,
-                                                       const Json& project);
+FontCoverageProjection
+native_font_coverage_projection(const NativeDownstreamValidationSource& source,
+                                const Json& project);
 
 bool can_reuse_font_result(const NativeDownstreamValidationCache& state,
                            const NativeDownstreamValidationSource& source)
@@ -331,9 +332,10 @@ Json stage_ledger(const NativeDownstreamValidationCache& state)
     if (!state.portable_check || !state.notice_check || !state.font_inputs ||
         !state.material_records || !state.material_assets)
         return nullptr;
-    Json projection = {{"fontCoverageKeys", font_coverage_projection_to_keys_json(*state.font_inputs)},
-                       {"materialCompilerPrograms", state.material_programs},
-                       {"materialEffectiveInputs", state.material_effective}};
+    Json projection = {
+        {"fontCoverageKeys", font_coverage_projection_to_keys_json(*state.font_inputs)},
+        {"materialCompilerPrograms", state.material_programs},
+        {"materialEffectiveInputs", state.material_effective}};
     return {{"projection", std::move(projection)},
             {"projectionSources", state.external_projection_sources},
             {"portable",
@@ -424,7 +426,7 @@ void capture_external_projection_records(NativeDownstreamValidationCache& state,
         for (const auto& [path, revision] : state.external_projection_sources)
             if (auto record = source.label_independent_record(path, revision))
                 state.external_projection_label_independent_records.emplace(path,
-                                                                           std::move(*record));
+                                                                            std::move(*record));
         return;
     }
     for (auto it = state.external_projection_label_independent_records.begin();
@@ -999,8 +1001,8 @@ Json effective_translation(const Json& localization, std::string locale, const s
     return nullptr;
 }
 
-FontCoverageProjection native_font_coverage_projection(const NativeDownstreamValidationSource& source,
-                                                       const Json& project)
+FontCoverageProjection
+native_font_coverage_projection(const NativeDownstreamValidationSource& source, const Json& project)
 {
     trace_native_validation("native font inputs: entering");
     const auto& localization = project.at("localization");
@@ -1168,8 +1170,9 @@ FontCoverageProjection native_font_coverage_projection(const NativeDownstreamVal
     // Share ActiveText BBCode parsing across locales whenever text and parse options match.
     using RichTextKey = std::tuple<std::string, bool, unsigned>;
     std::map<RichTextKey, core::RichTextDocument> rich_text_cache;
-    const auto parse_rich_cached = [&](const std::string& text, bool static_text,
-                                       unsigned default_font_size) -> const core::RichTextDocument& {
+    const auto parse_rich_cached =
+        [&](const std::string& text, bool static_text,
+            unsigned default_font_size) -> const core::RichTextDocument& {
         RichTextKey key{text, static_text, default_font_size};
         if (const auto found = rich_text_cache.find(key); found != rich_text_cache.end())
             return found->second;
@@ -1262,9 +1265,8 @@ FontCoverageProjection native_font_coverage_projection(const NativeDownstreamVal
             const auto& key = style_id->text();
             auto found = resolved_style_cache.find(key);
             if (found == resolved_style_cache.end()) {
-                const auto resolved =
-                    typography_model::resolve_typography(typography, typed_localization, locale,
-                                                         style_id);
+                const auto resolved = typography_model::resolve_typography(
+                    typography, typed_localization, locale, style_id);
                 if (!resolved) {
                     if (throw_on_error)
                         throw std::runtime_error(resolved.error().front().message);
@@ -1279,10 +1281,9 @@ FontCoverageProjection native_font_coverage_projection(const NativeDownstreamVal
         using StyleCacheKey = std::tuple<std::string, unsigned, double, double, double,
                                          std::map<std::string, std::uint32_t>, bool, std::string>;
         std::map<StyleCacheKey, std::uint32_t> style_index_cache;
-        const auto style_index_for =
-            [&](const std::string& alias, unsigned bits, double size,
-                const typography_model::ResolvedTypography& run_style,
-                const std::string& text_style_name) -> std::uint32_t {
+        const auto style_index_for = [&](const std::string& alias, unsigned bits, double size,
+                                         const typography_model::ResolvedTypography& run_style,
+                                         const std::string& text_style_name) -> std::uint32_t {
             StyleCacheKey key{alias,
                               bits,
                               size,
@@ -1298,15 +1299,14 @@ FontCoverageProjection native_font_coverage_projection(const NativeDownstreamVal
             spec.letter_spacing = run_style.letter_spacing;
             spec.open_type_features = run_style.open_type_features;
             spec.text_style = text_style_name;
-            spec.style_signature =
-                Json{{"family", alias},
-                     {"fontStyle", bits},
-                     {"size", size},
-                     {"lineHeight", run_style.line_height},
-                     {"letterSpacing", run_style.letter_spacing},
-                     {"openTypeFeatures", run_style.open_type_features},
-                     {"syntheticStyles", run_style.synthetic_styles}}
-                    .dump();
+            spec.style_signature = Json{{"family", alias},
+                                        {"fontStyle", bits},
+                                        {"size", size},
+                                        {"lineHeight", run_style.line_height},
+                                        {"letterSpacing", run_style.letter_spacing},
+                                        {"openTypeFeatures", run_style.open_type_features},
+                                        {"syntheticStyles", run_style.synthetic_styles}}
+                                       .dump();
             spec.explicit_typography = true;
             const auto index = static_cast<std::uint32_t>(locale_input.styles.size());
             locale_input.styles.push_back(std::move(spec));
@@ -1336,8 +1336,7 @@ FontCoverageProjection native_font_coverage_projection(const NativeDownstreamVal
                     .source_path = source_path,
                     .text = std::move(run_text),
                     .font_stack_index = stack_index_for(alias, bits),
-                    .style_index =
-                        style_index_for(alias, bits, size, run_style, text_style_name),
+                    .style_index = style_index_for(alias, bits, size, run_style, text_style_name),
                 });
             };
             if (!is_active_text) {
@@ -1618,8 +1617,8 @@ bool validate_native_downstream(NativeDownstreamValidationCache& state,
                 if (rechecked.value("ok", false)) {
                     for (const auto& path : *changes)
                         state.portable_check->source_revisions[path] = revisions->at(path);
-                    incremental_text_restored = restore_stages(
-                        state, source, {}, result, true, options.emit_font_coverage_inputs);
+                    incremental_text_restored = restore_stages(state, source, {}, result, true,
+                                                               options.emit_font_coverage_inputs);
                     if (incremental_text_restored) {
                         result["work"]["portableSourceReuses"] = 0;
                         result["work"]["portableSourceIncrementalRechecks"] = changes->size();
@@ -2087,6 +2086,7 @@ bool validate_native_downstream(NativeDownstreamValidationCache& state,
                                        {"message", std::move(message)}});
             };
             std::optional<Json> compiled;
+            cli::NativeMessageWorkflowEvidence message_workflow;
             SourceRevisions physical_sources;
             const auto remember_source = [&](const std::string& path) {
                 if (semantic_identity)
@@ -2136,7 +2136,7 @@ bool validate_native_downstream(NativeDownstreamValidationCache& state,
                     &state.material_effective, &warnings,
                     result.contains("materialCompilerResult") ? &result.at("materialCompilerResult")
                                                               : nullptr,
-                    options.checkpoint);
+                    options.checkpoint, semantic_identity ? &message_workflow : nullptr);
                 if (semantic_identity)
                     for (const auto& path :
                          noveltea::cli::compiled_project_drop_mask_sources(*compiled))
@@ -2171,6 +2171,7 @@ bool validate_native_downstream(NativeDownstreamValidationCache& state,
                         state.material_effective,
                         shader_evidence,
                         std::move(*compiled),
+                        std::move(message_workflow),
                         diagnostics};
                 promote_semantic_candidate = true;
             } else if (semantic_identity) {
@@ -2282,14 +2283,16 @@ bool validate_native_downstream(NativeDownstreamValidationCache& state,
     check();
     const bool source_current = source.revisions() != nullptr;
     if (promote_semantic_candidate && source_current && result.value("valid", false)) {
-        ScopedPhysicalValidationStage physical(work_counts, physical_stages, "saveContractFinalize");
+        ScopedPhysicalValidationStage physical(work_counts, physical_stages,
+                                               "saveContractFinalize");
         // Validation lowers with shape-only mask evidence so independent
         // physical diagnostics remain attributable. Once those stages pass,
         // finalize the very same native wire with the CLI's pinned Save
         // Contract implementation, without assembling a runtime package.
         const Json pinned_revisions = revisions;
         auto& wire = state.semantic_candidate->wire;
-        wire["saveContract"] = noveltea::cli::compiled_project_save_contract(wire, &pinned_revisions);
+        wire["saveContract"] =
+            noveltea::cli::compiled_project_save_contract(wire, &pinned_revisions);
         state.semantic_compilation = std::move(state.semantic_candidate);
         state.semantic_candidate.reset();
         state.semantic_compilation_current = true;

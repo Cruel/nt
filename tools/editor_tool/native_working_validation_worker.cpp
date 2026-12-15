@@ -661,6 +661,7 @@ private:
             root_,
             project,
             compilation.wire,
+            compilation.message_workflow,
             compilation.material_inputs,
             next.revisions,
             next.overlays,

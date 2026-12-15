@@ -15,6 +15,14 @@ namespace noveltea::cli {
     X(runtimeArtifactKeyMicros)                                                                    \
     X(runtimeArtifactPseudoMicros)                                                                 \
     X(runtimeArtifactAssemblyMicros)                                                               \
+    X(runtimeAssemblyDecodeMicros)                                                                 \
+    X(runtimeAssemblyCatalogMicros)                                                                \
+    X(runtimeAssemblyMessageLoweringMicros)                                                        \
+    X(runtimeAssemblyLocalizationDiagnosticsMicros)                                                \
+    X(runtimeAssemblyTypographyMicros)                                                             \
+    X(runtimeAssemblyResourceProjectionMicros)                                                     \
+    X(runtimeAssemblyNormalizeMicros)                                                              \
+    X(runtimeAssemblyOutputMicros)                                                                 \
     X(runtimeArtifactAdmissionCopyMicros)                                                          \
     X(runtimeArtifactPhysicalMicros)                                                               \
     X(runtimePhysicalCopyMicros)                                                                   \

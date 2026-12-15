@@ -639,7 +639,8 @@ Json compile_native_compiled_project(const Json& project, const Json* source_rev
                                      const ModelAttachmentLowerer& lower_model,
                                      const Json* effective_materials, core::Diagnostics* warnings,
                                      const Json* shader_compiler_result,
-                                     const std::function<void()>& checkpoint)
+                                     const std::function<void()>& checkpoint,
+                                     NativeMessageWorkflowEvidence* message_workflow)
 {
     const auto check = [&] {
         if (checkpoint)
@@ -732,6 +733,9 @@ Json compile_native_compiled_project(const Json& project, const Json* source_rev
         core::append_diagnostics(*warnings,
                                  decoded.value().feature_contract()->shadow_caster_diagnostics(
                                      custom_shadow_vertex_materials(*effective_materials)));
+    if (message_workflow)
+        *message_workflow = {messages.ids, messages.managed_lua_local_ids,
+                             messages.rml_workflow_fingerprints};
     return wire;
 }
 } // namespace noveltea::cli

@@ -232,6 +232,11 @@ try {
       manifest.gameplaySha256,
     );
     assert.equal(JSON.parse(bytes).schema, 'noveltea.compiled.project');
+    for (const file of manifest.files) {
+      const payload = await readFile(path.join(lease.root, 'resources', file.runtimePath));
+      assert.equal(payload.length, file.byteSize);
+      assert.equal('sha256:' + createHash('sha256').update(payload).digest('hex'), file.sha256);
+    }
     assert.equal('compiledProject' in lease, false);
     return { result, lease, manifest, bytes };
   };
@@ -240,7 +245,7 @@ try {
     const counters = savedPlay.result.work;
     assert.ok(counters.runtimeArtifactTotalMicros > 0);
     assert.ok(counters.runtimePhysicalReadBytes > 0);
-    assert.ok(counters.runtimePhysicalShaBytes > 0);
+    assert.ok(counters.runtimePhysicalShaBytes + counters.runtimeArtifactShaBytes > 0);
     assert.ok(counters.runtimeArtifactWriteBytes > 0);
   }
   const warmPlay = await play('warm-play', projection(), initial);
@@ -278,7 +283,10 @@ try {
       .find((catalog) => catalog.locale === pseudo.defaultLocale)
       .entries.some((entry) => entry.value.startsWith('⟦')),
   );
-  if (pseudoPlay.result.work) assert.equal(pseudoPlay.result.work.semanticCompilations, 0);
+  if (pseudoPlay.result.work) {
+    assert.equal(pseudoPlay.result.work.semanticCompilations, 0);
+    assert.ok(pseudoPlay.result.work.runtimeArtifactContentHits > 0);
+  }
   assert.equal(
     (await readdir(physicalRoot)).length,
     0,

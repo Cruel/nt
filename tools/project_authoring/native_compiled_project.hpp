@@ -14,6 +14,7 @@ namespace noveltea::cli {
 custom_shadow_vertex_materials(const nlohmann::json& effective_materials);
 
 struct NativeMessageProjection;
+struct NativeMessageWorkflowEvidence;
 [[nodiscard]] nlohmann::json lower_compiled_localization(const nlohmann::json& project,
                                                          const NativeMessageProjection& messages);
 
@@ -51,6 +52,7 @@ void lower_controller_model_catalogs(nlohmann::json& assets, const nlohmann::jso
     const ControllerSourceReader& read_source = {}, const ModelAttachmentLowerer& lower_model = {},
     const nlohmann::json* effective_materials = nullptr, core::Diagnostics* warnings = nullptr,
     const nlohmann::json* shader_compiler_result = nullptr,
-    const std::function<void()>& checkpoint = {});
+    const std::function<void()>& checkpoint = {},
+    NativeMessageWorkflowEvidence* message_workflow = nullptr);
 
 } // namespace noveltea::cli

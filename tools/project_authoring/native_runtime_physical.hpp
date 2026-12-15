@@ -7,6 +7,7 @@
 #include <map>
 #include <set>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace noveltea::cli {
@@ -31,6 +32,12 @@ struct WorkingRuntimePhysicalInputs {
     std::filesystem::path cache_root;
     const std::map<std::string, std::string>& overlays;
     const std::set<std::string>& deletions;
+    // Optional consumer of the exact admitted bytes. It must cryptographically
+    // identify and retain those immutable bytes until publication finishes.
+    // With this consumer, ordinary package sources need one physical proof,
+    // after derived preparation; the caller also owns the generation fence.
+    std::function<std::string(const std::string&, const std::string&, std::string_view)>
+        pin_source{};
 };
 
 // Physical preparation is deliberately separate from pure artifact assembly.

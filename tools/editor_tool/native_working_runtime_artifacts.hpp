@@ -1,5 +1,7 @@
 #pragma once
 
+#include "native_authoring_messages.hpp"
+
 #include <nlohmann/json.hpp>
 #include <cstdint>
 #include <filesystem>
@@ -25,6 +27,7 @@ public:
         const std::filesystem::path& project_root;
         const nlohmann::json& project;
         const nlohmann::json& compiled;
+        const cli::NativeMessageWorkflowEvidence& message_workflow;
         const nlohmann::json& effective_materials;
         const std::map<std::string, std::string>& revisions;
         const std::map<std::string, std::string>& overlays;
@@ -36,8 +39,7 @@ public:
     };
 
     [[nodiscard]] nlohmann::json prepare(const Inputs& inputs,
-                                         const std::function<bool()>& cancelled,
-                                         bool& reused);
+                                         const std::function<bool()>& cancelled, bool& reused);
     [[nodiscard]] bool release(const std::string& lease);
     [[nodiscard]] static nlohmann::json blocked(std::string code, std::string message,
                                                 std::string path = "/");
@@ -48,6 +50,8 @@ private:
     void ensure_root();
     void evict();
     std::shared_ptr<Content> pin(std::string_view bytes, const std::string& expected);
+    std::shared_ptr<Content> pin_verified(std::string_view bytes, const std::string& expected);
+    std::shared_ptr<Content> retained_content(const std::string& expected) const;
     nlohmann::json acquire(const std::shared_ptr<Entry>& entry);
 
     std::filesystem::path root_;
@@ -55,6 +59,12 @@ private:
     std::list<std::shared_ptr<Entry>> entries_;
     std::map<std::string, std::shared_ptr<Entry>> leases_;
     std::map<std::string, std::weak_ptr<Content>> content_;
+    struct SourcePin {
+        std::string revision;
+        std::string sha256;
+        std::weak_ptr<Content> content;
+    };
+    std::map<std::string, SourcePin> source_pins_;
 };
 
 } // namespace noveltea::tooling

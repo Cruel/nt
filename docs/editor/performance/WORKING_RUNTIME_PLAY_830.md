@@ -73,6 +73,68 @@ remains #832's responsibility.
 The opt-in native worker witness verifies nonzero cold I/O counters and zero
 warm I/O; it passed on the minimal and spatial-reference fixtures.
 
+### Optimization follow-up
+
+Same Feature Lab and Linux Debug CLI benchmark after the one-pass resource
+proof and assembly changes (compare the preceding instrumented run, not an
+optimized-build latency budget):
+
+| Request (ms) | Profile baseline | Optimized Debug path |
+| --- | ---: | ---: |
+| Cold Play | 20106.05 | 16991.56 |
+| Warm Play | 34.15 | 36.34 |
+| New pseudo locale | 5405.34 | 1636.74 |
+| Warm pseudo locale | 34.51 | 43.17 |
+| Dirty project name | 6485.52 | 2730.74 |
+| Equivalent Save | 119.96 | 138.60 |
+
+| Artifact phase (ms) | Baseline pseudo | Optimized pseudo |
+| --- | ---: | ---: |
+| Entire artifact | 5373.61 | 1604.67 |
+| Assembly | 1472.06 | 857.78 |
+| Physical preparation | 2884.58 | 304.60 |
+| Immutable staging | 675.85 | 93.75 |
+
+Ordinary working package sources are now read against the admitted revision
+once, after derived preparation, and the exact bytes are pinned at proof time.
+Both manifests share the proof; the main process still fences publication.
+Across changed generations, SHA-256 reuse requires byte equality with the
+retained immutable content, not just matching the fast admission revision.
+The package and shader output proofs allow direct links to already verified
+private content; new content is independently hashed. Standalone physical
+preparation retains its original before/after checks. Both physical/media
+readers use bounded bulk reads and reject truncation or growth.
+
+Pseudo locale preparation now reads 8.71 MB in the physical helper (62 calls
+including shader dependencies), versus 26.07 MB (118 calls). Physical reads
+take 3.71 ms versus 948.55 ms; the private-content equality checks read another
+8.68 MB in 3.06 ms. Physical and artifact SHA work combined hashes 1.97 MB
+versus 37.31 MB; 47 resource hits and one miss, no FFmpeg calls. Initial and
+duplicate package source proofs are eliminated. The unchanged requests still
+perform no physical artifact work; observed differences in the tens-of-ms
+warm wall times are run-to-run variation, not a new budget.
+
+Assembly reuses the three compact native message workflow products retained
+with semantic compilation, rather than lowering the entire Project and
+locale catalogs again. Typography root lookup uses admitted typed-ID indexes;
+diagnostics sort precomputed string keys instead of allocating/looking up
+keys on every comparison. The wire is still decoded and the locale/resource
+projection is still evaluated. The focused cache-publish witness compares
+the complete artifact from retained workflow evidence with the independent
+native assembly path. It also exercises the one-pass proof callback for a
+dirty overlay, stale revision and deletion. The native working-validation
+witness checks each leased resource against its manifest SHA-256 and size.
+
+Linux Debug CLI and both native focused certification targets rebuilt;
+native_runtime_cache_publish, native_focused_preview_preparation, worker
+witness, and existing Web Debug Chromium/WASM saved/dirty two-lease witness
+all passed. No wire or schema version changes. Cold admission/validation,
+first physical shader compilation, and actual semantic recompilation remain
+separate costs. This benchmark has no meaningful model import workload;
+the model importer still runs on artifact misses, and model-specific
+incremental reuse needs separate certification. No Release/RelWithDebInfo
+measurements were made here.
+
 ### Existing certification
 
 - Native Linux Debug runtime-cache certification and working-validation worker

@@ -90,7 +90,8 @@ struct PreparationError : std::runtime_error {
 [[nodiscard]] std::string read_bytes(const fs::path& path, std::uintmax_t max_bytes)
 {
     RuntimePreparationTimer timer(RuntimePreparationMetric::runtimePhysicalReadMicros);
-    if (fs::file_size(path) > max_bytes)
+    const auto size = fs::file_size(path);
+    if (size > max_bytes)
         throw PreparationError("runtime-artifact.physical-source.limit", "/artifact/fileEntries",
                                "Project source exceeds the preparation size limit: '" +
                                    path.generic_string() + "'.");
@@ -98,9 +99,9 @@ struct PreparationError : std::runtime_error {
     if (!stream)
         throw PreparationError("runtime-artifact.physical-source.missing", "/artifact/fileEntries",
                                "Cannot read Project source: '" + path.generic_string() + "'.");
-    const std::string bytes{std::istreambuf_iterator<char>{stream},
-                            std::istreambuf_iterator<char>{}};
-    if (stream.bad())
+    std::string bytes(static_cast<std::size_t>(size), '\0');
+    if (!stream.read(bytes.data(), static_cast<std::streamsize>(bytes.size())) ||
+        stream.peek() != std::char_traits<char>::eof() || stream.bad())
         throw PreparationError("runtime-artifact.physical-source.missing", "/artifact/fileEntries",
                                "Cannot finish Project source: '" + path.generic_string() + "'.");
     runtime_preparation_count(RuntimePreparationMetric::runtimePhysicalReadCalls);
@@ -251,7 +252,8 @@ void prepare_runtime_models(Json& artifact, const Json& project, const Json& rev
 [[nodiscard]] std::string check_revision(const fs::path& root, const Json& revisions,
                                          const std::string& relative,
                                          std::uintmax_t max_bytes = 256ull * 1024 * 1024,
-                                         const WorkingRuntimePhysicalInputs* working = nullptr)
+                                         const WorkingRuntimePhysicalInputs* working = nullptr,
+                                         std::size_t* pinned_size = nullptr)
 {
     if (!revisions.contains(relative) || !revisions.at(relative).is_string())
         throw PreparationError("runtime-artifact.physical-source.unpinned", "/sourceRevisions",
@@ -279,6 +281,11 @@ void prepare_runtime_models(Json& artifact, const Json& project, const Json& rev
     if (!authoring::source_revision_matches(bytes, revisions.at(relative).get<std::string>()))
         throw PreparationError("runtime-artifact.physical-source.stale", "/sourceRevisions",
                                "Project source changed after admission: '" + relative + "'.");
+    if (pinned_size && working && working->pin_source) {
+        *pinned_size = bytes.size();
+        return working->pin_source(relative, revisions.at(relative).get_ref<const std::string&>(),
+                                   bytes);
+    }
     return sha256(bytes);
 }
 
@@ -904,14 +911,17 @@ Json prepare_native_runtime_physical(const Json& assembled, const Json& admitted
         Json artifact = assembled;
         const auto& revisions = admitted.at("sourceRevisions");
         timer.next(RuntimePreparationMetric::runtimePhysicalInitialProofMicros);
-        for (const auto& entry : artifact.at("fileEntries")) {
-            if (entry.at("kind") == "prepared-media")
-                continue;
-            const auto relative = relative_source(root, entry.at("source").get<std::string>());
-            (void)check_revision(
-                root, revisions, relative,
-                entry.at("kind") == "video" ? 512ull * 1024 * 1024 : 256ull * 1024 * 1024, working);
-        }
+        const bool pin_sources = working && working->pin_source;
+        if (!pin_sources)
+            for (const auto& entry : artifact.at("fileEntries")) {
+                if (entry.at("kind") == "prepared-media")
+                    continue;
+                const auto relative = relative_source(root, entry.at("source").get<std::string>());
+                (void)check_revision(root, revisions, relative,
+                                     entry.at("kind") == "video" ? 512ull * 1024 * 1024
+                                                                 : 256ull * 1024 * 1024,
+                                     working);
+            }
         timer.next(RuntimePreparationMetric::runtimePhysicalNoticesMicros);
         prepare_notices(artifact, admitted.at("project"), revisions, root);
         if (stopped())
@@ -931,8 +941,27 @@ Json prepare_native_runtime_physical(const Json& assembled, const Json& admitted
         if (stopped())
             return cancelled_result();
         timer.next(RuntimePreparationMetric::runtimePhysicalFileProofMicros);
+        // The worker pins the very bytes it verifies, rather than reopening
+        // a mutable source for staging. The same proof serves both manifests.
+        // Model and media preparation still verify the inputs they consume.
+        std::map<std::string, std::pair<std::string, std::size_t>> source_proofs;
+        const auto prove_source = [&](const std::string& relative, std::uintmax_t limit) {
+            if (!pin_sources)
+                return check_revision(root, revisions, relative, limit, working);
+            if (const auto found = source_proofs.find(relative); found != source_proofs.end()) {
+                if (found->second.second > limit)
+                    throw PreparationError("runtime-artifact.physical-source.limit",
+                                           "/sourceRevisions",
+                                           "Working source exceeds the preparation size limit.");
+                return found->second.first;
+            }
+            std::size_t size = 0;
+            auto hash = check_revision(root, revisions, relative, limit, working, &size);
+            source_proofs.emplace(relative, std::make_pair(hash, size));
+            return hash;
+        };
         const auto pin_overlay = [&](Json& entry, const std::string& relative) {
-            if (!working)
+            if (!working || pin_sources)
                 return;
             const auto overlay = working->overlays.find(relative);
             if (overlay != working->overlays.end())
@@ -945,9 +974,9 @@ Json prepare_native_runtime_physical(const Json& assembled, const Json& admitted
                 entry.at("kind") == "prepared-model-image")
                 continue;
             const auto relative = relative_source(root, entry.at("source").get<std::string>());
-            entry["expectedSha256"] = check_revision(
-                root, revisions, relative,
-                entry.at("kind") == "video" ? 512ull * 1024 * 1024 : 256ull * 1024 * 1024, working);
+            entry["expectedSha256"] =
+                prove_source(relative, entry.at("kind") == "video" ? 512ull * 1024 * 1024
+                                                                   : 256ull * 1024 * 1024);
             pin_overlay(entry, relative);
         }
         timer.next(RuntimePreparationMetric::runtimePhysicalPackageProofMicros);
@@ -974,8 +1003,7 @@ Json prepare_native_runtime_physical(const Json& assembled, const Json& admitted
                                            "Generated media changed during preparation.");
             } else {
                 const auto relative = relative_source(root, entry.at("source").get<std::string>());
-                const auto revision =
-                    check_revision(root, revisions, relative, 512ull * 1024 * 1024, working);
+                const auto revision = prove_source(relative, 512ull * 1024 * 1024);
                 if (entry.contains("expectedSha256") && entry.at("expectedSha256") != revision)
                     throw PreparationError("runtime-artifact.physical-source.stale",
                                            "/artifact/fileEntries",

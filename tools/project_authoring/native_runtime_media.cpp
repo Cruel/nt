@@ -82,13 +82,17 @@ using VideoError = MediaPreparationError;
 [[nodiscard]] std::string read(const fs::path& path, std::uintmax_t limit)
 {
     RuntimePreparationTimer timer(RuntimePreparationMetric::runtimeMediaReadMicros);
-    if (!fs::is_regular_file(path) || fs::file_size(path) > limit)
+    if (!fs::is_regular_file(path))
+        throw VideoError("Video input/output is missing or exceeds the native media limit.");
+    const auto size = fs::file_size(path);
+    if (size > limit)
         throw VideoError("Video input/output is missing or exceeds the native media limit.");
     std::ifstream input(path, std::ios::binary);
     if (!input)
         throw VideoError("Cannot read video input/output.");
-    std::string bytes{std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>()};
-    if (input.bad())
+    std::string bytes(static_cast<std::size_t>(size), '\0');
+    if (!input.read(bytes.data(), static_cast<std::streamsize>(bytes.size())) ||
+        input.peek() != std::char_traits<char>::eof() || input.bad())
         throw VideoError("Could not finish reading video input/output.");
     runtime_preparation_count(RuntimePreparationMetric::runtimeMediaReadBytes, bytes.size());
     return bytes;
