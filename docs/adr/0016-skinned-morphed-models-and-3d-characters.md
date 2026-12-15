@@ -1,6 +1,11 @@
 # Skinned & Morphed 3D Models, Layered Animation Blending, and 3D Character Realization
 
-Status: proposed (2026-12-13; specification: `Cruel/nt#806`; follows ADRs `0003`, `0004`, `0010`, `0012`, `0013`, and `0015`).
+Status: accepted (2026-12-14; specification: `Cruel/nt#806`; follows ADRs `0003`, `0004`, `0010`, `0012`, `0013`, and `0015`).
+
+Certification: [Animated Models V2 ledger](../architecture/certifications/animated-models-certification.md)
+(`#815`). Dedicated witnesses and matched 2D performance passed; Android is
+waived and pre-existing broader-suite issues remain tracked by #817 and #835.
+This decision does not certify the physical-device V3 release matrix.
 
 ## Decision
 

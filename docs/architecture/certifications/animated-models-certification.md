@@ -1,8 +1,12 @@
 # Animated Models V2 certification (#815)
 
-**Status: in progress (2026-12-14).** The initial permanent fixture and
-native witness are implemented. ADR 0016 remains proposed; neither V2
-acceptance nor V3 release qualification is claimed.
+**Status: implementation accepted for integration (2026-12-14).** ADR 0016
+is accepted. The dedicated V2 witnesses, matched baseline and the platform
+feature gates passed on the clean implementation revision recorded below.
+Android is waived by the maintainer; pre-existing broader-suite failures
+are tracked in #817 and #835. Whole-suite qualification on the integration
+revision remains with CI. This is not a claim of an entirely green native
+CTest matrix or V3 release qualification.
 
 Development base: `b325956dcfc5c688ca169bcf1160433f8f464fb7`.
 The Linux Debug native CLI, engine worker and focused preparation helper were
@@ -12,7 +16,7 @@ built in the isolated checkout with `NOVELTEA_ENABLE_MODEL_3D=ON` and
 `640d845c8ef1ae319587f169159f3216f918fc7ce2e31df6cc7cf4434f674c85`.
 These are development results, not a complete clean-revision V2 matrix.
 
-## Evidence and remaining gates
+## Historical development evidence (superseded by the clean matrix below)
 
 | Gate | Disposition |
 | --- | --- |
@@ -222,8 +226,104 @@ These results qualify the recorded implementation revision only. This
 documentation update does not change the implementation. Rebuild and retain
 the complete final matrix after the remaining witness work.
 
+## Clean V2 implementation matrix — `e74e54396`
+
+The clean candidate `e74e543964872ace730f6213c1dd9d9ba6a74fda` includes
+the Gesture Audio Owner correction and all permanent fixture extensions.
+The complete Linux Debug build, Web Debug and Web Editor Preview builds,
+and repository formatting, dependency/compiler, module and schema policy
+checks passed. Evidence below is relative to
+`build/linux-debug/reports/animated-model-reference/` unless specified.
+
+| Gate | Evidence |
+| --- | --- |
+| Native animated Model fixture | `ctest-e74e54396.log`: passed, 218.46 s. |
+| Editor WebGL2 at 1280x720 | `run-vsvtngo8/report.json`: 70/70 region comparisons with 100% matching pixels and zero maximum channel error across all six Stages, including the five required named witness Stages, independently measured geometry and repeat scrubs. CTest passed in 105.16 s against rebuilt Web artifacts. |
+| Actual Debug player | `player-tw7s09jj/witness/player/report.json`: all 16 witness groups passed, CTest 265.67 s. Player SHA-256 `ccd0e1f534adfadfa201d95f9254c1a01544a65abcc78283dccffbe07db3e238`. Includes post-fix Gesture SFX crossing, Voice/Auto, facial clip, blend interruption, blink reset, transition lifetime and zero rest allocations. |
+| Actual feature-disabled players | `disabled-players-e74e54396/`: Ozz-disabled player admits and renders the morph-only package and rejects the rigged package before boot; Model-disabled player rejects both packages with the missing `model-3d` feature. Both complete player builds and all admission checks passed. |
+| Release exclusion | `release-build-e74e54396.log`: Release player with editor viewport OFF passed; SHA-256 `e95bbc1119ee654a4e85e89989dcbc9b1a3c2f1feeb813db5beb4f45b218a067`. Demangled symbol scan found no editor skinned/morphed raycast or edit-overlay symbols; the Debug positive control contains `pick_model_draws`. |
+| Feature Lab | `feature-lab-e74e54396/save-contract-comparison.json`: 44/44 authored tests passed; unchanged `sc2:9f3ce26570183f77a2a144b5d6c8aaeb` compared with the historical #805 package. |
+| Editor | Full check passed; `editor-test-quiet-e74e54396.log`: 354 files passed, 15 skipped; 2864 tests passed, 278 skipped, zero failures. Prior contended run had seven failures and one unhandled error; all disappeared on the quiet full rerun. |
+| Policy | `policy-e74e54396.log`: pinned clang-format on 906 files, native compiler/dependency, module and schema policies passed. Native CLI dynamic link closure is graphics-free. `web-debug-e74e54396.log`: Web Debug required targets and C++ policy passed. |
+| Android | Explicitly waived by the maintainer on 2026-12-14. `android-debug-e74e54396.log` records the unavailable Java prerequisite; SDK and Android build/policy qualification are not claimed. |
+
+### Matched #653 timing and counters — PASS
+
+`build/reports/issue-815/matched-2d-e74e54396/phase4-gates.json` records
+`passed: true` and no failures from the unmodified `--check-phase4-gates`
+comparator. The retained historical revision is `c1c7a9667812106ca9ae496bea812ad50d6c01b7`,
+same Linux host, Debug, GCC 12.2, devtools disabled, 1280x720, 300 fixed-step
+frames and three trials per workload/profile. Graphics settings match.
+
+| Clean timing (median of three trial quantiles) | Historical ms | Candidate ms | Change |
+| --- | ---: | ---: | ---: |
+| Static p50 | 59.007 | 59.997 | +1.68% |
+| Static p95 | 93.053 | 95.603 | +2.74% |
+| Active p50 | 59.503 | 56.529 | -5.00% |
+| Active p95 | 94.049 | 91.272 | -2.95% |
+
+All diagnostic samples satisfy the Phase 4 limits: depth allocations 0,
+color allocations at most 1, spatial passes at most 4, unchanged structure
+rebuilds 0, idle Controller callbacks and transient allocations 0; static
+and active unchanged batch rebuilds 0, and motion merged quads at least 63.
+
+### Broader regression disposition
+
+The full native CTest at `e74e54396` executed 2150 cases and reported nine
+failures (not a clean full-suite pass). The three dedicated animated-model
+cases all passed. Comparison against the retained #805 `ctest.log` in
+`nt-792b0fee/build/reports/issue-805/` establishes that eight failures
+predate #815. The two duplicate compiler differential tests reproduce the
+same 90 versus 91 Flow Prediction dependency-group mismatch documented by
+#805 and assigned by the maintainer to #817. They remain enabled; do not
+claim parity or remove those tests as part of this ticket.
+
+The current integration branch incorporates the concurrent #814, #828 and
+#829 work (merge `5918a4074`). The rebuilt native CLI, worker, Debug player,
+focused-preparation helper and UI backend tests compiled successfully.
+Five nonpassing checks were corrected without changing the runtime or
+loosening the underlying contracts:
+
+- Public CLI inventory now includes `render character`; full relocated
+  public-contract CTest passed (222.34 s).
+- Daemon ownership checks distinguish retained earlier validation evidence
+  from admission of a current result: inspecting a record named `validate`
+  must neither change retention count nor consume an exact-result hit.
+  The next actual validation must succeed and match direct execution.
+  Full daemon-owner CTest passed (60.92 s).
+- LayoutSurface now checks the actual 216 video + 16 shadow view partition,
+  retaining the first LayoutSurface view at 232; both material sections passed.
+- Fixture G's captured TextLog contains 64 red and 64 green pixels, but the
+  second line's icon was at y=322–329, outside the original y=200–319 oracle.
+  The corrected history-body rectangle retains the original color threshold;
+  complete actual-player CTest passed (45.40 s).
+- Real file-texture release test originally laid out both icons on one line
+  in an unstyled standalone RmlUi context. The corrected nested entry/body
+  fixture uses block display and a font, requires a 400 px scroll extent, and
+  preserves all original actual-handle assertions. All 12 assertions passed;
+  measured icon y positions move from 2.6/302.6 to -297.4/2.6 on scroll.
+
+The targeted logs are `native-contract-retest-8c8c09399.log`,
+`history-player-retest-8c8c09399.log`, `ui-retest-8c8c09399.log` (LayoutSurface
+passed; the old texture fixture still failed) and `history-unit-fixed.log`.
+Test-only corrections are committed at `8c8c09399` and `2540a417c`.
+The isolated sequential retry of `native_cli_focused_render` again reached
+its 240 s limit (240.15 s; llvmpipe; no assertion failure reported before
+timeout). The full-suite `native_cli_focused_feature_lab` 300 s timeout also
+predates this work. Both remain enabled and are assigned to #835 for
+per-command timing, integration-revision reproduction (including #834),
+and repair without weakening the rendering assertions. The separate
+Feature Lab retry does not constitute a passing result. See
+`focused-timeout-retest-8c8c09399.log` and `ctest-e74e54396.log`.
+
 ## Acceptance
 
-Complete the remaining fixture witnesses and retain exact-revision evidence
-for all #815 acceptance gates. Do not promote ADR 0016 or close the
-certification ticket based on partial or skipped results.
+The animated-model contract, matched performance, platform feature gates,
+Feature Lab and editor matrix are certified at the clean implementation
+revision above. The later merge and test-only corrections have separate
+build and targeted regression evidence; the entire matrix was not rerun on
+that merge. ADR 0016 is accepted for integration on this evidence. The
+remaining native failures are pre-existing suite issues assigned to #817
+and #835, not waived passing checks. Android alone is explicitly waived.
+Integration CI must continue to run the normal matrix; physical device and
+driver qualification remains at the V3 release boundary.
