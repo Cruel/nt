@@ -496,7 +496,8 @@ std::optional<Model> decode_model(Decoder& decoder, const Json& value, const std
         if (decoder.object(*catalog_value, cp,
                            {"nodeCount", "writableNodes", "clips", "nodeParents", "morphChannels",
                             "morphKeys", "externalClips", "externalClipKeys",
-                            "externalClipDependencies", "blockedTrackingNodes"})) {
+                            "externalClipDependencies", "blockedTrackingNodes",
+                            "vrmExpressionKeys"})) {
             const auto* count_v = decoder.member(*catalog_value, "nodeCount", cp);
             const auto* writable_v = decoder.member(*catalog_value, "writableNodes", cp);
             const auto* clips_v = decoder.member(*catalog_value, "clips", cp);
@@ -751,6 +752,21 @@ std::optional<Model> decode_model(Decoder& decoder, const Json& value, const std
                                 decoder.error(k_code_type,
                                               "Invalid external Model Clip dependency.", ip);
                         }
+                }
+                if (const auto* expressions = field(*catalog_value, "vrmExpressionKeys")) {
+                    const auto xp = pointer_child(cp, "vrmExpressionKeys");
+                    if (!expressions->is_array() || expressions->size() > model_limits::asset_nodes)
+                        decoder.error(k_code_type, "Invalid VRM expression catalog.", xp);
+                    else {
+                        catalog.vrm_expression_keys.emplace();
+                        for (std::size_t i = 0; i < expressions->size(); ++i) {
+                            auto name = decoder.string((*expressions)[i], pointer_index(xp, i));
+                            if (!name || name->empty() ||
+                                !catalog.vrm_expression_keys->insert(*name).second)
+                                decoder.error(k_code_type, "Invalid or duplicate VRM expression.",
+                                              xp);
+                        }
+                    }
                 }
                 result.playback_catalog = std::move(catalog);
             }
@@ -2719,6 +2735,18 @@ std::optional<StageOutput> output(Decoder& decoder, const Json& value, const std
 }
 
 } // namespace
+
+std::optional<ModelGazeIntent>
+decode_model_gaze_intent(Decoder& decoder, const nlohmann::json& value, std::string_view path)
+{
+    return model_gaze(decoder, value, std::string(path), true);
+}
+
+std::optional<ModelIkIntent> decode_model_ik_intent(Decoder& decoder, const nlohmann::json& value,
+                                                    std::string_view path)
+{
+    return model_ik(decoder, value, std::string(path));
+}
 
 std::shared_ptr<const ModelSpawnCatalog> decode_model_spawn_catalog(Decoder& decoder,
                                                                     const Json& value,

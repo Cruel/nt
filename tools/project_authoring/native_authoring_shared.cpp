@@ -2453,6 +2453,12 @@ pinned_model_attachment_lowerer(const Json& project, const std::filesystem::path
                         if (subtree_nodes.contains(child))
                             parents[child] = node;
                 result["playbackCatalog"]["nodeParents"] = std::move(parents);
+                if (record.prepared.model.vrm) {
+                    catalog.vrm_expression_keys.emplace();
+                    for (const auto& [name, _] : record.prepared.model.vrm->expressions)
+                        catalog.vrm_expression_keys->insert(name);
+                    result["playbackCatalog"]["vrmExpressionKeys"] = *catalog.vrm_expression_keys;
+                }
                 catalog.blocked_tracking_nodes = model_spring_tracking_nodes(record.prepared.model);
                 if (!catalog.blocked_tracking_nodes.empty())
                     result["playbackCatalog"]["blockedTrackingNodes"] =

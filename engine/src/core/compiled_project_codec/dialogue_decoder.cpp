@@ -445,12 +445,35 @@ std::optional<DialogueSemanticCue> decode_dialogue_semantic_cue(Decoder& decoder
         return std::nullopt;
     }
     if (*kind == "model-playback") {
-        if (!decoder.object(value, pointer,
-                            {"id",          "kind",        "position", "owner",  "target",
-                             "action",      "clip",        "loopMode", "clock",  "rate",
-                             "paused",      "replace",     "seconds",  "node",   "transform",
-                             "additive",    "layer",       "mode",     "weight", "mask",
-                             "morphTarget", "morphWeight", "visible",  "fadeMs", "clipAsset"}))
+        if (!decoder.object(value, pointer, {"id",
+                                             "kind",
+                                             "position",
+                                             "owner",
+                                             "target",
+                                             "action",
+                                             "clip",
+                                             "loopMode",
+                                             "clock",
+                                             "rate",
+                                             "paused",
+                                             "replace",
+                                             "seconds",
+                                             "node",
+                                             "transform",
+                                             "additive",
+                                             "layer",
+                                             "mode",
+                                             "weight",
+                                             "mask",
+                                             "morphTarget",
+                                             "morphWeight",
+                                             "visible",
+                                             "fadeMs",
+                                             "clipAsset",
+                                             "gaze",
+                                             "ik",
+                                             "expression",
+                                             "expressionWeight"}))
             return std::nullopt;
         auto cmd = decode_model_playback_command(decoder, value, pointer);
         if (cmd)

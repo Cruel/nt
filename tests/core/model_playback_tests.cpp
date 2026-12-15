@@ -143,6 +143,66 @@ TEST_CASE("External Model commands use a separate asset and clip identity on all
     CHECK(restored.value().save_snapshot() == saved);
 }
 
+TEST_CASE("Humanoid commands preserve authoritative intents and reject invalid rig writes",
+          "[vrm][model-ozz]")
+{
+    using Action = compiled::ModelPlaybackAction;
+    Model model{AssetId::create("avatar").value(), {.scene = 0}, {}, {}};
+    model.playback_catalog = ModelPlaybackCatalog{{}, {}, {true, true, true}};
+    model.playback_catalog->parents = std::vector<std::optional<std::uint32_t>>{std::nullopt, 0, 1};
+    model.playback_catalog->vrm_expression_keys = std::set<std::string>{"happy"};
+    compiled::ModelPlaybackCommand command{
+        .target = {StageMountSlotId::create("main").value(),
+                   {{}, {StageNodeId::create("avatar").value()}}}};
+    command.action = Action::SetExpression;
+    command.expression = "happy";
+    command.expression_weight = .75;
+    auto expression = apply_model_playback_command(model, nullptr, command);
+    REQUIRE(expression);
+    CHECK(expression.value().expression_weights().at("happy") == .75);
+    command.expression = "unknown";
+    CHECK_FALSE(apply_model_playback_command(model, &expression.value(), command));
+    command.expression.reset();
+    command.expression_weight.reset();
+    command.action = Action::SetGaze;
+    command.gaze = ModelGazeIntent{ModelGazeActiveCamera{}, 100};
+    auto gaze = apply_model_playback_command(model, &expression.value(), command);
+    REQUIRE(gaze);
+    CHECK(gaze.value().gaze_smooth_ms() == 100);
+    command.gaze = ModelGazeIntent{ModelGazePointer{}, 50};
+    CHECK_FALSE(apply_model_playback_command(model, &gaze.value(), command));
+    auto visual = apply_model_playback_command(model, &gaze.value(), command, false, nullptr, true);
+    REQUIRE(visual);
+    CHECK(visual.value().pointer_gaze());
+    CHECK(visual.value().save_snapshot() == gaze.value().save_snapshot());
+    command.gaze.reset();
+    command.action = Action::SetIk;
+    const ModelIkIntent reach{ModelIkChain{ModelIkNodes{0, 1, 2}, ModelWorldPointTarget{{1, 2, 3}}},
+                              200};
+    command.ik = std::vector<ModelIkIntent>{reach};
+    auto ik = apply_model_playback_command(model, &gaze.value(), command);
+    REQUIRE(ik);
+    CHECK(ik.value().ik() == *command.ik);
+    const auto durable = ik.value().save_snapshot();
+    auto restored = ModelPlayback::restore(durable);
+    REQUIRE(restored);
+    CHECK(restored.value().save_snapshot() == durable);
+    CHECK_FALSE(restored.value().gaze_smooth_ms());
+    CHECK_FALSE(restored.value().ik()[0].smooth_ms);
+    command.ik->front().chain.binding = ModelIkNodes{2, 1, 0};
+    CHECK_FALSE(apply_model_playback_command(model, &ik.value(), command));
+    command.ik.reset();
+    command.action = Action::ClearIk;
+    auto cleared = apply_model_playback_command(model, &ik.value(), command);
+    REQUIRE(cleared);
+    CHECK(cleared.value().ik().empty());
+    command.action = Action::ClearGaze;
+    cleared = apply_model_playback_command(model, &cleared.value(), command);
+    REQUIRE(cleared);
+    CHECK_FALSE(cleared.value().gaze());
+    CHECK(cleared.value().expression_weights().at("happy") == .75);
+}
+
 TEST_CASE("Model scalar morph tracks sample glTF interpolation in random access", "[model-ozz]")
 {
     using Catch::Approx;

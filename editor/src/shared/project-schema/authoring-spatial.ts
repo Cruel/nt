@@ -277,6 +277,10 @@ export function validateModelPlaybackCommand(
     morphTarget?: string;
     morphWeight?: number;
     visible?: boolean;
+    gaze?: unknown;
+    ik?: unknown;
+    expression?: string;
+    expressionWeight?: number;
   },
   context: z.RefinementCtx,
 ) {
@@ -316,6 +320,17 @@ export function validateModelPlaybackCommand(
     issue('morphTarget', 'Unexpected Model morph selector.');
   if ((command.morphWeight !== undefined) !== (action === 'set-morph-weight'))
     issue('morphWeight', 'Only set-morph-weight requires a morph weight.');
+  for (const [field, expected] of [
+    ['gaze', action === 'set-gaze'],
+    ['ik', action === 'set-ik'],
+    ['expression', action === 'set-expression'],
+    ['expressionWeight', action === 'set-expression'],
+  ] as const)
+    if ((command[field] !== undefined) !== expected)
+      issue(field, 'Unexpected or missing humanoid command field.');
+  if (['set-gaze', 'clear-gaze', 'set-ik', 'clear-ik', 'set-expression'].includes(action))
+    for (const field of ['clip', 'node', 'transform', 'seconds'] as const)
+      if (command[field] !== undefined) issue(field, 'Unexpected humanoid command field.');
   if ((command.visible !== undefined) !== (action === 'set-node-visibility'))
     issue('visible', 'Only set-node-visibility requires a visibility value.');
 }
@@ -387,6 +402,20 @@ export const modelIkIntentSchema = z
     smoothMs: modelSmoothMs,
   })
   .strict();
+// Command bindings are resolved indices or canonical limbs; authored Model
+// attachment bindings may additionally use source names and Model Binding keys.
+export const modelIkCommandIntentSchema = modelIkIntentSchema.extend({
+  binding: z.union([
+    z.object({ limb: z.enum(['leftArm', 'rightArm', 'leftLeg', 'rightLeg']) }).strict(),
+    z
+      .object({
+        start: z.number().int().min(0).max(1023),
+        mid: z.number().int().min(0).max(1023),
+        end: z.number().int().min(0).max(1023),
+      })
+      .strict(),
+  ]),
+});
 export const modelAttachmentSchema = z
   .object({
     asset: assetRefSchema,

@@ -526,6 +526,26 @@ it('validates external Model clip commands in Scene and Dialogue wire', () => {
   }
 });
 
+it('strictly validates humanoid command fields on Scene and Dialogue', () => {
+  const gaze = { kind: 'worldPoint', position: [1, 2, 3], smoothMs: 100 };
+  const ik = [{ binding: { limb: 'leftArm' }, target: { kind: 'anchor', anchor: 'target' } }];
+  for (const wire of modelCommandWires()) {
+    const common = { clip: undefined };
+    expect(() => wire({ ...common, action: 'set-gaze', gaze })).not.toThrow();
+    expect(() => wire({ ...common, action: 'set-gaze', gaze: { kind: 'pointer' } })).toThrow();
+    expect(() => wire({ ...common, action: 'set-ik', ik })).not.toThrow();
+    expect(() => wire({ ...common, action: 'set-ik', ik: [] })).toThrow();
+    expect(() => wire({ ...common, action: 'clear-ik', ik })).toThrow();
+    expect(() =>
+      wire({ ...common, action: 'set-expression', expression: 'happy', expressionWeight: 0 }),
+    ).not.toThrow();
+    expect(() =>
+      wire({ ...common, action: 'set-expression', expression: 'happy', expressionWeight: 1.1 }),
+    ).toThrow();
+    expect(() => wire({ ...common, action: 'clear-gaze' })).not.toThrow();
+  }
+});
+
 nativeIt('normalizes default Model command timing without dropping layer policy resets', () => {
   for (const wire of modelCommandWires()) {
     const hash = (fields: Record<string, unknown>) => nativeSaveContract(wire(fields));

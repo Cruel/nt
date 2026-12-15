@@ -1674,6 +1674,51 @@ const verbDefinitionSchema = strict({
   defaultProgram: interactionProgramSchema,
 });
 
+const modelIndex = z.number().int().min(0).max(4294967295);
+const spatialVec3Schema = z.tuple([finiteNumber, finiteNumber, finiteNumber]);
+const modelSmoothMsSchema = modelIndex.optional();
+const modelWorldPointSchema = strict({
+  kind: z.literal('worldPoint'),
+  position: spatialVec3Schema,
+});
+const modelStageNodeTargetSchema = strict({
+  kind: z.literal('stageNode'),
+  address: strict({
+    compositionInstances: z.array(z.array(id).min(1).max(128)).max(16),
+    terminal: z.array(id).min(1).max(128),
+  }),
+  offset: spatialVec3Schema.optional(),
+});
+const modelAnchorTargetSchema = strict({
+  kind: z.literal('anchor'),
+  anchor: id,
+  offset: spatialVec3Schema.optional(),
+});
+const modelIkTargetSchema = z.discriminatedUnion('kind', [
+  modelWorldPointSchema,
+  modelStageNodeTargetSchema,
+  modelAnchorTargetSchema,
+]);
+const modelGazeSchema = z.discriminatedUnion('kind', [
+  strict({ kind: z.literal('none'), smoothMs: modelSmoothMsSchema }),
+  strict({ kind: z.literal('activeCamera'), smoothMs: modelSmoothMsSchema }),
+  modelWorldPointSchema.extend({ smoothMs: modelSmoothMsSchema }),
+  modelStageNodeTargetSchema.extend({ smoothMs: modelSmoothMsSchema }),
+  modelAnchorTargetSchema.extend({ smoothMs: modelSmoothMsSchema }),
+]);
+const modelIkSchema = strict({
+  binding: z.union([
+    strict({ limb: z.enum(['leftArm', 'rightArm', 'leftLeg', 'rightLeg']) }),
+    strict({ start: modelIndex.max(1023), mid: modelIndex.max(1023), end: modelIndex.max(1023) }),
+  ]),
+  target: modelIkTargetSchema,
+  poleVector: spatialVec3Schema.refine((v) => Math.abs(Math.hypot(...v) - 1) <= 1e-4).optional(),
+  weight: finiteNumber.min(0).max(1).optional(),
+  twistAngleDeg: finiteNumber.optional(),
+  soften: finiteNumber.min(0).max(1).optional(),
+  smoothMs: modelSmoothMsSchema,
+});
+
 const sceneInstructionCommon = { condition: compiledConditionSchema.optional(), id };
 const compiledSceneInputBindingSchema = strict({ inputId: id, value: runtimeValueSchema });
 const compiledMaterialOccurrenceTargetSchema = z.discriminatedUnion('kind', [
@@ -2099,6 +2144,11 @@ const sceneInstructionSchema = z.discriminatedUnion('kind', [
       'clear-morph-weight',
       'set-node-visibility',
       'clear-node-visibility',
+      'set-gaze',
+      'clear-gaze',
+      'set-ik',
+      'clear-ik',
+      'set-expression',
     ]),
     clip: z.union([z.string().min(1), z.number().int().min(0).max(127)]).optional(),
     clipAsset: assetReferenceSchema.optional(),
@@ -2115,6 +2165,10 @@ const sceneInstructionSchema = z.discriminatedUnion('kind', [
     mask: z.array(z.string().min(1)).max(512).optional(),
     morphTarget: z.string().min(1).optional(),
     morphWeight: z.number().finite().min(-4).max(4).optional(),
+    gaze: modelGazeSchema.optional(),
+    ik: z.array(modelIkSchema).min(1).max(4).optional(),
+    expression: z.string().min(1).optional(),
+    expressionWeight: z.number().finite().min(0).max(1).optional(),
     fadeMs: z.number().int().min(0).max(10000).optional(),
     visible: z.boolean().optional(),
     transform: strict({
@@ -2404,6 +2458,11 @@ const dialogueSemanticCueSchema = z.discriminatedUnion('kind', [
       'clear-morph-weight',
       'set-node-visibility',
       'clear-node-visibility',
+      'set-gaze',
+      'clear-gaze',
+      'set-ik',
+      'clear-ik',
+      'set-expression',
     ]),
     clip: z.union([z.string().min(1), z.number().int().min(0).max(127)]).optional(),
     clipAsset: assetReferenceSchema.optional(),
@@ -2420,6 +2479,10 @@ const dialogueSemanticCueSchema = z.discriminatedUnion('kind', [
     mask: z.array(z.string().min(1)).max(512).optional(),
     morphTarget: z.string().min(1).optional(),
     morphWeight: z.number().finite().min(-4).max(4).optional(),
+    gaze: modelGazeSchema.optional(),
+    ik: z.array(modelIkSchema).min(1).max(4).optional(),
+    expression: z.string().min(1).optional(),
+    expressionWeight: z.number().finite().min(0).max(1).optional(),
     fadeMs: z.number().int().min(0).max(10000).optional(),
     visible: z.boolean().optional(),
     transform: strict({
@@ -3084,7 +3147,6 @@ const spatialRectSchema = strict({
   width: positiveFiniteNumber,
   height: positiveFiniteNumber,
 });
-const spatialVec3Schema = z.tuple([finiteNumber, finiteNumber, finiteNumber]);
 const spatialInputRegionSchema = strict({
   modelNode: z.string().min(1).optional(),
   shape: z.enum(['bounds', 'rect', 'box', 'polygon', 'normalized-rect']),
@@ -3113,7 +3175,6 @@ const spatialInputRegionSchema = strict({
     ])
     .optional(),
 });
-const modelIndex = z.number().int().min(0).max(4294967295);
 const modelMorphChannelSchema = strict({
   node: modelIndex.max(1023),
   target: modelIndex.max(63),
@@ -3132,48 +3193,6 @@ const modelClipDefinitionSchema = strict({
   expressionChannels: z.array(z.string().min(1)).min(1).max(1024).optional(),
   lookAt: z.literal(true).optional(),
 });
-const modelSmoothMsSchema = modelIndex.optional();
-const modelWorldPointSchema = strict({
-  kind: z.literal('worldPoint'),
-  position: spatialVec3Schema,
-});
-const modelStageNodeTargetSchema = strict({
-  kind: z.literal('stageNode'),
-  address: strict({
-    compositionInstances: z.array(z.array(id).min(1).max(128)).max(16),
-    terminal: z.array(id).min(1).max(128),
-  }),
-  offset: spatialVec3Schema.optional(),
-});
-const modelAnchorTargetSchema = strict({
-  kind: z.literal('anchor'),
-  anchor: id,
-  offset: spatialVec3Schema.optional(),
-});
-const modelIkTargetSchema = z.discriminatedUnion('kind', [
-  modelWorldPointSchema,
-  modelStageNodeTargetSchema,
-  modelAnchorTargetSchema,
-]);
-const modelGazeSchema = z.discriminatedUnion('kind', [
-  strict({ kind: z.literal('none'), smoothMs: modelSmoothMsSchema }),
-  strict({ kind: z.literal('activeCamera'), smoothMs: modelSmoothMsSchema }),
-  modelWorldPointSchema.extend({ smoothMs: modelSmoothMsSchema }),
-  modelStageNodeTargetSchema.extend({ smoothMs: modelSmoothMsSchema }),
-  modelAnchorTargetSchema.extend({ smoothMs: modelSmoothMsSchema }),
-]);
-const modelIkSchema = strict({
-  binding: z.union([
-    strict({ limb: z.enum(['leftArm', 'rightArm', 'leftLeg', 'rightLeg']) }),
-    strict({ start: modelIndex.max(1023), mid: modelIndex.max(1023), end: modelIndex.max(1023) }),
-  ]),
-  target: modelIkTargetSchema,
-  poleVector: spatialVec3Schema.refine((v) => Math.abs(Math.hypot(...v) - 1) <= 1e-4).optional(),
-  weight: finiteNumber.min(0).max(1).optional(),
-  twistAngleDeg: finiteNumber.optional(),
-  soften: finiteNumber.min(0).max(1).optional(),
-  smoothMs: modelSmoothMsSchema,
-});
 const modelPlaybackCatalogSchema = strict({
   nodeCount: modelIndex.min(1).max(1024),
   writableNodes: z.array(modelIndex.max(1023)).max(512),
@@ -3187,6 +3206,7 @@ const modelPlaybackCatalogSchema = strict({
   externalClips: z.record(id, z.array(modelClipDefinitionSchema).min(1).max(128)).optional(),
   externalClipKeys: z.record(id, z.record(z.string().min(1), modelIndex.max(127))).optional(),
   externalClipDependencies: z.array(id).min(1).optional(),
+  vrmExpressionKeys: z.array(z.string().min(1)).max(1024).optional(),
 });
 const modelInitialClipWireSchema = strict({
   clip: modelIndex.max(127),
@@ -3362,6 +3382,11 @@ const modelWireSchema = strict({
       if (
         writable.size !== playbackCatalog.writableNodes.length ||
         playbackCatalog.writableNodes.some((node) => node >= playbackCatalog.nodeCount)
+      )
+        return false;
+      if (
+        playbackCatalog.vrmExpressionKeys &&
+        new Set(playbackCatalog.vrmExpressionKeys).size !== playbackCatalog.vrmExpressionKeys.length
       )
         return false;
       const externalDefinitions = Object.values(playbackCatalog.externalClips ?? {}).flat();

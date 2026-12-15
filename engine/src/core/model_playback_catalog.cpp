@@ -51,6 +51,11 @@ model_playback_catalog(const PreparedModel& model, const PreparedModelStaticOccu
         return Output::failure(pose.error());
     ModelPlaybackCatalog result;
     result.blocked_tracking_nodes = model_spring_tracking_nodes(model);
+    if (model.vrm) {
+        result.vrm_expression_keys.emplace();
+        for (const auto& [name, _] : model.vrm->expressions)
+            result.vrm_expression_keys->insert(name);
+    }
     result.writable.resize(model.nodes.size());
     result.parents.emplace(model.nodes.size());
     std::set<std::uint32_t> included;

@@ -1,6 +1,10 @@
 import { z } from 'zod';
 import { nativeOperation } from './native-schema-operations';
-import { validateModelPlaybackCommand } from './authoring-spatial';
+import {
+  validateModelPlaybackCommand,
+  modelAuthoritativeGazeSchema,
+  modelIkCommandIntentSchema,
+} from './authoring-spatial';
 import { entityIdSchema } from './authoring-common';
 import { narrativeRefsField } from './authoring-narrative-references';
 import {
@@ -289,6 +293,11 @@ const dialogueModelPlaybackCueSchema = nativeOperation(
       'clear-morph-weight',
       'set-node-visibility',
       'clear-node-visibility',
+      'set-gaze',
+      'clear-gaze',
+      'set-ik',
+      'clear-ik',
+      'set-expression',
     ]),
     clip: z.union([z.string().min(1), z.number().int().min(0).max(127)]).optional(),
     clipAsset: assetRefSchema.optional(),
@@ -305,6 +314,10 @@ const dialogueModelPlaybackCueSchema = nativeOperation(
     mask: z.array(z.string().min(1)).max(512).optional(),
     morphTarget: z.string().min(1).optional(),
     morphWeight: z.number().finite().min(-4).max(4).optional(),
+    gaze: modelAuthoritativeGazeSchema.optional(),
+    ik: z.array(modelIkCommandIntentSchema).min(1).max(4).optional(),
+    expression: z.string().min(1).optional(),
+    expressionWeight: z.number().finite().min(0).max(1).optional(),
     fadeMs: z.number().int().min(0).max(10000).optional(),
     visible: z.boolean().optional(),
     transform: dialogueModelPlaybackTransformSchema.optional(),

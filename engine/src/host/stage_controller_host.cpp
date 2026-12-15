@@ -247,7 +247,10 @@ std::optional<bool> StageControllerHost::invoke(
             return !entry.second.model_clip_nodes.empty() ||
                    !entry.second.model_clip_morphs.empty() ||
                    !entry.second.model_node_visibility.empty() ||
-                   !entry.second.model_morph_weights.empty();
+                   !entry.second.model_morph_weights.empty() ||
+                   entry.second.model_humanoid != core::ModelHumanoidChannels{} ||
+                   entry.second.model_gaze || entry.second.model_pointer_gaze ||
+                   !entry.second.model_ik.empty() || entry.second.model_wind;
         })) {
         event_samples = samples;
         script::ControllerSamples others;
@@ -271,6 +274,14 @@ std::optional<bool> StageControllerHost::invoke(
                                                : found->second.model_node_visibility;
             sample.model_morph_weights = found == others.end() ? std::map<std::string, double>{}
                                                                : found->second.model_morph_weights;
+            sample.model_humanoid = found == others.end() ? core::ModelHumanoidChannels{}
+                                                          : found->second.model_humanoid;
+            sample.model_gaze = found == others.end() ? std::nullopt : found->second.model_gaze;
+            sample.model_pointer_gaze =
+                found == others.end() ? std::nullopt : found->second.model_pointer_gaze;
+            sample.model_ik =
+                found == others.end() ? std::vector<core::ModelIkIntent>{} : found->second.model_ik;
+            sample.model_wind = found == others.end() ? std::nullopt : found->second.model_wind;
             sample.model_activity_local =
                 found != others.end() && found->second.model_activity_local;
         }

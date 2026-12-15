@@ -251,7 +251,11 @@ private:
         const double elapsed = m_advance && now && state.sampled_at
                                    ? std::chrono::duration<double>(*now - *state.sampled_at).count()
                                    : 0.;
-        auto spring_frame = state.simulation.advance(model, dense, elapsed, {}, *root);
+        Vec3 wind{};
+        if (const auto sample = m_frame.ambient_samples.eval.controllers.find(occurrence);
+            sample != m_frame.ambient_samples.eval.controllers.end() && sample->second.model_wind)
+            wind = *sample->second.model_wind;
+        auto spring_frame = state.simulation.advance(model, dense, elapsed, wind, *root);
         if (!spring_frame)
             return invalid("Unable to evaluate Model spring simulation.");
         if (m_advance || !state.sampled_at || spring_frame->reset)
@@ -283,6 +287,7 @@ evaluate_frame_ambient_samples(RealizedStageFrame& frame,
     samples.eval.models = frame.ambient_samples.eval.models;
     samples.eval.model_pose_inputs = frame.ambient_samples.eval.model_pose_inputs;
     samples.eval.model_spring_rotations = frame.ambient_samples.eval.model_spring_rotations;
+    samples.eval.model_pointer_targets = frame.ambient_samples.eval.model_pointer_targets;
     for (auto& [occurrence, character] : frame.character_model_playbacks) {
         const auto input = samples.eval.model_pose_inputs.find(occurrence);
         if (input == samples.eval.model_pose_inputs.end() || !input->second)
@@ -716,6 +721,22 @@ StagePresentationBackend::prepare(std::shared_ptr<const core::StageSnapshot> sna
                         }
                     }
                     const auto& asset = resource.value().geometry.asset();
+#if !NOVELTEA_ENABLE_MODEL_VRM
+                    if (core::prepared_model_requires_vrm(asset.model))
+                        return failure<std::shared_ptr<RealizedStageFrame>>(
+                            "model.evaluator_unavailable", "Player lacks model-3d-vrm.");
+#endif
+                    if (model->playback_catalog && model->playback_catalog->vrm_expression_keys) {
+                        std::set<std::string> keys;
+                        if (asset.model.vrm)
+                            for (const auto& [name, _] : asset.model.vrm->expressions)
+                                keys.insert(name);
+                        if (!asset.model.vrm ||
+                            keys != *model->playback_catalog->vrm_expression_keys)
+                            return failure<std::shared_ptr<RealizedStageFrame>>(
+                                "model.catalog_mismatch",
+                                "VRM expression catalogue does not match the prepared Model.");
+                    }
                     auto pin = std::make_shared<assets::AssetLease<assets::ModelAsset>>(
                         resource.value().geometry);
                     auto inputs = std::make_shared<core::ModelPoseInputs>(core::ModelPoseInputs{
@@ -2566,6 +2587,38 @@ void StagePresentationBackend::realize(const core::RuntimeClockUpdate& live_cloc
                         }
                 }
         }
+        std::map<core::StageMountKey, Vec3> pointer_targets;
+        if (!m_fixed_sample && m_model_pointer)
+            for (auto output = frame->outputs.rbegin(); output != frame->outputs.rend(); ++output) {
+                if (!output->world || output->surface ||
+                    !output->geometry.viewport.contains(*m_model_pointer) ||
+                    pointer_targets.contains(output->geometry.stage))
+                    continue;
+                const auto& geometry = output->world->geometry;
+                if (const auto ray = core::camera_ray(geometry.projection, geometry.camera_world,
+                                                      geometry.viewport, *m_model_pointer)) {
+                    // A virtual screen point one metre along the view ray. Do
+                    // not aim through the Model at an unrelated distant mesh.
+                    const auto depth =
+                        std::clamp(1.f, ray->minimum_distance, ray->maximum_distance);
+                    pointer_targets.emplace(output->geometry.stage,
+                                            Vec3{ray->origin.x + ray->direction.x * depth,
+                                                 ray->origin.y + ray->direction.y * depth,
+                                                 ray->origin.z + ray->direction.z * depth});
+                }
+            }
+        const bool pointer_active =
+            std::ranges::any_of(
+                controller_samples,
+                [](const auto& entry) { return entry.second.model_pointer_gaze.has_value(); }) ||
+            std::ranges::any_of(frame->ambient_samples.eval.model_pose_inputs,
+                                [](const auto& entry) {
+                                    return entry.second && entry.second->pointer_gaze.has_value();
+                                });
+        if (!pointer_active)
+            pointer_targets.clear();
+        const bool pointer_changed =
+            pointer_targets != frame->ambient_samples.eval.model_pointer_targets;
         const bool spring_tick =
             !m_fixed_sample &&
             std::ranges::any_of(
@@ -2578,7 +2631,7 @@ void StagePresentationBackend::realize(const core::RuntimeClockUpdate& live_cloc
                 });
         if (!frame->ambient_motions.empty() || !frame->focused_model_playbacks.empty() ||
             !frame->character_model_playbacks.empty() ||
-            previous_controllers != controller_samples || spring_tick) {
+            previous_controllers != controller_samples || spring_tick || pointer_changed) {
             auto previous_samples = frame->ambient_samples;
             auto sampled =
                 evaluate_frame_ambient_samples(*frame, m_clock, true, m_focused_replacement);
@@ -2586,6 +2639,7 @@ void StagePresentationBackend::realize(const core::RuntimeClockUpdate& live_cloc
                 core::append_diagnostics(m_diagnostics, std::move(sampled).error());
             } else {
                 frame->ambient_samples.eval.controllers = std::move(controller_samples);
+                frame->ambient_samples.eval.model_pointer_targets = std::move(pointer_targets);
                 ModelSpringPass spring_pass(*frame, m_clock, !m_fixed_sample);
                 const auto spring_sampler = spring_pass.sampler();
                 const Rect full_viewport{0, 0, frame->viewport.width, frame->viewport.height};
@@ -2797,6 +2851,7 @@ void StagePresentationBackend::reset_model_springs() noexcept
     for (auto& [_, frame] : m_frames) {
         frame->model_springs.clear();
         frame->ambient_samples.eval.model_spring_rotations.clear();
+        frame->ambient_samples.eval.model_pointer_targets.clear();
     }
 }
 

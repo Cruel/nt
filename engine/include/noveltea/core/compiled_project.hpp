@@ -2,6 +2,7 @@
 
 #include "noveltea/core/audio_loop_range.hpp"
 
+#include "noveltea/core/model_humanoid_intent.hpp"
 #include "noveltea/core/motion_loop.hpp"
 #include "noveltea/core/motion_policy.hpp"
 #include "noveltea/core/spatial_math.hpp"
@@ -2169,6 +2170,11 @@ enum class ModelPlaybackAction : std::uint8_t {
     ClearMorphWeight,
     SetNodeVisibility,
     ClearNodeVisibility,
+    SetGaze,
+    ClearGaze,
+    SetIk,
+    ClearIk,
+    SetExpression,
 };
 using ModelSelectorValue = std::variant<std::uint32_t, std::string>;
 struct ModelPlaybackCommand {
@@ -2194,6 +2200,10 @@ struct ModelPlaybackCommand {
     std::optional<bool> visible = std::nullopt;
     std::uint32_t fade_ms = 0;
     std::optional<AssetId> clip_asset = std::nullopt;
+    std::optional<ModelGazeIntent> gaze = std::nullopt;
+    std::optional<std::vector<ModelIkIntent>> ik = std::nullopt;
+    std::optional<std::string> expression = std::nullopt;
+    std::optional<double> expression_weight = std::nullopt;
     bool operator==(const ModelPlaybackCommand&) const = default;
 };
 struct ModelPlaybackInstruction {

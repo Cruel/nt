@@ -8660,6 +8660,57 @@ TEST_CASE("runtime Lua Model playback commands share ordered durable arbitration
     }
 }
 
+TEST_CASE("Gameplay Lua humanoid commands validate, save and restore raw Model intents",
+          "[vrm][model-ozz]")
+{
+    Fixture fixture("comprehensive.json", {}, [](nlohmann::json& document) {
+        add_model_playback_stage(document);
+        document["sessionStages"] = model_playback_mounts();
+        auto& catalog = document["stages"].back()["nodes"][0]["model"]["playbackCatalog"];
+        catalog["vrmExpressionKeys"] = {"happy"};
+    });
+    REQUIRE(dispatch_settled(*fixture.session, core::StartRuntimeInput{}).diagnostics.empty());
+    REQUIRE(execute_session_lua(fixture, R"(
+        local node = {terminal={'prop'}}
+        local opts = {owner='session'}
+        assert(noveltea.models.set_expression('left', node, 'happy', 0.75, opts))
+        assert(not noveltea.models.set_expression('left', node, 'missing', 0.5, opts))
+        assert(noveltea.models.set_gaze('left', node,
+            {kind='worldPoint', position={1,2,3}, smooth_ms=100}, opts))
+        assert(not noveltea.models.set_gaze('left', node, {kind='pointer'}, opts))
+        assert(not noveltea.models.set_gaze('left', node, {kind='none', extra=true}, opts))
+        assert(noveltea.models.set_ik('left', node, {{
+            binding={limb='leftArm'}, target={kind='worldPoint',position={4,5,6}},
+            weight=0.5, smooth_ms=120}}, opts))
+        assert(not noveltea.models.set_ik('left', node, {{
+            binding={limb='leftArm'},target={kind='pointer'}}}, opts))
+    )",
+                                "humanoid-commands"));
+    REQUIRE(dispatch_settled(*fixture.session, core::AdvanceTimeInput{}).diagnostics.empty());
+    const auto& playback = playback_at(*fixture.session, "left");
+    CHECK(playback.expression_weights().at("happy") == .75);
+    REQUIRE(playback.gaze());
+    CHECK(std::get<core::ModelWorldPointTarget>(*playback.gaze()).position == Vec3{1, 2, 3});
+    REQUIRE(playback.ik().size() == 1);
+    CHECK(playback.ik()[0].chain.binding == core::ModelIkBinding{core::ModelHumanoidLimb::LeftArm});
+    CHECK(playback_at(*fixture.session, "right").expression_weights().empty());
+    const auto saved = playback.save_snapshot();
+    const auto slot = core::TypedSaveSlotId::manual(1);
+    REQUIRE(dispatch_settled(*fixture.session, core::SaveRuntimeInput{slot}).diagnostics.empty());
+    commit_load_candidate(fixture, slot);
+    CHECK(playback_at(*fixture.session, "left").save_snapshot() == saved);
+    REQUIRE(execute_session_lua(fixture, R"(
+        local node = {terminal={'prop'}}
+        assert(noveltea.models.clear_gaze('left', node, {owner='session'}))
+        assert(noveltea.models.clear_ik('left', node, {owner='session'}))
+    )",
+                                "clear-humanoid"));
+    REQUIRE(dispatch_settled(*fixture.session, core::AdvanceTimeInput{}).diagnostics.empty());
+    CHECK_FALSE(playback_at(*fixture.session, "left").gaze());
+    CHECK(playback_at(*fixture.session, "left").ik().empty());
+    CHECK(playback_at(*fixture.session, "left").expression_weights().at("happy") == .75);
+}
+
 TEST_CASE("Runtime Lua Model fades interrupt atomically and Save Load settles the incoming clip",
           "[model-ozz]")
 {

@@ -3029,7 +3029,7 @@ Result<Model, Diagnostics> select_spawn_model(const ModelSpawnCatalog& catalog,
 Result<ModelPlayback, Diagnostics>
 apply_model_playback_command(const Model& model, const ModelPlayback* previous,
                              const compiled::ModelPlaybackCommand& command, bool skipping,
-                             const ModelPoseInputs* source)
+                             const ModelPoseInputs* source, bool disposable)
 {
     if (model.character)
         return fail<ModelPlayback>(
@@ -3121,6 +3121,17 @@ apply_model_playback_command(const Model& model, const ModelPlayback* previous,
                                            "Unknown or duplicate Model mask node.");
         }
     }
+    const bool humanoid_command =
+        command.action == Action::SetGaze || command.action == Action::ClearGaze ||
+        command.action == Action::SetIk || command.action == Action::ClearIk ||
+        command.action == Action::SetExpression;
+    if (command.gaze.has_value() != (command.action == Action::SetGaze) ||
+        command.ik.has_value() != (command.action == Action::SetIk) ||
+        command.expression.has_value() != (command.action == Action::SetExpression) ||
+        command.expression_weight.has_value() != (command.action == Action::SetExpression) ||
+        (humanoid_command && (command.clip || command.node || command.transform ||
+                              command.seconds || command.additive)))
+        return fail<ModelPlayback>("model.invalid_command", "Unexpected humanoid command fields.");
     bool accepted = false;
     switch (command.action) {
     case Action::Play:
@@ -3195,10 +3206,43 @@ apply_model_playback_command(const Model& model, const ModelPlayback* previous,
     case Action::ClearNodeVisibility:
         accepted = node && next.set_node_visibility(catalog, *node, std::nullopt);
         break;
+    case Action::SetGaze:
+        accepted =
+            command.gaze &&
+            (disposable || !std::holds_alternative<ModelGazePointer>(command.gaze->target)) &&
+            (catalog.vrm_expression_keys ||
+             std::holds_alternative<ModelGazeNone>(command.gaze->target)) &&
+            next.set_gaze(command.gaze);
+        break;
+    case Action::ClearGaze:
+        if (disposable)
+            next.clear_pointer_gaze();
+        accepted = next.set_gaze(std::nullopt);
+        break;
+    case Action::SetIk:
+        accepted = command.ik && !command.ik->empty() &&
+                   (catalog.vrm_expression_keys ||
+                    std::ranges::none_of(*command.ik,
+                                         [](const auto& intent) {
+                                             return std::holds_alternative<ModelHumanoidLimb>(
+                                                 intent.chain.binding);
+                                         })) &&
+                   next.set_ik(*command.ik);
+        break;
+    case Action::ClearIk:
+        accepted = next.set_ik({});
+        break;
+    case Action::SetExpression:
+        accepted = command.expression && catalog.vrm_expression_keys &&
+                   catalog.vrm_expression_keys->contains(*command.expression) &&
+                   next.set_expression_weight(*command.expression, command.expression_weight);
+        break;
     }
     if (!accepted)
         return fail<ModelPlayback>("model.invalid_command",
                                    "Invalid Model playback command or inactive clip.");
+    if (const auto valid = next.validate(catalog); !valid)
+        return Result<ModelPlayback, Diagnostics>::failure({valid.error()});
     if (skipping)
         next.skip();
     return Result<ModelPlayback, Diagnostics>::success(std::move(next));
@@ -3636,10 +3680,15 @@ evaluate_world_output(const MountedStage& stage, const StageOutputSnapshot& outp
         const auto input = samples.model_pose_inputs.find(node.occurrence);
         return std::ranges::any_of(node.attachments, [&](const auto& attachment) {
             const auto* model = std::get_if<Model>(&attachment);
-            return model && (model->gaze || !model->ik.empty() ||
-                             (input != samples.model_pose_inputs.end() && input->second &&
-                              (input->second->gaze || !input->second->ik.empty() ||
-                               input->second->pointer_gaze)));
+            const auto controller = samples.controllers.find(node.occurrence);
+            return model &&
+                   (model->gaze || !model->ik.empty() ||
+                    (controller != samples.controllers.end() &&
+                     (controller->second.model_gaze || controller->second.model_pointer_gaze ||
+                      !controller->second.model_ik.empty())) ||
+                    (input != samples.model_pose_inputs.end() && input->second &&
+                     (input->second->gaze || !input->second->ik.empty() ||
+                      input->second->pointer_gaze)));
         });
     });
     std::vector<EvaluatedStageNode> target_nodes;
@@ -3721,6 +3770,9 @@ evaluate_world_output(const MountedStage& stage, const StageOutputSnapshot& outp
                     ModelPoseTargetContext targets;
                     targets.visual_model_to_world = *world;
                     targets.springs = springs;
+                    if (const auto pointer = samples.model_pointer_targets.find(stage.key);
+                        pointer != samples.model_pointer_targets.end())
+                        targets.pointer = pointer->second;
                     targets.model_to_world =
                         needs_targets ? target_nodes[index].transform.world : *world;
                     if (needs_targets) {
@@ -3836,8 +3888,14 @@ evaluate_world_output(const MountedStage& stage, const StageOutputSnapshot& outp
                             if (channels.scale)
                                 value.scale = channels.scale;
                         }
-                        disposable_morphs = !controller->second.model_clip_morphs.empty() ||
-                                            !controller->second.model_morph_weights.empty();
+                        disposable_morphs =
+                            !controller->second.model_clip_morphs.empty() ||
+                            !controller->second.model_morph_weights.empty() ||
+                            !controller->second.model_humanoid.expressions.empty() ||
+                            controller->second.model_humanoid.look_at ||
+                            controller->second.model_gaze ||
+                            controller->second.model_pointer_gaze ||
+                            !controller->second.model_ik.empty();
                     }
                     if (const auto editor = samples.model_disposable.find(node.occurrence);
                         editor != samples.model_disposable.end()) {
@@ -4226,15 +4284,27 @@ DiagnosticResult<PreparedModelStaticPose> evaluate_sampled_model_pose(
         visual && prepared.spring_bones &&
         ((targets && targets->springs) || spring_sample != samples.model_spring_rotations.end());
     const auto& clips = visual && source.visual_clips ? *source.visual_clips : source.clips;
-    const auto& channels =
-        visual && source.visual_humanoid ? *source.visual_humanoid : source.humanoid;
-    const auto& ik = source.ik.empty() ? model.ik : source.ik;
-    const auto gaze =
-        source.gaze
-            ? std::visit([](const auto& value) -> ModelGazeTarget { return value; }, *source.gaze)
-        : model.gaze ? std::optional<ModelGazeTarget>{model.gaze->target}
-                     : std::nullopt;
-    const bool pointer = visual && source.pointer_gaze && targets && targets->pointer;
+    auto channels = visual && source.visual_humanoid ? *source.visual_humanoid : source.humanoid;
+    const auto controller =
+        visual ? samples.controllers.find(occurrence) : samples.controllers.end();
+    const auto* visual_controller =
+        controller == samples.controllers.end() ? nullptr : &controller->second;
+    if (visual_controller && visual_controller->model_humanoid.look_at)
+        channels.look_at = visual_controller->model_humanoid.look_at;
+    const auto& ik = visual_controller && !visual_controller->model_ik.empty()
+                         ? visual_controller->model_ik
+                     : source.ik.empty() ? model.ik
+                                         : source.ik;
+    auto gaze = source.gaze ? std::visit([](const auto& value) -> ModelGazeTarget { return value; },
+                                         *source.gaze)
+                : model.gaze ? std::optional<ModelGazeTarget>{model.gaze->target}
+                             : std::nullopt;
+    if (visual_controller && visual_controller->model_gaze)
+        gaze = visual_controller->model_gaze->target;
+    const bool pointer =
+        visual &&
+        (source.pointer_gaze || (visual_controller && visual_controller->model_pointer_gaze)) &&
+        targets && targets->pointer;
     if (ik.empty() && !gaze && !channels.look_at && !pointer && prepared.constraints.empty() &&
         !apply_springs)
         return evaluate_model_pose(prepared, *source.mesh_bounds, model.occurrence, world, clips,
@@ -4773,6 +4843,14 @@ evaluate_sampled_model_morphs(const Model& model, StageOccurrenceId occurrence,
                 desired.insert_or_assign(name, static_cast<float>(weight));
             for (const auto& [name, weight] : input.expression_weights)
                 desired.insert_or_assign(name, static_cast<float>(weight));
+            if (const auto controller = samples.controllers.find(occurrence);
+                controller != samples.controllers.end())
+                for (const auto& [name, weight] : controller->second.model_humanoid.expressions) {
+                    if (!input.model->vrm->expressions.contains(name))
+                        return R::failure(
+                            {"model.invalid_expression", "Unknown Controller VRM expression."});
+                    desired.insert_or_assign(name, weight);
+                }
             if (humanoid)
                 for (const auto& [name, weight] : humanoid->expressions)
                     desired.insert_or_assign(name, weight);

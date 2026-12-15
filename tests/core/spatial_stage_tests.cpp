@@ -1284,6 +1284,10 @@ TEST_CASE("Stage 4.5 gaze overrides VRMA baseline while pointer gaze is visual o
     CHECK(evaluate().empty());
     context.pointer = Vec3{1, 0, 1};
     CHECK(evaluate(true).at("lookLeft") == Approx(.5));
+    inputs->pointer_gaze.reset();
+    samples.controllers[occurrence].model_pointer_gaze = ModelGazeIntent{ModelGazePointer{}};
+    CHECK(evaluate().empty());
+    CHECK(evaluate(true).at("lookLeft") == Approx(.5));
 }
 
 TEST_CASE(

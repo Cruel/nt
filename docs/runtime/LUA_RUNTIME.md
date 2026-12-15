@@ -191,6 +191,14 @@ clip selector. External names and indices are scoped to that library, not the
 mounted Model Asset. Declare the library in the Controller's Model dependencies
 before requesting it.
 
+The same Controller command accepts the humanoid actions described below. Only
+the disposable `model_clip` command accepts a gaze target with `kind="pointer"`.
+Pointer gaze follows a world point on the containing viewport's camera ray, one
+metre from the camera (clamped to its clipping interval), and falls back to the
+non-pointer gaze when the pointer leaves that viewport. It never changes picking.
+`node:set_wind({x,y,z})` supplies a disposable world-space wind vector to a Model
+with spring bones; `node:set_wind(nil)` removes that override.
+
 Use `node:morph_weight(key)` and `node:node_visibility(key)` to read the
 current sampled Model values, including earlier Controller samples and the
 caller's writes. Morph keys can address multiple selected meshes; a scalar
@@ -566,6 +574,16 @@ The equivalent named functions on `noveltea.models` accept the same slot/address
 pair, followed by the layer or selector, the value for set operations, and optional
 owner options: `set_layer`, `set_morph_weight`, `clear_morph_weight`,
 `set_node_visibility`, and `clear_node_visibility`.
+
+Humanoid commands use `set-gaze` (`gaze`), `clear-gaze`, `set-ik` (`ik`),
+`clear-ik`, and `set-expression` (`expression`, `expression_weight`, in [0,1]).
+Gaze kinds are `none`, `activeCamera`, `worldPoint`, `stageNode`, and `anchor`;
+world points supply `position={x,y,z}`, Stage Nodes supply `address`, and anchors
+supply `anchor`. IK accepts one to four chains, replacing the desired chain list.
+Bindings are canonical limb names or explicit prepared node indices. Clear
+operations remove desired overrides and reveal authored defaults; explicit gaze
+`none` suppresses clip gaze. Named helpers `set_gaze`, `clear_gaze`, `set_ik`,
+`clear_ik`, and `set_expression` use the same slot/address and owner options.
 
 Background, scoped actor, prop, environment, custom Layout, and desired-audio calls all use the same
 typed owner model and `RuntimeCommandGateway`. `set_environment` additionally accepts an optional

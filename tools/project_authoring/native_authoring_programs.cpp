@@ -501,11 +501,12 @@ Json scene_step(const Json& project, const NativeMessageProjection& messages,
         result.update(fields(step, {"owner", "action", "instanceId", "scope", "order", "clock"}));
         result.update(material_application(optional(step, "materialApplication")));
     } else if (type == "model-playback") {
-        result.update(
-            fields(step, {"owner",       "target",  "action",  "clip",    "loopMode", "clock",
-                          "rate",        "paused",  "replace", "seconds", "node",     "transform",
-                          "additive",    "layer",   "mode",    "weight",  "mask",     "morphTarget",
-                          "morphWeight", "visible", "fadeMs"}));
+        result.update(fields(
+            step, {"owner",  "target",    "action",      "clip",        "loopMode",
+                   "clock",  "rate",      "paused",      "replace",     "seconds",
+                   "node",   "transform", "additive",    "layer",       "mode",
+                   "weight", "mask",      "morphTarget", "morphWeight", "visible",
+                   "fadeMs", "gaze",      "ik",          "expression",  "expressionWeight"}));
         if (step.contains("clipAsset"))
             result["clipAsset"] = ref(step.at("clipAsset"), "asset");
         if (result.value("fadeMs", 0u) == 0)

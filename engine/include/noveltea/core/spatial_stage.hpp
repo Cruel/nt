@@ -289,7 +289,7 @@ struct ModelPoseInputs;
 [[nodiscard]] Result<ModelPlayback, Diagnostics>
 apply_model_playback_command(const Model& model, const ModelPlayback* previous,
                              const compiled::ModelPlaybackCommand& command, bool skipping = false,
-                             const ModelPoseInputs* source = nullptr);
+                             const ModelPoseInputs* source = nullptr, bool disposable = false);
 
 struct Camera {
     CameraProjection projection;
@@ -991,6 +991,11 @@ struct StageControllerSample {
     std::map<std::uint32_t, bool> model_node_visibility = {};
     std::map<std::string, double> model_morph_weights = {};
     ModelMorphPose model_clip_morphs = {};
+    ModelHumanoidChannels model_humanoid = {};
+    std::optional<ModelGazeIntent> model_gaze = std::nullopt;
+    std::optional<ModelGazeIntent> model_pointer_gaze = std::nullopt;
+    std::vector<ModelIkIntent> model_ik = {};
+    std::optional<Vec3> model_wind = std::nullopt;
     bool operator==(const StageControllerSample&) const = default;
 };
 
@@ -1131,6 +1136,8 @@ struct StageEvaluationSamples {
     // Last admitted visual spring correction, for read-only output resampling.
     // Never copied into a logical StageSnapshot or used by authoritative picking.
     std::map<StageOccurrenceId, ModelSpringRotations> model_spring_rotations = {};
+    // Pointer gaze is a render-only world point sampled from a live viewport.
+    std::map<StageMountKey, Vec3> model_pointer_targets = {};
 };
 
 // Evaluate the presentation channels without mutating the authored or desired Light.

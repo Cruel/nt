@@ -4134,6 +4134,9 @@ void Engine::Impl::realize_layouts_and_bind_ui()
 {
     const auto& clocks = m_game_host_values.frame_clock;
     m_stage_presentation.set_controller_samples(m_game_host.stage_controller_samples());
+    const auto model_pointer = m_pointer_valid ? std::optional{m_pointer_position} : std::nullopt;
+    m_stage_presentation.set_model_pointer(model_pointer);
+    m_focused_stage.set_model_pointer(model_pointer);
     m_stage_presentation.realize(clocks);
     append_runtime_diagnostics(m_stage_presentation.take_diagnostics());
     append_runtime_diagnostics(m_renderer.take_stage_diagnostics());

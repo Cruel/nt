@@ -453,7 +453,12 @@ std::optional<ModelPlaybackCommand> decode_model_playback_command(Decoder& decod
                              {"set-morph-weight", ModelPlaybackAction::SetMorphWeight},
                              {"clear-morph-weight", ModelPlaybackAction::ClearMorphWeight},
                              {"set-node-visibility", ModelPlaybackAction::SetNodeVisibility},
-                             {"clear-node-visibility", ModelPlaybackAction::ClearNodeVisibility}})
+                             {"clear-node-visibility", ModelPlaybackAction::ClearNodeVisibility},
+                             {"set-gaze", ModelPlaybackAction::SetGaze},
+                             {"clear-gaze", ModelPlaybackAction::ClearGaze},
+                             {"set-ik", ModelPlaybackAction::SetIk},
+                             {"clear-ik", ModelPlaybackAction::ClearIk},
+                             {"set-expression", ModelPlaybackAction::SetExpression}})
                       : std::nullopt;
     const auto target_path = pointer_child(pointer, "target");
     std::optional<StageMotionInstructionTarget> target;
@@ -694,6 +699,56 @@ std::optional<ModelPlaybackCommand> decode_model_playback_command(Decoder& decod
         cmd.transform = tr;
     }
     using Action = ModelPlaybackAction;
+    if (const auto it = value.find("gaze"); it != value.end()) {
+        cmd.gaze = decode_model_gaze_intent(decoder, *it, pointer_child(pointer, "gaze"));
+        if (!cmd.gaze)
+            return std::nullopt;
+    }
+    if (const auto it = value.find("ik"); it != value.end()) {
+        const auto path = pointer_child(pointer, "ik");
+        if (!it->is_array() || it->empty() || it->size() > model_ik_chain_limit) {
+            decoder.error(k_code_type, "Expected one to four Model IK intents.", path);
+            return std::nullopt;
+        }
+        cmd.ik.emplace();
+        for (std::size_t i = 0; i < it->size(); ++i) {
+            auto intent = decode_model_ik_intent(decoder, (*it)[i], pointer_index(path, i));
+            if (!intent)
+                return std::nullopt;
+            cmd.ik->push_back(std::move(*intent));
+        }
+        ModelPlayback probe;
+        if (!probe.set_ik(*cmd.ik)) {
+            decoder.error(k_code_type, "Invalid Model IK intents.", path);
+            return std::nullopt;
+        }
+    }
+    if (const auto it = value.find("expression"); it != value.end()) {
+        cmd.expression = decoder.string(*it, pointer_child(pointer, "expression"));
+        if (!cmd.expression || cmd.expression->empty())
+            return std::nullopt;
+    }
+    if (const auto it = value.find("expressionWeight"); it != value.end()) {
+        cmd.expression_weight =
+            decoder.finite_number(*it, pointer_child(pointer, "expressionWeight"));
+        if (!cmd.expression_weight || *cmd.expression_weight < 0 || *cmd.expression_weight > 1) {
+            decoder.error(k_code_number, "Expression weight must be in [0, 1].",
+                          pointer_child(pointer, "expressionWeight"));
+            return std::nullopt;
+        }
+    }
+    const bool humanoid = *action == Action::SetGaze || *action == Action::ClearGaze ||
+                          *action == Action::SetIk || *action == Action::ClearIk ||
+                          *action == Action::SetExpression;
+    if (cmd.gaze.has_value() != (*action == Action::SetGaze) ||
+        cmd.ik.has_value() != (*action == Action::SetIk) ||
+        cmd.expression.has_value() != (*action == Action::SetExpression) ||
+        cmd.expression_weight.has_value() != (*action == Action::SetExpression) ||
+        (humanoid && (cmd.clip || cmd.node || cmd.transform || cmd.seconds || cmd.additive))) {
+        decoder.error(k_code_type, "Unexpected or missing humanoid command fields.",
+                      std::string(pointer));
+        return std::nullopt;
+    }
     if (cmd.clip_asset && (!cmd.clip || (*action != Action::Play && *action != Action::Pause &&
                                          *action != Action::Resume && *action != Action::Seek &&
                                          *action != Action::Stop))) {
@@ -732,6 +787,11 @@ std::optional<ModelPlaybackCommand> decode_model_playback_command(Decoder& decod
         }
         break;
     case ModelPlaybackAction::Stop:
+    case ModelPlaybackAction::SetGaze:
+    case ModelPlaybackAction::ClearGaze:
+    case ModelPlaybackAction::SetIk:
+    case ModelPlaybackAction::ClearIk:
+    case ModelPlaybackAction::SetExpression:
         break;
     case ModelPlaybackAction::OverrideNode:
         if (!cmd.node || !cmd.transform) {
@@ -2282,7 +2342,7 @@ decode_scene_instruction(Decoder& decoder, const nlohmann::json& value, std::str
         SCENE_FIELDS("owner", "target", "action", "clip", "loopMode", "clock", "rate", "paused",
                      "replace", "seconds", "node", "transform", "additive", "layer", "mode",
                      "weight", "mask", "morphTarget", "morphWeight", "visible", "fadeMs",
-                     "clipAsset");
+                     "clipAsset", "gaze", "ik", "expression", "expressionWeight");
         auto cmd = decode_model_playback_command(decoder, value, pointer);
         if (!cmd)
             return std::nullopt;
