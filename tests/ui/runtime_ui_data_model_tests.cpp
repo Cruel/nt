@@ -608,9 +608,16 @@ TEST_CASE("RmlUi releases real file texture handles when history icons leave the
     core::RuntimeShellViewState shell;
     shell.screen = core::RuntimeShellScreen::TextLog;
     model.set_shell(shell, {});
-    auto* doc = context->LoadDocumentFromMemory(R"RML(<rml><head></head><body data-model="noveltea">
-        <div id="history" style="height: 80px; width: 240px; overflow: auto;">
-            <div data-for="entry : gameplay.text_log.entries" style="height: 100px;" data-rml="entry.body_rml"></div>
+    auto* doc = context->LoadDocumentFromMemory(R"RML(<rml><head><style>
+        body { font-family: Liberation Sans; font-size: 16px; }
+        #history { display: block; height: 80px; width: 240px; overflow: auto; }
+        .history-entry { display: block; height: 100px; }
+        .history-body { display: block; }
+        </style></head><body data-model="noveltea">
+        <div id="history">
+            <div data-for="entry : gameplay.text_log.entries" class="history-entry">
+                <div class="history-body" data-rml="entry.body_rml"></div>
+            </div>
         </div></body></rml>)RML",
                                                 "preview://history.rml");
     REQUIRE(doc);
@@ -619,8 +626,18 @@ TEST_CASE("RmlUi releases real file texture handles when history icons leave the
         context->Update();
         model.update_history_icons(doc);
         context->Render();
+        Rml::ElementList images;
+        doc->GetElementsByTagName(images, "img");
+        for (auto* image : images) {
+            const auto offset = image->GetAbsoluteOffset(Rml::BoxArea::Border);
+            const auto size = image->GetBox().GetSize(Rml::BoxArea::Border);
+            UNSCOPED_INFO(image->GetAttribute<Rml::String>("data-nt-history-source", "")
+                          << " src=" << image->GetAttribute<Rml::String>("src", "") << " box="
+                          << offset.x << ',' << offset.y << ' ' << size.x << 'x' << size.y);
+        }
     };
     frame();
+    REQUIRE(doc->GetElementById("history")->GetScrollHeight() >= 400.f);
     CHECK(renderer.holds("project:/assets/flag.png"));
     CHECK_FALSE(renderer.holds("project:/assets/flag-fr.png"));
     doc->GetElementById("history")->SetScrollTop(300);
