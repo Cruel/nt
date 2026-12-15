@@ -31,6 +31,26 @@ export const modelAssetInspectionSchema = z.object({
           version: z.string(),
           authors: z.array(z.string()),
           licenseUrl: z.string(),
+          copyrightInformation: z.string().optional(),
+          contactInformation: z.string().optional(),
+          references: z.array(z.string()).optional(),
+          thirdPartyLicenses: z.string().optional(),
+          avatarPermission: z.string().optional(),
+          commercialUsage: z.string().optional(),
+          creditNotation: z.string().optional(),
+          modification: z.string().optional(),
+          otherLicenseUrl: z.string().optional(),
+          thumbnailImage: index.nullable().optional(),
+          thumbnailDataUrl: z
+            .string()
+            .max(5592440)
+            .regex(/^data:image\/(?:png|jpeg);base64,[A-Za-z0-9+/]+={0,2}$/u)
+            .optional(),
+          allowExcessivelyViolentUsage: z.boolean().optional(),
+          allowExcessivelySexualUsage: z.boolean().optional(),
+          allowPoliticalOrReligiousUsage: z.boolean().optional(),
+          allowAntisocialOrHateUsage: z.boolean().optional(),
+          allowRedistribution: z.boolean().optional(),
         })
         .passthrough()
         .optional(),

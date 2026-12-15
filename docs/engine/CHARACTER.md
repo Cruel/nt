@@ -97,6 +97,12 @@ only its authoritative gaze/IK intents are saved; raw Model playback commands re
 Clearing an intent returns to the authored Profile default. Pose/Idle clocks and automatic
 blink/speech, smoothing, crossfades and spring simulation remain disposable.
 
+The Character workbench uses native Model inspection to admit renderable assets and
+animation-only clip libraries to their respective pickers. Gaze and IK are edited as
+drafts and applied through authoring history; Stage Node target addresses use slash-
+separated node paths with colon-separated Composition instance boundaries. The
+native compiler remains authoritative for retargeting and occurrence binding validity.
+
 The compiled validator checks selectors against the prepared Model catalog, and Model Profiles
 require a World3D Stage. The feature graph includes their Model and Material dependencies.
 Room and Stage cast and direct desired actor lowering resolve the selected Model Profile into a

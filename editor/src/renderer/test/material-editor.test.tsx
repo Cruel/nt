@@ -1,8 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from 'vite-plus/test';
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { MaterialEditor } from '@/editors/materials/MaterialEditor';
 import { useProjectStore } from '@/project/project-store';
 import { useCommandStore } from '@/commands/command-store';
+import { projectEdits } from '@/commands/project-editing';
 import { useProjectSourceStore } from '@/project/project-source-store';
 import { useWorkbenchStore } from '@/workbench/workbench-store';
 import { createAuthoringProject } from '../../shared/project-schema/authoring-project';
@@ -55,6 +57,121 @@ beforeEach(() => {
 });
 
 describe('focused Material editor', () => {
+  it('authors the coupled MToon pipeline through native history', async () => {
+    const project = createAuthoringProject();
+    project.materials.toon = {
+      id: 'toon',
+      label: 'Toon',
+      data: defaultMaterialData('Toon', 'engine-3d-mtoon'),
+    };
+    admitNativeRendererCommandFixture(project);
+    render(<MaterialEditor tab={materialTab('toon')} />);
+    const read = () =>
+      useProjectStore.getState().admittedProject!.materials.toon!.data.parameters.u_mtoonPipeline
+        ?.value;
+    expect(screen.getByText('native:material-preview:toon:cube')).toBeInTheDocument();
+    fireEvent.click(screen.getByLabelText('Transparent with Z write'));
+    await waitFor(() => expect(read()).toEqual([1, 0, 0, 0]));
+    fireEvent.change(screen.getByLabelText('Render queue offset'), { target: { value: '5' } });
+    await waitFor(() => expect(read()).toEqual([1, 5, 0, 0]));
+    fireEvent.change(screen.getByLabelText('Outline mode'), { target: { value: '2' } });
+    await waitFor(() => expect(read()).toEqual([1, 5, 2, 0]));
+    fireEvent.change(screen.getByLabelText('Outline width'), { target: { value: '0.05' } });
+    await waitFor(() => expect(read()).toEqual([1, 5, 2, 0.05]));
+    fireEvent.click(screen.getByLabelText('Transparent with Z write'));
+    await waitFor(() => expect(read()).toEqual([0, 0, 2, 0.05]));
+    await act(async () => expect((await useCommandStore.getState().undoAsync()).ok).toBe(true));
+    expect(read()).toEqual([1, 5, 2, 0.05]);
+    await act(async () => expect((await useCommandStore.getState().redoAsync()).ok).toBe(true));
+    expect(read()).toEqual([0, 0, 2, 0.05]);
+  });
+  it('authors all MToon uniform and texture slots through native history', async () => {
+    const project = createAuthoringProject();
+    project.materials.toon = {
+      id: 'toon',
+      label: 'Toon',
+      data: defaultMaterialData('Toon', 'engine-3d-mtoon'),
+    };
+    project.assets.paint = {
+      id: 'paint',
+      label: 'Paint',
+      data: {
+        kind: 'image',
+        source: { type: 'project-file', path: 'assets/paint.png' },
+        aliases: [],
+        imageMetadata: { width: 1, height: 1, hasAlpha: true, orientation: 1 },
+      },
+    };
+    admitNativeRendererCommandFixture(project);
+    render(<MaterialEditor tab={materialTab('toon')} />);
+    const read = () => useProjectStore.getState().admittedProject!.materials.toon!.data;
+    const initial = structuredClone(read());
+    // Parameter/texture drafts share map-level field sessions. Close each
+    // session explicitly so timing-dependent coalescing cannot change the
+    // number of distinct edits this round-trip exercises.
+    const flush = async (family: 'parameters' | 'textures') => {
+      const path = '/materials/toon/data/' + family;
+      await act(async () => {
+        projectEdits.endFieldSession(path);
+        expect(await projectEdits.flushField(path)).toBe(true);
+      });
+    };
+    const parameters = {
+      u_baseColorFactor: [0.5, 0.6, 0.7, 1],
+      u_emissiveFactor: [0.1, 0.2, 0.3, 1],
+      u_mtoonShadeColor: [0.3, 0.4, 0.5, 1],
+      u_mtoonShading: [-0.2, 0.8, 0.7, 0.6],
+      u_mtoonMatcapColor: [0.2, 0.3, 0.4, 1],
+      u_mtoonRimColor: [0.3, 0.2, 0.1, 1],
+      u_mtoonRimParams: [3, 0.2, 0.5, 0.9],
+      u_mtoonUvAnimation: [0.1, -0.2, 0.3, 0],
+      u_mtoonOutlineColor: [0.2, 0.1, 0.3, 0.5],
+    };
+    for (const [name, value] of Object.entries(parameters)) {
+      const row = screen
+        .getByText(name + ' · vec4', { exact: true })
+        .closest<HTMLElement>('.grid')!;
+      const field = within(row).getByRole('textbox');
+      fireEvent.change(field, { target: { value: value.join(', ') } });
+      fireEvent.blur(field);
+      await waitFor(() => expect(read().parameters[name]?.value).toEqual(value));
+      await flush('parameters');
+    }
+    const samplers = [
+      's_baseColor',
+      's_normal',
+      's_emissive',
+      's_mtoonShade',
+      's_mtoonShadingShift',
+      's_mtoonMatcap',
+      's_mtoonRim',
+      's_mtoonOutlineWidth',
+      's_mtoonUvMask',
+    ];
+    const user = userEvent.setup();
+    const textureSection = within(
+      document.querySelector<HTMLElement>('[data-workbench-anchor="material.textures"]')!,
+    );
+    for (const name of samplers) {
+      const row = textureSection.getByText(name, { exact: true }).closest<HTMLElement>('.grid')!;
+      await user.click(within(row).getAllByRole('combobox')[0]!);
+      await user.click(await screen.findByRole('option', { name: 'Paint (paint)' }));
+      await waitFor(() =>
+        expect(read().textures[name]?.source).toEqual({
+          $ref: { collection: 'assets', id: 'paint' },
+        }),
+      );
+      await flush('textures');
+    }
+    const final = structuredClone(read());
+    for (let i = 0; i < Object.keys(parameters).length + samplers.length; i++)
+      await act(async () => expect((await useCommandStore.getState().undoAsync()).ok).toBe(true));
+    expect(read()).toEqual(initial);
+    for (let i = 0; i < Object.keys(parameters).length + samplers.length; i++)
+      await act(async () => expect((await useCommandStore.getState().redoAsync()).ok).toBe(true));
+    expect(read()).toEqual(final);
+    expect(screen.getByText('native:material-preview:toon:cube')).toBeInTheDocument();
+  }, 20_000);
   it('edits sparse Engine3D pipeline fields and resets them through native history', async () => {
     const project = createAuthoringProject();
     project.materials.base = {

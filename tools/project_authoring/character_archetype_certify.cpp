@@ -132,6 +132,81 @@ void certify(const std::filesystem::path& fixture)
                 has(duplicate.snapshot.diagnostics, "/data/profiles/0/layers/1/id"),
             "Duplicate Character semantic IDs are rejected at exact layer path");
 
+    // The editor replaces the normalized Profile array. Native source
+    // projection must retain sparse defaults and compact asset references.
+    const auto humanoid_path = project.root / "records/characters/humanoid-witness.yaml";
+    {
+        std::ofstream humanoid(humanoid_path);
+        humanoid << R"(id: humanoid-witness
+label: Humanoid Witness
+data:
+  displayName: Humanoid Witness
+  defaults: {profileId: world, expressionId: neutral}
+  profiles:
+    - id: world
+      label: World
+      kind: model-3d
+      asset: avatar
+      defaultPoseId: rest
+      poses:
+        - {id: rest, label: Rest}
+  expressions:
+    - {id: neutral, label: Neutral, profiles: []}
+  inventories: []
+# Keep humanoid source comment
+)";
+    }
+    auto humanoid = RoomSession::open_record(project.root, "characters", "humanoid-witness", error);
+    require(humanoid && humanoid->snapshot().valid, "Sparse humanoid Character admits locally");
+    const auto humanoid_baseline = humanoid->snapshot();
+    auto profiles = Json::parse(humanoid_baseline.normalized_json).at("data").at("profiles");
+    auto& profile = profiles.at(0);
+    profile["layerMasks"] = Json::parse(R"({"face":["head"]})");
+    profile["gaze"] = Json::parse(R"({"kind":"activeCamera"})");
+    profile["ik"] = Json::parse(R"([{"binding":{"limb":"leftArm"},
+        "target":{"kind":"worldPoint","position":[1,2,3]},"weight":0.5}])");
+    profile["springWind"] = Json::parse("[1,0,0]");
+    profile["poses"].at(0)["clip"] = "Mixed";
+    profile["poses"].at(0)["clipAsset"] =
+        Json::parse(R"({"$ref":{"collection":"assets","id":"motion"}})");
+    const auto authored =
+        humanoid->patch(humanoid_baseline.working_revision,
+                        {{RoomPatch::Operation::Replace, "/data/profiles", profiles.to_string()}});
+    require(authored.accepted && authored.snapshot.valid && authored.snapshot.dirty,
+            "Native whole-profile edit admits humanoid values");
+    const auto humanoid_saved = humanoid->save(humanoid_baseline.disk_source_revision);
+    require(humanoid_saved.accepted && humanoid_saved.snapshot.valid,
+            "Native humanoid Profile Save succeeds");
+    const auto saved_source = read(humanoid_path);
+    const auto source_profile =
+        Json::parse(open_yaml_source(saved_source).source_json).at("data").at("profiles").at(0);
+    require(source_profile.at("asset") == "avatar" &&
+                source_profile.at("poses").at(0).at("clipAsset") == "motion" &&
+                !source_profile.contains("automaticAnimations") &&
+                !source_profile.at("ik").at(0).contains("soften") &&
+                !source_profile.at("ik").at(0).contains("twistAngleDeg") &&
+                !source_profile.at("gaze").contains("smoothMs") &&
+                saved_source.find("# Keep humanoid source comment") != std::string::npos,
+            "Humanoid Save preserves compact references, sparse defaults and comments");
+    auto humanoid_reopened =
+        RoomSession::open_record(project.root, "characters", "humanoid-witness", error);
+    require(humanoid_reopened && humanoid_reopened->snapshot().normalized_json ==
+                                     humanoid_saved.snapshot.normalized_json,
+            "Humanoid Save and reopen preserves normalized authoring");
+    const auto clear = humanoid_reopened->patch(
+        humanoid_reopened->snapshot().working_revision,
+        {{RoomPatch::Operation::Replace, "/data/profiles",
+          Json::parse(humanoid_baseline.normalized_json).at("data").at("profiles").to_string()}});
+    require(clear.accepted && clear.snapshot.valid,
+            "Clearing optional humanoid values by replacement remains valid");
+    const auto cleared = humanoid_reopened->save(humanoid_saved.snapshot.disk_source_revision);
+    require(cleared.accepted && cleared.snapshot.valid, "Cleared humanoid values persist");
+    require(Json::parse(cleared.snapshot.source_json).at("data").at("profiles") ==
+                Json::parse(humanoid_baseline.source_json).at("data").at("profiles"),
+            "Returning to sparse source omits all removed humanoid fields");
+    // This is a local serialization witness, not an imported runtime asset.
+    std::filesystem::remove(humanoid_path);
+
     auto archetype =
         RoomSession::open_record(project.root, "archetypes", "runtime-workshop-character", error);
     require(archetype && archetype->snapshot().valid,

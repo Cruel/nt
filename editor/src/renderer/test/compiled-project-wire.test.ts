@@ -313,6 +313,70 @@ nativeIt(
   },
 );
 
+nativeIt('keeps humanoid defaults sparse while hashing reachable intent', () => {
+  const catalog = {
+    nodeCount: 3,
+    writableNodes: [0, 1, 2],
+    nodeParents: [null, 0, 1],
+    clips: [],
+    vrmExpressionKeys: ['happy'],
+    externalClips: { motion: [{ duration: 1, channels: [{ node: 0, property: 'rotation' }] }] },
+  };
+  const hash = (fields: Record<string, unknown>) =>
+    nativeSaveContract(
+      parseCompiledProjectWire({
+        ...minimalGolden,
+        resources: {
+          ...minimalGolden.resources,
+          assets: ['prop', 'motion'].map((id) => ({
+            id,
+            kind: 'model',
+            aliases: [],
+            path: `assets/.prepared-models/${id}/model.ntpm`,
+          })),
+        },
+        stages: [
+          {
+            id: 'world',
+            space: 'world-3d',
+            nodes: [
+              {
+                id: 'prop',
+                model: {
+                  asset: { kind: 'asset', id: 'prop' },
+                  scene: 0,
+                  structureHash: 'a'.repeat(64),
+                  ozzClipCount: 0,
+                  playbackCatalog: catalog,
+                  ...fields,
+                },
+              },
+            ],
+          },
+        ],
+        roomStageMounts: { start: [] },
+      }),
+    );
+  const baseline = hash({});
+  expect(hash({ expressionWeights: {}, ik: [] })).toBe(baseline);
+  const gaze = { kind: 'activeCamera' };
+  expect(hash({ gaze })).not.toBe(baseline);
+  const chain = {
+    binding: { start: 0, mid: 1, end: 2 },
+    target: { kind: 'worldPoint', position: [1, 2, 3] },
+  };
+  const ik = hash({ gaze, ik: [chain] });
+  expect(ik).not.toBe(hash({ gaze }));
+  expect(
+    hash({ gaze, ik: [{ ...chain, weight: 1, soften: 1, twistAngleDeg: 0, smoothMs: 100 }] }),
+  ).toBe(ik);
+  expect(hash({ gaze, ik: [{ ...chain, weight: 0.5 }] })).not.toBe(ik);
+  expect(hash({ gaze, ik: [chain], expressionWeights: { happy: 0.5 } })).not.toBe(ik);
+  expect(hash({ clips: [{ clip: 0, clipAsset: { kind: 'asset', id: 'motion' } }] })).not.toBe(
+    baseline,
+  );
+});
+
 it('admits typed humanoid Model wire intents without admitting disposable pointer gaze', () => {
   const asset = { kind: 'asset', id: 'prop' };
   const external = { kind: 'asset', id: 'motion' };

@@ -82,6 +82,10 @@ and outline width. These controls are evaluated from the effective occurrence pa
 sample, not persisted as new Material fields. Reachable MToon Materials require the
 `model-3d-vrm` compiled feature.
 
+The Material workbench exposes the four packed pipeline components as named controls.
+Changing transparent-with-Z-write also adjusts an incompatible queue offset to zero
+in the same authoring command, preserving the native signed offset range.
+
 A preset defines:
 
 - rendering role;

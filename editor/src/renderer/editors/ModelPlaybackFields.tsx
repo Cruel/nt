@@ -1,6 +1,13 @@
 import { useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { isValidEntityId } from '../../shared/project-schema/authoring-common';
 import type { SceneStepData } from '../../shared/project-schema/authoring-scenes';
+import {
+  modelAuthoritativeGazeSchema,
+  modelIkCommandIntentSchema,
+} from '../../shared/project-schema/authoring-spatial';
+import { defaultIk, IkChainFields, TargetFields } from './stages/HumanoidModelFields';
+import { useVrmaClips, vrmaClipOptionKey } from './assets/useVrmaClips';
 
 type Step = Extract<SceneStepData, { type: 'model-playback' }>;
 export type ModelPlaybackFieldsValue = Pick<
@@ -9,6 +16,7 @@ export type ModelPlaybackFieldsValue = Pick<
   | 'target'
   | 'action'
   | 'clip'
+  | 'clipAsset'
   | 'loopMode'
   | 'clock'
   | 'rate'
@@ -26,6 +34,10 @@ export type ModelPlaybackFieldsValue = Pick<
   | 'morphWeight'
   | 'fadeMs'
   | 'visible'
+  | 'gaze'
+  | 'ik'
+  | 'expression'
+  | 'expressionWeight'
 >;
 
 const control = 'block w-full rounded border bg-background px-2 py-1 text-xs';
@@ -42,13 +54,55 @@ const actions = [
   'clear-morph-weight',
   'set-node-visibility',
   'clear-node-visibility',
+  'set-gaze',
+  'clear-gaze',
+  'set-ik',
+  'clear-ik',
+  'set-expression',
 ] as const;
+const humanoidActions = new Set<Step['action']>([
+  'set-gaze',
+  'clear-gaze',
+  'set-ik',
+  'clear-ik',
+  'set-expression',
+]);
+const clipActions = new Set<Step['action']>(['play', 'pause', 'resume', 'seek', 'stop']);
+
+type CommandIk = NonNullable<Step['ik']>[number];
+type DraftIk = ReturnType<typeof defaultIk>;
+function ikDraftFromCommand(chain: CommandIk): DraftIk {
+  const binding = chain.binding;
+  return {
+    ...chain,
+    binding:
+      'limb' in binding
+        ? binding
+        : { start: String(binding.start), mid: String(binding.mid), end: String(binding.end) },
+  };
+}
+function ikCommandFromDraft(chain: DraftIk): CommandIk {
+  const binding = chain.binding;
+  return {
+    ...chain,
+    binding:
+      'limb' in binding
+        ? binding
+        : {
+            start: binding.start === '' ? NaN : Number(binding.start),
+            mid: binding.mid === '' ? NaN : Number(binding.mid),
+            end: binding.end === '' ? NaN : Number(binding.end),
+          },
+  };
+}
+
 function clean(value: ModelPlaybackFieldsValue): ModelPlaybackFieldsValue {
   const {
     owner,
     target,
     action,
     clip,
+    clipAsset,
     node,
     transform,
     additive,
@@ -66,8 +120,37 @@ function clean(value: ModelPlaybackFieldsValue): ModelPlaybackFieldsValue {
     morphWeight,
     fadeMs,
     visible,
+    gaze,
+    ik,
+    expression,
+    expressionWeight,
   } = value;
   const result: ModelPlaybackFieldsValue = { owner, target, action };
+  if (humanoidActions.has(action)) {
+    if (action === 'set-gaze') {
+      result.gaze = modelAuthoritativeGazeSchema.parse(gaze ?? { kind: 'none' });
+    } else if (action === 'set-ik') {
+      const chains = modelIkCommandIntentSchema.array().min(1).max(4).parse(ik);
+      if (
+        new Set(chains.map((chain) => JSON.stringify(chain.binding))).size !== chains.length ||
+        chains.some(
+          (chain) =>
+            ('start' in chain.binding && new Set(Object.values(chain.binding)).size !== 3) ||
+            (chain.poleVector && Math.abs(Math.hypot(...chain.poleVector) - 1) > 1e-4),
+        )
+      )
+        throw new Error('IK bindings must be distinct and pole vectors must have unit length.');
+      result.ik = chains;
+    } else if (action === 'set-expression') {
+      if (!expression?.trim()) throw new Error('Enter a VRM expression name.');
+      const weight = expressionWeight ?? 0;
+      if (!Number.isFinite(weight) || weight < 0 || weight > 1)
+        throw new Error('Expression weight must be in [0, 1].');
+      result.expression = expression;
+      result.expressionWeight = weight;
+    }
+    return result;
+  }
   if (
     action === 'set-layer' ||
     action === 'play' ||
@@ -123,6 +206,7 @@ function clean(value: ModelPlaybackFieldsValue): ModelPlaybackFieldsValue {
     if (action !== 'stop' && (clip === undefined || clip === ''))
       throw new Error('Select a Model Clip binding or name.');
     if (clip !== undefined && clip !== '') result.clip = clip;
+    if (result.clip !== undefined && clipAsset) result.clipAsset = clipAsset;
     if (action === 'play') {
       if (rate !== undefined && (!Number.isFinite(rate) || rate <= 0 || rate > 64))
         throw new Error('Playback rate must be in (0, 64].');
@@ -150,6 +234,7 @@ export function replaceModelPlayback<T extends ModelPlaybackFieldsValue>(
     target: _target,
     action: _action,
     clip: _clip,
+    clipAsset: _clipAsset,
     loopMode: _loop,
     clock: _clock,
     rate: _rate,
@@ -167,6 +252,10 @@ export function replaceModelPlayback<T extends ModelPlaybackFieldsValue>(
     morphWeight: _morphWeight,
     fadeMs: _fadeMs,
     visible: _visible,
+    gaze: _gaze,
+    ik: _ik,
+    expression: _expression,
+    expressionWeight: _expressionWeight,
     ...rest
   } = current;
   return { ...rest, ...clean(next) } as T;
@@ -190,7 +279,11 @@ function PlaybackDraft({
   value: ModelPlaybackFieldsValue;
   onCommit: (value: ModelPlaybackFieldsValue) => void;
 }) {
+  const { t } = useTranslation('workspace');
   const [draft, setDraft] = useState<ModelPlaybackFieldsValue>(value);
+  const [ikDraft, setIkDraft] = useState<DraftIk[]>(() => value.ik?.map(ikDraftFromCommand) ?? []);
+  const [externalRequested, setExternalRequested] = useState(!!value.clipAsset);
+  const vrmaClips = useVrmaClips(externalRequested && clipActions.has(draft.action));
   const [address, setAddress] = useState(
     [...value.target.address.compositionInstances, value.target.address.terminal]
       .map((path) => path.join('/'))
@@ -206,6 +299,11 @@ function PlaybackDraft({
     draft.action === 'clear-node-visibility';
   const morph = draft.action === 'set-morph-weight' || draft.action === 'clear-morph-weight';
   const layerCommand = draft.action === 'set-layer';
+  const humanoidCommand = humanoidActions.has(draft.action);
+  const externalKey =
+    draft.clipAsset && typeof draft.clip === 'string'
+      ? vrmaClipOptionKey({ assetId: draft.clipAsset.$ref.id, clip: draft.clip })
+      : '';
   const apply = () => {
     try {
       const paths = address.split(':').map((path) =>
@@ -223,6 +321,7 @@ function PlaybackDraft({
       onCommit(
         clean({
           ...draft,
+          ...(draft.action === 'set-ik' ? { ik: ikDraft.map(ikCommandFromDraft) } : {}),
           target: {
             slotId: draft.target.slotId,
             address: { compositionInstances: paths.slice(0, -1), terminal: paths.at(-1)! },
@@ -280,7 +379,88 @@ function PlaybackDraft({
           ))}
         </select>
       </label>
-      {local ? (
+      {draft.action === 'set-gaze' ? (
+        <>
+          <TargetFields
+            target={draft.gaze ?? { kind: 'none' }}
+            onChange={(gaze) => update({ gaze })}
+          />
+          <label>
+            {t('humanoidModel.smoothMs')}
+            <input
+              className={control}
+              type="number"
+              min={0}
+              max={4294967295}
+              step={1}
+              value={draft.gaze?.smoothMs ?? 0}
+              onChange={(e) =>
+                update({
+                  gaze: {
+                    ...(draft.gaze ?? { kind: 'none' }),
+                    smoothMs: e.currentTarget.valueAsNumber,
+                  },
+                })
+              }
+            />
+          </label>
+        </>
+      ) : draft.action === 'set-ik' ? (
+        <>
+          {ikDraft.map((chain, index) => (
+            <fieldset key={index} className="space-y-2 rounded border p-2">
+              <legend>{t('humanoidModel.chain', { number: index + 1 })}</legend>
+              <IkChainFields
+                chain={chain}
+                nodes={[]}
+                humanoid
+                numericBindings
+                onChange={(next) =>
+                  setIkDraft((old) => old.map((item, i) => (i === index ? next : item)))
+                }
+              />
+              <button
+                type="button"
+                className="rounded border px-2 py-1"
+                onClick={() => setIkDraft((old) => old.filter((_, i) => i !== index))}
+              >
+                {t('humanoidModel.removeChain')}
+              </button>
+            </fieldset>
+          ))}
+          <button
+            type="button"
+            className="rounded border px-2 py-1"
+            disabled={ikDraft.length >= 4}
+            onClick={() => setIkDraft((old) => [...old, defaultIk(true, old)])}
+          >
+            {t('humanoidModel.addChain')}
+          </button>
+        </>
+      ) : draft.action === 'set-expression' ? (
+        <>
+          <label>
+            {t('modelInspector.vrmExpressionPresets')}
+            <input
+              className={control}
+              value={draft.expression ?? ''}
+              onChange={(e) => update({ expression: e.currentTarget.value })}
+            />
+          </label>
+          <label>
+            {t('humanoidModel.weight')}
+            <input
+              className={control}
+              type="number"
+              min={0}
+              max={1}
+              step="any"
+              value={draft.expressionWeight ?? 0}
+              onChange={(e) => update({ expressionWeight: e.currentTarget.valueAsNumber })}
+            />
+          </label>
+        </>
+      ) : humanoidCommand ? null : local ? (
         <label>
           Model Node binding or name
           <input
@@ -299,17 +479,51 @@ function PlaybackDraft({
           />
         </label>
       ) : !layerCommand ? (
-        <label>
-          Model Clip binding or name
-          <input
-            className={control}
-            value={draft.clip ?? ''}
-            placeholder={draft.action === 'stop' ? 'All clips' : undefined}
-            onChange={(e) => update({ clip: e.currentTarget.value })}
-          />
-        </label>
+        <>
+          <label>
+            Model Clip binding or name
+            <input
+              className={control}
+              value={draft.clipAsset ? '' : (draft.clip ?? '')}
+              placeholder={draft.action === 'stop' ? 'All clips' : undefined}
+              onChange={(e) => update({ clip: e.currentTarget.value, clipAsset: undefined })}
+            />
+          </label>
+          <label>
+            {t('modelInspector.externalVrma')}
+            <select
+              className={control}
+              value={externalKey}
+              onFocus={() => setExternalRequested(true)}
+              onChange={(e) => {
+                const option = vrmaClips.find(
+                  (item) => vrmaClipOptionKey(item) === e.currentTarget.value,
+                );
+                if (option)
+                  update({
+                    clip: option.clip,
+                    clipAsset: { $ref: { collection: 'assets', id: option.assetId } },
+                  });
+                else if (!e.currentTarget.value) update({ clip: undefined, clipAsset: undefined });
+              }}
+            >
+              <option value="">—</option>
+              {externalKey &&
+                !vrmaClips.some((item) => vrmaClipOptionKey(item) === externalKey) && (
+                  <option value={externalKey}>
+                    {draft.clipAsset?.$ref.id} · {draft.clip}
+                  </option>
+                )}
+              {vrmaClips.map((item) => (
+                <option key={vrmaClipOptionKey(item)} value={vrmaClipOptionKey(item)}>
+                  {item.label}
+                </option>
+              ))}
+            </select>
+          </label>
+        </>
       ) : null}
-      {!local && !morph && (
+      {!local && !morph && !humanoidCommand && (
         <label>
           Animation layer
           <select

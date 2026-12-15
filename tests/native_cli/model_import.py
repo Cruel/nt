@@ -1,4 +1,5 @@
 """Public Model Asset admission, inspection, texture extraction and dependency transactions."""
+import base64
 import json
 import os
 from pathlib import Path
@@ -77,6 +78,9 @@ with tempfile.TemporaryDirectory(prefix="noveltea-model-cli-") as directory:
         if name == "avatar.vrm":
             assert any(d["code"] == "model.vrm_first_person_ignored" for d in result["diagnostics"])
             assert inspection["meta"]["name"] == "Procedural Avatar"
+            assert inspection["meta"]["thumbnailDataUrl"].startswith("data:image/png;base64,")
+            assert base64.b64decode(inspection["meta"]["thumbnailDataUrl"].split(",", 1)[1]) == base64.b64decode(
+                "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg==")
             assert inspection["materials"][0]["mtoon"]["outlineMode"] == "none"
             assert len(inspection["materials"][0]["mtoon"]["textureSlots"]) == 6
             assert inspection["springBones"]["interactionCount"] == 2

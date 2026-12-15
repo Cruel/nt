@@ -1,5 +1,6 @@
 import { useTranslation } from 'react-i18next';
 import type { ModelAttachment, ModelSelector, ModelMorphOption } from './model-occurrence-editing';
+import { vrmaClipOptionKey, type VrmaClipOption } from '../assets/useVrmaClips';
 
 type InitialClip = NonNullable<ModelAttachment['clips']>[number];
 export type ModelPlaybackFieldsValue = InitialClip & { fadeMs?: number };
@@ -91,6 +92,7 @@ export function ModelPlaybackFields({
   disabled,
   audition = false,
   auditionClock = false,
+  externalClips = [],
   onChange,
   onRemove,
 }: {
@@ -100,6 +102,7 @@ export function ModelPlaybackFields({
   disabled: boolean;
   audition?: boolean;
   auditionClock?: boolean;
+  externalClips?: readonly VrmaClipOption[];
   onChange: (patch: Partial<ModelPlaybackFieldsValue>) => void;
   onRemove: () => void;
 }) {
@@ -143,11 +146,38 @@ export function ModelPlaybackFields({
       <legend>{value.clip}</legend>
       <Choice
         label={t('modelInspector.clips')}
-        value={value.clip}
+        value={value.clipAsset ? '' : value.clip}
         options={clips}
         disabled={disabled}
-        onChange={(clip) => onChange({ clip })}
+        onChange={(clip) => {
+          if (clip) onChange({ clip, clipAsset: undefined });
+        }}
+        empty={value.clipAsset ? '—' : undefined}
       />
+      {!audition && (externalClips.length > 0 || value.clipAsset) && (
+        <Choice
+          label={t('modelInspector.externalVrma')}
+          value={
+            value.clipAsset
+              ? vrmaClipOptionKey({ assetId: value.clipAsset.$ref.id, clip: value.clip })
+              : ''
+          }
+          options={externalClips.map((item) => ({
+            key: vrmaClipOptionKey(item),
+            label: item.label,
+          }))}
+          disabled={disabled}
+          empty="—"
+          onChange={(key) => {
+            const option = externalClips.find((item) => vrmaClipOptionKey(item) === key);
+            if (option)
+              onChange({
+                clip: option.clip,
+                clipAsset: { $ref: { collection: 'assets', id: option.assetId } },
+              });
+          }}
+        />
+      )}
       {number('layer', t('stageModel.layer'), 0, 0, 7, 1)}
       {choice('mode', t('stageModel.blendMode'), 'override', ['override', 'additive'])}
       {number('weight', t('stageModel.weight'), 1, 0, 1)}
@@ -204,6 +234,7 @@ export function ModelMorphWeightsFields({
   live = false,
   min = -4,
   max = 4,
+  expression = false,
   onChange,
 }: {
   options: readonly Pick<ModelMorphOption, 'key' | 'label' | 'defaultWeight'>[];
@@ -212,12 +243,15 @@ export function ModelMorphWeightsFields({
   live?: boolean;
   min?: number;
   max?: number;
+  expression?: boolean;
   onChange: (value: Record<string, number>) => void;
 }) {
   const { t } = useTranslation('workspace');
   return (
     <fieldset className="space-y-1" disabled={disabled}>
-      <legend>{t('stageModel.morphWeights')}</legend>
+      <legend>
+        {t(expression ? 'modelInspector.vrmExpressionPresets' : 'stageModel.morphWeights')}
+      </legend>
       {Object.entries(value).map(([key, weight]) => (
         <div key={key} className="flex items-center gap-2">
           <div className="min-w-0 flex-1">
@@ -263,7 +297,7 @@ export function ModelMorphWeightsFields({
         </div>
       ))}
       <Choice
-        label={t('stageModel.addMorph')}
+        label={t(expression ? 'humanoidModel.addExpression' : 'stageModel.addMorph')}
         value=""
         options={options.filter((option) => !Object.hasOwn(value, option.key))}
         disabled={disabled}

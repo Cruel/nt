@@ -74,6 +74,80 @@ const MATERIAL_FIELDS = [
   'doubleSided',
 ] as const;
 
+// MToon uses one native packed uniform for these four coupled properties.
+// Keep the edits atomic instead of exposing independent invalid combinations.
+function MToonPipelineFields({
+  value,
+  onChange,
+}: {
+  value: number[];
+  onChange: (value: [number, number, number, number]) => void;
+}) {
+  const { t } = useTranslation('workspace');
+  const [zWrite = 0, offset = 0, outline = 0, width = 0] = value;
+  const min = zWrite ? 0 : -9;
+  const max = zWrite ? 9 : 0;
+  return (
+    <div className="space-y-1 text-xs">
+      <label className="flex items-center gap-2">
+        <input
+          type="checkbox"
+          checked={zWrite !== 0}
+          onChange={(event) => {
+            const enabled = event.currentTarget.checked;
+            onChange([
+              enabled ? 1 : 0,
+              enabled ? Math.max(0, offset) : Math.min(0, offset),
+              outline,
+              width,
+            ]);
+          }}
+        />
+        {t('materialEditor.mtoonZWrite')}
+      </label>
+      <label className="block">
+        {t('materialEditor.mtoonQueueOffset')}
+        <Input
+          type="number"
+          min={min}
+          max={max}
+          step={1}
+          value={offset}
+          onChange={(event) => {
+            const n = event.currentTarget.valueAsNumber;
+            if (Number.isInteger(n) && n >= min && n <= max) onChange([zWrite, n, outline, width]);
+          }}
+        />
+      </label>
+      <label className="block">
+        {t('materialEditor.mtoonOutlineMode')}
+        <select
+          className="block w-full rounded border bg-background px-2 py-1"
+          value={outline}
+          onChange={(event) => onChange([zWrite, offset, Number(event.currentTarget.value), width])}
+        >
+          <option value={0}>{t('materialEditor.mtoonOutlineNone')}</option>
+          <option value={1}>worldCoordinates</option>
+          <option value={2}>screenCoordinates</option>
+        </select>
+      </label>
+      <label className="block">
+        {t('materialEditor.mtoonOutlineWidth')}
+        <Input
+          type="number"
+          min={0}
+          step="any"
+          value={width}
+          onChange={(event) => {
+            const n = event.currentTarget.valueAsNumber;
+            if (Number.isFinite(n) && n >= 0) onChange([zWrite, offset, outline, n]);
+          }}
+        />
+      </label>
+    </div>
+  );
+}
+
 function parseParameterValue(type: ShaderUniformType, text: string): ShaderUniformValue {
   const raw =
     type === 'float'
@@ -813,6 +887,13 @@ export function MaterialEditor({ tab }: WorkbenchEditorProps) {
                       <div className="self-center text-xs text-muted-foreground">
                         {t('materialEditor.runtimeSupplied')}
                       </div>
+                    ) : effective?.preset.id === 'engine-3d-mtoon' &&
+                      name === 'u_mtoonPipeline' &&
+                      declaration.type === 'vec4' ? (
+                      <MToonPipelineFields
+                        value={(local?.value ?? currentValue ?? [0, 0, 0, 0]) as number[]}
+                        onChange={(value) => setParameter(name, { ...local, value })}
+                      />
                     ) : declaration.type === 'bool' ? (
                       <Select
                         items={[
