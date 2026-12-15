@@ -63,6 +63,10 @@ core::DiagnosticResult<bool> sample_character_model_automatic(
 bool sample_realized_character_model_pose(core::ModelPoseInputs& inputs,
                                           const RealizedStageFrame::CharacterModelPlayback& state,
                                           const core::ModelPlayback& playback, bool visual = true);
+std::optional<core::CharacterModelPresentation>
+displayed_character_model_semantics(const core::ModelPlaybackSampleSource& source,
+                                    const RealizedStageFrame::CharacterModelPlayback& state,
+                                    const core::ModelPlayback& playback);
 bool fixed_sprite_sample_ready(const Sprites& sprites, std::uint64_t time_ms);
 core::Result<StageMotionPosition, StageMotionControlError>
 sprite_motion_position(const StageSpriteResource& sprite, const core::RuntimeClockUpdate& clock);

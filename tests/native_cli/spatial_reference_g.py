@@ -100,7 +100,10 @@ def player_witness(player, directory, invoke, shell_only=False, profile_shell=Fa
     # remains around the middle of the screen, outside the two text regions.
     adv = (180, 530, 1100, 640)
     nvl = (140, 20, 400, 180)
-    history = (380, 200, 520, 320)
+    # Both retained lines must be inside the stock TextLog panel. The
+    # second line's icon sits below y=320 after the ActiveText paragraph
+    # layout change; keep the oracle confined to the history body.
+    history = (380, 200, 520, 350)
     if speech_pixels:
         # Use the authored Voice cue, normal miniaudio playback and the actual
         # renderer. The device clock is not the fixed Debug gameplay clock:

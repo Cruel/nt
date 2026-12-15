@@ -7,7 +7,7 @@ export type ModelSelector = { key: string; index: number; label: string };
 export type ModelMorphOption = {
   key: string;
   label: string;
-  targets: { mesh: number; target: number }[];
+  targets: { node: number; target: number }[];
   defaultWeight: number;
 };
 
@@ -30,12 +30,14 @@ export function modelMorphOptions(
       if (target.name) names.add(target.name);
   const byName = (name: string) => {
     const targets: ModelMorphOption['targets'] = [];
-    for (const mesh of meshes) {
+    for (const node of new Set(nodes)) {
+      const mesh = model.nodes[node]?.mesh;
+      if (mesh == null) continue;
       const matches = (model.meshes?.[mesh]?.morphTargets ?? []).flatMap((target, index) =>
         target.name === name ? [index] : [],
       );
       if (matches.length > 1) return [];
-      if (matches.length === 1) targets.push({ mesh, target: matches[0]! });
+      if (matches.length === 1) targets.push({ node, target: matches[0]! });
     }
     return targets;
   };
@@ -47,7 +49,9 @@ export function modelMorphOptions(
             label,
             targets,
             defaultWeight:
-              model.meshes?.[targets[0]!.mesh]?.morphTargets[targets[0]!.target]?.defaultWeight ??
+              model.nodes[targets[0]!.node]?.morphWeights?.[targets[0]!.target] ??
+              model.meshes?.[model.nodes[targets[0]!.node]!.mesh!]?.morphTargets[targets[0]!.target]
+                ?.defaultWeight ??
               0,
           },
         ]
@@ -70,7 +74,15 @@ export function modelMorphOptions(
           : null;
     if (mesh == null || !meshes.has(mesh) || !model.meshes?.[mesh]?.morphTargets[selector.ordinal])
       return [];
-    return option(binding.bindingKey, binding.bindingKey, [{ mesh, target: selector.ordinal }]);
+    return option(
+      binding.bindingKey,
+      binding.bindingKey,
+      [...new Set(nodes)]
+        .filter((node) =>
+          'node' in selector ? node === selector.node : model.nodes[node]?.mesh === mesh,
+        )
+        .map((node) => ({ node, target: selector.ordinal })),
+    );
   });
   const keys = new Set(bindings.map((binding) => binding.bindingKey));
   return [
@@ -129,10 +141,9 @@ export function modelOccurrenceSelectors(
 ) {
   const sceneNodes = subtree(model, model.scenes[scene]?.roots ?? []);
   const sceneNodeSet = new Set(sceneNodes);
-  const sceneMeshes = new Set(sceneNodes.map((node) => model.nodes[node]!.mesh));
   const sceneClips = model.clips.flatMap((clip, i) =>
     clip.channels.some(({ node }) => sceneNodeSet.has(node)) ||
-    clip.morphChannels?.some(({ mesh }) => sceneMeshes.has(mesh))
+    clip.morphChannels?.some(({ node }) => sceneNodeSet.has(node))
       ? [i]
       : [],
   );
@@ -229,7 +240,6 @@ export function resolveModelOccurrenceEditor(
   for (const key of Object.keys(attachment.morphWeights ?? {}))
     if (!morphs.some((option) => option.key === key))
       throw new Error('Unresolved Model morph selector: ' + key);
-  const includedMeshes = new Set([...included].map((node) => model.nodes[node]!.mesh));
   const clips = selectors.clips.filter(
     ({ index }) =>
       !excluded.has(index) &&
@@ -238,7 +248,7 @@ export function resolveModelOccurrenceEditor(
       model.clips[index]!.channels.every(
         ({ node }) => included.has(node) && node !== locked && model.nodes[node]!.decomposable,
       ) &&
-      (model.clips[index]!.morphChannels ?? []).every(({ mesh }) => includedMeshes.has(mesh)),
+      (model.clips[index]!.morphChannels ?? []).every(({ node }) => included.has(node)),
   );
   const writers = new Set<string>();
   const occupiedLayers = new Set<number>();
@@ -259,7 +269,7 @@ export function resolveModelOccurrenceEditor(
       writers.add(key);
     }
     for (const channel of model.clips[index]!.morphChannels ?? []) {
-      const key = JSON.stringify(['morph', channel.mesh, channel.target]);
+      const key = JSON.stringify(['morph', channel.node, channel.target]);
       if (writers.has(key)) throw new Error('Model clips have overlapping channel writers.');
       writers.add(key);
     }

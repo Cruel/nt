@@ -191,7 +191,7 @@ TEST_CASE("Model morph layers compose sparse weights without an Ozz evaluator", 
     PreparedModel model;
     model.nodes.resize(2);
     model.nodes[0].mesh = 0;
-    model.nodes[1].mesh = 1;
+    model.nodes[1].mesh = 0;
     const std::vector<std::vector<ModelMorphTrack>> tracks{
         {{0, 0, ModelMorphInterpolation::Linear, {{0, 0}, {1, 1}}},
          {1, 0, ModelMorphInterpolation::Step, {{0, .75f}}}},
@@ -208,6 +208,12 @@ TEST_CASE("Model morph layers compose sparse weights without an Ozz evaluator", 
     REQUIRE(pose);
     CHECK(pose->at(a) == 1.0f);
     CHECK(pose->at(b) == .75f);
+    // A node mask must not admit a sibling merely because both share a mesh.
+    REQUIRE(playback.set_layer(catalog, 0, {ModelLayerMode::Override, 1, {0}}));
+    const auto masked = playback.sample_morphs(model, tracks, defaults);
+    REQUIRE(masked);
+    CHECK_FALSE(masked->contains(b));
+    REQUIRE(playback.set_layer(catalog, 0, {}));
     REQUIRE(playback.sample_clips(model, {}));
     CHECK_FALSE(playback.play(catalog, {.clip = 1}));
     REQUIRE(playback.set_morph_weight(catalog, "smile", .25));
@@ -300,6 +306,30 @@ TEST_CASE("Model crossfades are visual, sparse, bounded and interruptible", "[mo
         CHECK(playback.sample_clips(model, evaluator, true) ==
               playback.sample_clips(model, evaluator));
     }
+    ModelPlayback removal;
+    const auto entry = removal.play(catalog, {.clip = 1, .layer = 3});
+    REQUIRE(entry);
+    REQUIRE(removal.fade_out(entry.value(), 1000));
+    CHECK(removal.save_snapshot().entries.empty());
+    REQUIRE(removal.advance(.5, 0));
+    const auto fading_pose = removal.sample_clips(model, evaluator, true);
+    const auto fading_morph = removal.sample_morphs(model, tracks, defaults, true);
+    REQUIRE(fading_pose);
+    REQUIRE(fading_morph);
+    CHECK((*fading_pose)[0].position->x == Approx(5.25f));
+    CHECK(fading_morph->at(m) == Approx(.5f));
+    CHECK_FALSE((*removal.sample_clips(model, evaluator))[0].position);
+    auto stopped = removal;
+    CHECK(stopped.stop(entry.value()));
+    CHECK(stopped.crossfades().empty());
+    CHECK_FALSE(stopped.stop(entry.value()));
+    auto cleared = removal;
+    CHECK(cleared.clear_clips());
+    CHECK(cleared.crossfades().empty());
+    CHECK_FALSE(cleared.clear_clips());
+    REQUIRE(removal.advance(.5, 0));
+    CHECK(removal.crossfades().empty());
+    CHECK(removal.sample_clips(model, evaluator, true) == removal.sample_clips(model, evaluator));
 }
 
 TEST_CASE("Model playback replaces entire writers atomically and holds terminal poses",

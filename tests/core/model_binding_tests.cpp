@@ -23,6 +23,16 @@ TEST_CASE("Model morph bindings fan out across selected meshes and pin ordinals"
     CHECK(one.value().morph_targets == std::vector<ModelMorphChannel>{{1, 1}});
     CHECK_FALSE(resolve_model_morph_name(source, bindings, lash_only, "unnamed"));
     REQUIRE(resolve_model_binding(source, pinned));
+    source.nodes.push_back({"Instance", {}, 0});
+    source.scenes[0].roots.push_back(3);
+    const auto shared = resolve_model_name(source, bindings, ModelBindingKind::Morph, 0, "eyes");
+    REQUIRE(shared);
+    CHECK(shared.value().morph_targets == std::vector<ModelMorphChannel>{{0, 0}, {1, 1}, {3, 0}});
+    const ModelBinding node_only{"one", ModelMorphSelector{"", {}, 3, 1}, "first"};
+    CHECK(resolve_model_binding(source, node_only).value().morph_targets ==
+          std::vector<ModelMorphChannel>{{3, 1}});
+    source.nodes.pop_back();
+    source.scenes[0].roots.pop_back();
     source.source_revision = "second";
     CHECK(resolve_model_binding(source, pinned).error() == ModelBindingError::StaleRevision);
     std::swap(source.morph_targets[0][0], source.morph_targets[0][2]);

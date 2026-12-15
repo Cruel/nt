@@ -576,9 +576,7 @@ export function ModelAssetInspector({ assetId, data, ownerTabId, graphRevision }
                     !clip.channels.every(
                       ({ node }) => sceneNodes.has(node) && model.nodes[node]?.decomposable,
                     ) ||
-                    !(clip.morphChannels ?? []).every(({ mesh }) =>
-                      [...sceneNodes].some((node) => model.nodes[node]?.mesh === mesh),
-                    )
+                    !(clip.morphChannels ?? []).every(({ node }) => sceneNodes.has(node))
                   }
                   onClick={() => {
                     setOverrides({ layers: undefined });
@@ -604,8 +602,10 @@ export function ModelAssetInspector({ assetId, data, ownerTabId, graphRevision }
                 ))}
                 {clip.morphChannels?.map((channel, channelIndex) => (
                   <div key={'morph:' + channelIndex} className="text-muted-foreground">
-                    {model.meshes?.[channel.mesh]?.morphTargets[channel.target]?.name ||
-                      `#${channel.mesh}:${channel.target}`}{' '}
+                    {model.nodes[channel.node]?.name || `#${channel.node}`} ·{' '}
+                    {model.meshes?.[model.nodes[channel.node]?.mesh ?? -1]?.morphTargets[
+                      channel.target
+                    ]?.name || `#${channel.target}`}{' '}
                     · {channel.interpolation} ·{' '}
                     {t('modelInspector.keys', { count: channel.keyCount })}
                   </div>

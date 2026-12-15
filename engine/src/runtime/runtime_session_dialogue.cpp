@@ -433,6 +433,8 @@ RuntimeSession::advance_dialogue_reveal(const core::AdvanceDialogueRevealInput& 
             if (!built)
                 return std::move(built).error();
             built.value_if()->common.revisions = {source_revision, target_revision};
+            built.value_if()->audio_owner =
+                core::DialoguePresentationOwner{frame->frame_id, frame->dialogue};
             operation = std::move(*built.value_if());
         } else if (const auto* camera = std::get_if<core::compiled::DialogueCameraCue>(&cue)) {
             const auto operation_id =

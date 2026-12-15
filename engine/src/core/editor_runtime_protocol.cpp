@@ -3928,7 +3928,8 @@ decode_editor_room_preview_document_text(std::string_view data_text,
     Diagnostics diagnostics;
     exact_fields(document,
                  {"schema", "environment", "room", "luaAdmission", "queryState", "shaderMaterials",
-                  "world", "layouts", "ui", "composition", "cursors", "spatial"},
+                  "world", "layouts", "ui", "composition", "cursors", "spatial",
+                  "modelCharacterCatalog"},
                  diagnostics, "/");
     const auto schema = json_access::member_as<std::string>(document, "schema");
     if (!schema || *schema != "noveltea.room-preview")
@@ -3937,6 +3938,62 @@ decode_editor_room_preview_document_text(std::string_view data_text,
                                     "/schema"));
 
     TypedEditorRoomPreviewDocument result;
+    if (const auto* catalog = json_access::member(document, "modelCharacterCatalog")) {
+        const auto* characters = json_access::member(*catalog, "characters");
+        const auto* assets = json_access::member(*catalog, "assets");
+        if (!catalog->is_object() || catalog->size() != 2 || !characters ||
+            !characters->is_array() || characters->size() > limits.max_items_per_array || !assets ||
+            !assets->is_array() || assets->size() > limits.max_resources) {
+            diagnostics.push_back(error("editor_preview.invalid_character_catalog",
+                                        "Invalid focused Model Character catalog.",
+                                        "/modelCharacterCatalog"));
+        } else {
+            namespace wire = compiled::wire::detail;
+            wire::Decoder decoder("focused-model-characters");
+            if (auto values = decoder.array<compiled::wire::CharacterDefinition>(
+                    *characters, "/modelCharacterCatalog/characters",
+                    [&](const auto& value, const auto& path) {
+                        return wire::decode_character(decoder, value, path);
+                    }))
+                for (auto& value : *values) {
+                    // Only presentation selections are consumed here. Do not
+                    // link traits/properties or realize gameplay text.
+                    result.model_characters.push_back({
+                        .identity = {.id = std::move(value.identity.id),
+                                     .traits = {},
+                                     .property_assignments = {}},
+                        .display_name = {},
+                        .properties = {},
+                        .dialogue = std::move(value.dialogue),
+                        .defaults = std::move(value.defaults),
+                        .profiles = std::move(value.profiles),
+                        .expressions = std::move(value.expressions),
+                        .appearances = std::move(value.appearances),
+                        .gestures = std::move(value.gestures),
+                        .idles = std::move(value.idles),
+                        .inventories = {},
+                        .initial_world_state = std::move(value.initial_world_state),
+                    });
+                }
+            if (auto values = decoder.array<compiled::AssetResource>(
+                    *assets, "/modelCharacterCatalog/assets",
+                    [&](const auto& value, const auto& path) {
+                        return wire::decode_asset(decoder, value, path);
+                    }))
+                result.model_assets = std::move(*values);
+            decoder.duplicate_ids(result.model_characters, "/modelCharacterCatalog/characters",
+                                  [](const auto& value) { return value.identity.id; });
+            decoder.duplicate_ids(result.model_assets, "/modelCharacterCatalog/assets",
+                                  [](const auto& value) { return value.id; });
+            auto errors = decoder.take_diagnostics();
+            diagnostics.insert(diagnostics.end(), errors.begin(), errors.end());
+            for (const auto& asset : result.model_assets)
+                if (asset.kind != compiled::AssetKind::Model || !asset.model_spawn)
+                    diagnostics.push_back(error("editor_preview.invalid_character_catalog",
+                                                "Character catalog requires prepared Model assets.",
+                                                "/modelCharacterCatalog/assets"));
+        }
+    }
     if (const auto* spatial = json_access::member(document, "spatial")) {
         if (!spatial->is_object() || !spatial->contains("stages") ||
             !(*spatial)["stages"].is_array() || !spatial->contains("mounts") ||
@@ -4647,7 +4704,7 @@ decode_editor_room_preview_document_text(std::string_view data_text,
         }
         exact_fields(value,
                      {"profileId", "requestedPoseId", "resolvedPoseId", "expressionId",
-                      "appearanceId", "idleId", "layers", "idle"},
+                      "appearanceId", "idleId", "layers", "idle", "kind"},
                      diagnostics, path);
         result_value.profile_id = required_string(value, "profileId", path);
         result_value.requested_pose_id = required_string(value, "requestedPoseId", path);
@@ -4655,6 +4712,14 @@ decode_editor_room_preview_document_text(std::string_view data_text,
         result_value.expression_id = required_string(value, "expressionId", path);
         result_value.appearance_id = optional_string(value, "appearanceId", path);
         result_value.idle_id = optional_string(value, "idleId", path);
+        if (const auto kind = value.find("kind"); kind != value.end()) {
+            if (*kind != "model-3d")
+                diagnostics.push_back(error("editor_preview.invalid_enum",
+                                            "Unknown focused Character visual kind.",
+                                            std::string(path) + "/kind"));
+            else
+                result_value.model_3d = true;
+        }
         if (const auto layers = value.find("layers"); layers != value.end() && layers->is_array()) {
             for (std::size_t index = 0; index < layers->size(); ++index) {
                 const auto& layer = (*layers)[index];
@@ -4718,6 +4783,10 @@ decode_editor_room_preview_document_text(std::string_view data_text,
                 result_value.idle = std::move(typed);
             }
         }
+        if (result_value.model_3d && !result_value.layers.empty())
+            diagnostics.push_back(error("editor_preview.invalid_character_catalog",
+                                        "Model Character cannot have layered visuals.",
+                                        std::string(path) + "/layers"));
         return result_value;
     };
 
@@ -5346,6 +5415,30 @@ decode_editor_room_preview_document_text(std::string_view data_text,
                      .stage_slot_id = required_string(value, "stageSlotId", path),
                      .stage_node_path = {}});
                 auto& entry = result.world.cast.back();
+                const auto character =
+                    std::ranges::find_if(result.model_characters, [&](const auto& item) {
+                        return item.identity.id.text() == entry.character_id;
+                    });
+                if (entry.visual.model_3d || character != result.model_characters.end()) {
+                    const auto* profile = [&]() -> const compiled::CharacterPresentationProfile* {
+                        if (character == result.model_characters.end())
+                            return nullptr;
+                        const auto found =
+                            std::ranges::find_if(character->profiles, [&](const auto& item) {
+                                return item.id.text() == entry.visual.profile_id;
+                            });
+                        return found == character->profiles.end() ? nullptr : &*found;
+                    }();
+                    if (!profile || bool(profile->model) != entry.visual.model_3d ||
+                        (profile->model &&
+                         std::ranges::none_of(result.model_assets, [&](const auto& asset) {
+                             return asset.id == profile->model->asset;
+                         })))
+                        diagnostics.push_back(error("editor_preview.invalid_character_catalog",
+                                                    "Focused cast requires its matching Character "
+                                                    "Profile and prepared Model.",
+                                                    path + "/visual"));
+                }
                 if (const auto* nodes = json_access::member(value, "stageNodePath");
                     nodes && nodes->is_array() && !nodes->empty() && nodes->size() <= 128) {
                     for (const auto& node : *nodes) {

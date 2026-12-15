@@ -1,0 +1,33 @@
+id: unvoiced-cues
+label: Automatic speech fallback after voice owner retirement
+data:
+  displayName: Automatic speech fallback
+  defaultSpeaker: facial-hero
+  stageSlots:
+    - id: voice
+      initial:
+        character: facial-hero
+        profileId: mouth-voice
+        poseId: rest
+        expressionId: raised
+        position: left
+        offset: {x: 0, "y": 0}
+        scale: 1
+    - id: auto
+      initial:
+        character: facial-hero
+        profileId: mouth-auto
+        poseId: rest
+        expressionId: raised
+        position: right
+        offset: {x: 0, "y": 0}
+        scale: 1
+  entryBlockId: main
+  blocks:
+    - id: main
+      type: sequence
+      segments:
+        - id: unvoiced
+          type: line
+          speaker: facial-hero
+          text: {text: "Text only, no voice.[pause 1s lock] The automatic profile speaks again. [wait]Last words.", markup: active-text}

@@ -1,0 +1,32 @@
+id: character-3d
+label: Two semantic World3D Character occurrences
+data:
+  space: world-3d
+  nodes:
+    - id: camera
+      transform: {position: [0, 0, 10]}
+      camera: {projection: orthographic-3d, verticalSize: 9, near: 0.1, far: 100}
+    - id: upper
+      transform: {position: [0, 2, 0]}
+    - id: lower
+      transform: {position: [0, -2, 0]}
+  cast:
+    - id: upper-hero
+      node: [upper]
+      character: animated-hero
+      condition: always
+      profileId: world
+      poseId: slide
+      expressionId: neutral
+    - id: lower-hero
+      node: [lower]
+      character: animated-hero
+      condition: always
+      profileId: world
+      poseId: slide
+      expressionId: stretched
+      appearanceId: hide-right
+      idleId: idle
+  outputs:
+    - camera: {compositionInstances: [], terminal: [camera]}
+      target: {kind: viewport}

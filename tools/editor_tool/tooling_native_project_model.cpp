@@ -219,7 +219,7 @@ Json native_project_model_inspection(const fs::path& root, const Json& record)
         }
         for (const auto& track : clip.morph_tracks)
             item["morphChannels"].push_back(
-                {{"mesh", track.mesh},
+                {{"node", track.node},
                  {"target", track.target},
                  {"interpolation", track.interpolation == ModelMorphInterpolation::Step ? "step"
                                    : track.interpolation == ModelMorphInterpolation::Linear
@@ -306,7 +306,7 @@ Json native_project_model_inspection(const fs::path& root, const Json& record)
                 item["resolvedMorphTargets"] = Json::array();
                 for (const auto channel : result.value().morph_targets)
                     item["resolvedMorphTargets"].push_back(
-                        {{"mesh", channel.mesh}, {"target", channel.target}});
+                        {{"node", channel.node}, {"target", channel.target}});
             } else
                 item["resolvedIndex"] = result.value().index;
             item["resolvedScene"] = nullable(result.value().scene);

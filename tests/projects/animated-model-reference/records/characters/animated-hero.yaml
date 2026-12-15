@@ -1,0 +1,71 @@
+id: animated-hero
+label: Animated Hero
+data:
+  displayName: Animated Hero
+  defaults: {profileId: world, expressionId: neutral}
+  profiles:
+    - id: world
+      label: World
+      kind: model-3d
+      asset: animated
+      scene: Main
+      defaultPoseId: rest
+      poses:
+        - {id: rest, label: Rest}
+        - {id: slide, label: Slide, clip: Slide, loopMode: once}
+      layerMasks: {joint: [driven-joint]}
+      automaticAnimations:
+        blink: {mode: random-range, minIntervalMs: 1000, maxIntervalMs: 2000, doubleBlinkChance: 0.5, clip: Step}
+        speaking: {syncMode: text, morphWeights: {stretch: 1}, attackMs: 100, releaseMs: 150}
+    - id: blink-interval
+      label: Interval blink
+      kind: model-3d
+      asset: animated
+      scene: Main
+      defaultPoseId: rest
+      poses:
+        - {id: rest, label: Rest}
+      automaticAnimations:
+        blink: {mode: interval, intervalMs: 600, closeMs: 100, holdMs: 100, openMs: 100, morphWeights: {stretch: 0.8}}
+    - id: blink-random
+      label: Random double blink
+      kind: model-3d
+      asset: animated
+      scene: Main
+      defaultPoseId: rest
+      poses:
+        - {id: rest, label: Rest}
+      automaticAnimations:
+        blink: {mode: random-range, minIntervalMs: 500, maxIntervalMs: 900, doubleBlinkChance: 1, closeMs: 100, holdMs: 100, openMs: 100, morphWeights: {stretch: 0.8}}
+  expressions:
+    - {id: neutral, label: Neutral, profiles: []}
+    - id: stretched
+      label: Stretched
+      profiles:
+        - {profileId: world, morphWeights: {stretch: 0.5}, clip: Linear, fadeMs: 100}
+  appearances:
+    - id: hide-right
+      label: Hide right
+      profiles:
+        - {profileId: world, nodeVisibility: {Right: false}}
+  gestures:
+    - id: slide
+      label: Slide
+      profiles:
+        - profileId: world
+          clip: Slide
+          layerMask: joint
+          fadeInMs: 100
+          fadeOutMs: 100
+          cues:
+            - {kind: audio, id: impact, atMs: 500, asset: gesture, gain: 0.5}
+  idles:
+    - id: idle
+      label: Idle
+      kind: bob
+      amplitude: 0
+      periodMs: 1000
+      clock: gameplay
+      profiles:
+        - {profileId: world, clip: Slide, mode: additive, weight: 0.25}
+  inventories: []

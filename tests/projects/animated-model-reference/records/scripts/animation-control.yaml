@@ -1,0 +1,4 @@
+id: animation-control
+label: Animated Model semantic commands
+data:
+  source: {kind: project-file, path: scripts/animation-control.lua}

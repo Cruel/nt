@@ -223,6 +223,9 @@ struct CharacterGestureOperation {
     std::vector<compiled::CharacterGestureCue> cues;
     std::optional<PresentationFlowCompletion> completion;
     std::optional<ModelGesturePlayback> model = std::nullopt;
+    // The initiating runtime scope owns disposable audio cues, independently
+    // of the Stage mount that happens to contain the Actor.
+    std::optional<PresentationOwner> audio_owner = std::nullopt;
     bool operator==(const CharacterGestureOperation&) const = default;
 };
 
@@ -312,6 +315,7 @@ struct SpriteTrackPlayback {
     std::optional<CharacterAnimationClipId> clip;
     std::vector<compiled::CharacterGestureCue> cues;
     std::optional<ModelGesturePlayback> model = std::nullopt;
+    std::optional<PresentationOwner> audio_owner = std::nullopt;
     bool operator==(const SpriteTrackPlayback&) const = default;
 };
 struct RasterMotionPlayback {

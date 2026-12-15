@@ -1259,15 +1259,12 @@ void prepare_clips(const cgltf_data& data, ModelPreparation& output)
         for (const auto root : output.model.scenes[scene].roots)
             root_scenes[root].push_back(scene);
     std::size_t remaining_root_memberships = max_clip_root_memberships;
-    std::map<std::uint32_t, std::vector<std::uint32_t>> mesh_roots;
     std::vector<std::uint32_t> node_roots(data.nodes_count);
     for (std::uint32_t n = 0; n < data.nodes_count; ++n) {
         auto* root = &data.nodes[n];
         while (root->parent)
             root = root->parent;
         node_roots[n] = index_of(data.nodes, root);
-        if (output.model.nodes[n].mesh)
-            mesh_roots[*output.model.nodes[n].mesh].push_back(node_roots[n]);
     }
     // Shared/sparse accessors can amplify a small input many times. Bound the
     // expanded host keyframe storage independently of the encoded source size.
@@ -1281,7 +1278,6 @@ void prepare_clips(const cgltf_data& data, ModelPreparation& output)
         std::map<ModelMorphChannel, ModelMorphTrack> morph_tracks;
         std::set<std::uint32_t> written_roots;
         std::set<std::uint32_t> morph_nodes;
-        std::set<std::uint32_t> marked_meshes;
         const auto mark_root = [&](std::uint32_t root_index) {
             if (written_roots.insert(root_index).second) {
                 if (const auto found = root_scenes.find(root_index); found != root_scenes.end()) {
@@ -1375,13 +1371,10 @@ void prepare_clips(const cgltf_data& data, ModelPreparation& output)
                     "Model clip keyframe times must be nonnegative and strictly increasing.");
             clip.duration = std::max(clip.duration, prepared.times.back());
             if (morph) {
-                const auto mesh = *output.model.nodes[prepared.node].mesh;
-                if (marked_meshes.insert(mesh).second)
-                    for (const auto root_index : mesh_roots.at(mesh))
-                        mark_root(root_index);
+                mark_root(node_roots[prepared.node]);
                 for (std::uint32_t target = 0; target < components; ++target) {
                     ModelMorphTrack track{
-                        mesh,
+                        prepared.node,
                         target,
                         static_cast<ModelMorphInterpolation>(prepared.interpolation),
                         {}};
@@ -1395,10 +1388,8 @@ void prepare_clips(const cgltf_data& data, ModelPreparation& output)
                         }
                         track.keys.push_back(key);
                     }
-                    const auto [existing, inserted] =
-                        morph_tracks.try_emplace({mesh, target}, track);
-                    require(inserted || existing->second == track,
-                            "Model clip has conflicting channels for a shared morph mesh.");
+                    morph_tracks.emplace(ModelMorphChannel{prepared.node, target},
+                                         std::move(track));
                 }
             } else {
                 mark_root(node_roots[prepared.node]);
@@ -1698,8 +1689,8 @@ core::DiagnosticResult<core::PreparedModelStaticOccurrence> lower_static_model_o
                                                       : std::nullopt,
                                          .stage_owned_root = occurrence.locked_root.has_value()};
     if (!prepared_model_morph_defaults(model.model, result))
-        return Output::failure({"model.morph_defaults_conflict",
-                                "Selected nodes sharing a mesh have conflicting morph defaults."});
+        return Output::failure(
+            {"model.morph_defaults_invalid", "Selected Model nodes have invalid morph defaults."});
     for (std::size_t i = 0; i < overrides.size(); ++i) {
         const auto& authored = overrides[i];
         const auto node = occurrence.node_overrides[i];

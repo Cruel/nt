@@ -7682,7 +7682,7 @@ TEST_CASE("Stage Controller Model queries and commits preserve callback and dura
         auto& prop = document["stages"].back()["nodes"].front();
         auto& catalog = prop["model"]["playbackCatalog"];
         catalog["morphChannels"] =
-            nlohmann::json::array({{{"mesh", 0}, {"target", 0}}, {{"mesh", 1}, {"target", 0}}});
+            nlohmann::json::array({{{"node", 0}, {"target", 0}}, {{"node", 0}, {"target", 1}}});
         catalog["morphKeys"]["smile"] = catalog["morphChannels"];
         prop["controller"] = {{"script", {{"kind", "script"}, {"id", "controller"}}}};
         document["resources"]["scripts"].push_back(
@@ -7723,7 +7723,7 @@ TEST_CASE("Stage Controller Model queries and commits preserve callback and dura
                                       pose[0].position = Vec3{6 + time, 0, 0};
                                       return std::optional{pose};
                                   }});
-        input->morph_defaults = {{{0, 0}, .25f}, {{1, 0}, .125f}};
+        input->morph_defaults = {{{0, 0}, .25f}, {{0, 1}, .125f}};
         samples.model_pose_inputs[target->occurrence] = std::move(input);
     }
     auto& gateway = fixture.session->gateway();
@@ -7785,7 +7785,7 @@ TEST_CASE("Stage Controller Model queries and commits preserve callback and dura
     CHECK(invoked.value().batch->commands.size() == 5);
     CHECK_FALSE(context->model_pose(left->occurrence, 0)); // Outside callback.
     CHECK(context->samples().at(left->occurrence).model_clip_morphs ==
-          core::ModelMorphPose{{{0, 0}, .5f}, {{1, 0}, .5f}});
+          core::ModelMorphPose{{{0, 0}, .5f}, {{0, 1}, .5f}});
     const auto before = fixture.session->presentation_state().model_playback_state();
     CHECK(before.at(left->key).overrides().empty());
     CHECK(before.at(left->key).morph_weights().empty());
@@ -8553,7 +8553,7 @@ TEST_CASE("runtime Lua Model playback commands share ordered durable arbitration
         add_model_playback_stage(document);
         auto& catalog = document["stages"].back()["nodes"][0]["model"]["playbackCatalog"];
         const auto targets =
-            nlohmann::json::array({{{"mesh", 0}, {"target", 0}}, {{"mesh", 1}, {"target", 0}}});
+            nlohmann::json::array({{{"node", 0}, {"target", 0}}, {{"node", 0}, {"target", 1}}});
         catalog["morphChannels"] = targets;
         catalog["morphKeys"] = {{"smile", targets}};
         document["sessionStages"] = model_playback_mounts();
@@ -8719,7 +8719,7 @@ TEST_CASE(
         prop["transform"] = {{"position", {0, 0, -6}}};
         prop["model"]["playbackCatalog"]["nodeParents"] = {nullptr};
         const auto targets =
-            nlohmann::json::array({{{"mesh", 0}, {"target", 0}}, {{"mesh", 1}, {"target", 0}}});
+            nlohmann::json::array({{{"node", 0}, {"target", 0}}, {{"node", 0}, {"target", 1}}});
         prop["model"]["playbackCatalog"]["morphChannels"] = targets;
         prop["model"]["playbackCatalog"]["morphKeys"]["smile"] = targets;
         prop["model"]["morphWeights"]["smile"] = .25;
@@ -8794,7 +8794,7 @@ TEST_CASE(
             UNSCOPED_INFO(diagnostic.code + ": " + diagnostic.message);
         REQUIRE(result.diagnostics.empty());
     };
-    const core::ModelMorphPose defaults{{{0, 0}, 0}, {{1, 0}, 0}};
+    const core::ModelMorphPose defaults{{{0, 0}, 0}, {{0, 1}, 0}};
     bind_test_model_pose_source(fixture.presentation, defaults);
     const auto hit_geometry = [](const FakePresentationRuntime& port) {
         REQUIRE_FALSE(port.reconciled_snapshots.empty());

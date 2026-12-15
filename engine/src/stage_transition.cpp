@@ -1064,11 +1064,10 @@ core::Result<void, core::Diagnostics> StageTransitionBackend::realize_with_admis
                 }
             }
             if (found)
-                return SpriteTrackEffect{*selected,
-                                         value.clip ? value.clip->text() : std::string{},
-                                         value.cues,
-                                         {},
-                                         value.model};
+                return SpriteTrackEffect{
+                    *selected,   value.clip ? value.clip->text() : std::string{},
+                    value.cues,  {},
+                    value.model, value.audio_owner};
             return std::nullopt;
         } else if constexpr (std::is_same_v<T, core::RasterMotionPlayback>) {
             const auto* selected = std::get_if<core::StageNodeOperationTarget>(&domain);
@@ -1479,7 +1478,7 @@ void StageTransitionBackend::emit_cues(Active& active, std::uint64_t elapsed_ms)
         if (at > elapsed_ms || std::ranges::find(gesture->emitted, id) != gesture->emitted.end())
             continue;
         gesture->emitted.push_back(id);
-        m_gesture_cues.push_back({active.metadata.operation, id, cue});
+        m_gesture_cues.push_back({active.metadata.operation, id, cue, gesture->audio_owner});
     }
 }
 void StageTransitionBackend::update_whole_stage()

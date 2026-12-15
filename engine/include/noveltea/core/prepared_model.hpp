@@ -54,7 +54,7 @@ struct PreparedModelBounds {
 };
 
 struct ModelMorphChannel {
-    std::uint32_t mesh;
+    std::uint32_t node;
     std::uint32_t target;
     auto operator<=>(const ModelMorphChannel&) const = default;
 };
@@ -73,7 +73,7 @@ struct ModelMorphKeyframe {
     bool operator==(const ModelMorphKeyframe&) const = default;
 };
 struct ModelMorphTrack {
-    std::uint32_t mesh;
+    std::uint32_t node;
     std::uint32_t target;
     ModelMorphInterpolation interpolation;
     std::vector<ModelMorphKeyframe> keys;
@@ -123,6 +123,15 @@ struct PreparedModelPrimitive {
     std::vector<std::vector<PreparedModelMorphDelta>> morph_deltas = {};
     bool operator==(const PreparedModelPrimitive&) const = default;
 };
+
+// Computed once from immutable geometry during Model Asset admission.
+struct PreparedModelPrimitiveBounds {
+    PreparedModelBounds rest;
+    std::vector<std::optional<PreparedModelBounds>> morph_deltas;
+};
+
+[[nodiscard]] std::optional<PreparedModelPrimitiveBounds>
+prepared_model_primitive_bounds(const PreparedModelPrimitive& primitive);
 
 struct PreparedModelMesh {
     std::vector<PreparedModelPrimitive> primitives;

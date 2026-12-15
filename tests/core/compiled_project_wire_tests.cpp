@@ -895,9 +895,9 @@ TEST_CASE(
             "structureHash":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
             "clipKeys":{"Idle":0},"nodeKeys":{"Root":0},
             "playbackCatalog":{"nodeCount":1,"writableNodes":[0],"nodeParents":[null],
-              "morphChannels":[{"mesh":0,"target":0}],
-              "morphKeys":{"Smile":[{"mesh":0,"target":0}]},
-              "clips":[{"duration":1,"channels":[],"morphChannels":[{"mesh":0,"target":0}]}]
+              "morphChannels":[{"node":0,"target":0}],
+              "morphKeys":{"Smile":[{"node":0,"target":0}]},
+              "clips":[{"duration":1,"channels":[],"morphChannels":[{"node":0,"target":0}]}]
             }
           }
         }]
@@ -1027,8 +1027,8 @@ TEST_CASE("Compiled Model attachments validate references and declare only reach
               "activeNodeCount":2,"ozzClipCount":0,
               "structureHash":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
               "playbackCatalog":{"nodeCount":2,"writableNodes":[0,1],"nodeParents":[null,null],
-                "morphChannels":[{"mesh":0,"target":0},{"mesh":1,"target":0}],
-                "morphKeys":{"blink":[{"mesh":0,"target":0},{"mesh":1,"target":0}]},
+                "morphChannels":[{"node":0,"target":0},{"node":1,"target":0}],
+                "morphKeys":{"blink":[{"node":0,"target":0},{"node":1,"target":0}]},
                 "clips":[]}},
             "nodeMaterials":[{"node":0,"slots":[],"mesh":0},{"node":1,"slots":[],"mesh":1}],
             "rootKeys":{"head":0,"lashes":1},"textureKeys":{},"unlitMaterials":[]
@@ -1041,7 +1041,7 @@ TEST_CASE("Compiled Model attachments validate references and declare only reach
         nodes[1]["mesh"] = 262144;
         CHECK_FALSE(decode_compiled_project(document));
         nodes[1]["mesh"] = 0;
-        CHECK_FALSE(decode_compiled_project(document));
+        CHECK(decode_compiled_project(document));
     }
     SECTION("Morph-only clip requires Model but not Ozz")
     {
@@ -1049,10 +1049,10 @@ TEST_CASE("Compiled Model attachments validate references and declare only reach
         attachment["ozzClipCount"] = 1;
         attachment["playbackCatalog"] = nlohmann::json::parse(R"({
           "nodeCount":4,"writableNodes":[3],
-          "morphChannels":[{"mesh":0,"target":0}],
-          "morphKeys":{"blink":[{"mesh":0,"target":0}]},
+          "morphChannels":[{"node":3,"target":0}],
+          "morphKeys":{"blink":[{"node":3,"target":0}]},
           "clips":[{"duration":1,"channels":[],
-                    "morphChannels":[{"mesh":0,"target":0}]}]
+                    "morphChannels":[{"node":3,"target":0}]}]
         })");
         auto morph = decode_compiled_project(document);
         REQUIRE(morph);

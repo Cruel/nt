@@ -1678,13 +1678,13 @@ Result<void, Diagnostics> validate_stage_node(const StageNode& node,
                             return fail<void>("model.selection_invalid",
                                               "Invalid Model playback catalog channel.");
                     for (const auto channel : clip.morph_channels)
-                        if (channel.mesh >= model_limits::vertices ||
+                        if (channel.node >= catalog.writable.size() ||
                             channel.target >= model_limits::morph_targets)
                             return fail<void>("model.selection_invalid",
                                               "Invalid Model playback morph channel.");
                 }
                 for (const auto channel : catalog.morph_channels)
-                    if (channel.mesh >= model_limits::vertices ||
+                    if (channel.node >= catalog.writable.size() ||
                         channel.target >= model_limits::morph_targets)
                         return fail<void>("model.selection_invalid", "Invalid Model morph target.");
                 for (const auto& [key, targets] : catalog.morph_keys)
@@ -2864,7 +2864,6 @@ Result<Model, Diagnostics> select_spawn_model(const ModelSpawnCatalog& catalog,
         return fail<Model>("model.selection_invalid", "Empty Model root selection.");
     std::set<std::uint32_t> included;
     std::set<std::uint32_t> materials;
-    std::set<std::uint32_t> meshes;
     auto pending = selected_roots;
     while (!pending.empty()) {
         const auto node = pending.back();
@@ -2874,8 +2873,6 @@ Result<Model, Diagnostics> select_spawn_model(const ModelSpawnCatalog& catalog,
             !included.insert(node).second)
             return fail<Model>("model.selection_invalid", "Invalid or overlapping Model roots.");
         materials.insert(slots->second.begin(), slots->second.end());
-        if (const auto mesh = source.node_meshes.find(node); mesh != source.node_meshes.end())
-            meshes.insert(mesh->second);
         for (std::uint32_t i = 0; i < parents.size(); ++i)
             if (parents[i] == node)
                 pending.push_back(i);
@@ -2891,7 +2888,7 @@ Result<Model, Diagnostics> select_spawn_model(const ModelSpawnCatalog& catalog,
     std::erase_if(result.node_keys,
                   [&](const auto& entry) { return !included.contains(entry.second); });
     std::erase_if(playback.morph_channels,
-                  [&](const auto& channel) { return !meshes.contains(channel.mesh); });
+                  [&](const auto& channel) { return !included.contains(channel.node); });
     for (auto it = playback.morph_keys.begin(); it != playback.morph_keys.end();) {
         std::erase_if(it->second, [&](const auto& channel) {
             return !playback.morph_channels.contains(channel);
@@ -3809,8 +3806,29 @@ evaluate_world_output(const MountedStage& stage, const StageOutputSnapshot& outp
                         }
                     }
                     for (const auto& [channel, weight] : visual_morphs)
-                        if (channel.mesh == part.mesh)
+                        if (channel.node == part.node)
                             part.morph_weights.insert_or_assign(channel.target, weight);
+                    if (prepared_model && !part.skin_matrices) {
+                        // Primitive bounds remain mesh-local until draw.world is applied.
+                        // Use the immutable per-primitive envelope, not a shared mesh center.
+                        for (const auto& [target, weight] : part.morph_weights) {
+                            const auto& targets = prepared_model->meshes[part.mesh].morph_targets;
+                            if (target >= targets.size())
+                                return fail<WorldStageOutputFrame>("model.pose_invalid",
+                                                                   "Invalid Model morph target.");
+                            const auto& delta = part.primitive_bounds
+                                                    ? part.primitive_bounds->morph_deltas[target]
+                                                    : targets[target].position_deltas;
+                            if (!delta || weight == 0)
+                                continue;
+                            for (std::size_t axis = 0; axis < 3; ++axis) {
+                                const auto a = delta->min[axis] * weight;
+                                const auto b = delta->max[axis] * weight;
+                                part.bounds.min[axis] += std::min(a, b);
+                                part.bounds.max[axis] += std::max(a, b);
+                            }
+                        }
+                    }
                     const auto& a = part.bounds.min;
                     const auto& b = part.bounds.max;
                     const auto matrix = multiply(*world, part.local);

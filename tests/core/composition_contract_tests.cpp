@@ -230,7 +230,7 @@ TEST_CASE("Composition morph bindings resolve logical multi-mesh keys per occurr
     SpatialDefinitions definitions;
     const auto component = id<CompositionId>("face");
     Model model{id<AssetId>("face"), {.scene = 0}, {}, {}};
-    model.playback_catalog = ModelPlaybackCatalog{{}, {}, {true}};
+    model.playback_catalog = ModelPlaybackCatalog{{}, {}, {true, true}};
     model.playback_catalog->morph_channels = {{0, 0}, {1, 0}};
     model.playback_catalog->morph_keys = {{"smile", {{0, 0}, {1, 0}}}};
     StageNode leaf{.id = id<StageNodeId>("model")};

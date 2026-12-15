@@ -1,0 +1,24 @@
+id: facial-cues
+label: Facial speech clip witness
+data:
+  displayName: Facial speech clip witness
+  defaultSpeaker: facial-hero
+  stageSlots:
+    - id: face
+      initial:
+        character: facial-hero
+        profileId: mouth-clip
+        poseId: rest
+        expressionId: raised
+        position: center
+        offset: {x: 0, "y": 0}
+        scale: 1
+  entryBlockId: main
+  blocks:
+    - id: main
+      type: sequence
+      segments:
+        - id: speech
+          type: line
+          speaker: facial-hero
+          text: {text: "Animating the mouth[pause 1s lock] after a deliberate pause. [wait]The last words.", markup: active-text}

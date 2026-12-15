@@ -1,0 +1,10 @@
+id: morph-pair
+label: Logical two-mesh morph binding
+data:
+  inputs:
+    stretch: {type: number, default: 0}
+  nodes:
+    - id: pair
+      model: {asset: animated, scene: Main}
+      bindings:
+        model.morphWeight.stretch: stretch

@@ -223,6 +223,14 @@ struct RoomPresentationVisualCatalog {
     std::vector<HotspotVisual> hotspots;
 };
 
+// Resolve a Model Character using already admitted presentation resources,
+// without a gameplay Project or script authority.
+[[nodiscard]] Result<PresentationActorModel, Diagnostics> resolve_focused_character_model(
+    const compiled::AssetResource& asset, const compiled::CharacterDefinition& character,
+    const compiled::CharacterPresentationProfile& profile, const CharacterPoseId& pose,
+    const CharacterExpressionId& expression, const std::optional<CharacterAppearanceId>& appearance,
+    const std::optional<compiled::CharacterIdle>& idle);
+
 [[nodiscard]] RoomPresentationVisualCatalog
 build_room_presentation_visual_catalog(const runtime::RuntimeWorld& world,
                                        const RoomPresentationResolution& resolution);

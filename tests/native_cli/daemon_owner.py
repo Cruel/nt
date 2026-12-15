@@ -198,10 +198,18 @@ with tempfile.TemporaryDirectory(prefix='nt-549-') as temporary:
         # A positional record ID named 'validate' must not be mistaken for the
         # validation command or poison its exact-result retention key.
         project_command('entity', 'create', 'rooms', 'validate')
+        # The earlier explicit invalid-source validation may have retained an
+        # exact result for a previous revision. Retention is not admission:
+        # prove that inspection neither publishes nor consumes such a result.
+        before_inspection = daemon_status()
         assert project_command('entity', 'inspect', 'rooms', 'validate')['id'] == 'validate'
-        assert daemon_status()['exactValidationResults'] == 0
+        after_inspection = daemon_status()
+        assert after_inspection['exactValidationResults'] == before_inspection['exactValidationResults']
+        assert (after_inspection['engineeringCounters']['exactResultHits'] ==
+                before_inspection['engineeringCounters']['exactResultHits'])
         baseline = project_command(*room_args, local=True)
-        assert human_validation() == human_validation(local=True)
+        current_validation = human_validation()
+        assert current_validation[0] == 0 and current_validation == human_validation(local=True)
         retained = daemon_status()
         assert retained['exactValidationResults'] >= 1, retained
         previous_hits = retained['engineeringCounters']['exactResultHits']

@@ -1,0 +1,7 @@
+id: custom
+label: Custom skinned Engine3D
+data:
+  base: {kind: preset, preset: engine-3d-unlit}
+  shader:
+    vertex: {kind: project, path: shaders/skinned.vs.sc}
+    fragment: {kind: project, path: shaders/custom.fs.sc}

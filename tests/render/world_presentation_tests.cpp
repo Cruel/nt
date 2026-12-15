@@ -169,6 +169,12 @@ public:
         if (!model)
             return Result<PreparedStageModel, Diagnostics>::failure(
                 {{"model.test_missing", "Model lease unavailable"}});
+        for (std::size_t mesh = 0; mesh < model->model.meshes.size(); ++mesh) {
+            auto& buffers = model->buffers[mesh];
+            const auto& primitives = model->model.meshes[mesh].primitives;
+            for (std::size_t j = 0; j < primitives.size(); ++j)
+                buffers[j].bounds = prepared_model_primitive_bounds(primitives[j]);
+        }
         auto control = shared_model
                            ? shared_model
                            : std::make_shared<TestLeaseControl<assets::ModelAsset>>(*model);
@@ -1402,6 +1408,7 @@ TEST_CASE("Focused Model auditions crossfade across publications and scrub witho
                           {{0, 0, ModelMorphInterpolation::Linear, {{0, 1}, {1, 1}}}}};
     asset.mesh_bounds = prepared_model_geometry_bounds(asset.model);
     asset.buffers = {{{10, 12}}};
+    asset.buffers[0][0].bounds = prepared_model_primitive_bounds(primitive);
     resources.shared_model = std::make_shared<TestLeaseControl<assets::ModelAsset>>(asset);
     Model model{id<AssetId>("hero"), {0, std::nullopt, false, {}}, {}, {}};
     model.active_node_count = 1;
@@ -1471,6 +1478,119 @@ TEST_CASE("Focused Model auditions crossfade across publications and scrub witho
     CHECK(weight() == Catch::Approx(1));
     REQUIRE(backend.set_focused_preview_sample_time(0));
     CHECK(weight() == Catch::Approx(1));
+}
+
+TEST_CASE("Model Character clip removal fades across runtime publications",
+          "[character][stage-backend]")
+{
+    using namespace std::chrono_literals;
+    FakeWorldResources resources;
+    auto& asset = resources.model.emplace();
+    asset.path = "project:/assets/.prepared-models/hero/model.ntpm";
+    asset.model.scenes.push_back({"Scene", {0}});
+    asset.model.nodes.push_back({"Face", identity_matrix, 0, {}, Transform{}});
+    PreparedModelPrimitive primitive{.material = std::nullopt};
+    primitive.vertices = {{{-1, -1, 0}}, {{1, -1, 0}}, {{0, 1, 0}}};
+    primitive.indices = {0, 1, 2};
+    primitive.morph_deltas = {{{2, {0, .5f, 0}}}};
+    asset.model.meshes.push_back({{primitive}, {{"mouth", .2f}}});
+    asset.model.clips = {{std::byte{0}}};
+    asset.morph_tracks = {{{0, 0, ModelMorphInterpolation::Linear, {{0, 1}, {1, 1}}}}};
+    asset.mesh_bounds = prepared_model_geometry_bounds(asset.model);
+    asset.buffers = {{{10, 12}}};
+    asset.buffers[0][0].bounds = prepared_model_primitive_bounds(primitive);
+    resources.shared_model = std::make_shared<TestLeaseControl<assets::ModelAsset>>(asset);
+    Model model{id<AssetId>("hero"), {0, std::nullopt, false, {}}, {}, {}};
+    model.active_node_count = 1;
+    model.ozz_clip_count = 1;
+    model.playback_catalog = ModelPlaybackCatalog{{{1, {}, {{0, 0}}}}, {}, {true}};
+    model.playback_catalog->morph_channels = {{0, 0}};
+    model.character = CharacterModelPresentation{id<CharacterId>("hero"),
+                                                 id<CharacterPresentationProfileId>("world")};
+    std::uint8_t layer = 1;
+    float base = .2f;
+    SECTION("Pose clip") { model.character->pose_fade_ms = 200; }
+    SECTION("Expression clip")
+    {
+        layer = 3;
+        model.character->expression_fade_ms = 200;
+        base = .4f;
+        model.character->pose.morphs = {{{0, 0}, base}};
+    }
+    StageNode camera{.id = id<StageNodeId>("camera")};
+    camera.attachments.emplace_back(Camera{Perspective3D{60, 1, 20}});
+    StageNode face{.id = id<StageNodeId>("face")};
+    face.transform.position = {0, 0, -4};
+    const auto stage = id<StageId>("world");
+    const PresentationOwner owner = SessionPresentationOwner{PresentationSessionId::from_number(1)};
+    StageOccurrences occurrences;
+    StagePresentationBackend backend(resources, {}, [](Rect) {
+        return Result<RenderSurfaceLease, Diagnostics>::success(
+            std::make_shared<RetainedRenderSurface>(RetainedRenderSurface{{1, 1}, {100, 100}}));
+    });
+    const auto publish = [&](bool animated, std::uint64_t revision) {
+        model.character->clips.clear();
+        if (animated)
+            model.character->clips.push_back(
+                {.clip = 0, .loop = MotionTrackLoop::Loop, .layer = layer});
+        face.attachments = {model};
+        SpatialDefinitions definitions;
+        definitions.stages.emplace(stage, Stage{stage,
+                                                StageSpace::World3D,
+                                                {camera, face},
+                                                {{{{}, {camera.id}}, ViewportOutput{}}}});
+        REQUIRE(
+            occurrences.recompose(definitions, {{{owner, id<StageMountSlotId>("world")}, stage}}));
+        REQUIRE(backend.reconcile(std::make_shared<const StageSnapshot>(occurrences.snapshot()),
+                                  PresentationSnapshotRevision::from_number(revision), {100, 100}));
+    };
+    const auto weight = [&]() {
+        const auto& command =
+            std::get<WorldMeshBatch>(backend.frame()->outputs.front().world->pass.content)
+                .commands.front();
+        REQUIRE(command.model);
+        return command.model->morph_weights.at(0);
+    };
+    const auto tick = [&](auto time) {
+        backend.realize(
+            RuntimeClockUpdate{.unscaled_presentation_time = time, .gameplay_time = time});
+    };
+    publish(true, 1);
+    tick(100ms);
+    CHECK(weight() == Catch::Approx(1));
+    publish(false, 2);
+    CHECK(weight() == Catch::Approx(1));
+    tick(200ms);
+    const auto halfway = std::lerp(base, 1.f, .5f);
+    CHECK(weight() == Catch::Approx(halfway));
+    // A new clip interrupts a fade with no remaining durable writer. Its
+    // outgoing snapshot must preserve the lower static Pose channels.
+    publish(true, 3);
+    CHECK(weight() == Catch::Approx(halfway));
+    tick(300ms);
+    const auto interrupted = std::lerp(halfway, 1.f, .5f);
+    CHECK(weight() == Catch::Approx(interrupted));
+    publish(false, 4);
+    CHECK(weight() == Catch::Approx(interrupted));
+    tick(400ms);
+    CHECK(weight() == Catch::Approx(std::lerp(base, interrupted, .5f)));
+    tick(500ms);
+    CHECK(weight() == Catch::Approx(base));
+    if (layer == 3) {
+        model.character->expression.morphs = {{{0, 0}, .8f}};
+        publish(false, 5);
+        CHECK(weight() == Catch::Approx(base));
+        tick(600ms);
+        CHECK(weight() == Catch::Approx(.6));
+        model.character->expression.morphs = {{{0, 0}, 1.f}};
+        publish(false, 6);
+        CHECK(weight() == Catch::Approx(.6));
+        tick(700ms);
+        CHECK(weight() == Catch::Approx(.8));
+        tick(800ms);
+        CHECK(weight() == Catch::Approx(1));
+    }
+    CHECK(backend.frame()->snapshot->model_playback.empty());
 }
 
 TEST_CASE("Model Character Gesture is finite, faded, cue-crossed and never persisted",

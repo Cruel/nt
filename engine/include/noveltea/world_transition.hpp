@@ -51,6 +51,7 @@ struct CharacterGestureCueCrossing {
     core::PresentationOperationRef operation;
     core::CharacterGestureCueId cue;
     core::compiled::CharacterGestureCue payload;
+    std::optional<core::PresentationOwner> audio_owner = std::nullopt;
     bool operator==(const CharacterGestureCueCrossing&) const = default;
 };
 

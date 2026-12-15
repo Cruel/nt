@@ -255,6 +255,7 @@ struct ModelAssetRequest {
 struct ModelPrimitiveBuffers {
     std::uint16_t vertices = invalid_typed_asset_handle;
     std::uint16_t indices = invalid_typed_asset_handle;
+    std::optional<core::PreparedModelPrimitiveBounds> bounds = std::nullopt;
 };
 
 // Shared immutable geometry, indexed identically to the prepared catalogue.

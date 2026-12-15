@@ -130,7 +130,7 @@ describe('template compatibility', () => {
                 asset: 'face',
                 ozzClipCount: 1,
                 playbackCatalog: {
-                  clips: [{ channels: [], morphChannels: [{ mesh: 0, target: 0 }] }],
+                  clips: [{ channels: [], morphChannels: [{ node: 0, target: 0 }] }],
                 },
               },
             },

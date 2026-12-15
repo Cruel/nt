@@ -121,10 +121,10 @@ describe('Model Asset Inspector', () => {
           name: 'Smile',
           durationSeconds: 1,
           channels: [],
-          morphChannels: [{ mesh: 0, target: 0, interpolation: 'linear', keyCount: 2 }],
+          morphChannels: [{ node: 0, target: 0, interpolation: 'linear', keyCount: 2 }],
         },
       ],
-      bindings: [{ bindingKey: 'smile', resolvedMorphTargets: [{ mesh: 0, target: 0 }] }],
+      bindings: [{ bindingKey: 'smile', resolvedMorphTargets: [{ node: 0, target: 0 }] }],
     };
     Object.defineProperty(window.noveltea, 'nativeProjectInspectModelAsset', {
       configurable: true,
