@@ -1,4 +1,5 @@
 #include "bind_stage_controller.hpp"
+#include "model_humanoid_options.hpp"
 
 #include "noveltea/core/feature_contract_graph.hpp"
 #include "noveltea/core/message_realization.hpp"
@@ -403,6 +404,16 @@ template<bool Durable> int model_clip_command(lua_State* state)
                 action = Action::SetMorphWeight;
             else if (value == "clear-morph-weight")
                 action = Action::ClearMorphWeight;
+            else if (value == "set-gaze")
+                action = Action::SetGaze;
+            else if (value == "clear-gaze")
+                action = Action::ClearGaze;
+            else if (value == "set-ik")
+                action = Action::SetIk;
+            else if (value == "clear-ik")
+                action = Action::ClearIk;
+            else if (value == "set-expression")
+                action = Action::SetExpression;
             else
                 valid = false;
         } else if (key == "clip" || key == "node") {
@@ -416,6 +427,33 @@ template<bool Durable> int model_clip_command(lua_State* state)
                 selector = static_cast<std::uint32_t>(lua_tointeger(state, -1));
             else
                 valid = false;
+        } else if (key == "gaze") {
+            command.gaze = detail::humanoid_options::gaze(state, -1, !Durable);
+            valid = command.gaze.has_value();
+        } else if (key == "ik") {
+            command.ik = detail::humanoid_options::ik_list(state, -1);
+            valid = command.ik.has_value();
+        } else if (key == "expression") {
+            if (value && !value->empty())
+                command.expression = std::string(*value);
+            else
+                valid = false;
+        } else if (key == "expression_weight") {
+            const auto weight = detail::humanoid_options::number(state, -1);
+            if (weight && *weight >= 0 && *weight <= 1)
+                command.expression_weight = *weight;
+            else
+                valid = false;
+        } else if (key == "clip_asset") {
+            if (!value)
+                valid = false;
+            else {
+                auto id = core::AssetId::create(std::string(*value));
+                if (!id)
+                    valid = false;
+                else
+                    command.clip_asset = std::move(id).value();
+            }
         } else if (key == "fade_ms") {
             const auto duration = lua_tointeger(state, -1);
             if (!lua_isinteger(state, -1) || duration < 0 || duration > 10000)
@@ -528,6 +566,23 @@ template<bool Durable> int model_clip_command(lua_State* state)
                 : handle->context->disposable_model_command(handle->id, std::move(command));
     if (!accepted)
         return rejected(state, "model.controller_commit_denied");
+    lua_pushboolean(state, true);
+    return 1;
+}
+
+int set_model_wind(lua_State* state)
+{
+    const auto* handle = node_handle(state);
+    if (!handle || lua_gettop(state) != 2)
+        return rejected(state, "model.invalid_wind");
+    std::optional<Vec3> wind;
+    if (!lua_isnil(state, 2)) {
+        wind = detail::humanoid_options::vector(state, 2);
+        if (!wind)
+            return rejected(state, "model.invalid_wind");
+    }
+    if (!handle->context->set_model_wind(handle->id, wind))
+        return rejected(state, "model.invalid_wind");
     lua_pushboolean(state, true);
     return 1;
 }
@@ -1949,6 +2004,18 @@ void merge_controller_samples(ControllerSamples& target, const ControllerSamples
         // so aliases and overlapping multi-mesh bindings arbitrate per target.
         for (const auto& [channel, weight] : value.model_clip_morphs)
             destination.model_clip_morphs.insert_or_assign(channel, weight);
+        for (const auto& [name, weight] : value.model_humanoid.expressions)
+            destination.model_humanoid.expressions.insert_or_assign(name, weight);
+        if (value.model_humanoid.look_at)
+            destination.model_humanoid.look_at = value.model_humanoid.look_at;
+        if (value.model_gaze)
+            destination.model_gaze = value.model_gaze;
+        if (value.model_pointer_gaze)
+            destination.model_pointer_gaze = value.model_pointer_gaze;
+        if (!value.model_ik.empty())
+            destination.model_ik = value.model_ik;
+        if (value.model_wind)
+            destination.model_wind = value.model_wind;
         destination.model_activity_local |= value.model_activity_local;
         if (value.visible)
             destination.visible = value.visible;
@@ -2619,8 +2686,25 @@ std::optional<core::PreparedModelStaticPose> StageControllerContext::evaluate_mo
             std::ranges::find(evaluated.value(), id, &core::EvaluatedStageNode::occurrence);
         if (target == evaluated.value().end())
             return std::nullopt;
+        const auto settled = core::evaluate_stage(stage, snapshot.desired, samples.motion_replace,
+                                                  samples.finite, samples.motion_additive, {});
+        if (!settled)
+            return std::nullopt;
+        std::optional<core::StageOccurrenceId> camera;
+        for (const auto& output : snapshot.outputs)
+            if (output.stage == stage.key &&
+                std::holds_alternative<core::ViewportOutput>(output.target) &&
+                std::get<core::ViewportOutput>(output.target).visible) {
+                camera = output.camera;
+                break;
+            }
+        auto targets = core::model_pose_target_context(stage, settled.value(), id, camera);
+        targets.visual_model_to_world = target->transform.world;
+        if (const auto pointer = samples.model_pointer_targets.find(stage.key);
+            pointer != samples.model_pointer_targets.end())
+            targets.pointer = pointer->second;
         auto pose = core::evaluate_sampled_model_pose(*model, id, samples, target->transform.world,
-                                                      channels);
+                                                      channels, true, &targets);
         return pose ? std::optional{std::move(pose).value()} : std::nullopt;
     }
     return std::nullopt;
@@ -2750,6 +2834,15 @@ bool StageControllerContext::commit_model_command(core::StageOccurrenceId id,
     if (m_preview || !m_batch || !m_batch->active() || !model || target->transient ||
         m_snapshot->activity || !target->key.address.composition_instances.empty())
         return false;
+    if (command.clip_asset) {
+        const auto* graph = m_project.feature_contract();
+        if (!graph)
+            return false;
+        const auto allowed = graph->controller_allowlist(*m_snapshot, m_owner);
+        if (!allowed ||
+            !allowed.value().admitted.contains(core::FeatureDependency{*command.clip_asset}))
+            return false;
+    }
     command.target = {target->key.mount.slot, target->key.address};
     const auto source = m_base_samples ? model_pose_input(id, *m_base_samples) : nullptr;
     std::optional<core::ModelPlayback> projected;
@@ -2778,7 +2871,8 @@ disposable_clip_sample(const core::ModelPlayback& playback, const core::ModelPos
 {
     if (!input.model)
         return std::nullopt;
-    auto pose = playback.sample_clips(*input.model, input.evaluator, true);
+    auto pose =
+        playback.sample_clips(*input.model, input.evaluator, true, input.animation_libraries);
     if (!pose)
         return std::nullopt;
     std::map<std::uint32_t, core::TransformOverride> result;
@@ -2803,7 +2897,42 @@ disposable_morph_sample(const core::ModelPlayback& playback, const core::ModelPo
         return std::nullopt;
     return playback.compose_morph_overrides(catalog, std::move(*morphs));
 }
+
+bool disposable_humanoid_sample(const core::ModelPlayback& playback,
+                                const core::ModelPoseInputs& input,
+                                core::StageControllerSample& sample)
+{
+    if (!input.model)
+        return false;
+    auto channels = playback.sample_humanoid(*input.model, input.animation_libraries, true);
+    if (!channels)
+        return false;
+    for (const auto& [name, weight] : playback.expression_weights())
+        channels->expressions.insert_or_assign(name, static_cast<float>(weight));
+    sample.model_humanoid = std::move(*channels);
+    sample.model_gaze.reset();
+    if (playback.gaze())
+        sample.model_gaze = core::ModelGazeIntent{
+            std::visit([](const auto& value) -> core::ModelGazeTarget { return value; },
+                       *playback.gaze()),
+            playback.gaze_smooth_ms()};
+    sample.model_pointer_gaze = playback.pointer_gaze();
+    sample.model_ik = playback.ik();
+    return true;
+}
 } // namespace
+
+bool StageControllerContext::set_model_wind(core::StageOccurrenceId id, std::optional<Vec3> wind)
+{
+    if (!resolve(id) || !m_base_samples)
+        return false;
+    const auto input = model_pose_input(id, *m_base_samples);
+    if (!input || !input->model || !input->model->spring_bones ||
+        (wind && (!std::isfinite(wind->x) || !std::isfinite(wind->y) || !std::isfinite(wind->z))))
+        return false;
+    m_writes[id].model_wind = wind;
+    return true;
+}
 
 bool StageControllerContext::disposable_model_command(core::StageOccurrenceId id,
                                                       core::compiled::ModelPlaybackCommand command)
@@ -2814,6 +2943,15 @@ bool StageControllerContext::disposable_model_command(core::StageOccurrenceId id
         command.action == core::compiled::ModelPlaybackAction::OverrideNode ||
         command.action == core::compiled::ModelPlaybackAction::ClearNodeOverride)
         return false;
+    if (command.clip_asset) {
+        const auto* graph = m_project.feature_contract();
+        if (!graph)
+            return false;
+        const auto allowed = graph->controller_allowlist(*m_snapshot, m_owner);
+        if (!allowed ||
+            !allowed.value().admitted.contains(core::FeatureDependency{*command.clip_asset}))
+            return false;
+    }
     const auto input = model_pose_input(id, *m_base_samples);
     if (!input)
         return false;
@@ -2828,13 +2966,14 @@ bool StageControllerContext::disposable_model_command(core::StageOccurrenceId id
     const auto previous = m_model_clips.find(id);
     auto candidate = core::apply_model_playback_command(
         definition, previous == m_model_clips.end() ? nullptr : &previous->second, command, false,
-        input.get());
+        input.get(), true);
     if (!candidate)
         return false;
     auto sample = disposable_clip_sample(candidate.value(), *input);
     auto morphs =
         disposable_morph_sample(candidate.value(), *input, definition.effective_playback_catalog());
-    if (!sample || !morphs)
+    core::StageControllerSample humanoid;
+    if (!sample || !morphs || !disposable_humanoid_sample(candidate.value(), *input, humanoid))
         return false;
     auto channels = *sample;
     if (const auto writes = m_writes.find(id); writes != m_writes.end())
@@ -2843,6 +2982,10 @@ bool StageControllerContext::disposable_model_command(core::StageOccurrenceId id
     auto samples = *m_base_samples;
     samples.model_pose_inputs.insert_or_assign(id, input);
     auto& candidate_sample = samples.controllers[id];
+    candidate_sample.model_humanoid = humanoid.model_humanoid;
+    candidate_sample.model_gaze = humanoid.model_gaze;
+    candidate_sample.model_pointer_gaze = humanoid.model_pointer_gaze;
+    candidate_sample.model_ik = humanoid.model_ik;
     for (const auto& [channel, weight] : *morphs)
         candidate_sample.model_clip_morphs.insert_or_assign(channel, weight);
     if (!core::evaluate_sampled_model_pose(*model, id, samples, core::identity_matrix, channels,
@@ -2855,6 +2998,10 @@ bool StageControllerContext::disposable_model_command(core::StageOccurrenceId id
     // Retain only that sample in Controller arbitration, not a second writer.
     m_writes[id].model_morph_weights.clear();
     m_writes[id].model_clip_morphs = std::move(*morphs);
+    m_writes[id].model_humanoid = std::move(humanoid.model_humanoid);
+    m_writes[id].model_gaze = std::move(humanoid.model_gaze);
+    m_writes[id].model_pointer_gaze = std::move(humanoid.model_pointer_gaze);
+    m_writes[id].model_ik = std::move(humanoid.model_ik);
     m_writes[id].model_activity_local = activity;
     return true;
 }
@@ -2876,6 +3023,11 @@ void StageControllerContext::advance_model_clips(const core::StageSnapshot& snap
                 sample->second.model_node_visibility.clear();
                 sample->second.model_morph_weights.clear();
                 sample->second.model_clip_morphs.clear();
+                sample->second.model_humanoid = {};
+                sample->second.model_gaze.reset();
+                sample->second.model_pointer_gaze.reset();
+                sample->second.model_ik.clear();
+                sample->second.model_wind.reset();
             }
             it = m_model_clips.erase(it);
             continue;
@@ -2888,7 +3040,7 @@ void StageControllerContext::advance_model_clips(const core::StageSnapshot& snap
                 auto pose = disposable_clip_sample(next, *input);
                 auto morphs =
                     disposable_morph_sample(next, *input, model->effective_playback_catalog());
-                if (pose && morphs) {
+                if (pose && morphs && disposable_humanoid_sample(next, *input, m_writes[id])) {
                     it->second = std::move(next);
                     m_writes[id].model_clip_nodes = std::move(*pose);
                     m_writes[id].model_clip_morphs = std::move(*morphs);
@@ -3447,6 +3599,7 @@ void bind_stage_controller_context(lua_State* state, int environment,
         {"commit_node_visibility", model_write_override<false, true>},
         {"commit_model_clip", model_clip_command<true>},
         {"model_clip", model_clip_command<false>},
+        {"set_wind", set_model_wind},
         {nullptr, nullptr}};
     static const luaL_Reg model_node_methods[] = {
         {"local_matrix", model_matrix<&core::PreparedModelNodePose::local>},

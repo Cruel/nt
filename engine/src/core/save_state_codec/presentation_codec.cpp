@@ -2429,6 +2429,10 @@ nlohmann::json encode_model_playback(const SavedModelPlayback& playback)
             entries.back()["layer"] = entry.request.layer;
         if (entry.request.clip_asset)
             entries.back()["clipAsset"] = entry.request.clip_asset->text();
+        if (!entry.definition.expression_channels.empty())
+            entries.back()["expressionChannels"] = entry.definition.expression_channels;
+        if (entry.definition.look_at)
+            entries.back()["lookAt"] = true;
         if (!entry.definition.morph_channels.empty()) {
             auto morph_channels = nlohmann::json::array();
             for (const auto channel : entry.definition.morph_channels)
@@ -2512,7 +2516,8 @@ std::optional<SavedModelPlayback> decode_model_playback(Decoder& d, const nlohma
         const auto path = child(child(pointer, "entries"), std::to_string(i));
         if (!d.object(item, path,
                       {"id", "clip", "loopMode", "clock", "rate", "paused", "elapsed", "duration",
-                       "channels", "layer", "morphChannels", "clipAsset"}))
+                       "channels", "layer", "morphChannels", "clipAsset", "expressionChannels",
+                       "lookAt"}))
             return std::nullopt;
         const auto number = [&](std::string_view key) -> std::optional<double> {
             const auto* field = d.member(item, key, path);
@@ -2541,6 +2546,31 @@ std::optional<SavedModelPlayback> decode_model_playback(Decoder& d, const nlohma
             return std::nullopt;
         }
         ModelClipDefinition definition{*duration, {}};
+        if (const auto field = item.find("expressionChannels"); field != item.end()) {
+            const auto ep = child(path, "expressionChannels");
+            if (!field->is_array() || field->empty() || field->size() > model_limits::asset_nodes) {
+                d.error(k_value, "Invalid saved VRMA expression channels.", ep);
+                return std::nullopt;
+            }
+            for (std::size_t j = 0; j < field->size(); ++j) {
+                const auto jp = child(ep, std::to_string(j));
+                const auto name = d.string((*field)[j], jp);
+                if (!name || name->empty() ||
+                    !definition.expression_channels.insert(*name).second) {
+                    d.error(k_value, "Invalid saved VRMA expression name.", jp);
+                    return std::nullopt;
+                }
+            }
+        }
+        if (const auto field = item.find("lookAt"); field != item.end()) {
+            const auto lp = child(path, "lookAt");
+            const auto enabled = d.boolean(*field, lp);
+            if (!enabled || !*enabled) {
+                d.error(k_value, "Invalid saved VRMA look-at channel.", lp);
+                return std::nullopt;
+            }
+            definition.look_at = true;
+        }
         for (std::size_t j = 0; j < channels_v->size(); ++j) {
             const auto& channel = (*channels_v)[j];
             const auto cp = child(child(path, "channels"), std::to_string(j));

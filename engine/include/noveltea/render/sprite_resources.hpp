@@ -158,6 +158,12 @@ public:
         return core::Result<PreparedStageModel, core::Diagnostics>::failure(
             {{"model.unavailable", "Model resolver unavailable."}});
     }
+    virtual core::DiagnosticResult<std::shared_ptr<const core::PreparedModel>>
+    resolve_animation_library(const core::AssetId&)
+    {
+        return core::DiagnosticResult<std::shared_ptr<const core::PreparedModel>>::failure(
+            {"model.clip_unavailable", "Animation library resolver unavailable."});
+    }
     [[nodiscard]] virtual core::Result<PreparedStageText, core::Diagnostics>
     resolve_stage_text(const core::StageText&, std::string_view context)
     {

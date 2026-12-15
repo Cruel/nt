@@ -1,4 +1,5 @@
 #pragma once
+#include "noveltea/core/model_humanoid_intent.hpp"
 #include "noveltea/core/motion_loop.hpp"
 #include "noveltea/core/spatial_math.hpp"
 #include "noveltea/core/stage_node_key.hpp"
@@ -8,6 +9,7 @@
 #include <cstdint>
 #include <functional>
 #include <map>
+#include <memory>
 #include <optional>
 #include <set>
 #include <span>
@@ -15,71 +17,6 @@
 #include <vector>
 
 namespace noveltea::core {
-
-inline constexpr std::size_t model_ik_chain_limit = 4;
-
-struct ModelWorldPointTarget {
-    Vec3 position;
-    bool operator==(const ModelWorldPointTarget&) const = default;
-};
-struct ModelStageNodeTarget {
-    StageNodeAddress address;
-    std::optional<Vec3> offset = std::nullopt;
-    bool operator==(const ModelStageNodeTarget&) const = default;
-};
-struct ModelAnchorTarget {
-    RoomAnchorId anchor;
-    std::optional<Vec3> offset = std::nullopt;
-    bool operator==(const ModelAnchorTarget&) const = default;
-};
-struct ModelGazeNone {
-    bool operator==(const ModelGazeNone&) const = default;
-};
-struct ModelGazeActiveCamera {
-    bool operator==(const ModelGazeActiveCamera&) const = default;
-};
-struct ModelGazePointer {
-    bool operator==(const ModelGazePointer&) const = default;
-};
-using ModelIkTarget = std::variant<ModelWorldPointTarget, ModelStageNodeTarget, ModelAnchorTarget>;
-using ModelAuthoritativeGaze =
-    std::variant<ModelGazeNone, ModelGazeActiveCamera, ModelWorldPointTarget, ModelStageNodeTarget,
-                 ModelAnchorTarget>;
-using ModelGazeTarget = std::variant<ModelGazeNone, ModelGazeActiveCamera, ModelWorldPointTarget,
-                                     ModelStageNodeTarget, ModelAnchorTarget, ModelGazePointer>;
-struct ModelGazeIntent {
-    ModelGazeTarget target;
-    std::optional<std::uint32_t> smooth_ms = std::nullopt;
-    bool operator==(const ModelGazeIntent&) const = default;
-};
-enum class ModelHumanoidLimb : std::uint8_t {
-    LeftArm,
-    RightArm,
-    LeftLeg,
-    RightLeg
-};
-struct ModelIkNodes {
-    std::uint32_t start, mid, end;
-    bool operator==(const ModelIkNodes&) const = default;
-};
-using ModelIkBinding = std::variant<ModelHumanoidLimb, ModelIkNodes>;
-struct ModelIkChain {
-    ModelIkBinding binding;
-    ModelIkTarget target;
-    // When absent, the resolved humanoid/rest chain supplies an anatomical pole.
-    std::optional<Vec3> pole = std::nullopt;
-    float weight = 1;
-    float twist_angle_deg = 0;
-    float soften = 1;
-    bool operator==(const ModelIkChain&) const = default;
-};
-struct ModelIkIntent {
-    ModelIkChain chain;
-    std::optional<std::uint32_t> smooth_ms = std::nullopt;
-    bool operator==(const ModelIkIntent&) const = default;
-};
-[[nodiscard]] bool valid_model_gaze(const ModelAuthoritativeGaze& target);
-[[nodiscard]] bool valid_model_ik_chains(std::span<const ModelIkChain> chains);
 
 enum class ModelProperty {
     Translation,
@@ -115,6 +52,13 @@ struct ModelClipDefinition {
     double duration;
     std::set<ModelChannel> channels;
     std::set<ModelMorphChannel> morph_channels = {};
+    std::set<std::string> expression_channels = {};
+    bool look_at = false;
+    [[nodiscard]] bool empty() const noexcept
+    {
+        return channels.empty() && morph_channels.empty() && expression_channels.empty() &&
+               !look_at;
+    }
     bool operator==(const ModelClipDefinition&) const = default;
 };
 
@@ -133,21 +77,34 @@ struct ModelPlaybackCatalog {
     // External definitions are resolved against this occurrence, never against
     // the embedded clip index space of the Model.
     std::map<AssetId, std::vector<ModelClipDefinition>> external_clips = {};
+    std::map<AssetId, std::map<std::string, std::uint32_t>> external_clip_keys = {};
+    // Declared dynamic dependencies, distinct from availability in the catalog.
+    // These are package roots only; mounted readiness uses actual playback.
+    std::set<AssetId> external_clip_dependencies = {};
+    // Presence identifies an admitted VRM humanoid, including rigs with no expressions.
+    std::optional<std::set<std::string>> vrm_expression_keys = std::nullopt;
     bool operator==(const ModelPlaybackCatalog&) const = default;
 };
 
 [[nodiscard]] std::optional<std::set<std::uint32_t>>
 model_tracking_ancestry(const ModelPlaybackCatalog& catalog, std::uint32_t node);
+[[nodiscard]] std::set<std::uint32_t> model_spring_tracking_nodes(const PreparedModel& model);
 
 using ModelClipPose = std::vector<TransformOverride>;
 using ModelClipEvaluator =
     std::function<std::optional<ModelClipPose>(std::span<const std::byte>, std::uint32_t, float)>;
+using ModelAnimationLibraries = std::map<AssetId, std::shared_ptr<const PreparedModel>>;
 
 // Sparse pose channels before hierarchy evaluation. Semantic Character
 // composition can interleave clip layers and explicit channel overrides.
 struct ModelComposedChannels {
     ModelClipPose trs;
     ModelMorphPose morphs;
+};
+struct ModelHumanoidChannels {
+    std::map<std::string, float, std::less<>> expressions = {};
+    std::optional<Quaternion> look_at = std::nullopt;
+    bool operator==(const ModelHumanoidChannels&) const = default;
 };
 struct ModelPoseLayerStep {
     std::uint8_t layer;
@@ -168,6 +125,7 @@ struct ModelPlaybackSampleSource {
     std::span<const std::vector<ModelMorphTrack>> morph_tracks = {};
     ModelMorphPose morph_defaults = {};
     std::function<std::optional<ModelComposedChannels>(std::uint8_t)> capture_layer = {};
+    ModelAnimationLibraries libraries = {};
 };
 
 struct ModelClipRequest {
@@ -205,6 +163,9 @@ struct ModelLayerCrossfade {
     // transition or an evaluator/resource pointer.
     std::optional<ModelClipPose> snapshot;
     std::optional<ModelMorphPose> morph_snapshot;
+    std::set<std::string> expression_channels = {};
+    bool look_at = false;
+    std::optional<ModelHumanoidChannels> humanoid_snapshot = std::nullopt;
     bool operator==(const ModelLayerCrossfade&) const = default;
 };
 
@@ -270,13 +231,14 @@ public:
     // desired channels and their replace/additive semantics.
     [[nodiscard]] bool commit_node_motion(const ModelPlaybackCatalog& catalog, std::uint32_t node,
                                           const TransformOverride& sample, bool additive);
-    [[nodiscard]] std::optional<ModelClipPose> sample_clips(const PreparedModel& model,
-                                                            const ModelClipEvaluator& evaluate,
-                                                            bool visual = false) const;
+    [[nodiscard]] std::optional<ModelClipPose>
+    sample_clips(const PreparedModel& model, const ModelClipEvaluator& evaluate,
+                 bool visual = false, const ModelAnimationLibraries& libraries = {}) const;
     // A semantic Character compositor can interleave overrides between layer evaluations.
     [[nodiscard]] std::optional<ModelClipPose>
     compose_clip_layer(const PreparedModel& model, const ModelClipEvaluator& evaluate,
-                       std::uint8_t layer, ModelClipPose lower, bool visual = false) const;
+                       std::uint8_t layer, ModelClipPose lower, bool visual = false,
+                       const ModelAnimationLibraries& libraries = {}) const;
     // The Prepared Model decoder supplies admitted tracks and rest/default weights.
     [[nodiscard]] std::optional<ModelMorphPose>
     compose_morph_layer(const PreparedModel& model,
@@ -286,6 +248,9 @@ public:
     [[nodiscard]] std::optional<ModelMorphPose>
     sample_morphs(const PreparedModel& model, std::span<const std::vector<ModelMorphTrack>> tracks,
                   const ModelMorphPose& defaults, bool visual = false) const;
+    [[nodiscard]] std::optional<ModelHumanoidChannels>
+    sample_humanoid(const PreparedModel& model, const ModelAnimationLibraries& libraries,
+                    bool visual = false, std::uint8_t last_layer = model_layer_count - 1) const;
     // Apply durable logical weights after clip layers, resolving every node target.
     [[nodiscard]] std::optional<ModelMorphPose>
     compose_morph_overrides(const ModelPlaybackCatalog& catalog, ModelMorphPose lower) const;

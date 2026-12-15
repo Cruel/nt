@@ -127,30 +127,38 @@ core::Result<void, core::Diagnostics> RoomCompositionDraftAccess::set_interactab
 }
 
 namespace {
-core::StageNodeResolveFields* resolve_draft_node(core::RoomPresentationDraft* draft,
-                                                 const core::StageMountSlotId& slot,
-                                                 std::string_view path)
+std::optional<core::StageNodePath> parse_draft_node_path(std::string_view path)
 {
-    if (!draft || path.empty())
-        return nullptr;
+    if (path.empty())
+        return std::nullopt;
     core::StageNodePath parsed;
     while (!path.empty()) {
         const auto slash = path.find('/');
         auto id = core::StageNodeId::create(std::string(path.substr(0, slash)));
         if (!id)
-            return nullptr;
+            return std::nullopt;
         parsed.push_back(std::move(id).value());
         if (slash == std::string_view::npos)
             break;
         path.remove_prefix(slash + 1);
         if (path.empty())
-            return nullptr;
+            return std::nullopt;
     }
+    return parsed;
+}
+
+core::StageNodeResolveFields* resolve_draft_node(core::RoomPresentationDraft* draft,
+                                                 const core::StageMountSlotId& slot,
+                                                 std::string_view path)
+{
+    const auto parsed = parse_draft_node_path(path);
+    if (!draft || !parsed)
+        return nullptr;
     const auto stage =
         std::ranges::find(draft->stage_drafts, slot, &core::RoomStageResolveDraft::slot);
     if (stage == draft->stage_drafts.end())
         return nullptr;
-    const auto node = stage->nodes.find(parsed);
+    const auto node = stage->nodes.find(*parsed);
     return node == stage->nodes.end() ? nullptr : &node->second;
 }
 } // namespace
@@ -213,6 +221,75 @@ RoomCompositionDraftAccess::set_stage_node_light(const std::optional<core::Stage
                           "Light patch requires an admitted Light and valid fields"));
     node->light = *light;
     return core::Result<void, core::Diagnostics>::success();
+}
+
+core::Result<void, core::Diagnostics> RoomCompositionDraftAccess::set_stage_node_humanoid(
+    const std::optional<core::StageMountSlotId>& slot, std::string_view path,
+    core::compiled::ModelPlaybackAction action, std::optional<core::ModelGazeIntent> gaze,
+    std::optional<std::vector<core::ModelIkIntent>> ik, std::optional<std::string> expression,
+    std::optional<double> expression_weight)
+{
+    using Result = core::Result<void, core::Diagnostics>;
+    using Action = core::compiled::ModelPlaybackAction;
+    if (!m_active || !m_draft || m_restricted)
+        return Result::failure(
+            gateway_error("stage_resolve.invalid_target",
+                          "Model resolve requires an active Stage or Room draft."));
+    auto selected = slot ? slot : m_stage_slot;
+    if (!selected) {
+        for (const auto& stage : m_draft->stage_drafts)
+            if (const auto* node = resolve_draft_node(m_draft, stage.slot, path);
+                node && node->model) {
+                if (selected)
+                    return Result::failure(
+                        gateway_error("stage_resolve.ambiguous_model",
+                                      "Model path matches more than one Stage."));
+                selected = stage.slot;
+            }
+    }
+    auto* node = selected && (!m_stage_slot || *m_stage_slot == *selected)
+                     ? resolve_draft_node(m_draft, *selected, path)
+                     : nullptr;
+    const auto address = parse_draft_node_path(path);
+    if (!node || !node->model || !address || node->model->character ||
+        (action != Action::SetGaze && action != Action::ClearGaze && action != Action::SetIk &&
+         action != Action::ClearIk && action != Action::SetExpression))
+        return Result::failure(
+            gateway_error("stage_resolve.invalid_model",
+                          "Resolve requires a standalone Model and a humanoid intent."));
+    core::compiled::ModelPlaybackCommand command{.target = {*selected, {{}, *address}},
+                                                 .action = action,
+                                                 .gaze = std::move(gaze),
+                                                 .ik = std::move(ik),
+                                                 .expression = std::move(expression),
+                                                 .expression_weight = expression_weight};
+    const auto checked = core::apply_model_playback_command(*node->model, nullptr, command);
+    if (!checked)
+        return Result::failure(checked.error());
+    auto derived = std::make_shared<core::Model>(*node->model);
+    switch (action) {
+    case Action::SetGaze:
+        derived->gaze = command.gaze;
+        break;
+    case Action::ClearGaze:
+        derived->gaze.reset();
+        break;
+    case Action::SetIk:
+        derived->ik = *command.ik;
+        break;
+    case Action::ClearIk:
+        derived->ik.clear();
+        break;
+    case Action::SetExpression:
+        derived->expression_weights.insert_or_assign(*command.expression,
+                                                     *command.expression_weight);
+        break;
+    default:
+        return Result::failure(
+            gateway_error("stage_resolve.invalid_model", "Invalid Model action."));
+    }
+    node->model = std::move(derived);
+    return Result::success();
 }
 
 RuntimeCommandGateway::RuntimeCommandGateway(const core::CompiledProject& project,

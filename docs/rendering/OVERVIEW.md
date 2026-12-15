@@ -195,6 +195,36 @@ seed both retained tails from the current upstream pose. Stage/Character integra
 owns clock selection and invoking resets for lifecycle discontinuities; passive Save never
 resets spring state. Full integrated/rendered certification belongs to #827.
 
+Prepared spring joints and their descendants are excluded from gameplay Model-node
+tracking. Native compilation records these exclusions in the playback catalog, and World
+evaluation checks them against the prepared Model. Animation-only prepared assets finalize
+without creating GPU geometry buffers.
+
+External VRMA playback uses the same sparse clip layers as embedded Model playback.
+Compiled catalogs resolve bone channels in the target rig's node space and retain
+expression and look-at channel identities. The Stage candidate pins the admitted
+animation libraries and verifies their resolved catalogs before composing the pose.
+Expression and look-at clip samples follow the layer weights and disposable fades;
+node subtree masks filter only skeletal channels, not the non-node VRMA channels.
+
+The World Stage evaluator snapshots logical Stage Node and Anchor transforms before
+visiting individual Model occurrences. Model evaluation then resolves IK and gaze
+against that immutable target snapshot, using the narrow Model IK evaluator seam
+for limb and head-chain corrections. VRM look-at runs before node constraints.
+The authoritative pose feeds tracked Input Regions; visual-only source overrides
+re-evaluate affected constraints from the upstream pose, not from an already
+weighted correction. Intermediate IK corrections update joint matrices without
+rebuilding geometry bounds at each solver step.
+
+Spring simulation is disposable per realized Model occurrence. Candidate admission
+copies retained state, samples each occurrence once across outputs, and publishes
+the correction and tail state only after successful evaluation. The nearest
+owning Stage Controller supplies the clock domain (Gameplay by default); the
+simulation uses world-scaled transforms, and springs are applied after visual
+constraints. Passive checkpoint saves leave tails untouched. Restore, accepted
+skip, static scrub, remount, and teleport reset to the evaluated upstream pose.
+The retained rotation sample is read-only during ordinary output resampling.
+
 ## Agent Rules
 
 Keep backend-neutral text/layout/state separate from bgfx submission and platform windowing details.

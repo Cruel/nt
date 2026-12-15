@@ -5,6 +5,8 @@
 #include "spatial_region_coverage_internal.hpp"
 #include "noveltea/core/feature_contract_graph.hpp"
 #include "noveltea/core/stage_motion.hpp"
+#include "noveltea/vrm/humanoid.hpp"
+#include "noveltea/vrm/constraints.hpp"
 
 #include <algorithm>
 #include <atomic>
@@ -1666,10 +1668,15 @@ Result<void, Diagnostics> validate_stage_node(const StageNode& node,
                     }))
                     return fail<void>("model.selection_invalid",
                                       "Invalid Model playback catalog dimensions.");
-                const auto valid_clip = [&](const ModelClipDefinition& clip) {
+                const auto valid_clip = [&](const ModelClipDefinition& clip, bool external) {
                     if (!std::isfinite(clip.duration) || clip.duration <= 0.0 ||
                         clip.duration > std::numeric_limits<float>::max() ||
-                        (clip.channels.empty() && clip.morph_channels.empty()) ||
+                        (!external &&
+                         (clip.empty() || !clip.expression_channels.empty() || clip.look_at)) ||
+                        (external && !clip.morph_channels.empty()) ||
+                        clip.expression_channels.size() > model_limits::asset_nodes ||
+                        std::ranges::any_of(clip.expression_channels,
+                                            [](const auto& name) { return name.empty(); }) ||
                         clip.channels.size() > catalog.writable.size() * 3u ||
                         clip.morph_channels.size() >
                             model_limits::asset_nodes * model_limits::morph_targets)
@@ -1684,19 +1691,35 @@ Result<void, Diagnostics> validate_stage_node(const StageNode& node,
                             return false;
                     return true;
                 };
-                if (!std::ranges::all_of(catalog.clips, valid_clip))
+                if (!std::ranges::all_of(catalog.clips,
+                                         [&](const auto& clip) { return valid_clip(clip, false); }))
                     return fail<void>("model.selection_invalid",
                                       "Invalid Model playback catalog clip definition.");
                 for (const auto& [asset, clips] : catalog.external_clips) {
                     if (clips.empty() || clips.size() > model_limits::clips ||
-                        !std::ranges::all_of(clips, valid_clip))
+                        !std::ranges::all_of(
+                            clips, [&](const auto& clip) { return valid_clip(clip, true); }))
                         return fail<void>("model.selection_invalid",
                                           "Invalid external Model Clip catalog definition.");
+                }
+                for (const auto& [asset, keys] : catalog.external_clip_keys) {
+                    const auto found = catalog.external_clips.find(asset);
+                    if (found == catalog.external_clips.end() ||
+                        std::ranges::any_of(keys, [&](const auto& key) {
+                            return key.first.empty() || key.second >= found->second.size();
+                        }))
+                        return fail<void>("model.selection_invalid",
+                                          "Invalid external Model Clip name binding.");
                 }
                 for (const auto channel : catalog.morph_channels)
                     if (channel.node >= catalog.writable.size() ||
                         channel.target >= model_limits::morph_targets)
                         return fail<void>("model.selection_invalid", "Invalid Model morph target.");
+                if (std::ranges::any_of(catalog.external_clip_dependencies, [&](const auto& asset) {
+                        return !catalog.external_clips.contains(asset);
+                    }))
+                    return fail<void>("model.selection_invalid",
+                                      "External Model Clip dependency requires a catalog.");
                 for (const auto& [key, targets] : catalog.morph_keys)
                     if (key.empty() || targets.empty() ||
                         !std::ranges::includes(catalog.morph_channels, targets))
@@ -1726,10 +1749,37 @@ Result<void, Diagnostics> validate_stage_node(const StageNode& node,
                         return fail<void>("model.morph_unavailable",
                                           "Invalid Model morph override.");
             }
+            if (model->gaze_binding) {
+                if (!model->playback_catalog)
+                    return fail<void>("model.invalid_gaze_binding",
+                                      "Gaze binding requires a Model catalog.");
+                const auto& catalog = *model->playback_catalog;
+                const auto& binding = *model->gaze_binding;
+                const auto valid = [&](std::uint32_t node) {
+                    return node < catalog.writable.size() && catalog.writable[node];
+                };
+                const auto chain = model_tracking_ancestry(catalog, binding.head);
+                const auto ancestor = [&](std::uint32_t parent, std::uint32_t child) {
+                    const auto ancestry = model_tracking_ancestry(catalog, child);
+                    return parent != child && ancestry && ancestry->contains(parent);
+                };
+                if (!valid(binding.head) || !chain ||
+                    (binding.neck &&
+                     (!valid(*binding.neck) || !ancestor(*binding.neck, binding.head))) ||
+                    (binding.chest &&
+                     (!valid(*binding.chest) ||
+                      !ancestor(*binding.chest, binding.neck.value_or(binding.head)))))
+                    return fail<void>("model.invalid_gaze_binding",
+                                      "Gaze nodes must be writable and form an ancestral chain.");
+            }
             if (!model->expression_weights.empty() || model->gaze || !model->ik.empty()) {
                 if (!model->playback_catalog)
                     return fail<void>("model.selection_invalid",
                                       "Model humanoid intents require a playback catalog.");
+                if (model->gaze && !std::holds_alternative<ModelGazeNone>(model->gaze->target) &&
+                    !model->gaze_binding && !model->playback_catalog->vrm_expression_keys)
+                    return fail<void>("model.invalid_gaze_binding",
+                                      "Gaze requires an explicit or VRM binding.");
                 ModelPlayback probe;
                 for (const auto& [key, weight] : model->expression_weights)
                     if (!probe.set_expression_weight(key, weight))
@@ -2458,6 +2508,7 @@ Result<StageOccurrences, Diagnostics> StageOccurrences::prepare_with_composition
                  node.flatten_material, node.ambient_motion, node.composition, entry.mount_inputs,
                  node.motion, node.reactive_drivers, node.authoring_layout_placeholder});
             mounted.nodes.back().room_authoring_target = node.room_authoring_target;
+            mounted.nodes.back().anchor = node.anchor;
             mounted.nodes.back().room_authoring_placement = node.room_authoring_placement;
             if (const auto* id = std::get_if<CompositionId>(&entry.authored.record)) {
                 const auto composition = definitions.compositions.find(*id);
@@ -3005,11 +3056,8 @@ Result<Model, Diagnostics> select_spawn_model(const ModelSpawnCatalog& catalog,
 Result<ModelPlayback, Diagnostics>
 apply_model_playback_command(const Model& model, const ModelPlayback* previous,
                              const compiled::ModelPlaybackCommand& command, bool skipping,
-                             const ModelPoseInputs* source)
+                             const ModelPoseInputs* source, bool disposable)
 {
-    if (command.clip_asset)
-        return fail<ModelPlayback>("model.clip_unavailable",
-                                   "External Model clip command realization is unavailable.");
     if (model.character)
         return fail<ModelPlayback>(
             "model.character_semantic_target",
@@ -3037,18 +3085,35 @@ apply_model_playback_command(const Model& model, const ModelPlayback* previous,
         if (const auto* index = std::get_if<std::uint32_t>(&*selector))
             return *index;
         const auto& name = std::get<std::string>(*selector);
+        if (clip && command.clip_asset) {
+            const auto keys = catalog.external_clip_keys.find(*command.clip_asset);
+            if (keys != catalog.external_clip_keys.end())
+                if (const auto found = keys->second.find(name); found != keys->second.end())
+                    return found->second;
+            return std::nullopt;
+        }
         return clip ? model.resolve_clip(name) : model.resolve_node(name);
     };
     const auto clip = resolve(command.clip, true);
     const auto node = resolve(command.node, false);
-    if (command.clip &&
-        (!clip || *clip >= catalog.clips.size() || catalog.excluded.contains(*clip)))
+    const auto external = command.clip_asset ? catalog.external_clips.find(*command.clip_asset)
+                                             : catalog.external_clips.end();
+    if (command.clip && (!clip || (command.clip_asset ? external == catalog.external_clips.end() ||
+                                                            *clip >= external->second.size()
+                                                      : *clip >= catalog.clips.size() ||
+                                                            catalog.excluded.contains(*clip))))
         return fail<ModelPlayback>("model.clip_unavailable", "Unknown or excluded Model Clip.");
     const auto layer = command.layer.value_or(0);
     if (layer >= model_layer_count)
         return fail<ModelPlayback>("model.invalid_layer", "Model layer must be in [0, 7].");
-    const auto entry = clip ? next.find_clip(*clip, layer) : std::nullopt;
+    const auto entry = clip ? next.find_clip(*clip, layer, command.clip_asset) : std::nullopt;
     using Action = compiled::ModelPlaybackAction;
+    if (command.clip_asset &&
+        (!command.clip || (command.action != Action::Play && command.action != Action::Pause &&
+                           command.action != Action::Resume && command.action != Action::Seek &&
+                           command.action != Action::Stop)))
+        return fail<ModelPlayback>("model.invalid_command",
+                                   "clipAsset requires a clip playback action and selector.");
     if (command.fade_ms > 10000 || (command.fade_ms && command.action != Action::Play))
         return fail<ModelPlayback>("model.invalid_command",
                                    "Model fade requires play and 0..10000 ms.");
@@ -3083,6 +3148,17 @@ apply_model_playback_command(const Model& model, const ModelPlayback* previous,
                                            "Unknown or duplicate Model mask node.");
         }
     }
+    const bool humanoid_command =
+        command.action == Action::SetGaze || command.action == Action::ClearGaze ||
+        command.action == Action::SetIk || command.action == Action::ClearIk ||
+        command.action == Action::SetExpression;
+    if (command.gaze.has_value() != (command.action == Action::SetGaze) ||
+        command.ik.has_value() != (command.action == Action::SetIk) ||
+        command.expression.has_value() != (command.action == Action::SetExpression) ||
+        command.expression_weight.has_value() != (command.action == Action::SetExpression) ||
+        (humanoid_command && (command.clip || command.node || command.transform ||
+                              command.seconds || command.additive)))
+        return fail<ModelPlayback>("model.invalid_command", "Unexpected humanoid command fields.");
     bool accepted = false;
     switch (command.action) {
     case Action::Play:
@@ -3090,15 +3166,18 @@ apply_model_playback_command(const Model& model, const ModelPlayback* previous,
             std::optional<ModelPlaybackSampleSource> sample_source;
             if (source && source->model)
                 sample_source.emplace(ModelPlaybackSampleSource{
-                    *source->model, source->evaluator,
+                    *source->model,
+                    source->evaluator,
                     source->morph_tracks
                         ? std::span<const std::vector<ModelMorphTrack>>(*source->morph_tracks)
                         : std::span<const std::vector<ModelMorphTrack>>{},
-                    source->morph_defaults});
+                    source->morph_defaults,
+                    {},
+                    source->animation_libraries});
             auto started =
                 next.play(catalog,
                           {*clip, command.loop, command.clock, command.rate, command.paused, layer,
-                           has_policy ? std::optional{settings} : std::nullopt},
+                           has_policy ? std::optional{settings} : std::nullopt, command.clip_asset},
                           command.replace, skipping ? 0u : command.fade_ms,
                           sample_source ? &*sample_source : nullptr);
             if (!started)
@@ -3154,10 +3233,43 @@ apply_model_playback_command(const Model& model, const ModelPlayback* previous,
     case Action::ClearNodeVisibility:
         accepted = node && next.set_node_visibility(catalog, *node, std::nullopt);
         break;
+    case Action::SetGaze:
+        accepted =
+            command.gaze &&
+            (disposable || !std::holds_alternative<ModelGazePointer>(command.gaze->target)) &&
+            (catalog.vrm_expression_keys || model.gaze_binding ||
+             std::holds_alternative<ModelGazeNone>(command.gaze->target)) &&
+            next.set_gaze(command.gaze);
+        break;
+    case Action::ClearGaze:
+        if (disposable)
+            next.clear_pointer_gaze();
+        accepted = next.set_gaze(std::nullopt);
+        break;
+    case Action::SetIk:
+        accepted = command.ik && !command.ik->empty() &&
+                   (catalog.vrm_expression_keys ||
+                    std::ranges::none_of(*command.ik,
+                                         [](const auto& intent) {
+                                             return std::holds_alternative<ModelHumanoidLimb>(
+                                                 intent.chain.binding);
+                                         })) &&
+                   next.set_ik(*command.ik);
+        break;
+    case Action::ClearIk:
+        accepted = next.set_ik({});
+        break;
+    case Action::SetExpression:
+        accepted = command.expression && catalog.vrm_expression_keys &&
+                   catalog.vrm_expression_keys->contains(*command.expression) &&
+                   next.set_expression_weight(*command.expression, command.expression_weight);
+        break;
     }
     if (!accepted)
         return fail<ModelPlayback>("model.invalid_command",
                                    "Invalid Model playback command or inactive clip.");
+    if (const auto valid = next.validate(catalog); !valid)
+        return Result<ModelPlayback, Diagnostics>::failure({valid.error()});
     if (skipping)
         next.skip();
     return Result<ModelPlayback, Diagnostics>::success(std::move(next));
@@ -3516,6 +3628,72 @@ evaluate_canvas_output(const MountedStage& stage, const StageOutputSnapshot& out
     return Result<CanvasStageOutputFrame, Diagnostics>::success(std::move(frame));
 }
 
+ModelPoseTargetContext model_pose_target_context(const MountedStage& stage,
+                                                 std::span<const EvaluatedStageNode> settled,
+                                                 StageOccurrenceId occurrence,
+                                                 std::optional<StageOccurrenceId> camera)
+{
+    ModelPoseTargetContext result;
+    const auto self = std::ranges::find(settled, occurrence, &EvaluatedStageNode::occurrence);
+    if (self != settled.end())
+        result.model_to_world = self->transform.world;
+    // A Model occurrence has one authoritative pose even when rendered in
+    // multiple viewports. Choose the first visible authored viewport, not
+    // the camera of whichever output happened to evaluate the pose first.
+    for (const auto& output : stage.outputs) {
+        const auto* viewport = std::get_if<ViewportOutput>(&output.target);
+        if (!viewport || !viewport->visible)
+            continue;
+        const auto node = std::ranges::find_if(
+            stage.nodes, [&](const auto& item) { return item.key.address == output.camera; });
+        if (node != stage.nodes.end()) {
+            camera = node->occurrence;
+            break;
+        }
+    }
+    if (camera) {
+        const auto sample = std::ranges::find(settled, *camera, &EvaluatedStageNode::occurrence);
+        if (sample != settled.end())
+            result.active_camera = transform_point(sample->transform.world, {});
+    }
+    result.resolve = [&stage, settled,
+                      occurrence](const ModelIkTarget& target) -> std::optional<Vec3> {
+        return std::visit(
+            [&](const auto& value) -> std::optional<Vec3> {
+                using T = std::decay_t<decltype(value)>;
+                if constexpr (std::is_same_v<T, ModelWorldPointTarget>)
+                    return value.position;
+                else {
+                    const MountedStageNode* match = nullptr;
+                    for (const auto& other : stage.nodes) {
+                        bool matches = false;
+                        if constexpr (std::is_same_v<T, ModelStageNodeTarget>)
+                            matches = other.key.address == value.address;
+                        else
+                            matches =
+                                other.anchor && !other.key.address.terminal.empty() &&
+                                other.key.address.terminal.back().text() == value.anchor.text();
+                        if (!matches)
+                            continue;
+                        if (match || other.occurrence == occurrence)
+                            return std::nullopt;
+                        match = &other;
+                    }
+                    if (!match)
+                        return std::nullopt;
+                    const auto found = std::ranges::find(settled, match->occurrence,
+                                                         &EvaluatedStageNode::occurrence);
+                    return found == settled.end()
+                               ? std::nullopt
+                               : std::optional{transform_point(found->transform.world,
+                                                               value.offset.value_or(Vec3{}))};
+                }
+            },
+            target);
+    };
+    return result;
+}
+
 Result<WorldStageOutputFrame, Diagnostics>
 evaluate_world_output(const MountedStage& stage, const StageOutputSnapshot& output,
                       Rect target_viewport, const StageDesiredState& desired,
@@ -3532,7 +3710,8 @@ Result<WorldStageOutputFrame, Diagnostics>
 evaluate_world_output(const MountedStage& stage, const StageOutputSnapshot& output,
                       Rect target_viewport, const StageDesiredState& desired,
                       const StageEvaluationSamples& samples,
-                      const StageViewOverride* workspace_view)
+                      const StageViewOverride* workspace_view, const ModelSpringSampler* springs,
+                      const ModelDampingSampler* damping)
 {
     using Result = core::Result<WorldStageOutputFrame, Diagnostics>;
     if (stage.space != StageSpace::World3D || stage.key != output.stage ||
@@ -3589,6 +3768,31 @@ evaluate_world_output(const MountedStage& stage, const StageOutputSnapshot& outp
     frame.tone_mapping = stage.tone_mapping;
     if (!visible)
         return Result::success(std::move(frame));
+    // Resolve all targets from the same logical transform snapshot. Controller
+    // and editor-only transforms never participate in authoritative targeting.
+    const bool needs_targets = std::ranges::any_of(stage.nodes, [&](const auto& node) {
+        const auto input = samples.model_pose_inputs.find(node.occurrence);
+        return std::ranges::any_of(node.attachments, [&](const auto& attachment) {
+            const auto* model = std::get_if<Model>(&attachment);
+            const auto controller = samples.controllers.find(node.occurrence);
+            return model &&
+                   (model->gaze || !model->ik.empty() ||
+                    (controller != samples.controllers.end() &&
+                     (controller->second.model_gaze || controller->second.model_pointer_gaze ||
+                      !controller->second.model_ik.empty())) ||
+                    (input != samples.model_pose_inputs.end() && input->second &&
+                     (input->second->gaze || !input->second->ik.empty() ||
+                      input->second->pointer_gaze)));
+        });
+    });
+    std::vector<EvaluatedStageNode> target_nodes;
+    if (needs_targets) {
+        auto settled = evaluate_stage_layers(stage, desired, samples.motion_replace, samples.finite,
+                                             samples.motion_additive, {}, {});
+        if (!settled)
+            return Result::failure(std::move(settled).error());
+        target_nodes = std::move(settled).value();
+    }
     frame.evaluated_nodes = evaluated.value();
     std::map<StageOccurrenceId, bool> visibility;
     std::vector<StageDrawItem> ordering;
@@ -3647,7 +3851,7 @@ evaluate_world_output(const MountedStage& stage, const StageOutputSnapshot& outp
                 std::map<std::uint32_t, Mat4> local_poses;
                 std::map<std::uint32_t, PreparedModelBounds> visual_bounds;
                 const PreparedModel* prepared_model = nullptr;
-                const ModelPoseInputs* pose_inputs = nullptr;
+                std::map<std::uint32_t, ModelMaterialExpressionSample> visual_materials;
                 std::map<std::uint32_t, std::shared_ptr<const std::vector<Mat4>>> skin_palettes;
                 std::set<std::uint32_t> hidden_model_nodes;
                 ModelMorphPose visual_morphs;
@@ -3657,13 +3861,23 @@ evaluate_world_output(const MountedStage& stage, const StageOutputSnapshot& outp
                         return fail<WorldStageOutputFrame>("model.pose_invalid",
                                                            "Missing Model pose inputs.");
                     const auto& source = *input->second;
-                    pose_inputs = &source;
                     prepared_model = source.model.get();
-                    auto morphs =
-                        evaluate_sampled_model_morphs(*model, node.occurrence, samples, true);
-                    if (!morphs)
-                        return Result::failure({morphs.error()});
-                    visual_morphs = std::move(morphs).value();
+                    auto targets = needs_targets
+                                       ? model_pose_target_context(stage, target_nodes,
+                                                                   node.occurrence, output.camera)
+                                       : ModelPoseTargetContext{.model_to_world = *world};
+                    targets.visual_model_to_world = *world;
+                    targets.springs = springs;
+                    targets.damping = damping;
+                    if (const auto pointer = samples.model_pointer_targets.find(stage.key);
+                        pointer != samples.model_pointer_targets.end())
+                        targets.pointer = pointer->second;
+                    if (model->playback_catalog &&
+                        !std::ranges::includes(model->playback_catalog->blocked_tracking_nodes,
+                                               model_spring_tracking_nodes(*prepared_model)))
+                        return fail<WorldStageOutputFrame>(
+                            "model.tracked_region_target",
+                            "Compiled Model tracking exclusions omit prepared spring bones.");
                     auto visibility = model->node_visibility;
                     for (const auto& [index, visible] : source.node_visibility)
                         visibility.insert_or_assign(index, visible);
@@ -3691,8 +3905,10 @@ evaluate_world_output(const MountedStage& stage, const StageOutputSnapshot& outp
                                 pending.push_back(child);
                         }
                     }
+                    ModelHumanoidChannels gaze_channels;
                     const auto pose = evaluate_sampled_model_pose(*model, node.occurrence, samples,
-                                                                  identity_matrix);
+                                                                  identity_matrix, {}, false,
+                                                                  &targets, &gaze_channels);
                     if (!pose)
                         return Result::failure({pose.error()});
                     if (model->playback_catalog && model->playback_catalog->parents) {
@@ -3730,8 +3946,14 @@ evaluate_world_output(const MountedStage& stage, const StageOutputSnapshot& outp
                             if (channels.scale)
                                 value.scale = channels.scale;
                         }
-                        disposable_morphs = !controller->second.model_clip_morphs.empty() ||
-                                            !controller->second.model_morph_weights.empty();
+                        disposable_morphs =
+                            !controller->second.model_clip_morphs.empty() ||
+                            !controller->second.model_morph_weights.empty() ||
+                            !controller->second.model_humanoid.expressions.empty() ||
+                            controller->second.model_humanoid.look_at ||
+                            controller->second.model_gaze ||
+                            controller->second.model_pointer_gaze ||
+                            !controller->second.model_ik.empty();
                     }
                     if (const auto editor = samples.model_disposable.find(node.occurrence);
                         editor != samples.model_disposable.end()) {
@@ -3746,14 +3968,26 @@ evaluate_world_output(const MountedStage& stage, const StageOutputSnapshot& outp
                         }
                     }
                     if (!disposable.empty() || source.visual_clips || source.visual_clip_morphs ||
-                        disposable_morphs || !source.automatic_nodes.empty() ||
+                        !source.humanoid.expressions.empty() || source.visual_humanoid ||
+                        !gaze_channels.expressions.empty() || source.pointer_gaze ||
+                        (prepared_model->spring_bones &&
+                         (springs || samples.model_spring_rotations.contains(node.occurrence))) ||
+                        !model->expression_weights.empty() || !source.expression_weights.empty() ||
+                        disposable_morphs || model->gaze || source.gaze || !model->ik.empty() ||
+                        !source.ik.empty() || !source.automatic_nodes.empty() ||
                         !source.blink_morphs.empty() || !source.automatic_morphs.empty()) {
                         auto evaluated = evaluate_sampled_model_pose(
-                            *model, node.occurrence, samples, identity_matrix, disposable, true);
+                            *model, node.occurrence, samples, identity_matrix, disposable, true,
+                            &targets, &gaze_channels);
                         if (!evaluated)
                             return Result::failure({evaluated.error()});
                         visual_pose = std::move(evaluated).value();
                     }
+                    auto morphs = evaluate_sampled_model_morphs(
+                        *model, node.occurrence, samples, true, &gaze_channels, &visual_materials);
+                    if (!morphs)
+                        return Result::failure({morphs.error()});
+                    visual_morphs = std::move(morphs).value();
                     for (const auto& local : (visual_pose ? *visual_pose : pose.value()).nodes) {
                         local_poses.emplace(local.node, local.world);
                         if (local.world_bounds)
@@ -3814,9 +4048,9 @@ evaluate_world_output(const MountedStage& stage, const StageOutputSnapshot& outp
                     if (prepared_model) {
                         const auto& prepared_node = prepared_model->nodes[part.node];
                         const auto& primitives = prepared_model->meshes[part.mesh].primitives;
-                        if (pose_inputs && part.primitive < primitives.size() &&
+                        if (part.primitive < primitives.size() &&
                             primitives[part.primitive].material) {
-                            const auto& samples_by_slot = pose_inputs->material_expressions;
+                            const auto& samples_by_slot = visual_materials;
                             const auto sample =
                                 samples_by_slot.find(*primitives[part.primitive].material);
                             if (sample != samples_by_slot.end())
@@ -3974,16 +4208,113 @@ evaluate_world_output(const MountedStage& stage, const StageOutputSnapshot& outp
     return Result::success(std::move(frame));
 }
 
+namespace {
+Quaternion pose_rotation_product(Quaternion a, Quaternion b)
+{
+    return {a.w * b.x + a.x * b.w + a.y * b.z - a.z * b.y,
+            a.w * b.y + a.y * b.w + a.z * b.x - a.x * b.z,
+            a.w * b.z + a.z * b.w + a.x * b.y - a.y * b.x,
+            a.w * b.w - a.x * b.x - a.y * b.y - a.z * b.z};
+}
+
+Vec3 pose_difference(Vec3 a, Vec3 b) { return {a.x - b.x, a.y - b.y, a.z - b.z}; }
+
+Vec3 pose_cross(Vec3 a, Vec3 b)
+{
+    return {a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x};
+}
+
+Vec3 pose_position(const Mat4& matrix) { return {matrix[12], matrix[13], matrix[14]}; }
+
+void overlay_model_channels(TransformOverride& to, const TransformOverride& from)
+{
+    if (from.position)
+        to.position = from.position;
+    if (from.rotation)
+        to.rotation = from.rotation;
+    if (from.scale)
+        to.scale = from.scale;
+}
+
+std::optional<ModelIkNodes> resolve_ik_binding(const PreparedModel& prepared,
+                                               const ModelIkBinding& binding)
+{
+    if (const auto* nodes = std::get_if<ModelIkNodes>(&binding))
+        return *nodes;
+    if (!prepared.vrm)
+        return std::nullopt;
+    std::array<std::string_view, 3> names;
+    switch (std::get<ModelHumanoidLimb>(binding)) {
+    case ModelHumanoidLimb::LeftArm:
+        names = {"leftUpperArm", "leftLowerArm", "leftHand"};
+        break;
+    case ModelHumanoidLimb::RightArm:
+        names = {"rightUpperArm", "rightLowerArm", "rightHand"};
+        break;
+    case ModelHumanoidLimb::LeftLeg:
+        names = {"leftUpperLeg", "leftLowerLeg", "leftFoot"};
+        break;
+    case ModelHumanoidLimb::RightLeg:
+        names = {"rightUpperLeg", "rightLowerLeg", "rightFoot"};
+        break;
+    default:
+        return std::nullopt;
+    }
+    std::array<std::uint32_t, 3> indices{};
+    for (std::size_t i = 0; i < names.size(); ++i) {
+        const auto* bone = vrm::find_bone(prepared.vrm->humanoid, names[i]);
+        if (!bone)
+            return std::nullopt;
+        indices[i] = bone->node;
+    }
+    return ModelIkNodes{indices[0], indices[1], indices[2]};
+}
+
+std::optional<std::vector<Transform>> dense_constraint_pose(const PreparedModel& prepared,
+                                                            const PreparedModelStaticPose& pose)
+{
+    std::vector<Transform> result;
+    result.reserve(prepared.nodes.size());
+    for (const auto& node : prepared.nodes) {
+        const auto local = node.rest_trs ? node.rest_trs : decompose_model_rest_matrix(node.local);
+        if (!local)
+            return std::nullopt;
+        result.push_back(*local);
+    }
+    for (const auto& node : pose.nodes) {
+        if (node.node >= result.size() || !node.local_trs)
+            return std::nullopt;
+        result[node.node] = *node.local_trs;
+    }
+    return result;
+}
+
+} // namespace
+
 DiagnosticResult<PreparedModelStaticPose> evaluate_sampled_model_pose(
     const Model& model, StageOccurrenceId occurrence, const StageEvaluationSamples& samples,
-    const Mat4& world, const std::map<std::uint32_t, TransformOverride>& disposable, bool visual)
+    const Mat4& world, const std::map<std::uint32_t, TransformOverride>& disposable, bool visual,
+    const ModelPoseTargetContext* targets, ModelHumanoidChannels* humanoid)
 {
+    if (humanoid)
+        *humanoid = {};
     const auto input = samples.model_pose_inputs.find(occurrence);
     if (input == samples.model_pose_inputs.end() || !input->second || !input->second->model ||
         !input->second->mesh_bounds)
         return DiagnosticResult<PreparedModelStaticPose>::failure(
             {"model.pose_invalid", "Missing Model pose inputs."});
     const auto& source = *input->second;
+    if ((!model.expression_weights.empty() || !source.expression_weights.empty()) &&
+        (!source.model->vrm ||
+         std::ranges::any_of(model.expression_weights,
+                             [&](const auto& entry) {
+                                 return !source.model->vrm->expressions.contains(entry.first);
+                             }) ||
+         std::ranges::any_of(source.expression_weights, [&](const auto& entry) {
+             return !source.model->vrm->expressions.contains(entry.first);
+         })))
+        return DiagnosticResult<PreparedModelStaticPose>::failure(
+            {"model.invalid_expression", "Model expression is unavailable on the prepared rig."});
     const auto layer = [&](const StageEvaluationSamples::ModelMotionSamples& values)
         -> const std::map<std::uint32_t, TransformOverride>& {
         static const std::map<std::uint32_t, TransformOverride> empty;
@@ -4014,10 +4345,417 @@ DiagnosticResult<PreparedModelStaticPose> evaluate_sampled_model_pose(
             if (channels.scale)
                 value.scale = channels.scale;
         }
-    return evaluate_model_pose(*source.model, *source.mesh_bounds, model.occurrence, world,
-                               visual && source.visual_clips ? *source.visual_clips : source.clips,
-                               source.desired, replace, layer(samples.model_motion_additive), final,
-                               morphs.value());
+    const auto& prepared = *source.model;
+    const auto spring_sample = samples.model_spring_rotations.find(occurrence);
+    const bool apply_springs =
+        visual && prepared.spring_bones &&
+        ((targets && targets->springs) || spring_sample != samples.model_spring_rotations.end());
+    const auto& clips = visual && source.visual_clips ? *source.visual_clips : source.clips;
+    auto channels = visual && source.visual_humanoid ? *source.visual_humanoid : source.humanoid;
+    const auto controller =
+        visual ? samples.controllers.find(occurrence) : samples.controllers.end();
+    const auto* visual_controller =
+        controller == samples.controllers.end() ? nullptr : &controller->second;
+    if (visual_controller && visual_controller->model_humanoid.look_at)
+        channels.look_at = visual_controller->model_humanoid.look_at;
+    const auto& ik = visual_controller && !visual_controller->model_ik.empty()
+                         ? visual_controller->model_ik
+                     : source.ik.empty() ? model.ik
+                                         : source.ik;
+    auto gaze = source.gaze ? std::visit([](const auto& value) -> ModelGazeTarget { return value; },
+                                         *source.gaze)
+                : model.gaze ? std::optional<ModelGazeTarget>{model.gaze->target}
+                             : std::nullopt;
+    auto gaze_smooth = source.gaze  ? source.gaze_smooth_ms
+                       : model.gaze ? model.gaze->smooth_ms
+                                    : std::nullopt;
+    if (visual_controller && visual_controller->model_gaze) {
+        gaze = visual_controller->model_gaze->target;
+        gaze_smooth = visual_controller->model_gaze->smooth_ms;
+    }
+    const bool pointer =
+        visual &&
+        (source.pointer_gaze || (visual_controller && visual_controller->model_pointer_gaze)) &&
+        targets && targets->pointer;
+    if (pointer)
+        gaze_smooth = visual_controller && visual_controller->model_pointer_gaze
+                          ? visual_controller->model_pointer_gaze->smooth_ms
+                          : source.pointer_gaze->smooth_ms;
+    const auto damp = [&](ModelDampingKey key, ModelDampingValue value,
+                          std::optional<std::uint32_t> smooth) -> ModelDampingValue {
+        if (!visual)
+            return value;
+        if (targets && targets->damping)
+            return (*targets->damping)(occurrence, key, value, smooth);
+        if (smooth && *smooth)
+            if (const auto cached = samples.model_damping.find(occurrence);
+                cached != samples.model_damping.end())
+                if (const auto sample = cached->second.find(key); sample != cached->second.end())
+                    return sample->second;
+        return value;
+    };
+    if (ik.empty() && !gaze && !channels.look_at && !pointer && prepared.constraints.empty() &&
+        !apply_springs)
+        return evaluate_model_pose(prepared, *source.mesh_bounds, model.occurrence, world, clips,
+                                   source.desired, replace, layer(samples.model_motion_additive),
+                                   final, morphs.value());
+    using R = DiagnosticResult<PreparedModelStaticPose>;
+    const auto invalid = [](const char* message) {
+        return R::failure({"model.humanoid_pose_invalid", message});
+    };
+    std::map<std::uint32_t, TransformOverride> solved;
+    const auto compose = [&](const Mat4& root,
+                             const std::map<std::uint32_t, TransformOverride>& overrides,
+                             const ModelMorphPose& weights) {
+        return evaluate_model_pose(prepared, *source.mesh_bounds, model.occurrence, root, clips,
+                                   source.desired, replace, layer(samples.model_motion_additive),
+                                   overrides, weights);
+    };
+    auto pose = compose(identity_matrix, solved, morphs.value());
+    if (!pose)
+        return pose;
+    // Keep the upstream local matrices and selected hierarchy. IK/aim can
+    // update multiple chains without rebuilding joint envelopes or bounds
+    // after every correction; only the final pose needs full geometry work.
+    const auto missing = prepared.nodes.size();
+    std::vector<std::size_t> selected(missing, missing);
+    std::vector<std::size_t> parents(missing, missing);
+    struct LocalSample {
+        Mat4 matrix;
+        std::optional<Transform> trs;
+    };
+    std::vector<LocalSample> upstream;
+    upstream.reserve(pose.value().nodes.size());
+    for (std::size_t i = 0; i < pose.value().nodes.size(); ++i) {
+        const auto& node = pose.value().nodes[i];
+        selected[node.node] = i;
+        upstream.push_back({node.local, node.local_trs});
+    }
+    for (const auto& node : pose.value().nodes)
+        for (const auto child : prepared.nodes[node.node].children)
+            if (selected[child] != missing)
+                parents[child] = node.node;
+    const auto inverse = inverse_affine(targets ? targets->model_to_world : world);
+    if (!inverse)
+        return invalid("Invalid Model target-space transform.");
+    const auto resolve_target = [&](const ModelIkTarget& target) -> std::optional<Vec3> {
+        std::optional<Vec3> point;
+        if (const auto* position = std::get_if<ModelWorldPointTarget>(&target))
+            point = position->position;
+        else if (targets && targets->resolve)
+            point = targets->resolve(target);
+        return point ? std::optional{transform_point(*inverse, *point)} : std::nullopt;
+    };
+    const auto find = [&](std::uint32_t node) -> const PreparedModelNodePose* {
+        return node < selected.size() && selected[node] != missing
+                   ? &pose.value().nodes[selected[node]]
+                   : nullptr;
+    };
+    const auto ancestor = [&](std::uint32_t parent, std::uint32_t child) {
+        if (child >= parents.size())
+            return false;
+        for (auto p = parents[child]; p != missing; p = parents[p])
+            if (p == parent)
+                return true;
+        return false;
+    };
+    const auto writable = [&](std::uint32_t node) {
+        return !model.playback_catalog || (node < model.playback_catalog->writable.size() &&
+                                           model.playback_catalog->writable[node]);
+    };
+    const auto rotate = [&](std::uint32_t node, Quaternion correction, ModelDampingPhase phase,
+                            std::optional<std::uint32_t> smooth) {
+        const auto* sample = find(node);
+        if (!sample || !sample->local_trs || !writable(node))
+            return false;
+        correction = std::get<Quaternion>(damp({phase, node}, correction, smooth));
+        solved[node].rotation = pose_rotation_product(sample->local_trs->rotation, correction);
+        return true;
+    };
+    const auto refresh = [&]() {
+        for (std::size_t i = 0; i < pose.value().nodes.size(); ++i) {
+            auto& node = pose.value().nodes[i];
+            node.local = upstream[i].matrix;
+            node.local_trs = upstream[i].trs;
+            if (const auto override = solved.find(node.node); override != solved.end()) {
+                const auto rest =
+                    node.local_trs ? node.local_trs : decompose_model_rest_matrix(node.local);
+                const auto evaluated =
+                    rest ? evaluate_transform(*rest, override->second, {}, {}) : std::nullopt;
+                if (!evaluated || !writable(node.node))
+                    return false;
+                node.local = evaluated->world;
+                node.local_trs = evaluated->local;
+            }
+            const auto parent = parents[node.node];
+            node.world = parent == missing
+                             ? node.local
+                             : multiply(pose.value().nodes[selected[parent]].world, node.local);
+            if (!inverse_affine(node.world))
+                return false;
+        }
+        return true;
+    };
+    for (std::size_t chain_index = 0; chain_index < ik.size(); ++chain_index) {
+        const auto& intent = ik[chain_index];
+        const auto phase = static_cast<ModelDampingPhase>(chain_index);
+        const auto& chain = intent.chain;
+        const auto nodes = resolve_ik_binding(prepared, chain.binding);
+        if (!nodes)
+            return invalid("Invalid Model IK binding.");
+        const auto target = resolve_target(chain.target);
+        if (!target)
+            continue; // Missing/self target is neutral.
+        const auto* start = find(nodes->start);
+        const auto* mid = find(nodes->mid);
+        const auto* end = find(nodes->end);
+        if (!start || !mid || !end || !source.ik_evaluator.two_bone || !writable(nodes->start) ||
+            !writable(nodes->mid) || !ancestor(nodes->start, nodes->mid) ||
+            !ancestor(nodes->mid, nodes->end))
+            return invalid("Model IK chain or evaluator is unavailable.");
+        const auto mid_inverse = inverse_affine(mid->world);
+        if (!mid_inverse)
+            return invalid("Invalid Model IK joint transform.");
+        const auto a = pose_position(start->world);
+        const auto b = pose_position(mid->world);
+        const auto c = pose_position(end->world);
+        auto axis = transform_vector(*mid_inverse,
+                                     pose_cross(pose_difference(b, a), pose_difference(c, b)));
+        if (std::hypot(axis.x, axis.y, axis.z) < 1e-6f)
+            axis = {0, 0, 1};
+        const auto corrections =
+            source.ik_evaluator.two_bone({.start = start->world,
+                                          .mid = mid->world,
+                                          .end = end->world,
+                                          .target = *target,
+                                          .pole = chain.pole.value_or(pose_difference(b, a)),
+                                          .mid_axis = axis,
+                                          .weight = chain.weight,
+                                          .twist_angle_deg = chain.twist_angle_deg,
+                                          .soften = chain.soften});
+        if (!corrections || !rotate(nodes->start, corrections->start, phase, intent.smooth_ms) ||
+            !rotate(nodes->mid, corrections->mid, phase, intent.smooth_ms) || !refresh())
+            return invalid("Model IK evaluation failed.");
+    }
+    ModelHumanoidChannels gaze_channels;
+    if (gaze || channels.look_at || pointer) {
+        std::optional<Vec3> target;
+        if (pointer)
+            target = transform_point(*inverse, *targets->pointer);
+        else if (gaze)
+            target = std::visit(
+                [&](const auto& value) -> std::optional<Vec3> {
+                    using T = std::decay_t<decltype(value)>;
+                    if constexpr (std::is_same_v<T, ModelGazeActiveCamera>)
+                        return targets && targets->active_camera
+                                   ? std::optional{transform_point(*inverse,
+                                                                   *targets->active_camera)}
+                                   : std::nullopt;
+                    else if constexpr (std::is_same_v<T, ModelGazeNone> ||
+                                       std::is_same_v<T, ModelGazePointer>)
+                        return std::nullopt;
+                    else
+                        return resolve_target(ModelIkTarget{value});
+                },
+                *gaze);
+        if (target && !prepared.vrm) {
+            if (!model.gaze_binding || !source.ik_evaluator.aim)
+                return invalid("Gaze requires an explicit head binding and aim evaluator.");
+            const auto& binding = *model.gaze_binding;
+            if ((binding.neck && !ancestor(*binding.neck, binding.head)) ||
+                (binding.chest && !ancestor(*binding.chest, binding.neck.value_or(binding.head))))
+                return invalid("Explicit gaze binding is not an ancestral chain.");
+            const std::array<std::optional<std::uint32_t>, 3> joints{binding.chest, binding.neck,
+                                                                     binding.head};
+            ModelAimInput aim{.joints = {}, .target = *target};
+            for (std::size_t i = 0; i < joints.size(); ++i) {
+                if (!joints[i])
+                    continue;
+                const auto* joint = find(*joints[i]);
+                if (!joint || !writable(*joints[i]))
+                    return invalid("Invalid explicit gaze joint.");
+                aim.joints[i] = ModelAimJoint{.joint = joint->world,
+                                              .weight = i == 2 ? 1.f : .35f,
+                                              .max_yaw_deg = i == 2 ? 60.f : 25.f,
+                                              .max_pitch_deg = i == 2 ? 45.f : 15.f};
+            }
+            const auto corrections = source.ik_evaluator.aim(aim);
+            if (!corrections)
+                return invalid("Explicit gaze aim evaluation failed.");
+            for (std::size_t i = 0; i < joints.size(); ++i)
+                if ((*corrections)[i] &&
+                    (!joints[i] ||
+                     !rotate(*joints[i], *(*corrections)[i], ModelDampingPhase::Aim, gaze_smooth)))
+                    return invalid("Invalid explicit gaze correction.");
+            if (!refresh())
+                return invalid("Explicit gaze recomposition failed.");
+        }
+        if (prepared.vrm && (target || (!gaze && !pointer && channels.look_at))) {
+            const auto& avatar = *prepared.vrm;
+            const auto* head_bone = vrm::find_bone(avatar.humanoid, "head");
+            if (!head_bone || !find(head_bone->node))
+                return invalid("Missing Model gaze head.");
+            if (target) {
+                if (!source.ik_evaluator.aim)
+                    return invalid("Model gaze aim evaluator is unavailable.");
+                ModelAimInput aim{.joints = {}, .target = *target};
+                std::array<const PreparedHumanoidBone*, 3> bones{
+                    vrm::find_bone(avatar.humanoid, "chest"),
+                    vrm::find_bone(avatar.humanoid, "neck"), head_bone};
+                if (!bones[0])
+                    bones[0] = vrm::find_bone(avatar.humanoid, "upperChest");
+                for (std::size_t i = 0; i < bones.size(); ++i) {
+                    if (!bones[i])
+                        continue;
+                    const auto* joint = find(bones[i]->node);
+                    if (!joint || !writable(bones[i]->node))
+                        return invalid("Invalid Model gaze aim joint.");
+                    const auto rest =
+                        local_matrix(Transform{.rotation = bones[i]->rest_world_orientation});
+                    const auto inv_rest = rest ? inverse_affine(*rest) : std::nullopt;
+                    if (!inv_rest)
+                        return invalid("Invalid Model gaze rest orientation.");
+                    aim.joints[i] = ModelAimJoint{.joint = joint->world,
+                                                  .forward = transform_vector(*inv_rest, {0, 0, 1}),
+                                                  .up = transform_vector(*inv_rest, {0, 1, 0}),
+                                                  .weight = i == 2 ? 1.f : .35f,
+                                                  .max_yaw_deg = i == 2 ? 60.f : 25.f,
+                                                  .max_pitch_deg = i == 2 ? 45.f : 15.f};
+                }
+                const auto corrections = source.ik_evaluator.aim(aim);
+                if (!corrections)
+                    return invalid("Model gaze aim evaluation failed.");
+                for (std::size_t i = 0; i < bones.size(); ++i)
+                    if ((*corrections)[i] &&
+                        (!bones[i] || !rotate(bones[i]->node, *(*corrections)[i],
+                                              ModelDampingPhase::Aim, gaze_smooth)))
+                        return invalid("Invalid Model gaze aim correction.");
+                if (!refresh())
+                    return invalid("Model gaze aim recomposition failed.");
+            }
+            if (avatar.look_at) {
+                const auto* head = find(head_bone->node);
+                if (!head)
+                    return invalid("Invalid Model gaze head transform.");
+                // Compose the local rotations independently of world scale/shear.
+                Quaternion head_orientation{};
+                for (auto index = static_cast<std::size_t>(head_bone->node); index != missing;
+                     index = parents[index]) {
+                    const auto* joint = find(static_cast<std::uint32_t>(index));
+                    if (!joint || !joint->local_trs)
+                        return invalid("Invalid Model gaze head rotation.");
+                    head_orientation =
+                        pose_rotation_product(joint->local_trs->rotation, head_orientation);
+                }
+                if (!target && !gaze && !pointer && channels.look_at) {
+                    const auto rest = head_bone->rest_world_orientation;
+                    const auto orientation = pose_rotation_product(
+                        head_orientation, {-rest.x, -rest.y, -rest.z, rest.w});
+                    const auto direction = local_matrix(Transform{
+                        .rotation = pose_rotation_product(orientation, *channels.look_at)});
+                    if (!direction)
+                        return invalid("Invalid VRMA gaze sample.");
+                    const auto origin =
+                        transform_point(head->world, avatar.look_at->offset_from_head);
+                    const auto forward = transform_vector(*direction, {0, 0, 1});
+                    target = Vec3{origin.x + forward.x, origin.y + forward.y, origin.z + forward.z};
+                }
+                if (target) {
+                    const auto look =
+                        vrm::evaluate_look_at(avatar, head->world, head_orientation, *target);
+                    if (!look)
+                        return invalid("VRM look-at evaluation failed.");
+                    for (const auto& [name, weight] : look->expressions)
+                        gaze_channels.expressions.emplace(
+                            name, std::get<float>(damp({ModelDampingPhase::Expression, name},
+                                                       weight, gaze_smooth)));
+                    for (const auto& [node, rotation] : look->eye_rotations) {
+                        const auto* eye = find(node);
+                        if (!eye || !eye->local_trs || !writable(node))
+                            return invalid("VRM eye is outside the selected Model.");
+                        const auto base = eye->local_trs->rotation;
+                        const auto delta =
+                            pose_rotation_product({-base.x, -base.y, -base.z, base.w}, rotation);
+                        if (!rotate(node, delta, ModelDampingPhase::Eye, gaze_smooth))
+                            return invalid("VRM eye correction is invalid.");
+                    }
+                    if (!refresh())
+                        return invalid("VRM eye recomposition failed.");
+                }
+            }
+        }
+    }
+    std::optional<std::vector<Transform>> before_constraints;
+    if (!prepared.constraints.empty()) {
+        before_constraints = dense_constraint_pose(prepared, pose.value());
+        if (!before_constraints)
+            return invalid("Invalid VRM pre-constraint pose.");
+        auto constrained = vrm::evaluate_constraints(prepared, *before_constraints);
+        if (!constrained)
+            return invalid("VRM node constraint evaluation failed.");
+        for (const auto& constraint : prepared.constraints)
+            if (find(constraint.node)) {
+                if (!writable(constraint.node) || !find(constraint.source))
+                    return invalid("VRM constraint references an excluded or locked node.");
+                solved[constraint.node].rotation = (*constrained)[constraint.node].rotation;
+            }
+    }
+    if (visual || !final.empty()) {
+        for (const auto& [node, value] : final)
+            overlay_model_channels(solved[node], value);
+        if (before_constraints && !final.empty()) {
+            if (!refresh())
+                return invalid("VRM visual override recomposition failed.");
+            auto visual_pose = dense_constraint_pose(prepared, pose.value());
+            if (!visual_pose)
+                return invalid("Invalid VRM visual constraint pose.");
+            std::vector<std::uint32_t> changed;
+            for (const auto& [node, value] : final) {
+                if (node >= before_constraints->size())
+                    return invalid("Invalid VRM visual override node.");
+                auto& pre = (*before_constraints)[node];
+                const auto evaluated = evaluate_transform(pre, value, {}, {});
+                if (!evaluated)
+                    return invalid("Invalid VRM visual override.");
+                pre = evaluated->local;
+                changed.push_back(node);
+            }
+            const auto constrained = vrm::reevaluate_visual_constraints(
+                prepared, *before_constraints, *visual_pose, changed);
+            if (!constrained)
+                return invalid("VRM visual constraint evaluation failed.");
+            for (const auto& constraint : prepared.constraints)
+                if (find(constraint.node))
+                    solved[constraint.node].rotation = (*constrained)[constraint.node].rotation;
+        }
+    }
+    if (humanoid)
+        *humanoid = gaze_channels;
+    const auto weights =
+        evaluate_sampled_model_morphs(model, occurrence, samples, visual, &gaze_channels);
+    if (!weights)
+        return R::failure(weights.error());
+    if (apply_springs) {
+        auto upstream_pose = compose(identity_matrix, solved, weights.value());
+        if (!upstream_pose)
+            return upstream_pose;
+        ModelSpringRotations rotations;
+        if (targets && targets->springs) {
+            auto sampled = (*targets->springs)(occurrence, prepared, upstream_pose.value(),
+                                               targets->visual_model_to_world);
+            if (!sampled)
+                return R::failure(sampled.error());
+            rotations = std::move(sampled).value();
+        } else {
+            rotations = spring_sample->second;
+        }
+        for (const auto& [node, rotation] : rotations) {
+            if (!find(node) || !writable(node))
+                return invalid("Spring correction references an excluded or locked Model Node.");
+            solved[node].rotation = rotation;
+        }
+    }
+    return compose(world, solved, weights.value());
 }
 
 bool sample_model_playback_inputs(ModelPoseInputs& inputs, const ModelPlayback& playback,
@@ -4025,19 +4763,24 @@ bool sample_model_playback_inputs(ModelPoseInputs& inputs, const ModelPlayback& 
 {
     if (!inputs.model)
         return false;
-    auto clips = playback.sample_clips(*inputs.model, inputs.evaluator);
+    auto clips =
+        playback.sample_clips(*inputs.model, inputs.evaluator, false, inputs.animation_libraries);
     const auto tracks = inputs.morph_tracks
                             ? std::span<const std::vector<ModelMorphTrack>>(*inputs.morph_tracks)
                             : std::span<const std::vector<ModelMorphTrack>>{};
     auto morphs = playback.sample_morphs(*inputs.model, tracks, inputs.morph_defaults);
-    if (!clips || !morphs)
+    auto humanoid = playback.sample_humanoid(*inputs.model, inputs.animation_libraries);
+    if (!clips || !morphs || !humanoid)
         return false;
     std::optional<ModelClipPose> visual_clips;
     std::optional<ModelMorphPose> visual_morphs;
+    std::optional<ModelHumanoidChannels> visual_humanoid;
     if (visual && !playback.crossfades().empty()) {
-        visual_clips = playback.sample_clips(*inputs.model, inputs.evaluator, true);
+        visual_clips = playback.sample_clips(*inputs.model, inputs.evaluator, true,
+                                             inputs.animation_libraries);
         visual_morphs = playback.sample_morphs(*inputs.model, tracks, inputs.morph_defaults, true);
-        if (!visual_clips || !visual_morphs)
+        visual_humanoid = playback.sample_humanoid(*inputs.model, inputs.animation_libraries, true);
+        if (!visual_clips || !visual_morphs || !visual_humanoid)
             return false;
     }
     inputs.clips = std::move(*clips);
@@ -4047,6 +4790,13 @@ bool sample_model_playback_inputs(ModelPoseInputs& inputs, const ModelPlayback& 
     inputs.desired = playback.overrides();
     inputs.node_visibility = playback.node_visibility();
     inputs.morph_weights = playback.morph_weights();
+    inputs.humanoid = std::move(*humanoid);
+    inputs.visual_humanoid = std::move(visual_humanoid);
+    inputs.expression_weights = playback.expression_weights();
+    inputs.gaze = playback.gaze();
+    inputs.gaze_smooth_ms = playback.gaze_smooth_ms();
+    inputs.ik = playback.ik();
+    inputs.pointer_gaze = playback.pointer_gaze();
     return true;
 }
 
@@ -4074,8 +4824,12 @@ bool sample_character_model_playback_inputs(ModelPoseInputs& inputs,
     const auto tracks = inputs.morph_tracks
                             ? std::span<const std::vector<ModelMorphTrack>>(*inputs.morph_tracks)
                             : std::span<const std::vector<ModelMorphTrack>>{};
-    const ModelPlaybackSampleSource source{*inputs.model, inputs.evaluator, tracks,
-                                           inputs.morph_defaults};
+    const ModelPlaybackSampleSource source{*inputs.model,
+                                           inputs.evaluator,
+                                           tracks,
+                                           inputs.morph_defaults,
+                                           {},
+                                           inputs.animation_libraries};
     const std::array<ModelPoseCompositionStep, 7> steps{
         ModelPoseLayerStep{1}, character.pose,       ModelPoseLayerStep{2}, character.expression,
         ModelPoseLayerStep{3}, character.appearance, ModelPoseLayerStep{4}};
@@ -4102,7 +4856,7 @@ DiagnosticResult<std::shared_ptr<const ModelPoseInputs>> sample_model_pose_input
     std::shared_ptr<const std::vector<std::optional<PreparedModelBounds>>> bounds,
     const ModelClipEvaluator& evaluator,
     std::shared_ptr<const std::vector<std::vector<ModelMorphTrack>>> morph_tracks,
-    ModelMorphPose morph_defaults)
+    ModelMorphPose morph_defaults, ModelAnimationLibraries libraries, ModelIkEvaluator ik_evaluator)
 {
     using R = DiagnosticResult<std::shared_ptr<const ModelPoseInputs>>;
     if (!model || !bounds)
@@ -4110,6 +4864,8 @@ DiagnosticResult<std::shared_ptr<const ModelPoseInputs>> sample_model_pose_input
     ModelPoseInputs inputs{std::move(model), std::move(bounds), {}, {}, evaluator};
     inputs.morph_tracks = std::move(morph_tracks);
     inputs.morph_defaults = std::move(morph_defaults);
+    inputs.animation_libraries = std::move(libraries);
+    inputs.ik_evaluator = std::move(ik_evaluator);
     const auto attachment = std::ranges::find_if(node.attachments, [](const auto& value) {
         const auto* model = std::get_if<Model>(&value);
         return model && model->character.has_value();
@@ -4131,13 +4887,18 @@ DiagnosticResult<std::shared_ptr<const ModelPoseInputs>> sample_model_pose_input
 
 DiagnosticResult<ModelMorphPose>
 evaluate_sampled_model_morphs(const Model& model, StageOccurrenceId occurrence,
-                              const StageEvaluationSamples& samples, bool visual)
+                              const StageEvaluationSamples& samples, bool visual,
+                              const ModelHumanoidChannels* humanoid,
+                              std::map<std::uint32_t, ModelMaterialExpressionSample>* materials)
 {
     using R = DiagnosticResult<ModelMorphPose>;
     const auto found = samples.model_pose_inputs.find(occurrence);
     if (found == samples.model_pose_inputs.end() || !found->second)
         return R::failure({"model.pose_invalid", "Missing Model morph pose inputs."});
     const auto& input = *found->second;
+    if (materials)
+        *materials = visual ? input.material_expressions
+                            : std::map<std::uint32_t, ModelMaterialExpressionSample>{};
     auto pose = input.morph_defaults;
     for (auto& [channel, weight] : pose) {
         if (!std::isfinite(weight))
@@ -4212,6 +4973,37 @@ evaluate_sampled_model_morphs(const Model& model, StageOccurrenceId occurrence,
         }
         if (!apply_channels(input.automatic_morphs))
             return R::failure({"model.pose_invalid", "Invalid automatic Model morph pose."});
+        if (input.model && input.model->vrm) {
+            auto desired =
+                (input.visual_humanoid ? *input.visual_humanoid : input.humanoid).expressions;
+            for (const auto& [name, weight] : model.expression_weights)
+                desired.insert_or_assign(name, static_cast<float>(weight));
+            for (const auto& [name, weight] : input.expression_weights)
+                desired.insert_or_assign(name, static_cast<float>(weight));
+            if (const auto controller = samples.controllers.find(occurrence);
+                controller != samples.controllers.end())
+                for (const auto& [name, weight] : controller->second.model_humanoid.expressions) {
+                    if (!input.model->vrm->expressions.contains(name))
+                        return R::failure(
+                            {"model.invalid_expression", "Unknown Controller VRM expression."});
+                    desired.insert_or_assign(name, weight);
+                }
+            if (humanoid)
+                for (const auto& [name, weight] : humanoid->expressions)
+                    desired.insert_or_assign(name, weight);
+            const auto expressions = vrm::evaluate_expressions(*input.model->vrm, desired);
+            if (materials) {
+                auto sampled = vrm::sample_expression_materials(*input.model, expressions);
+                if (!sampled)
+                    return R::failure(
+                        {"model.invalid_expression", "Invalid VRM material expression sample."});
+                for (auto& [slot, value] : *sampled)
+                    materials->insert_or_assign(slot, std::move(value));
+            }
+            for (const auto& [channel, delta] : expressions.morphs)
+                if (const auto current = pose.find(channel); current != pose.end())
+                    current->second = std::clamp(current->second + delta, -4.f, 4.f);
+        }
     }
     return R::success(std::move(pose));
 }

@@ -322,6 +322,7 @@ std::optional<Model> decode_model(Decoder& decoder, const Json& value, const std
                          "materialOverrides",
                          "expressionWeights",
                          "gaze",
+                         "gazeBinding",
                          "ik"}))
         return std::nullopt;
     auto asset = reference_field<AssetId>(decoder, value, path, "asset", "asset", true);
@@ -495,7 +496,9 @@ std::optional<Model> decode_model(Decoder& decoder, const Json& value, const std
         const auto cp = pointer_child(path, "playbackCatalog");
         if (decoder.object(*catalog_value, cp,
                            {"nodeCount", "writableNodes", "clips", "nodeParents", "morphChannels",
-                            "morphKeys", "externalClips"})) {
+                            "morphKeys", "externalClips", "externalClipKeys",
+                            "externalClipDependencies", "blockedTrackingNodes",
+                            "vrmExpressionKeys"})) {
             const auto* count_v = decoder.member(*catalog_value, "nodeCount", cp);
             const auto* writable_v = decoder.member(*catalog_value, "writableNodes", cp);
             const auto* clips_v = decoder.member(*catalog_value, "clips", cp);
@@ -508,6 +511,21 @@ std::optional<Model> decode_model(Decoder& decoder, const Json& value, const std
             else if (node_count && writable_v && clips_v) {
                 ModelPlaybackCatalog catalog;
                 catalog.writable.assign(*node_count, false);
+                if (const auto* blocked = field(*catalog_value, "blockedTrackingNodes")) {
+                    const auto bp = pointer_child(cp, "blockedTrackingNodes");
+                    if (!blocked->is_array() || blocked->empty() || blocked->size() > *node_count)
+                        decoder.error(k_code_type, "Invalid blocked Model Node list.", bp);
+                    else
+                        for (std::size_t i = 0; i < blocked->size(); ++i) {
+                            const auto ep = pointer_index(bp, i);
+                            const auto index =
+                                decoder.unsigned_integer<std::uint32_t>((*blocked)[i], ep);
+                            if (!index || *index >= *node_count ||
+                                !catalog.blocked_tracking_nodes.insert(*index).second)
+                                decoder.error(k_code_number,
+                                              "Invalid or duplicate blocked Model Node.", ep);
+                        }
+                }
                 const auto morph_channels = [&](const Json& items, const std::string& mp) {
                     std::set<ModelMorphChannel> channels;
                     if (!items.is_array() ||
@@ -589,7 +607,8 @@ std::optional<Model> decode_model(Decoder& decoder, const Json& value, const std
                     }
                 }
                 const auto decode_clips = [&](const Json& items, const std::string& clp,
-                                              std::vector<ModelClipDefinition>& definitions) {
+                                              std::vector<ModelClipDefinition>& definitions,
+                                              bool external = false) {
                     if (!items.is_array() || items.size() > model_limits::clips) {
                         decoder.error(k_code_type, "Invalid Model Clip definitions list.", clp);
                         return;
@@ -597,7 +616,9 @@ std::optional<Model> decode_model(Decoder& decoder, const Json& value, const std
                     for (std::size_t i = 0; i < items.size(); ++i) {
                         const auto& item = items[i];
                         const auto ep = pointer_index(clp, i);
-                        if (!decoder.object(item, ep, {"duration", "channels", "morphChannels"}))
+                        if (!decoder.object(item, ep,
+                                            {"duration", "channels", "morphChannels",
+                                             "expressionChannels", "lookAt"}))
                             continue;
                         const auto* dur_v = decoder.member(item, "duration", ep);
                         const auto* ch_v = decoder.member(item, "channels", ep);
@@ -612,11 +633,34 @@ std::optional<Model> decode_model(Decoder& decoder, const Json& value, const std
                         if (const auto* channels = field(item, "morphChannels"))
                             def.morph_channels =
                                 morph_channels(*channels, pointer_child(ep, "morphChannels"));
+                        if (const auto* expressions = field(item, "expressionChannels")) {
+                            const auto xp = pointer_child(ep, "expressionChannels");
+                            if (!external || !expressions->is_array() || expressions->empty() ||
+                                expressions->size() > model_limits::asset_nodes)
+                                decoder.error(k_code_type, "Invalid VRMA expression channels.", xp);
+                            else
+                                for (std::size_t j = 0; j < expressions->size(); ++j) {
+                                    const auto name =
+                                        decoder.string((*expressions)[j], pointer_index(xp, j));
+                                    if (!name || name->empty() ||
+                                        !def.expression_channels.insert(*name).second)
+                                        decoder.error(k_code_type, "Invalid VRMA expression name.",
+                                                      pointer_index(xp, j));
+                                }
+                        }
+                        if (const auto* look = field(item, "lookAt")) {
+                            const auto lp = pointer_child(ep, "lookAt");
+                            const auto enabled = decoder.boolean(*look, lp);
+                            if (!external || !enabled || !*enabled)
+                                decoder.error(k_code_type, "Invalid VRMA look-at channel.", lp);
+                            else
+                                def.look_at = true;
+                        }
                         // Like TRS channels, clip definitions are asset-wide.
                         // Playback rejects targets outside the selected subtrees.
                         const auto chp = pointer_child(ep, "channels");
                         if (!ch_v || !ch_v->is_array() ||
-                            (ch_v->empty() && def.morph_channels.empty()) ||
+                            (!external && ch_v->empty() && def.morph_channels.empty()) ||
                             ch_v->size() > static_cast<std::size_t>(*node_count) * 3u)
                             decoder.error(k_code_type, "Invalid Model Clip channels list.", chp);
                         else {
@@ -664,8 +708,66 @@ std::optional<Model> decode_model(Decoder& decoder, const Json& value, const std
                             const auto ep = pointer_child(xp, key);
                             const auto id = decoder.id<AssetId>(Json(key), ep);
                             if (id)
-                                decode_clips(items, ep, catalog.external_clips[*id]);
+                                decode_clips(items, ep, catalog.external_clips[*id], true);
                         }
+                }
+                if (const auto* external = field(*catalog_value, "externalClipKeys")) {
+                    const auto xp = pointer_child(cp, "externalClipKeys");
+                    if (!external->is_object())
+                        decoder.error(k_code_type, "Invalid external Model Clip keys.", xp);
+                    else
+                        for (const auto& [asset, keys] : external->items()) {
+                            const auto ep = pointer_child(xp, asset);
+                            const auto id = decoder.id<AssetId>(Json(asset), ep);
+                            if (!id || !keys.is_object()) {
+                                decoder.error(k_code_type, "Invalid external Model Clip keys.", ep);
+                                continue;
+                            }
+                            const auto clips = catalog.external_clips.find(*id);
+                            if (clips == catalog.external_clips.end()) {
+                                decoder.error(k_code_type, "External clip keys require a catalog.",
+                                              ep);
+                                continue;
+                            }
+                            for (const auto& [name, value] : keys.items()) {
+                                const auto kp = pointer_child(ep, name);
+                                auto index = decoder.unsigned_integer<std::uint32_t>(value, kp);
+                                if (name.empty() || !index || *index >= clips->second.size())
+                                    decoder.error(k_code_type, "Invalid external Model Clip key.",
+                                                  kp);
+                                else
+                                    catalog.external_clip_keys[*id].emplace(name, *index);
+                            }
+                        }
+                }
+                if (const auto* dependencies = field(*catalog_value, "externalClipDependencies")) {
+                    const auto dp = pointer_child(cp, "externalClipDependencies");
+                    if (!dependencies->is_array() || dependencies->empty())
+                        decoder.error(k_code_type, "Invalid external Model Clip dependencies.", dp);
+                    else
+                        for (std::size_t i = 0; i < dependencies->size(); ++i) {
+                            const auto ip = pointer_index(dp, i);
+                            auto id = decoder.id<AssetId>((*dependencies)[i], ip);
+                            if (id && (!catalog.external_clips.contains(*id) ||
+                                       !catalog.external_clip_dependencies.insert(*id).second))
+                                decoder.error(k_code_type,
+                                              "Invalid external Model Clip dependency.", ip);
+                        }
+                }
+                if (const auto* expressions = field(*catalog_value, "vrmExpressionKeys")) {
+                    const auto xp = pointer_child(cp, "vrmExpressionKeys");
+                    if (!expressions->is_array() || expressions->size() > model_limits::asset_nodes)
+                        decoder.error(k_code_type, "Invalid VRM expression catalog.", xp);
+                    else {
+                        catalog.vrm_expression_keys.emplace();
+                        for (std::size_t i = 0; i < expressions->size(); ++i) {
+                            auto name = decoder.string((*expressions)[i], pointer_index(xp, i));
+                            if (!name || name->empty() ||
+                                !catalog.vrm_expression_keys->insert(*name).second)
+                                decoder.error(k_code_type, "Invalid or duplicate VRM expression.",
+                                              xp);
+                        }
+                    }
                 }
                 result.playback_catalog = std::move(catalog);
             }
@@ -827,6 +929,20 @@ std::optional<Model> decode_model(Decoder& decoder, const Json& value, const std
     }
     if (const auto* gaze = field(value, "gaze"))
         result.gaze = model_gaze(decoder, *gaze, pointer_child(path, "gaze"), true);
+    if (const auto* binding = field(value, "gazeBinding")) {
+        const auto p = pointer_child(path, "gazeBinding");
+        if (decoder.object(*binding, p, {"head", "neck", "chest"})) {
+            const auto* head = decoder.member(*binding, "head", p);
+            const auto index = [&](const Json* item,
+                                   std::string_view name) -> std::optional<std::uint32_t> {
+                return item ? decoder.unsigned_integer<std::uint32_t>(*item, pointer_child(p, name))
+                            : std::nullopt;
+            };
+            if (const auto h = index(head, "head"))
+                result.gaze_binding = ModelGazeBinding{*h, index(field(*binding, "neck"), "neck"),
+                                                       index(field(*binding, "chest"), "chest")};
+        }
+    }
     if (const auto* chains = field(value, "ik")) {
         const auto p = pointer_child(path, "ik");
         if (!chains->is_array() || chains->size() > model_ik_chain_limit)
@@ -2634,6 +2750,18 @@ std::optional<StageOutput> output(Decoder& decoder, const Json& value, const std
 }
 
 } // namespace
+
+std::optional<ModelGazeIntent>
+decode_model_gaze_intent(Decoder& decoder, const nlohmann::json& value, std::string_view path)
+{
+    return model_gaze(decoder, value, std::string(path), true);
+}
+
+std::optional<ModelIkIntent> decode_model_ik_intent(Decoder& decoder, const nlohmann::json& value,
+                                                    std::string_view path)
+{
+    return model_ik(decoder, value, std::string(path));
+}
 
 std::shared_ptr<const ModelSpawnCatalog> decode_model_spawn_catalog(Decoder& decoder,
                                                                     const Json& value,

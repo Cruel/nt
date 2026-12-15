@@ -8,6 +8,7 @@
 #include "noveltea/core/runtime_presentation_contracts.hpp"
 #include "noveltea/render/sprite_resources.hpp"
 #include "noveltea/render/stage_surface_pass.hpp"
+#include "noveltea/vrm/spring_bones.hpp"
 
 #include <map>
 #include <memory>
@@ -209,6 +210,21 @@ struct RealizedStageFrame {
         std::optional<core::ModelGesturePlayback> preview_gesture = std::nullopt;
     };
     std::map<core::StageOccurrenceId, CharacterModelPlayback> character_model_playbacks = {};
+    struct ModelSpringState {
+        std::shared_ptr<const core::PreparedModel> model;
+        vrm::SpringSimulation simulation;
+        std::optional<std::chrono::microseconds> sampled_at;
+        core::LayoutClockDomain clock = core::LayoutClockDomain::Gameplay;
+    };
+    std::map<core::StageOccurrenceId, ModelSpringState> model_springs = {};
+    struct ModelDampingState {
+        std::shared_ptr<const core::PreparedModel> model;
+        core::ModelDampingValues values;
+        std::optional<std::chrono::microseconds> sampled_at;
+        core::LayoutClockDomain clock = core::LayoutClockDomain::Gameplay;
+        bool pending = false;
+    };
+    std::map<core::StageOccurrenceId, ModelDampingState> model_damping = {};
     bool focused_model_sample_clips = false;
     StageMotionNodeSamples ambient_samples = {};
     // Hidden mounted Animation occurrences retain clock anchors, not media
@@ -343,6 +359,7 @@ public:
     resize(Size viewport, bool raster_changed = false, const Admission& admit = {},
            bool current_only = false, std::optional<bool> workspace_viewport = std::nullopt);
     void realize(const core::RuntimeClockUpdate& clock);
+    void set_model_pointer(std::optional<Vec2> pointer) noexcept { m_model_pointer = pointer; }
     // One live host sample, after ActiveText advances. Never publishes a new
     // Stage snapshot or changes occurrence identity.
     void sample_character_speech(const core::RuntimeClockUpdate& clock,
@@ -360,6 +377,7 @@ public:
                     const core::SpeechSignalFrame& speech = {});
     void reset_reactive() noexcept { m_reactive.clear(); }
     void reset_speech() noexcept;
+    void reset_model_springs() noexcept;
     [[nodiscard]] core::Diagnostics take_diagnostics();
 
     [[nodiscard]] const RealizedStageFrame* frame() const noexcept;
@@ -457,6 +475,7 @@ private:
     std::map<core::PresentationSnapshotRevision, core::RuntimePresentationSnapshot> m_snapshots;
     std::optional<core::PresentationSnapshotRevision> m_revision;
     std::optional<core::RuntimeClockUpdate> m_clock;
+    std::optional<Vec2> m_model_pointer;
     std::map<core::StageOccurrenceId, core::StageControllerSample> m_controller_samples;
     std::vector<RealizedStageOutput> m_input_sample;
     std::shared_ptr<const RealizedStageFrame> m_input_sample_resources;

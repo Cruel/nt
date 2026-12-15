@@ -186,6 +186,19 @@ unique names, or zero-based indices; excluded clips fail closed. Disposable Mode
 cannot change authored tracked-region hit geometry. Durable commands are unavailable to
 preview Controllers and modal Stage Activities.
 
+For an external VRMA library, include `clip_asset = "library-asset-id"` with the
+clip selector. External names and indices are scoped to that library, not the
+mounted Model Asset. Declare the library in the Controller's Model dependencies
+before requesting it.
+
+The same Controller command accepts the humanoid actions described below. Only
+the disposable `model_clip` command accepts a gaze target with `kind="pointer"`.
+Pointer gaze follows a world point on the containing viewport's camera ray, one
+metre from the camera (clamped to its clipping interval), and falls back to the
+non-pointer gaze when the pointer leaves that viewport. It never changes picking.
+`node:set_wind({x,y,z})` supplies a disposable world-space wind vector to a Model
+with spring bones; `node:set_wind(nil)` removes that override.
+
 Use `node:morph_weight(key)` and `node:node_visibility(key)` to read the
 current sampled Model values, including earlier Controller samples and the
 caller's writes. Morph keys can address multiple selected meshes; a scalar
@@ -522,6 +535,12 @@ index. The command returns the ordinary `ok, err` pair and is admitted with the 
 An inherited Scene or Dialogue invocation resolves to the actual mounted foreground Stage;
 invocation aliases do not create independent clip writers for the same physical Model occurrence.
 
+For external VRMA playback, supply `clip_asset` on play, pause, resume, seek or
+clip-specific stop. Declare dynamically referenced libraries in Lua
+`additionalDependencies` as asset record dependencies. The compiler resolves
+compatible library catalogs against the target rig; package inclusion alone
+does not make a library resident for a mounted occurrence.
+
 ```lua
 local target = { terminal = {'door-model'} }
 assert(noveltea.models.command('world', target, {
@@ -555,6 +574,28 @@ The equivalent named functions on `noveltea.models` accept the same slot/address
 pair, followed by the layer or selector, the value for set operations, and optional
 owner options: `set_layer`, `set_morph_weight`, `clear_morph_weight`,
 `set_node_visibility`, and `clear_node_visibility`.
+
+Humanoid commands use `set-gaze` (`gaze`), `clear-gaze`, `set-ik` (`ik`),
+`clear-ik`, and `set-expression` (`expression`, `expression_weight`, in [0,1]).
+Gaze kinds are `none`, `activeCamera`, `worldPoint`, `stageNode`, and `anchor`;
+world points supply `position={x,y,z}`, Stage Nodes supply `address`, and anchors
+supply `anchor`. IK accepts one to four chains, replacing the desired chain list.
+Bindings are canonical limb names or explicit prepared node indices. Clear
+operations remove desired overrides and reveal authored defaults; explicit gaze
+`none` suppresses clip gaze. Named helpers `set_gaze`, `clear_gaze`, `set_ik`,
+`clear_ik`, and `set_expression` use the same slot/address and owner options.
+`smooth_ms` is an exponential visual damping time constant in milliseconds;
+authoritative solving and picking are immediate. For non-VRM Models,
+`gazeBinding: {head: "head", neck: "neck", chest: "chest"}` selects a writable
+ancestral chain using authored Model Node selectors (only head is required).
+Explicit glTF joints aim along local +Z with +Y up. VRM Models use their
+canonical bone bindings and prepared rest orientations.
+
+Stage and Room resolve hooks can call `draft:model_command(nodePath, options)`
+or `draft:model_command(slot, nodePath, options)` with the humanoid actions above.
+These commands derive a new Model attachment per resolution; clip and pointer
+commands are not admitted on this draft API. Gameplay desired overrides retain
+higher precedence; derived resolve writes are never saved.
 
 Background, scoped actor, prop, environment, custom Layout, and desired-audio calls all use the same
 typed owner model and `RuntimeCommandGateway`. `set_environment` additionally accepts an optional

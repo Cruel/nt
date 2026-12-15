@@ -170,10 +170,13 @@ Json semantic_cue(const Json& cue)
         result.update(lower_audio_filter_fields(cue));
     } else if (kind == "model-playback") {
         result.update(
-            fields(cue, {"owner",       "target",  "action",  "clip",    "loopMode", "clock",
-                         "rate",        "paused",  "replace", "seconds", "node",     "transform",
-                         "additive",    "layer",   "mode",    "weight",  "mask",     "morphTarget",
-                         "morphWeight", "visible", "fadeMs"}));
+            fields(cue, {"owner",  "target",    "action",      "clip",        "loopMode",
+                         "clock",  "rate",      "paused",      "replace",     "seconds",
+                         "node",   "transform", "additive",    "layer",       "mode",
+                         "weight", "mask",      "morphTarget", "morphWeight", "visible",
+                         "fadeMs", "gaze",      "ik",          "expression",  "expressionWeight"}));
+        if (cue.contains("clipAsset"))
+            result["clipAsset"] = reference(cue.at("clipAsset"), "asset");
         if (result.value("fadeMs", 0u) == 0)
             result.erase("fadeMs");
     } else if (kind == "camera") {

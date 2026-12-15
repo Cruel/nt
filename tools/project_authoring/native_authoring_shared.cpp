@@ -1,5 +1,6 @@
 #include "native_authoring_shared.hpp"
 #include <noveltea/core/model_playback.hpp>
+#include <noveltea/core/model_playback_catalog.hpp>
 #include <noveltea/core/prepared_model_codec.hpp>
 #if NOVELTEA_ENABLE_OZZ_ANIMATION
 #include "model_ozz_conversion.hpp"
@@ -14,6 +15,7 @@
 #include <noveltea/core/player_bootstrap.hpp>
 
 #include <algorithm>
+#include <cctype>
 #include <functional>
 #include <fstream>
 #include <map>
@@ -2073,8 +2075,56 @@ pinned_model_attachment_lowerer(const Json& project, const std::filesystem::path
         std::string structure_hash;
         std::map<std::uint32_t, Json> materials = {};
     };
-    return [&project, root, &revisions, preview_scene,
-            cache = std::map<std::string, PreparedAsset>{}](
+    std::vector<std::string> vrma_assets;
+    for (const auto& [id, record] : object(project, "assets").items()) {
+        const auto& data = object(record, "data");
+        if (data.value("kind", "") != "model")
+            continue;
+        auto source = string(object(data, "source"), "path");
+        std::ranges::transform(source, source.begin(), [](unsigned char ch) {
+            return static_cast<char>(std::tolower(ch));
+        });
+        if (source.ends_with(".vrma") && revisions.contains(string(object(data, "source"), "path")))
+            vrma_assets.push_back(id);
+    }
+    // Do not make an otherwise unused animation library a package dependency.
+    // Static clip references, Controller Model dependencies and explicitly
+    // declared Lua resource dependencies are the closed dynamic library set.
+    if (!vrma_assets.empty()) {
+        std::set<std::string> declared;
+        const auto add_reference = [&](const Json& value) {
+            const auto id = string(object(value, "$ref"), "id");
+            if (!id.empty())
+                declared.insert(id);
+        };
+        const auto visit = [&](const auto& self, const Json& value) -> void {
+            if (value.is_array()) {
+                for (const auto& child : value)
+                    self(self, child);
+            } else if (value.is_object()) {
+                if (value.contains("clipAsset"))
+                    add_reference(value.at("clipAsset"));
+                for (const auto& model : array(object(value, "dependencies"), "models"))
+                    add_reference(model);
+                for (const auto& target : array(object(value, "additionalDependencies"), "targets"))
+                    if (target.value("kind", "") == "record" &&
+                        target.value("collection", "") == "assets")
+                        declared.insert(string(target, "id"));
+                for (const auto& [key, child] : value.items()) {
+                    (void)key;
+                    self(self, child);
+                }
+            }
+        };
+        for (const auto* collection :
+             {"stages", "compositions", "scenes", "dialogues", "rooms", "characters", "archetypes",
+              "interactables", "interactions", "verbs", "scripts", "layouts"})
+            visit(visit, object(project, collection));
+        std::erase_if(vrma_assets, [&](const auto& id) { return !declared.contains(id); });
+    }
+    return [&project, root, &revisions, preview_scene, vrma_assets = std::move(vrma_assets),
+            cache = std::map<std::string, PreparedAsset>{},
+            animation_cache = std::map<std::string, ModelPreparation>{}](
                const Json& authored, const std::string& path) mutable -> Json {
         const auto fail = [&](std::string code, std::string message) -> void {
             throw NativeCompileDiagnostic(path, std::move(code), std::move(message));
@@ -2403,6 +2453,16 @@ pinned_model_attachment_lowerer(const Json& project, const std::filesystem::path
                         if (subtree_nodes.contains(child))
                             parents[child] = node;
                 result["playbackCatalog"]["nodeParents"] = std::move(parents);
+                if (record.prepared.model.vrm) {
+                    catalog.vrm_expression_keys.emplace();
+                    for (const auto& [name, _] : record.prepared.model.vrm->expressions)
+                        catalog.vrm_expression_keys->insert(name);
+                    result["playbackCatalog"]["vrmExpressionKeys"] = *catalog.vrm_expression_keys;
+                }
+                catalog.blocked_tracking_nodes = model_spring_tracking_nodes(record.prepared.model);
+                if (!catalog.blocked_tracking_nodes.empty())
+                    result["playbackCatalog"]["blockedTrackingNodes"] =
+                        catalog.blocked_tracking_nodes;
                 const auto& binding_source = record.prepared.binding_source;
                 const auto& scene = binding_source.scenes[occurrence.scene];
                 std::set<std::string> binding_keys;
@@ -2535,12 +2595,21 @@ pinned_model_attachment_lowerer(const Json& project, const std::filesystem::path
                 ModelPlayback expression_probe;
                 for (const auto& [key, weight] : object(authored, "expressionWeights").items()) {
                     const auto value = weight.get<double>();
-                    if (!expression_probe.set_expression_weight(key, value))
-                        fail("model.invalid_expression", "Invalid Model expression weight.");
+                    if (!record.prepared.model.vrm ||
+                        !record.prepared.model.vrm->expressions.contains(key) ||
+                        !expression_probe.set_expression_weight(key, value))
+                        fail("model.invalid_expression",
+                             "Unknown or invalid Model expression '" + key + "'.");
                     result["expressionWeights"][key] = value;
                 }
                 if (authored.contains("gaze"))
                     result["gaze"] = authored.at("gaze");
+                if (authored.contains("gazeBinding")) {
+                    auto binding = authored.at("gazeBinding");
+                    for (auto& [name, selector] : binding.items())
+                        selector = resolve_writable_node(selector.get<std::string>());
+                    result["gazeBinding"] = std::move(binding);
+                }
                 for (auto chain : array(authored, "ik")) {
                     auto& binding = chain.at("binding");
                     if (!binding.contains("limb"))
@@ -2551,25 +2620,106 @@ pinned_model_attachment_lowerer(const Json& project, const std::filesystem::path
                         result["ik"] = Json::array();
                     result["ik"].push_back(std::move(chain));
                 }
+                const auto register_library = [&](const std::string& external_id, bool required) {
+                    const auto asset_id = AssetId::create(external_id);
+                    if (!asset_id || !assets.contains(external_id) ||
+                        assets.at(external_id).at("data").at("kind") != "model") {
+                        if (required)
+                            fail("model.clip_unavailable", "Unknown VRMA Model Asset.");
+                        return;
+                    }
+                    if (catalog.external_clips.contains(asset_id.value()))
+                        return;
+                    auto found = animation_cache.find(external_id);
+                    if (found == animation_cache.end())
+                        found = animation_cache
+                                    .emplace(external_id, prepare_pinned_model_asset(
+                                                              assets.at(external_id).at("data"),
+                                                              root, revisions, path))
+                                    .first;
+                    const auto& library = found->second.model;
+                    auto definitions = model_vrma_clip_catalog(library, record.prepared.model);
+                    if (!definitions) {
+                        if (required)
+                            fail(definitions.error().code, definitions.error().message);
+                        return;
+                    }
+                    Json wire = Json::array();
+                    for (const auto& definition : definitions.value()) {
+                        Json channels = Json::array();
+                        for (const auto channel : definition.channels)
+                            channels.push_back(
+                                {{"node", channel.node},
+                                 {"property", channel.property == ModelProperty::Rotation
+                                                  ? "rotation"
+                                                  : "translation"}});
+                        Json item{{"duration", definition.duration},
+                                  {"channels", std::move(channels)}};
+                        if (!definition.expression_channels.empty())
+                            item["expressionChannels"] = definition.expression_channels;
+                        if (definition.look_at)
+                            item["lookAt"] = true;
+                        wire.push_back(std::move(item));
+                    }
+                    std::map<std::string, std::size_t> name_counts;
+                    for (const auto& clip : library.vrma->clips)
+                        ++name_counts[clip.name];
+                    std::map<std::string, std::uint32_t> keys;
+                    for (std::uint32_t i = 0; i < library.vrma->clips.size(); ++i) {
+                        const auto& name = library.vrma->clips[i].name;
+                        if (!name.empty() && name_counts[name] == 1)
+                            keys.emplace(name, i);
+                    }
+                    result["playbackCatalog"]["externalClips"][external_id] = std::move(wire);
+                    if (!keys.empty())
+                        result["playbackCatalog"]["externalClipKeys"][external_id] = keys;
+                    catalog.external_clip_keys.emplace(asset_id.value(), std::move(keys));
+                    catalog.external_clips.emplace(asset_id.value(),
+                                                   std::move(definitions).value());
+                };
+                // Dynamic commands can choose any declared VRMA library. Prepare
+                // each library once per compiler pass and certify its mapping
+                // against this target; incompatible targets get no catalog.
+                if (record.prepared.model.vrm)
+                    for (const auto& external_id : vrma_assets) {
+                        register_library(external_id, false);
+                        const auto id = AssetId::create(external_id);
+                        if (id && catalog.external_clips.contains(id.value()))
+                            catalog.external_clip_dependencies.insert(id.value());
+                    }
+                if (!catalog.external_clip_dependencies.empty()) {
+                    Json dependencies = Json::array();
+                    for (const auto& dependency : catalog.external_clip_dependencies)
+                        dependencies.push_back(dependency.text());
+                    result["playbackCatalog"]["externalClipDependencies"] = std::move(dependencies);
+                }
                 if (authored.contains("clips")) {
                     ModelPlayback probe;
                     Json lowered_clips = Json::array();
                     for (const auto& raw_clip : array(authored, "clips")) {
-                        // #823 owns VRMA preparation/retargeting into the
-                        // occurrence-specific external clip catalog. Never
-                        // reinterpret its selector as an embedded clip.
-                        if (raw_clip.contains("clipAsset"))
-                            fail("model.clip_unavailable",
-                                 "External Model Clip realization is unavailable.");
                         const auto selector = raw_clip.at("clip").get<std::string>();
-                        const auto resolved_clip =
-                            resolve_model_name(record.prepared.binding_source, record.bindings,
-                                               ModelBindingKind::Clip, occurrence.scene, selector);
-                        if (!resolved_clip) {
-                            const auto diag = model_binding_diagnostic(resolved_clip.error());
-                            fail(diag.code, diag.message);
+                        ModelClipRequest req{0};
+                        if (raw_clip.contains("clipAsset")) {
+                            const auto ref = reference(raw_clip.at("clipAsset"), "asset");
+                            const auto external_id = ref.at("id").get<std::string>();
+                            register_library(external_id, true);
+                            req.clip_asset = AssetId::create(external_id).value();
+                            const auto& keys = catalog.external_clip_keys.at(*req.clip_asset);
+                            const auto index = keys.find(selector);
+                            if (index == keys.end())
+                                fail("model.clip_unavailable",
+                                     "Unknown or ambiguous VRMA clip: " + selector);
+                            req.clip = index->second;
+                        } else {
+                            const auto resolved_clip = resolve_model_name(
+                                record.prepared.binding_source, record.bindings,
+                                ModelBindingKind::Clip, occurrence.scene, selector);
+                            if (!resolved_clip) {
+                                const auto diag = model_binding_diagnostic(resolved_clip.error());
+                                fail(diag.code, diag.message);
+                            }
+                            req.clip = resolved_clip.value().index;
                         }
-                        ModelClipRequest req{resolved_clip.value().index};
                         const auto loop_str = raw_clip.value("loopMode", std::string("once"));
                         req.loop = loop_str == "loop"        ? MotionTrackLoop::Loop
                                    : loop_str == "ping-pong" ? MotionTrackLoop::PingPong
@@ -2604,6 +2754,8 @@ pinned_model_attachment_lowerer(const Json& project, const std::filesystem::path
                         if (!played)
                             fail(played.error().code, played.error().message);
                         Json item{{"clip", req.clip}};
+                        if (req.clip_asset)
+                            item["clipAsset"] = {{"kind", "asset"}, {"id", req.clip_asset->text()}};
                         if (loop_str != "once")
                             item["loopMode"] = loop_str;
                         if (clock_str != "gameplay")

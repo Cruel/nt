@@ -43,6 +43,7 @@ set(NOVELTEA_MODULE_FILES_noveltea_domain
     engine/include/noveltea/core/motion_track.hpp
     engine/include/noveltea/core/model_binding.hpp
     engine/include/noveltea/core/model_ik.hpp
+    engine/include/noveltea/core/model_humanoid_intent.hpp
     engine/include/noveltea/core/model_playback.hpp
     engine/include/noveltea/core/focused_model_preview.hpp
     engine/include/noveltea/core/prepared_model.hpp
@@ -276,6 +277,7 @@ set(NOVELTEA_MODULE_FILES_noveltea_script_lua
     engine/src/script/lua/bind_stage_controller.cpp
     engine/src/script/lua/bind_stage_controller.hpp
     engine/src/script/lua/lua_binding_helpers.hpp
+    engine/src/script/lua/model_humanoid_options.hpp
     engine/src/script/lua/script_runtime.cpp
     engine/src/script/lua/script_runtime_internal.hpp
     engine/src/script/lua/sol_access.hpp

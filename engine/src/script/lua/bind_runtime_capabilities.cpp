@@ -1,4 +1,5 @@
 #include "script/lua/lua_binding_helpers.hpp"
+#include "script/lua/model_humanoid_options.hpp"
 #include "script/lua/script_runtime_internal.hpp"
 
 #include <lua.hpp>
@@ -1830,6 +1831,101 @@ void bind_runtime_capabilities(lua_State* state, LuaRuntimeBindingState* binding
     };
     bind_draft_light(stage_presentation);
     bind_draft_light(room_presentation);
+    const auto draft_model = [binding](std::optional<std::string> slot, std::string path,
+                                       sol::table options,
+                                       sol::this_state state) -> MutationResult {
+        sol::state_view view(state);
+        using Result = core::Result<void, core::Diagnostics>;
+        using Action = core::compiled::ModelPlaybackAction;
+        const auto reject = [&] {
+            return mutation(view, Result::failure(invalid("stage_resolve.invalid_model",
+                                                          "Invalid Model resolve intent.")));
+        };
+        std::optional<core::StageMountSlotId> selected;
+        if (slot) {
+            auto parsed = parse_id<core::StageMountSlotId>(*slot);
+            if (!parsed)
+                return mutation(view, Result::failure(parsed.error()));
+            selected = *parsed.value_if();
+        }
+        const auto action = table_option<std::string>(options, "action");
+        if (!action)
+            return reject();
+        Action kind;
+        if (*action == "set-gaze")
+            kind = Action::SetGaze;
+        else if (*action == "clear-gaze")
+            kind = Action::ClearGaze;
+        else if (*action == "set-ik")
+            kind = Action::SetIk;
+        else if (*action == "clear-ik")
+            kind = Action::ClearIk;
+        else if (*action == "set-expression")
+            kind = Action::SetExpression;
+        else
+            return reject();
+        std::optional<core::ModelGazeIntent> gaze;
+        std::optional<std::vector<core::ModelIkIntent>> ik;
+        std::optional<std::string> expression;
+        std::optional<double> weight;
+        for (const auto& [key, value] : options) {
+            if (key.get_type() != sol::type::string)
+                return reject();
+            const auto name = key.as<std::string>();
+            if (name == "action")
+                continue;
+            if (name == "gaze" || name == "ik") {
+                auto* lua = view.lua_state();
+                detail::humanoid_options::StackGuard guard(lua);
+                value.push(lua);
+                if (name == "gaze") {
+                    gaze = detail::humanoid_options::gaze(lua, -1, false);
+                    if (!gaze)
+                        return reject();
+                } else {
+                    ik = detail::humanoid_options::ik_list(lua, -1);
+                    if (!ik)
+                        return reject();
+                }
+            } else if (name == "expression" && value.get_type() == sol::type::string) {
+                expression = value.as<std::string>();
+            } else if (name == "expression_weight" && value.get_type() == sol::type::number) {
+                weight = value.as<double>();
+            } else
+                return reject();
+        }
+        return mutation(
+            view, with_capabilities(binding, [&](const runtime::RuntimeCapabilitySet& caps) {
+                auto* draft = caps.room_composition_draft();
+                if (!draft)
+                    return Result::failure(
+                        invalid("stage_resolve.draft_closed", "Stage draft is unavailable"));
+                return draft->set_stage_node_humanoid(selected, path, kind, std::move(gaze),
+                                                      std::move(ik), std::move(expression), weight);
+            }));
+    };
+    const auto bind_draft_model = [&](sol::table table) {
+        table.set_function(
+            "model_command",
+            sol::overload(
+                [draft_model](std::string path, sol::table options, sol::this_state state) {
+                    return draft_model(std::nullopt, std::move(path), options, state);
+                },
+                [draft_model](sol::table, std::string path, sol::table options,
+                              sol::this_state state) {
+                    return draft_model(std::nullopt, std::move(path), options, state);
+                },
+                [draft_model](std::string slot, std::string path, sol::table options,
+                              sol::this_state state) {
+                    return draft_model(std::move(slot), std::move(path), options, state);
+                },
+                [draft_model](sol::table, std::string slot, std::string path, sol::table options,
+                              sol::this_state state) {
+                    return draft_model(std::move(slot), std::move(path), options, state);
+                }));
+    };
+    bind_draft_model(stage_presentation);
+    bind_draft_model(room_presentation);
     noveltea["stage_presentation"] = stage_presentation;
 
     sol::table instances = lua.create_table();
@@ -2569,6 +2665,16 @@ void bind_runtime_capabilities(lua_State* state, LuaRuntimeBindingState* binding
             command.action = Action::SetNodeVisibility;
         else if (*action == "clear-node-visibility")
             command.action = Action::ClearNodeVisibility;
+        else if (*action == "set-gaze")
+            command.action = Action::SetGaze;
+        else if (*action == "clear-gaze")
+            command.action = Action::ClearGaze;
+        else if (*action == "set-ik")
+            command.action = Action::SetIk;
+        else if (*action == "clear-ik")
+            command.action = Action::ClearIk;
+        else if (*action == "set-expression")
+            command.action = Action::SetExpression;
         else
             return invalid_options();
         const auto selector =
@@ -2598,6 +2704,37 @@ void bind_runtime_capabilities(lua_State* state, LuaRuntimeBindingState* binding
                 if (!parsed)
                     return invalid_options();
                 (name == "clip" ? command.clip : command.node) = std::move(parsed);
+            } else if (name == "gaze" || name == "ik") {
+                auto* lua = view.lua_state();
+                detail::humanoid_options::StackGuard guard(lua);
+                value.push(lua);
+                if (name == "gaze") {
+                    command.gaze = detail::humanoid_options::gaze(lua, -1, false);
+                    if (!command.gaze)
+                        return invalid_options();
+                } else {
+                    command.ik = detail::humanoid_options::ik_list(lua, -1);
+                    if (!command.ik)
+                        return invalid_options();
+                }
+            } else if (name == "expression") {
+                if (value.get_type() != sol::type::string || value.as<std::string>().empty())
+                    return invalid_options();
+                command.expression = value.as<std::string>();
+            } else if (name == "expression_weight") {
+                if (value.get_type() != sol::type::number)
+                    return invalid_options();
+                const double weight = value.as<double>();
+                if (!std::isfinite(weight) || weight < 0 || weight > 1)
+                    return invalid_options();
+                command.expression_weight = weight;
+            } else if (name == "clip_asset") {
+                if (value.get_type() != sol::type::string)
+                    return invalid_options();
+                auto asset = parse_id<core::AssetId>(value.as<std::string>());
+                if (!asset)
+                    return invalid_options();
+                command.clip_asset = std::move(asset).value();
             } else if (name == "fade_ms") {
                 if (value.get_type() != sol::type::number)
                     return invalid_options();
@@ -2801,6 +2938,32 @@ void bind_runtime_capabilities(lua_State* state, LuaRuntimeBindingState* binding
                                        sol::optional<sol::table> options, sol::this_state state) {
             auto fields = model_options(state, options, "clear-node-visibility");
             fields["node"] = std::move(node);
+            return model_command(std::move(slot), std::move(address), std::move(fields), state);
+        });
+    for (const auto& [name, action] : {std::pair{"set_gaze", "set-gaze"}, {"set_ik", "set-ik"}})
+        models.set_function(name, [model_command, model_options, action,
+                                   name](std::string slot, sol::table address, sol::table intent,
+                                         sol::optional<sol::table> options, sol::this_state state) {
+            auto fields = model_options(state, options, action);
+            fields[std::string_view(name) == "set_gaze" ? "gaze" : "ik"] = intent;
+            return model_command(std::move(slot), std::move(address), std::move(fields), state);
+        });
+    for (const auto& [name, action] :
+         {std::pair{"clear_gaze", "clear-gaze"}, {"clear_ik", "clear-ik"}})
+        models.set_function(name, [model_command, model_options, action](
+                                      std::string slot, sol::table address,
+                                      sol::optional<sol::table> options, sol::this_state state) {
+            auto fields = model_options(state, options, action);
+            return model_command(std::move(slot), std::move(address), std::move(fields), state);
+        });
+    models.set_function(
+        "set_expression",
+        [model_command, model_options](std::string slot, sol::table address, std::string expression,
+                                       double weight, sol::optional<sol::table> options,
+                                       sol::this_state state) {
+            auto fields = model_options(state, options, "set-expression");
+            fields["expression"] = std::move(expression);
+            fields["expression_weight"] = weight;
             return model_command(std::move(slot), std::move(address), std::move(fields), state);
         });
     noveltea["models"] = models;

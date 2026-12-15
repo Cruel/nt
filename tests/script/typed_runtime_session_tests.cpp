@@ -7506,6 +7506,26 @@ void add_model_playback_stage(nlohmann::json& document)
         })"));
 }
 
+// Expression-only VRMA keeps these semantic tests independent of a GPU
+// or Ozz archive. The prepared-pose and backend suites certify the actual
+// evaluator and CPU-only asset admission separately.
+void add_humanoid_playback_catalog(nlohmann::json& document)
+{
+    document["resources"]["assets"].push_back(
+        {{"id", "model-motion"},
+         {"kind", "model"},
+         {"path", "assets/.prepared-models/model-motion/model.ntpm"},
+         {"aliases", nlohmann::json::array()},
+         {"modelVrm", {{"animationOnly", true}, {"hasBoneTracks", false}}}});
+    auto& catalog = document["stages"].back()["nodes"][0]["model"]["playbackCatalog"];
+    catalog["vrmExpressionKeys"] = {"happy"};
+    catalog["externalClips"]["model-motion"] = nlohmann::json::parse(R"([
+      {"duration":2,"channels":[],"expressionChannels":["happy"],"lookAt":true}
+    ])");
+    catalog["externalClipKeys"]["model-motion"]["Happy"] = 0;
+    catalog["externalClipDependencies"] = {"model-motion"};
+}
+
 nlohmann::json model_playback_mounts()
 {
     return nlohmann::json::parse(R"([
@@ -8660,6 +8680,65 @@ TEST_CASE("runtime Lua Model playback commands share ordered durable arbitration
     }
 }
 
+TEST_CASE("Gameplay Lua humanoid commands validate, save and restore raw Model intents",
+          "[vrm][model-ozz]")
+{
+    Fixture fixture("comprehensive.json", {}, [](nlohmann::json& document) {
+        add_model_playback_stage(document);
+        document["sessionStages"] = model_playback_mounts();
+        add_humanoid_playback_catalog(document);
+    });
+    REQUIRE(dispatch_settled(*fixture.session, core::StartRuntimeInput{}).diagnostics.empty());
+    REQUIRE(execute_session_lua(fixture, R"(
+        local node = {terminal={'prop'}}
+        local opts = {owner='session'}
+        assert(noveltea.models.command('left', node,
+            {owner='session', action='play', clip='Happy', clip_asset='model-motion', layer=7}))
+        assert(noveltea.models.command('left', node,
+            {owner='session', action='seek', clip='Happy', clip_asset='model-motion', layer=7, seconds=0.5}))
+        assert(not noveltea.models.command('left', node,
+            {owner='session', action='play', clip='Happy', clip_asset='missing', layer=6}))
+        assert(noveltea.models.set_expression('left', node, 'happy', 0.75, opts))
+        assert(not noveltea.models.set_expression('left', node, 'missing', 0.5, opts))
+        assert(noveltea.models.set_gaze('left', node,
+            {kind='worldPoint', position={1,2,3}, smooth_ms=100}, opts))
+        assert(not noveltea.models.set_gaze('left', node, {kind='pointer'}, opts))
+        assert(not noveltea.models.set_gaze('left', node, {kind='none', extra=true}, opts))
+        assert(noveltea.models.set_ik('left', node, {{
+            binding={limb='leftArm'}, target={kind='worldPoint',position={4,5,6}},
+            weight=0.5, smooth_ms=120}}, opts))
+        assert(not noveltea.models.set_ik('left', node, {{
+            binding={limb='leftArm'},target={kind='pointer'}}}, opts))
+    )",
+                                "humanoid-commands"));
+    REQUIRE(dispatch_settled(*fixture.session, core::AdvanceTimeInput{}).diagnostics.empty());
+    const auto& playback = playback_at(*fixture.session, "left");
+    const auto external = playback.find_clip(0, 7, core::AssetId::create("model-motion").value());
+    REQUIRE(external);
+    CHECK(playback.time(*external) == .5);
+    CHECK(playback.expression_weights().at("happy") == .75);
+    REQUIRE(playback.gaze());
+    CHECK(std::get<core::ModelWorldPointTarget>(*playback.gaze()).position == Vec3{1, 2, 3});
+    REQUIRE(playback.ik().size() == 1);
+    CHECK(playback.ik()[0].chain.binding == core::ModelIkBinding{core::ModelHumanoidLimb::LeftArm});
+    CHECK(playback_at(*fixture.session, "right").expression_weights().empty());
+    const auto saved = playback.save_snapshot();
+    const auto slot = core::TypedSaveSlotId::manual(1);
+    REQUIRE(dispatch_settled(*fixture.session, core::SaveRuntimeInput{slot}).diagnostics.empty());
+    commit_load_candidate(fixture, slot);
+    CHECK(playback_at(*fixture.session, "left").save_snapshot() == saved);
+    REQUIRE(execute_session_lua(fixture, R"(
+        local node = {terminal={'prop'}}
+        assert(noveltea.models.clear_gaze('left', node, {owner='session'}))
+        assert(noveltea.models.clear_ik('left', node, {owner='session'}))
+    )",
+                                "clear-humanoid"));
+    REQUIRE(dispatch_settled(*fixture.session, core::AdvanceTimeInput{}).diagnostics.empty());
+    CHECK_FALSE(playback_at(*fixture.session, "left").gaze());
+    CHECK(playback_at(*fixture.session, "left").ik().empty());
+    CHECK(playback_at(*fixture.session, "left").expression_weights().at("happy") == .75);
+}
+
 TEST_CASE("Runtime Lua Model fades interrupt atomically and Save Load settles the incoming clip",
           "[model-ozz]")
 {
@@ -8902,11 +8981,136 @@ TEST_CASE(
     CHECK(hit_geometry(fixture.presentation) == saved_hit);
 }
 
+TEST_CASE("Scene humanoid commands reconstruct external playback through rollback and replay",
+          "[vrm][model-ozz]")
+{
+    Fixture fixture("scene-program.json", {}, [](nlohmann::json& document) {
+        add_model_playback_stage(document);
+        add_humanoid_playback_catalog(document);
+        for (const auto& mount : model_playback_mounts())
+            document["roomStageMounts"]["start"].push_back(mount);
+        auto& opening = document["definitions"]["scenes"][1];
+        opening["stage"] = {{"kind", "staged-room"}, {"room", {{"kind", "room"}, {"id", "start"}}}};
+        auto play = model_instruction("vrma", "play", "left");
+        play["clip"] = "Happy";
+        play["clipAsset"] = {{"kind", "asset"}, {"id", "model-motion"}};
+        play["layer"] = 7;
+        play["loopMode"] = "once";
+        auto expression = model_instruction("expression", "set-expression", "left");
+        expression.erase("clip");
+        expression["expression"] = "happy";
+        expression["expressionWeight"] = .25;
+        auto gaze = model_instruction("gaze", "set-gaze", "left");
+        gaze.erase("clip");
+        gaze["gaze"] = {{"kind", "worldPoint"}, {"position", {1, 2, 3}}, {"smoothMs", 100}};
+        auto ik = model_instruction("ik", "set-ik", "left");
+        ik.erase("clip");
+        ik["ik"] = nlohmann::json::parse(R"([{"binding":{"limb":"leftArm"},
+            "target":{"kind":"worldPoint","position":[4,5,6]},"smoothMs":150}])");
+        const auto text = [](const char* id) {
+            return nlohmann::json{
+                {"id", id},
+                {"kind", "show-text"},
+                {"autosaveSafePoint", true},
+                {"speaker", nullptr},
+                {"text", {{"markup", "plain"}, {"source", {{"kind", "inline"}, {"text", id}}}}},
+                {"wait", "input"}};
+        };
+        auto terminal_play = play;
+        terminal_play["id"] = "terminal-play";
+        terminal_play["replace"] = true;
+        auto terminal_expression = expression;
+        terminal_expression["id"] = "terminal-expression";
+        terminal_expression["expressionWeight"] = .75;
+        auto terminal_gaze = gaze;
+        terminal_gaze["id"] = "terminal-gaze";
+        terminal_gaze["gaze"] = {{"kind", "none"}};
+        auto terminal_ik = ik;
+        terminal_ik["id"] = "terminal-ik";
+        terminal_ik["action"] = "clear-ik";
+        terminal_ik.erase("ik");
+        opening["program"]["events"] = scene_events(nlohmann::json::array(
+            {play,
+             expression,
+             gaze,
+             ik,
+             text("first"),
+             {{"id", "delay"},
+              {"kind", "wait-duration"},
+              {"durationMs", 1000},
+              {"skippable", true}},
+             terminal_play,
+             terminal_expression,
+             terminal_gaze,
+             terminal_ik,
+             {{"id", "barrier"}, {"kind", "wait-input"}, {"skippable", false}},
+             text("second")}));
+        opening["terminal"] = {{"kind", "complete-game"}};
+        document["flowPrediction"] = nullptr;
+    });
+    const auto check = [](const runtime::RuntimeDispatchResult& result) {
+        for (const auto& diagnostic : result.diagnostics)
+            UNSCOPED_INFO(diagnostic.code + ": " + diagnostic.message);
+        REQUIRE(result.diagnostics.empty());
+    };
+    check(dispatch_settled(*fixture.session, core::StartRuntimeInput{}));
+    const auto settle = [&](std::uint64_t id) {
+        const auto& history = fixture.session->checkpoint_service().rollback_history();
+        for (unsigned tick = 0; tick < 16 && !history.find(id); ++tick)
+            check(dispatch_settled(*fixture.session, core::AdvanceTimeInput{}));
+        REQUIRE(history.find(id));
+    };
+    settle(1);
+    const auto saved = playback_at(*fixture.session, "left").save_snapshot();
+    CHECK(saved.expression_weights.at("happy") == .25);
+    REQUIRE(saved.gaze);
+    CHECK(std::holds_alternative<core::ModelWorldPointTarget>(*saved.gaze));
+    REQUIRE(saved.ik.size() == 1);
+    CHECK(saved.entries.back().request.clip_asset == core::AssetId::create("model-motion").value());
+    const auto slot = core::TypedSaveSlotId::manual(1);
+    check(dispatch_settled(*fixture.session, core::SaveRuntimeInput{slot}));
+    check(dispatch_settled(*fixture.session, core::ContinueInput{}));
+    check(dispatch_settled(*fixture.session, core::FastForwardInput{}));
+    const auto terminal = playback_at(*fixture.session, "left").save_snapshot();
+    CHECK(terminal.expression_weights.at("happy") == .75);
+    REQUIRE(terminal.gaze);
+    CHECK(std::holds_alternative<core::ModelGazeNone>(*terminal.gaze));
+    CHECK(terminal.ik.empty());
+    const auto clip = playback_at(*fixture.session, "left")
+                          .find_clip(0, 7, core::AssetId::create("model-motion").value());
+    REQUIRE(clip);
+    CHECK(playback_at(*fixture.session, "left").time(*clip) == 2.0);
+    check(dispatch_settled(*fixture.session, core::ContinueInput{}));
+    settle(2);
+    const auto* target = fixture.session->rollback_target(core::RollbackInput{1});
+    REQUIRE(target);
+    ScriptRuntime rollback_runtime;
+    REQUIRE(rollback_runtime.initialize({&fixture.sources}));
+    REQUIRE(rollback_runtime.execute("function key_label() return 'Key' end",
+                                     "humanoid-rollback-fixture"));
+    prepare_project_scripts(rollback_runtime, fixture.project);
+    RecordingScriptPort rollback_scripts{rollback_runtime};
+    FakePresentationRuntime rollback_presentation;
+    auto rewound = fixture.session->prepare_rollback_candidate(
+        target->id, rollback_scripts, rollback_presentation, fixture.saves);
+    REQUIRE(rewound);
+    check(rewound.value()->publish_initial_state());
+    CHECK(playback_at(*rewound.value(), "left").save_snapshot() == saved);
+    check(dispatch_settled(*rewound.value(), core::ReplayPlaybackInput{}));
+    check(dispatch_settled(*rewound.value(), core::ContinueInput{}));
+    check(dispatch_settled(*rewound.value(), core::FastForwardInput{}));
+    CHECK(playback_at(*rewound.value(), "left").save_snapshot() == terminal);
+    check(dispatch_settled(*rewound.value(), core::EndPlaybackInput{}));
+    commit_load_candidate(fixture, slot);
+    CHECK(playback_at(*fixture.session, "left").save_snapshot() == saved);
+}
+
 TEST_CASE("Dialogue Model cues share foreground arbitration and atomically cross reveal boundaries",
           "[model-ozz]")
 {
     Fixture fixture("scene-program.json", {}, [](nlohmann::json& document) {
         add_model_playback_stage(document);
+        add_humanoid_playback_catalog(document);
         for (const auto& mount : model_playback_mounts())
             document["roomStageMounts"]["start"].push_back(mount);
         auto& opening = document["definitions"]["scenes"][1];
@@ -8933,6 +9137,26 @@ TEST_CASE("Dialogue Model cues share foreground arbitration and atomically cross
         play["replace"] = true;
         play["loopMode"] = "once";
         play["position"] = {{"offset", 3}, {"order", 0}};
+        auto expression = model_instruction("cue-expression", "set-expression", "left");
+        expression.erase("clip");
+        expression["expression"] = "happy";
+        expression["expressionWeight"] = .25;
+        expression["position"] = {{"offset", 2}, {"order", 0}};
+        auto gaze = model_instruction("cue-gaze", "set-gaze", "left");
+        gaze.erase("clip");
+        gaze["gaze"] = {{"kind", "none"}};
+        gaze["position"] = {{"offset", 3}, {"order", 1}};
+        auto ik = model_instruction("cue-ik", "set-ik", "left");
+        ik.erase("clip");
+        ik["ik"] = nlohmann::json::parse(R"([{"binding":{"limb":"leftArm"},
+            "target":{"kind":"worldPoint","position":[1,2,3]}}])");
+        ik["position"] = {{"offset", 3}, {"order", 2}};
+        auto external = model_instruction("cue-vrma", "play", "left");
+        external["clip"] = "Happy";
+        external["clipAsset"] = {{"kind", "asset"}, {"id", "model-motion"}};
+        external["layer"] = 7;
+        external["loopMode"] = "once";
+        external["position"] = {{"offset", 3}, {"order", 3}};
         (*dialogue)["program"] = {
             {"entryBlockId", "start"},
             {"edges", nlohmann::json::array()},
@@ -8941,18 +9165,19 @@ TEST_CASE("Dialogue Model cues share foreground arbitration and atomically cross
                  {{{"id", "start"},
                    {"kind", "sequence"},
                    {"defaultSpeaker", nullptr},
-                   {"segments",
-                    nlohmann::json::array({{{"id", "line"},
-                                            {"kind", "line"},
-                                            {"autosaveSafePoint", false},
-                                            {"effects", nlohmann::json::array()},
-                                            {"logged", true},
-                                            {"showOnce", false},
-                                            {"speaker", nullptr},
-                                            {"text",
-                                             {{"markup", "plain"},
-                                              {"source", {{"kind", "inline"}, {"text", "ABCDE"}}}}},
-                                            {"cues", nlohmann::json::array({seek, play})}}})}}})}};
+                   {"segments", nlohmann::json::array(
+                                    {{{"id", "line"},
+                                      {"kind", "line"},
+                                      {"autosaveSafePoint", false},
+                                      {"effects", nlohmann::json::array()},
+                                      {"logged", true},
+                                      {"showOnce", false},
+                                      {"speaker", nullptr},
+                                      {"text",
+                                       {{"markup", "plain"},
+                                        {"source", {{"kind", "inline"}, {"text", "ABCDE"}}}}},
+                                      {"cues", nlohmann::json::array({seek, expression, play, gaze,
+                                                                      ik, external})}}})}}})}};
         (*dialogue)["completion"] = {{"kind", "end"}};
         document["flowPrediction"] = nullptr;
     });
@@ -8979,6 +9204,7 @@ TEST_CASE("Dialogue Model cues share foreground arbitration and atomically cross
     CHECK(playback_at(*fixture.session, "left")
               .time(*playback_at(*fixture.session, "left").find_clip(0)) == 1.25);
     CHECK(playback_at(*fixture.session, "left").last_id() == 1);
+    CHECK(playback_at(*fixture.session, "left").expression_weights().at("happy") == .25);
     reveal.progress = 1.0;
     reveal.skipping = true;
     auto skipped = fixture.session->dispatch(reveal);
@@ -8989,7 +9215,16 @@ TEST_CASE("Dialogue Model cues share foreground arbitration and atomically cross
     REQUIRE(right.find_clip(0));
     CHECK(right.time(*right.find_clip(0)) == 2.0);
     CHECK(right.last_id() == 2);
+    const auto& left = playback_at(*fixture.session, "left");
+    REQUIRE(left.gaze());
+    CHECK(std::holds_alternative<core::ModelGazeNone>(*left.gaze()));
+    REQUIRE(left.ik().size() == 1);
+    const auto clip = left.find_clip(0, 7, core::AssetId::create("model-motion").value());
+    REQUIRE(clip);
+    CHECK(left.time(*clip) == 2.0);
+    const auto settled = left.save_snapshot();
     REQUIRE(fixture.session->dispatch(reveal).diagnostics.empty());
+    CHECK(playback_at(*fixture.session, "left").save_snapshot() == settled);
     CHECK(playback_at(*fixture.session, "right").last_id() == 2);
     CHECK(fixture.session->presentation_state().model_playback_state().size() == 2);
 }

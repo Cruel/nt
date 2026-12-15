@@ -124,6 +124,23 @@ data:
             assert "model-3d-ozz" not in features, features
             assert f"assets/.prepared-models/{avatar_id}/model.ntpm" in archive.namelist()
             assert f"assets/.prepared-models/{motion_id}/model.ntpm" not in archive.namelist()
+        base_stage = stage.read_text()
+        stage.write_text(base_stage.replace(
+            f"model: {{asset: {avatar_id}}}",
+            f"""model:
+        asset: {avatar_id}
+        clips:
+          - {{clip: ExpressionStep, clipAsset: {motion_id}, layer: 1}}
+          - {{clip: Mixed, clipAsset: {motion_id}, layer: 7}}"""),
+            encoding="utf-8")
+        animated_package = root / "vrma.ntpkg"
+        export_command("validate")
+        export_command("package", "export", "--output", animated_package)
+        with ZipFile(animated_package) as archive:
+            features = json.loads(archive.read("manifest.json"))["required_features"]
+            assert "model-3d-vrm" in features and "model-3d-ozz" in features, features
+            assert f"assets/.prepared-models/{motion_id}/model.ntpm" in archive.namelist()
+        stage.write_text(base_stage, encoding="utf-8")
     else:
         blocked = export_command("package", "export", "--output", package, success=False)
         assert any(d["code"] == "CLI_NATIVE_RUNTIME_COMPILER_UNBOUND" for d in blocked["diagnostics"])

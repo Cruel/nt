@@ -1378,8 +1378,15 @@ void StageTransitionBackend::snap_to_target(core::PresentationOperationRef opera
     }
     update_whole_stage();
 }
+void StageTransitionBackend::snap_disposable_model_state() noexcept
+{
+    m_stages.reset_model_springs();
+}
+
 void StageTransitionBackend::skip_operation(core::PresentationOperationRef operation)
 {
+    // The presentation bridge calls this only after an accepted semantic Skip.
+    snap_disposable_model_state();
     const auto found = std::ranges::find_if(
         m_active, [&](const auto& active) { return active.metadata.operation == operation; });
     if (found != m_active.end()) {

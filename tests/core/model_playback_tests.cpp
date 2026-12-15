@@ -1,10 +1,32 @@
 #include <noveltea/core/model_playback.hpp>
+#include <noveltea/core/model_playback_catalog.hpp>
 #include <noveltea/core/spatial_stage.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/catch_approx.hpp>
 
 namespace {
 using namespace noveltea::core;
+
+TEST_CASE("Spring joints and their descendants are excluded from gameplay tracking",
+          "[model-ozz][vrm]")
+{
+    PreparedModel model;
+    model.nodes.resize(6);
+    model.nodes[0].children = {1, 5};
+    model.nodes[1].children = {2, 3};
+    model.nodes[3].children = {4};
+    model.scenes = {{"world", {0}}};
+    auto& springs = model.spring_bones.emplace().springs;
+    springs.push_back({.joints = {{.node = 1}, {.node = 3}}});
+    const auto catalog = model_playback_catalog(model, {.scene = 0}, {});
+    REQUIRE(catalog);
+    CHECK(catalog.value().blocked_tracking_nodes == std::set<std::uint32_t>{1, 2, 3, 4});
+    const auto safe = model_tracking_ancestry(catalog.value(), 5);
+    REQUIRE(safe);
+    CHECK(*safe == std::set<std::uint32_t>{0, 5});
+    model.spring_bones.reset();
+    CHECK(model_spring_tracking_nodes(model).empty());
+}
 
 TEST_CASE("Humanoid intents preserve only authoritative state across reconstruction", "[model-ozz]")
 {
@@ -37,6 +59,8 @@ TEST_CASE("Humanoid intents preserve only authoritative state across reconstruct
     ModelPlaybackCatalog catalog;
     catalog.writable = {true, true, true};
     catalog.parents = std::vector<std::optional<std::uint32_t>>{std::nullopt, 0, 1};
+    CHECK_FALSE(restored.value().validate(catalog));
+    catalog.vrm_expression_keys = std::set<std::string>{"happy"};
     CHECK(restored.value().validate(catalog));
     catalog.writable[1] = false;
     CHECK_FALSE(restored.value().validate(catalog));
@@ -59,6 +83,126 @@ TEST_CASE("Humanoid intents preserve only authoritative state across reconstruct
     CHECK_FALSE(pointer_only.gaze());
     CHECK(pointer_only.pointer_gaze());
     CHECK(pointer_only.save_snapshot().empty());
+}
+
+TEST_CASE("External Model commands use a separate asset and clip identity on all layers",
+          "[model-ozz][vrm]")
+{
+    const auto asset = AssetId::create("avatar").value();
+    const auto motion = AssetId::create("motion").value();
+    const auto missing = AssetId::create("missing").value();
+    Model model{asset, {.scene = 0}, {}, {}};
+    model.ozz_clip_count = 1;
+    model.clip_keys = {{"shared", 0}};
+    model.playback_catalog =
+        ModelPlaybackCatalog{{{1, {{0, ModelProperty::Translation}}}}, {}, {true, true}};
+    model.playback_catalog->external_clips[motion] = {{2, {{1, ModelProperty::Rotation}}}};
+    model.playback_catalog->external_clip_keys[motion] = {{"shared", 0}};
+    compiled::ModelPlaybackCommand command{
+        .target = {StageMountSlotId::create("main").value(),
+                   {{}, {StageNodeId::create("avatar").value()}}},
+        .clip = std::string("shared"),
+        .loop = MotionTrackLoop::Loop};
+    auto initial = apply_model_playback_command(model, nullptr, command);
+    REQUIRE(initial);
+    auto playback = std::move(initial).value();
+    command.clip_asset = motion;
+    for (std::uint8_t layer = 0; layer < model_layer_count; ++layer) {
+        command.layer = layer;
+        auto started = apply_model_playback_command(model, &playback, command);
+        REQUIRE(started);
+        playback = std::move(started).value();
+        REQUIRE(playback.find_clip(0, layer, motion));
+        CHECK(playback.entries().at(*playback.find_clip(0, layer, motion)).definition.duration ==
+              2);
+    }
+    REQUIRE(playback.find_clip(0, 0));
+    const auto saved = playback.save_snapshot();
+    command.action = compiled::ModelPlaybackAction::Seek;
+    command.layer = 7;
+    command.seconds = 1.25;
+    auto seek = apply_model_playback_command(model, &playback, command);
+    REQUIRE(seek);
+    CHECK(seek.value().entries().at(*seek.value().find_clip(0, 7, motion)).elapsed ==
+          Catch::Approx(1.25));
+    command.action = compiled::ModelPlaybackAction::Stop;
+    auto stop = apply_model_playback_command(model, &seek.value(), command);
+    REQUIRE(stop);
+    CHECK_FALSE(stop.value().find_clip(0, 7, motion));
+    CHECK(stop.value().find_clip(0, 0));
+    CHECK(stop.value().find_clip(0, 0, motion));
+    command.action = compiled::ModelPlaybackAction::Play;
+    command.clip_asset = missing;
+    CHECK_FALSE(apply_model_playback_command(model, &playback, command));
+    CHECK(playback.save_snapshot() == saved);
+    command.clip_asset = motion;
+    command.clip = std::string("unknown");
+    CHECK_FALSE(apply_model_playback_command(model, &playback, command));
+    CHECK(playback.save_snapshot() == saved);
+    auto restored = ModelPlayback::restore(saved);
+    REQUIRE(restored);
+    CHECK(restored.value().validate(model.effective_playback_catalog()));
+    CHECK(restored.value().save_snapshot() == saved);
+}
+
+TEST_CASE("Humanoid commands preserve authoritative intents and reject invalid rig writes",
+          "[vrm][model-ozz]")
+{
+    using Action = compiled::ModelPlaybackAction;
+    Model model{AssetId::create("avatar").value(), {.scene = 0}, {}, {}};
+    model.playback_catalog = ModelPlaybackCatalog{{}, {}, {true, true, true}};
+    model.playback_catalog->parents = std::vector<std::optional<std::uint32_t>>{std::nullopt, 0, 1};
+    model.playback_catalog->vrm_expression_keys = std::set<std::string>{"happy"};
+    compiled::ModelPlaybackCommand command{
+        .target = {StageMountSlotId::create("main").value(),
+                   {{}, {StageNodeId::create("avatar").value()}}}};
+    command.action = Action::SetExpression;
+    command.expression = "happy";
+    command.expression_weight = .75;
+    auto expression = apply_model_playback_command(model, nullptr, command);
+    REQUIRE(expression);
+    CHECK(expression.value().expression_weights().at("happy") == .75);
+    command.expression = "unknown";
+    CHECK_FALSE(apply_model_playback_command(model, &expression.value(), command));
+    command.expression.reset();
+    command.expression_weight.reset();
+    command.action = Action::SetGaze;
+    command.gaze = ModelGazeIntent{ModelGazeActiveCamera{}, 100};
+    auto gaze = apply_model_playback_command(model, &expression.value(), command);
+    REQUIRE(gaze);
+    CHECK(gaze.value().gaze_smooth_ms() == 100);
+    command.gaze = ModelGazeIntent{ModelGazePointer{}, 50};
+    CHECK_FALSE(apply_model_playback_command(model, &gaze.value(), command));
+    auto visual = apply_model_playback_command(model, &gaze.value(), command, false, nullptr, true);
+    REQUIRE(visual);
+    CHECK(visual.value().pointer_gaze());
+    CHECK(visual.value().save_snapshot() == gaze.value().save_snapshot());
+    command.gaze.reset();
+    command.action = Action::SetIk;
+    const ModelIkIntent reach{ModelIkChain{ModelIkNodes{0, 1, 2}, ModelWorldPointTarget{{1, 2, 3}}},
+                              200};
+    command.ik = std::vector<ModelIkIntent>{reach};
+    auto ik = apply_model_playback_command(model, &gaze.value(), command);
+    REQUIRE(ik);
+    CHECK(ik.value().ik() == *command.ik);
+    const auto durable = ik.value().save_snapshot();
+    auto restored = ModelPlayback::restore(durable);
+    REQUIRE(restored);
+    CHECK(restored.value().save_snapshot() == durable);
+    CHECK_FALSE(restored.value().gaze_smooth_ms());
+    CHECK_FALSE(restored.value().ik()[0].smooth_ms);
+    command.ik->front().chain.binding = ModelIkNodes{2, 1, 0};
+    CHECK_FALSE(apply_model_playback_command(model, &ik.value(), command));
+    command.ik.reset();
+    command.action = Action::ClearIk;
+    auto cleared = apply_model_playback_command(model, &ik.value(), command);
+    REQUIRE(cleared);
+    CHECK(cleared.value().ik().empty());
+    command.action = Action::ClearGaze;
+    cleared = apply_model_playback_command(model, &cleared.value(), command);
+    REQUIRE(cleared);
+    CHECK_FALSE(cleared.value().gaze());
+    CHECK(cleared.value().expression_weights().at("happy") == .75);
 }
 
 TEST_CASE("Model scalar morph tracks sample glTF interpolation in random access", "[model-ozz]")

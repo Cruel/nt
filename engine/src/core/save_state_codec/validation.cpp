@@ -2673,6 +2673,8 @@ Result<void, Diagnostics> validate_save_state_impl(const CompiledProject& projec
         const auto playback = ModelPlayback::restore(saved);
         if (!valid_saved_stage_key(project, save, key) || !playback || !model ||
             !model->playback_catalog ||
+            (saved.gaze && !std::holds_alternative<ModelGazeNone>(*saved.gaze) &&
+             !model->gaze_binding && !model->playback_catalog->vrm_expression_keys) ||
             !playback.value_if()->validate(model->effective_playback_catalog()))
             error("save_codec.invalid_presentation_record",
                   "Model playback has a stale owner, target, clip catalog or invalid phase.");

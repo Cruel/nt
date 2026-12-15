@@ -1121,6 +1121,9 @@ class Validator {
                 action == "play" || action == "pause" || action == "resume" || action == "seek";
             if (clip_action && !command.contains("clip"))
                 report("clip", "Model action requires a clip.");
+            if (command.contains("clipAsset") &&
+                (!command.contains("clip") || (!clip_action && action != "stop")))
+                report("clipAsset", "clipAsset requires a clip playback action and selector.");
             if (action == "seek" && !command.contains("seconds"))
                 report("seconds", "Model seek requires seconds.");
             const bool node_action = action == "override-node" || action == "clear-node-override" ||
@@ -1150,6 +1153,17 @@ class Validator {
                 report("morphTarget", "Unexpected Model morph selector.");
             if (command.contains("morphWeight") != (action == "set-morph-weight"))
                 report("morphWeight", "Only set-morph-weight requires a morph weight.");
+            for (const auto& [field, expected] : {std::pair{"gaze", action == "set-gaze"},
+                                                  {"ik", action == "set-ik"},
+                                                  {"expression", action == "set-expression"},
+                                                  {"expressionWeight", action == "set-expression"}})
+                if (command.contains(field) != expected)
+                    report(field, "Unexpected or missing humanoid command field.");
+            if (action == "set-gaze" || action == "clear-gaze" || action == "set-ik" ||
+                action == "clear-ik" || action == "set-expression")
+                for (const auto* field : {"clip", "node", "transform", "seconds"})
+                    if (command.contains(field))
+                        report(field, "Unexpected humanoid command field.");
             if (command.contains("visible") != (action == "set-node-visibility"))
                 report("visible", "Only set-node-visibility requires a visibility value.");
         } else if (id == "character.blink-target") {

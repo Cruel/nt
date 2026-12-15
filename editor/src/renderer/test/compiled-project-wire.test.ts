@@ -332,6 +332,7 @@ it('admits typed humanoid Model wire intents without admitting disposable pointe
       writableNodes: [0, 1, 2],
       nodeParents: [null, 0, 1],
       clips: [],
+      vrmExpressionKeys: ['happy'],
       externalClips: { motion: [{ duration: 1, channels: [{ node: 0, property: 'rotation' }] }] },
     },
     clips: [{ clip: 0, clipAsset: external }],
@@ -360,6 +361,80 @@ it('admits typed humanoid Model wire intents without admitting disposable pointe
     roomStageMounts: { start: [] },
   });
   expect(compiledProjectWireSchema.safeParse(wire({})).success).toBe(true);
+  const { vrmExpressionKeys: _, ...plainCatalog } = model.playbackCatalog;
+  const plain = { playbackCatalog: plainCatalog, expressionWeights: {}, clips: [], ik: [] };
+  expect(compiledProjectWireSchema.safeParse(wire(plain)).success).toBe(false);
+  expect(
+    compiledProjectWireSchema.safeParse(
+      wire({ ...plain, gazeBinding: { head: 2, neck: 1, chest: 0 } }),
+    ).success,
+  ).toBe(true);
+  expect(
+    compiledProjectWireSchema.safeParse(wire({ ...plain, gazeBinding: { head: 1, neck: 2 } }))
+      .success,
+  ).toBe(false);
+  expect(
+    compiledProjectWireSchema.safeParse(wire({ expressionWeights: { missing: 0.5 } })).success,
+  ).toBe(false);
+
+  for (const [externalClipKeys, valid] of [
+    [{ motion: { Mixed: 0 } }, true],
+    [{ motion: { Mixed: 1 } }, false],
+    [{ unknown: { Mixed: 0 } }, false],
+  ] as const) {
+    expect(
+      compiledProjectWireSchema.safeParse(
+        wire({ playbackCatalog: { ...model.playbackCatalog, externalClipKeys } }),
+      ).success,
+    ).toBe(valid);
+  }
+  for (const [externalClipDependencies, valid] of [
+    [['motion'], true],
+    [['unknown'], false],
+    [['motion', 'motion'], false],
+  ] as const) {
+    expect(
+      compiledProjectWireSchema.safeParse(
+        wire({ playbackCatalog: { ...model.playbackCatalog, externalClipDependencies } }),
+      ).success,
+    ).toBe(valid);
+  }
+  expect(
+    compiledProjectWireSchema.safeParse(
+      wire({
+        playbackCatalog: {
+          ...model.playbackCatalog,
+          externalClips: {
+            motion: [{ duration: 1, channels: [], expressionChannels: ['happy'], lookAt: true }],
+          },
+        },
+      }),
+    ).success,
+  ).toBe(true);
+  expect(
+    compiledProjectWireSchema.safeParse(
+      wire({
+        playbackCatalog: {
+          ...model.playbackCatalog,
+          externalClips: {
+            motion: [{ duration: 1, channels: [], expressionChannels: ['happy', 'happy'] }],
+          },
+        },
+      }),
+    ).success,
+  ).toBe(false);
+  for (const [blockedTrackingNodes, expected] of [
+    [[1, 2], true],
+    [[1, 1], false],
+    [[3], false],
+    [[], false],
+  ] as const) {
+    expect(
+      compiledProjectWireSchema.safeParse(
+        wire({ playbackCatalog: { ...model.playbackCatalog, blockedTrackingNodes } }),
+      ).success,
+    ).toBe(expected);
+  }
   expect(compiledProjectWireSchema.safeParse(wire({ gaze: { kind: 'pointer' } })).success).toBe(
     false,
   );
@@ -390,7 +465,7 @@ it('admits typed humanoid Model wire intents without admitting disposable pointe
   ).toBe(false);
 });
 
-nativeIt('normalizes default Model command timing without dropping layer policy resets', () => {
+const modelCommandWires = () => {
   const command = {
     kind: 'model-playback',
     owner: 'invocation',
@@ -453,7 +528,43 @@ nativeIt('normalizes default Model command timing without dropping layer policy 
       },
     });
   };
-  for (const wire of [sceneWire, dialogueWire]) {
+  return [sceneWire, dialogueWire];
+};
+
+it('validates external Model clip commands in Scene and Dialogue wire', () => {
+  for (const wire of modelCommandWires()) {
+    const clipAsset = { kind: 'asset', id: 'motion' };
+    expect(() => wire({ clipAsset, clip: 'Mixed', layer: 7 })).not.toThrow();
+    expect(() => wire({ clipAsset, action: 'pause' })).not.toThrow();
+    expect(() => wire({ clipAsset, action: 'stop' })).not.toThrow();
+    expect(() => wire({ clipAsset, clip: undefined })).toThrow();
+    expect(() => wire({ clipAsset, action: 'set-layer', layer: 1 })).toThrow();
+    expect(() => wire({ clipAsset: { kind: 'room', id: 'motion' } })).toThrow();
+  }
+});
+
+it('strictly validates humanoid command fields on Scene and Dialogue', () => {
+  const gaze = { kind: 'worldPoint', position: [1, 2, 3], smoothMs: 100 };
+  const ik = [{ binding: { limb: 'leftArm' }, target: { kind: 'anchor', anchor: 'target' } }];
+  for (const wire of modelCommandWires()) {
+    const common = { clip: undefined };
+    expect(() => wire({ ...common, action: 'set-gaze', gaze })).not.toThrow();
+    expect(() => wire({ ...common, action: 'set-gaze', gaze: { kind: 'pointer' } })).toThrow();
+    expect(() => wire({ ...common, action: 'set-ik', ik })).not.toThrow();
+    expect(() => wire({ ...common, action: 'set-ik', ik: [] })).toThrow();
+    expect(() => wire({ ...common, action: 'clear-ik', ik })).toThrow();
+    expect(() =>
+      wire({ ...common, action: 'set-expression', expression: 'happy', expressionWeight: 0 }),
+    ).not.toThrow();
+    expect(() =>
+      wire({ ...common, action: 'set-expression', expression: 'happy', expressionWeight: 1.1 }),
+    ).toThrow();
+    expect(() => wire({ ...common, action: 'clear-gaze' })).not.toThrow();
+  }
+});
+
+nativeIt('normalizes default Model command timing without dropping layer policy resets', () => {
+  for (const wire of modelCommandWires()) {
     const hash = (fields: Record<string, unknown>) => nativeSaveContract(wire(fields));
     expect(hash({ fadeMs: 0, layer: 0 })).toBe(hash({}));
     expect(hash({ fadeMs: 500 })).not.toBe(hash({}));

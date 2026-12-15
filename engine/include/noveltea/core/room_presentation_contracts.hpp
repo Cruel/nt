@@ -7,6 +7,7 @@
 
 #include <functional>
 #include <map>
+#include <memory>
 #include <optional>
 #include <string>
 #include <variant>
@@ -26,10 +27,13 @@ using RoomPresentationConditionTokenEvaluator =
 using RoomPresentationTextTokenResolver =
     std::function<Result<std::string, Diagnostics>(RoomPresentationTextToken)>;
 
+struct Model;
 struct StageNodeResolveFields {
     std::optional<bool> visible;
     std::optional<Vec3> position;
     std::optional<Light> light = std::nullopt;
+    // Immutable copy-on-write standalone Model draft; never saved.
+    std::shared_ptr<const Model> model = {};
 };
 
 // Only public authored node paths are admitted. These values are derived on

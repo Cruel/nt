@@ -4,6 +4,7 @@
 #include "noveltea/core/composition_contract.hpp"
 #include "noveltea/core/input_region_mask.hpp"
 #include "noveltea/core/model_playback.hpp"
+#include "noveltea/core/model_ik.hpp"
 #include "noveltea/core/model_binding.hpp"
 #include "noveltea/core/motion_track.hpp"
 #include "noveltea/core/prepared_model.hpp"
@@ -161,6 +162,15 @@ struct CharacterModelPresentation {
     bool operator==(const CharacterModelPresentation&) const = default;
 };
 
+// Explicit glTF gaze rig. Absent on VRM Models, where canonical humanoid
+// bone bindings and rest orientations provide the aim chain.
+struct ModelGazeBinding {
+    std::uint32_t head;
+    std::optional<std::uint32_t> neck = std::nullopt;
+    std::optional<std::uint32_t> chest = std::nullopt;
+    bool operator==(const ModelGazeBinding&) const = default;
+};
+
 struct Model {
     AssetId asset;
     PreparedModelStaticOccurrence occurrence;
@@ -187,6 +197,7 @@ struct Model {
     std::map<std::string, double> expression_weights = {};
     std::optional<ModelGazeIntent> gaze = std::nullopt;
     std::vector<ModelIkIntent> ik = {};
+    std::optional<ModelGazeBinding> gaze_binding = std::nullopt;
 
     [[nodiscard]] ModelPlaybackCatalog effective_playback_catalog() const
     {
@@ -288,7 +299,7 @@ struct ModelPoseInputs;
 [[nodiscard]] Result<ModelPlayback, Diagnostics>
 apply_model_playback_command(const Model& model, const ModelPlayback* previous,
                              const compiled::ModelPlaybackCommand& command, bool skipping = false,
-                             const ModelPoseInputs* source = nullptr);
+                             const ModelPoseInputs* source = nullptr, bool disposable = false);
 
 struct Camera {
     CameraProjection projection;
@@ -733,6 +744,7 @@ struct MountedStageNode {
     // Presentation-local occurrence: its synthetic address is never a durable target.
     bool transient = false;
     LightOverride desired_light = {};
+    bool anchor = false;
 };
 
 struct MountedStage {
@@ -989,6 +1001,11 @@ struct StageControllerSample {
     std::map<std::uint32_t, bool> model_node_visibility = {};
     std::map<std::string, double> model_morph_weights = {};
     ModelMorphPose model_clip_morphs = {};
+    ModelHumanoidChannels model_humanoid = {};
+    std::optional<ModelGazeIntent> model_gaze = std::nullopt;
+    std::optional<ModelGazeIntent> model_pointer_gaze = std::nullopt;
+    std::vector<ModelIkIntent> model_ik = {};
+    std::optional<Vec3> model_wind = std::nullopt;
     bool operator==(const StageControllerSample&) const = default;
 };
 
@@ -1049,6 +1066,15 @@ struct ModelPoseInputs {
     std::map<std::uint32_t, TransformOverride> automatic_nodes = {};
     ModelMorphPose blink_morphs = {};
     ModelMorphPose automatic_morphs = {};
+    ModelAnimationLibraries animation_libraries = {};
+    ModelHumanoidChannels humanoid = {};
+    std::optional<ModelHumanoidChannels> visual_humanoid = std::nullopt;
+    std::map<std::string, double> expression_weights = {};
+    ModelIkEvaluator ik_evaluator = {};
+    std::optional<ModelAuthoritativeGaze> gaze = std::nullopt;
+    std::vector<ModelIkIntent> ik = {};
+    std::optional<ModelGazeIntent> pointer_gaze = std::nullopt;
+    std::optional<std::uint32_t> gaze_smooth_ms = std::nullopt;
     std::map<std::uint32_t, ModelMaterialExpressionSample> material_expressions = {};
 };
 using ModelPoseInputMap = std::map<StageOccurrenceId, std::shared_ptr<const ModelPoseInputs>>;
@@ -1072,7 +1098,48 @@ sample_character_model_playback_inputs(ModelPoseInputs& inputs,
     std::shared_ptr<const std::vector<std::optional<PreparedModelBounds>>> bounds,
     const ModelClipEvaluator& evaluator,
     std::shared_ptr<const std::vector<std::vector<ModelMorphTrack>>> morph_tracks = {},
-    ModelMorphPose morph_defaults = {});
+    ModelMorphPose morph_defaults = {}, ModelAnimationLibraries libraries = {},
+    ModelIkEvaluator ik_evaluator = {});
+
+// Separate IK, head aim, eye and expression correction identities. Values are
+// relative to the current upstream pose, so visual smoothing never owns TRS.
+enum class ModelDampingPhase : std::uint8_t {
+    Ik0,
+    Ik1,
+    Ik2,
+    Ik3,
+    Aim,
+    Eye,
+    Expression
+};
+using ModelDampingKey = std::pair<ModelDampingPhase, std::variant<std::uint32_t, std::string>>;
+using ModelDampingValue = std::variant<Quaternion, float>;
+using ModelDampingValues = std::map<ModelDampingKey, ModelDampingValue>;
+using ModelDampingSampler = std::function<ModelDampingValue(
+    StageOccurrenceId, const ModelDampingKey&, ModelDampingValue, std::optional<std::uint32_t>)>;
+using ModelSpringRotations = std::map<std::uint32_t, Quaternion>;
+// A presentation-owned sampler may advance disposable state. The domain
+// never retains the callable or mutates the logical Model state.
+using ModelSpringSampler = std::function<DiagnosticResult<ModelSpringRotations>(
+    StageOccurrenceId, const PreparedModel&, const PreparedModelStaticPose&, const Mat4&)>;
+
+// Immutable target sample for a single occurrence. Target resolution must use
+// settled Stage transforms, not the partially evaluated humanoid pose.
+struct ModelPoseTargetContext {
+    Mat4 model_to_world = identity_matrix;
+    std::optional<Vec3> active_camera = std::nullopt;
+    std::function<std::optional<Vec3>(const ModelIkTarget&)> resolve = {};
+    std::optional<Vec3> pointer = std::nullopt;
+    Mat4 visual_model_to_world = identity_matrix;
+    const ModelSpringSampler* springs = nullptr;
+    const ModelDampingSampler* damping = nullptr;
+};
+
+// Borrowed settled node samples must outlive the returned target context.
+// The renderer and Controller queries use the same pre-4.5 resolver.
+[[nodiscard]] ModelPoseTargetContext
+model_pose_target_context(const MountedStage& stage, std::span<const EvaluatedStageNode> settled,
+                          StageOccurrenceId occurrence, std::optional<StageOccurrenceId> camera);
 
 struct StageEvaluationSamples {
     std::map<StageOccurrenceId, std::shared_ptr<const std::vector<WorldModelPrimitive>>> models =
@@ -1102,6 +1169,12 @@ struct StageEvaluationSamples {
     // Prepared logical-pixel envelope, independent of reveal and GPU effects.
     std::map<StageOccurrenceId, float> text_effect_padding = {};
     std::map<StageOccurrenceId, StageControllerSample> controllers = {};
+    // Last admitted visual spring correction, for read-only output resampling.
+    // Never copied into a logical StageSnapshot or used by authoritative picking.
+    std::map<StageOccurrenceId, ModelSpringRotations> model_spring_rotations = {};
+    std::map<StageOccurrenceId, ModelDampingValues> model_damping = {};
+    // Pointer gaze is a render-only world point sampled from a live viewport.
+    std::map<StageMountKey, Vec3> model_pointer_targets = {};
 };
 
 // Evaluate the presentation channels without mutating the authored or desired Light.
@@ -1114,10 +1187,12 @@ struct StageEvaluationSamples {
 evaluate_sampled_model_pose(const Model& model, StageOccurrenceId occurrence,
                             const StageEvaluationSamples& samples, const Mat4& world,
                             const std::map<std::uint32_t, TransformOverride>& disposable = {},
-                            bool visual = false);
-[[nodiscard]] DiagnosticResult<ModelMorphPose>
-evaluate_sampled_model_morphs(const Model& model, StageOccurrenceId occurrence,
-                              const StageEvaluationSamples& samples, bool visual = false);
+                            bool visual = false, const ModelPoseTargetContext* targets = nullptr,
+                            ModelHumanoidChannels* humanoid = nullptr);
+[[nodiscard]] DiagnosticResult<ModelMorphPose> evaluate_sampled_model_morphs(
+    const Model& model, StageOccurrenceId occurrence, const StageEvaluationSamples& samples,
+    bool visual = false, const ModelHumanoidChannels* humanoid = nullptr,
+    std::map<std::uint32_t, ModelMaterialExpressionSample>* materials = nullptr);
 
 [[nodiscard]] Result<std::vector<EvaluatedStageNode>, Diagnostics>
 evaluate_stage(const MountedStage& stage, const StageDesiredState& desired,
@@ -1184,11 +1259,11 @@ struct WorldStageOutputFrame {
     ToneMapping tone_mapping = ToneMapping::Aces;
 };
 
-[[nodiscard]] Result<WorldStageOutputFrame, Diagnostics>
-evaluate_world_output(const MountedStage& stage, const StageOutputSnapshot& output,
-                      Rect target_viewport, const StageDesiredState& desired,
-                      const StageEvaluationSamples& samples,
-                      const StageViewOverride* workspace_view = nullptr);
+[[nodiscard]] Result<WorldStageOutputFrame, Diagnostics> evaluate_world_output(
+    const MountedStage& stage, const StageOutputSnapshot& output, Rect target_viewport,
+    const StageDesiredState& desired, const StageEvaluationSamples& samples,
+    const StageViewOverride* workspace_view = nullptr, const ModelSpringSampler* springs = nullptr,
+    const ModelDampingSampler* damping = nullptr);
 
 [[nodiscard]] Result<WorldStageOutputFrame, Diagnostics>
 evaluate_world_output(const MountedStage& stage, const StageOutputSnapshot& output,

@@ -33,6 +33,7 @@ public:
     void advance(const core::RuntimeClockUpdate& clocks) override;
     void snap_to_target(core::PresentationOperationRef operation) override;
     void skip_operation(core::PresentationOperationRef operation) override;
+    void snap_disposable_model_state() noexcept override;
     void fail_active(core::Diagnostic diagnostic) override;
     void fail_operation(core::PresentationOperationRef operation,
                         core::Diagnostic diagnostic) override;

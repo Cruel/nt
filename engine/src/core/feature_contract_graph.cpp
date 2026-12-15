@@ -155,10 +155,11 @@ void collect_node(Entry& entry, const StageNodeType& node, const Transform& tran
                             : feature.ozz_clip_count > 0;
                     entry.edges.insert(feature.asset);
                     entry.requires_model_ozz |=
-                        !feature.ik.empty() ||
+                        !feature.ik.empty() || feature.gaze_binding.has_value() ||
                         (feature.gaze &&
                          !std::holds_alternative<ModelGazeNone>(feature.gaze->target));
                     entry.requires_model_vrm |= !feature.ik.empty() || feature.gaze.has_value() ||
+                                                feature.gaze_binding.has_value() ||
                                                 !feature.expression_weights.empty();
                     for (const auto& clip : feature.initial_clips)
                         if (clip.clip_asset) {
@@ -742,6 +743,21 @@ Result<FeatureContractGraph, Diagnostics> FeatureContractGraph::compile(
             }
             collect_node(entry, node, node.transform, graph.m_animation_mask_images,
                          graph.m_text_icon_assets);
+            // Declared external libraries are package dependencies, not
+            // mounted readiness dependencies until an actual clip is played.
+            for (const auto& attachment : node.attachments)
+                if (const auto* model = std::get_if<Model>(&attachment);
+                    model && model->playback_catalog)
+                    for (const auto& asset : model->playback_catalog->external_clip_dependencies) {
+                        const auto clips = model->playback_catalog->external_clips.find(asset);
+                        if (clips == model->playback_catalog->external_clips.end())
+                            return graph_error<void>("model.selection_invalid",
+                                                     "Missing declared external clip catalog.");
+                        entry.edges.insert(asset);
+                        entry.requires_model_vrm = true;
+                        entry.requires_model_ozz |= std::ranges::any_of(
+                            clips->second, [](const auto& clip) { return !clip.channels.empty(); });
+                    }
             auto children = self(self, entry, node.children, depth + 1, owner, owner_code);
             if (!children)
                 return children;
@@ -1361,6 +1377,21 @@ FeatureContractGraph::mounted_readiness(const StageSnapshot& snapshot) const
         for (const auto& node : stage.nodes) {
             collect_node(effective, node, node.authored_transform, m_animation_mask_images,
                          m_text_icon_assets);
+            if (const auto playback = snapshot.model_playback.find(node.key);
+                playback != snapshot.model_playback.end()) {
+                const auto collect_clip = [&](const ModelClipEntry& entry) {
+                    if (entry.request.clip_asset) {
+                        effective.edges.insert(*entry.request.clip_asset);
+                        effective.requires_model_vrm = true;
+                        effective.requires_model_ozz |= !entry.definition.channels.empty();
+                    }
+                };
+                for (const auto& [id, entry] : playback->second.entries())
+                    collect_clip(entry);
+                for (const auto& [id, fade] : playback->second.crossfades())
+                    for (const auto& entry : fade.outgoing)
+                        collect_clip(entry);
+            }
             if (const auto desired = snapshot.desired_motion.find(node.key);
                 desired != snapshot.desired_motion.end()) {
                 if (const auto* binding = std::get_if<BoundStageNodeMotion>(&desired->second);
