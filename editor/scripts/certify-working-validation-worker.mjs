@@ -388,6 +388,9 @@ try {
   };
   const readiness = await testOperation('test-readiness', 'probe-smoke', false);
   assert.deepEqual(readiness.reply.testResult, { status: 'ready' });
+  const missing = await testOperation('missing-test', 'nonexistent', false);
+  assert.equal(missing.reply.testResult.status, 'blocked');
+  assert.match(missing.reply.testResult.diagnostics[0].message, /does not exist/);
   const savedRun = await testOperation('saved-test-execution', 'probe-smoke', true);
   assert.equal(savedRun.reply.testResult.status, 'executed');
   assert.equal(
@@ -1211,6 +1214,22 @@ if (uiFixture) {
       assert.equal(repaired.work.runtimeArtifactPreparations, 0);
     }
     assert.equal(await readFile(path.join(projectRoot, luaPath), 'utf8'), lua);
+    const cancelledTarget = capture(uiHandle, revision(), base.projectionId);
+    uiWorker.stdin.write(
+      Buffer.concat([
+        frame({
+          ...workingValidationRequest('cancel-ui-test', cancelledTarget, base, true),
+          testOperation: { testId: 'ui-probe', execute: true },
+        }),
+        frame({ protocolVersion: 1, type: 'cancel', requestId: 'cancel-ui-test' }),
+      ]),
+    );
+    const cancelled = (await replies.next()).value;
+    assert.equal(cancelled.status, 'superseded', JSON.stringify(cancelled));
+    assert.equal(cancelled.acknowledgedProjectionId, cancelledTarget.projectionId);
+    assert.equal(cancelled.testResult, undefined);
+    base = cancelledTarget;
+    await run('after-cancelled-ui-test', true);
     uiWorker.stdin.end(frame({ protocolVersion: 1, type: 'shutdown' }));
     assert.equal((await exited)[0], 0);
     console.log('Retained UI Test execution used dirty Lua and Test-only edits.');

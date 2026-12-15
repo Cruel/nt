@@ -592,6 +592,7 @@ public:
             }
         }
         if (test_requested && cancelled.load(std::memory_order_relaxed)) {
+            artifacts_.discard_test_response();
             projection_id_ = target;
             watch_epoch_ = epoch;
             retained_diagnostics_id_.reset();

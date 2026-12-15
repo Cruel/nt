@@ -145,6 +145,9 @@ removes before publication, avoiding the bounded validation response frame. No
 compiled gameplay or Test catalog crosses Electron for these operations.
 Results are fenced against the current working revision and source observation;
 cancelled jobs acknowledge the applied projection without publishing results.
+Concurrent identical Test requests join one in-flight operation for the same
+revision and source observation; later executions run anew. Cancelled reports
+are discarded by their native owner instead of accumulating unpublished files.
 The UI runner is interrupted and reaped when cancellation reaches its parent.
 
 ### Working validation wire contract (continued)

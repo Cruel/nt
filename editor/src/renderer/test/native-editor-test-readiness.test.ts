@@ -76,6 +76,25 @@ describe('native Test readiness, from revision-pinned editor session authority',
     expect(test.requestTest).not.toHaveBeenCalled();
   });
 
+  it('joins compatible in-flight requests but never caches a completed operation', async () => {
+    const test = fixture();
+    let release!: () => void;
+    test.requestTest.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          release = () => resolve(test.ready);
+        }),
+    );
+    const first = test.controller.testReadiness(SESSION, 7, 'smoke');
+    await vi.waitFor(() => expect(test.requestTest).toHaveBeenCalledOnce());
+    const joined = test.controller.testReadiness(SESSION, 7, 'smoke');
+    release();
+    expect(await first).toEqual(await joined);
+    expect(test.requestTest).toHaveBeenCalledOnce();
+    await test.controller.testReadiness(SESSION, 7, 'smoke');
+    expect(test.requestTest).toHaveBeenCalledTimes(2);
+  });
+
   it('rejects a response invalidated while the native operation is active', async () => {
     const test = fixture();
     let release!: () => void;

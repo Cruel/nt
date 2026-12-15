@@ -62,6 +62,7 @@ import type {
   WorkingRuntimeArtifactLease,
   WorkingRuntimePreparation,
   WorkingTestOperation,
+  WorkingTestResult,
   WorkingTestResponse,
   WorkingValidationAck,
 } from '../../shared/working-validation-worker-contract';
@@ -106,6 +107,14 @@ export class NativeEditorSessionController {
   private readonly modelTextureClaims = new Set<string>();
   private readonly workingSourcePublisher: NativeWorkingSourcePublisher;
   private validationWorker: NativeWorkingValidationWorker | null = null;
+  private readonly testFlights = new Map<
+    string,
+    Promise<
+      | Exclude<WorkingTestResult, { status: 'executed' }>
+      | { status: 'executed'; response: WorkingTestResponse }
+      | { status: 'blocked'; diagnostics: NativeProjectValidationResponse['diagnostics'] }
+    >
+  >();
   private validationSequence = 0;
   private validationFlight: {
     sessionId: string;
@@ -2264,6 +2273,34 @@ export class NativeEditorSessionController {
   }
 
   private async requestTestOperation(
+    projectSessionId: string,
+    expectedRevision: number,
+    test: WorkingTestOperation,
+  ) {
+    if (!this.isAdmitted(projectSessionId))
+      throw new Error('Native Project is not admitted for this editor session.');
+    // Join only concurrent requests for the same admitted generation, source
+    // observation and operation. A completed execution is never cached.
+    const key = JSON.stringify([
+      projectSessionId,
+      this.generation,
+      expectedRevision,
+      this.validationPhysicalSequence,
+      test.testId,
+      test.execute,
+    ]);
+    const active = this.testFlights.get(key);
+    if (active) return active;
+    const flight = this.performTestOperation(projectSessionId, expectedRevision, test);
+    this.testFlights.set(key, flight);
+    try {
+      return await flight;
+    } finally {
+      if (this.testFlights.get(key) === flight) this.testFlights.delete(key);
+    }
+  }
+
+  private async performTestOperation(
     projectSessionId: string,
     expectedRevision: number,
     test: WorkingTestOperation,

@@ -131,6 +131,18 @@ process.stdin.on('data', (chunk) => {
       });
       continue;
     }
+    if (request.testOperation) {
+      const root = path.join(owner, 'native');
+      fs.mkdirSync(root, { recursive: true });
+      const responsePath = path.join(root, 'test-response.json');
+      fs.writeFileSync(responsePath, JSON.stringify({
+        ok: true, report: { id: request.testOperation.testId, passed: true }, diagnostics: [],
+      }));
+      reply(request, 'ok', acknowledged, [{
+        code: 'test.request', path: '/', severity: 'info', message: JSON.stringify(request),
+      }], { testResult: { status: 'executed', responsePath } });
+      continue;
+    }
     if (acknowledged === 'large-request') {
       reply(request, 'ok', acknowledged, [{
         code: 'test.request', path: '/', severity: 'info',
@@ -362,6 +374,34 @@ describe('persistent working validation transport', () => {
       expect(
         await request(transport.validate(projection('latest', 3, 'new', 'new'), true)),
       ).toMatchObject({ baseProjectionId: 'slow', targetProjectionId: 'latest' });
+    } finally {
+      await transport.close();
+    }
+  });
+
+  it('prioritizes Test execution, cancels obsolete Tests and removes private reports', async () => {
+    const transport = worker();
+    const options = { testId: 'smoke', execute: true };
+    try {
+      await request(transport.validate(projection('base', 1, 'old', 'old'), true));
+      const obsolete = transport.requestTest(projection('slow', 2, 'old', 'new'), options);
+      await new Promise<void>((resolve) => setTimeout(resolve, 30));
+      transport.supersede();
+      expect(await obsolete).toEqual({ status: 'superseded' });
+      const background = transport.validate(projection('background', 3, 'new', 'new'));
+      const execution = transport.requestTest(projection('latest-test', 3, 'new', 'new'), options);
+      transport.supersedeValidation();
+      expect(await background).toEqual({ status: 'superseded' });
+      const result = await execution;
+      if (result.status !== 'complete' || result.ack.testResult?.status !== 'executed')
+        throw new Error('Expected a completed Test.');
+      expect(JSON.parse(result.ack.diagnostics[0]!.message)).toMatchObject({
+        baseProjectionId: 'slow',
+        targetProjectionId: 'latest-test',
+        testOperation: options,
+      });
+      expect(result.testResponse?.report).toEqual({ id: 'smoke', passed: true });
+      expect(existsSync(result.ack.testResult.responsePath)).toBe(false);
     } finally {
       await transport.close();
     }

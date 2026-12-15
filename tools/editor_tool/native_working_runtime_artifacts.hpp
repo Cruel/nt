@@ -46,6 +46,7 @@ public:
                                           const nlohmann::json& catalog,
                                           const nlohmann::json& test_id,
                                           const std::function<bool()>& cancelled) const;
+    void discard_test_response() const noexcept;
     [[nodiscard]] static nlohmann::json blocked(std::string code, std::string message,
                                                 std::string path = "/");
 
