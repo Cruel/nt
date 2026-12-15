@@ -3,6 +3,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include "noveltea/core/compiled_project_codec.hpp"
+#include "noveltea/core/model_playback_catalog.hpp"
 #include "noveltea/active_text_layout.hpp"
 #include "noveltea/assets/asset_cache_keys.hpp"
 #include "noveltea/assets/mandatory_asset_gate.hpp"
@@ -149,6 +150,20 @@ class FakeWorldResources final : public WorldPresentationResourceResolver {
 public:
     std::optional<assets::ModelAsset> model;
     std::shared_ptr<TestLeaseControl<assets::ModelAsset>> shared_model;
+    std::map<AssetId, std::shared_ptr<TestLeaseControl<assets::ModelAsset>>> animation_libraries;
+    DiagnosticResult<std::shared_ptr<const PreparedModel>>
+    resolve_animation_library(const AssetId& id) override
+    {
+        using R = DiagnosticResult<std::shared_ptr<const PreparedModel>>;
+        const auto found = animation_libraries.find(id);
+        if (found == animation_libraries.end())
+            return R::failure({"model.clip_unavailable", "Test animation library unavailable."});
+        found->second->retain_pin_on_owner();
+        auto pin = std::make_shared<assets::AssetLease<assets::ModelAsset>>(
+            assets::AssetLease<assets::ModelAsset>::adopt_existing_pin_on_owner(found->second));
+        return R::success(std::shared_ptr<const PreparedModel>(pin, &pin->asset().model));
+    }
+
     std::optional<MaterialDefinition> mesh_material;
     Result<PreparedSpriteVisual, Diagnostics>
     resolve_world_mesh(std::optional<AssetId> asset, std::optional<core::MaterialId> material,
@@ -1387,6 +1402,129 @@ TEST_CASE("Model Character automatic morphs and clips remain sparse and visual-o
     CHECK(inputs.blink_morphs.empty());
     CHECK(inputs.automatic_morphs.empty());
     CHECK(morphs(true) == morphs(false));
+}
+
+TEST_CASE("Dynamic zero-mesh VRMA failure preserves committed Model pixels picking and leases",
+          "[vrm][stage-backend]")
+{
+    FakeWorldResources resources;
+    auto& avatar = resources.model.emplace();
+    avatar.path = "project:/assets/.prepared-models/avatar/model.ntpm";
+    auto& rig = avatar.model.vrm.emplace().humanoid;
+    avatar.model.nodes.resize(required_humanoid_bones.size());
+    avatar.model.scenes = {{"Scene", {0}}};
+    for (std::uint32_t i = 0; i < avatar.model.nodes.size(); ++i) {
+        auto& node = avatar.model.nodes[i];
+        node.name = required_humanoid_bones[i];
+        node.rest_trs = Transform{};
+        if (i)
+            avatar.model.nodes[0].children.push_back(i);
+        rig.bones.emplace(node.name, PreparedHumanoidBone{i, {}, {}});
+    }
+    avatar.model.nodes[0].mesh = 0;
+    avatar.model.materials.resize(1);
+    avatar.model.materials[0].base_color = {1, 1, 1, 1};
+    avatar.model.vrm->expressions["happy"].color_binds.push_back(
+        {0, ModelExpressionColor::Color, {1, 0, 0, 1}});
+    PreparedModelPrimitive primitive{.material = 0};
+    primitive.vertices = {{{-.5f, -.5f, 0}}, {{.5f, -.5f, 0}}, {{0, .5f, 0}}};
+    primitive.indices = {0, 1, 2};
+    avatar.model.meshes.push_back({{primitive}});
+    avatar.mesh_bounds = prepared_model_geometry_bounds(avatar.model);
+    avatar.buffers = {{{10, 12}}};
+    avatar.buffers[0][0].bounds = prepared_model_primitive_bounds(primitive);
+    resources.shared_model = std::make_shared<TestLeaseControl<assets::ModelAsset>>(avatar);
+
+    assets::ModelAsset animation{};
+    animation.path = "project:/assets/.prepared-models/motion/model.ntpm";
+    animation.model.animation_only = true;
+    animation.model.nodes = avatar.model.nodes;
+    animation.model.nodes[0].mesh.reset();
+    auto& library = animation.model.vrma.emplace();
+    library.humanoid = rig;
+    library.clips.push_back(
+        {.name = "Happy",
+         .duration = 1,
+         .expressions = {{"happy", ModelMorphInterpolation::Linear, {{0, 0}, {1, 1}}}}});
+    const auto motion = id<AssetId>("motion");
+    auto definitions = model_vrma_clip_catalog(animation.model, avatar.model);
+    REQUIRE(definitions);
+    auto lease = std::make_shared<TestLeaseControl<assets::ModelAsset>>(animation);
+    resources.animation_libraries.emplace(motion, lease);
+    Model model{id<AssetId>("avatar"), {.scene = 0}, {}, {}};
+    model.active_node_count = static_cast<std::uint32_t>(avatar.model.nodes.size());
+    auto catalog = model_playback_catalog(avatar.model, model.occurrence, {});
+    REQUIRE(catalog);
+    model.playback_catalog = std::move(catalog).value();
+    model.playback_catalog->external_clips.emplace(motion, definitions.value());
+    model.playback_catalog->external_clip_dependencies.insert(motion);
+    model.playback_catalog->external_clip_keys[motion].emplace("Happy", 0);
+    InputRegion region{id<InputRegionId>("hit"), Rect{-.5f, -.5f, 1, 1}};
+    StageNode camera{.id = id<StageNodeId>("camera")};
+    camera.attachments.emplace_back(Camera{Perspective3D{60, 1, 20}});
+    StageNode prop{.id = id<StageNodeId>("prop")};
+    prop.transform.position = {0, 0, -4};
+    prop.attachments = {model, region};
+    SpatialDefinitions spatial;
+    const auto stage = id<StageId>("world");
+    spatial.stages.emplace(
+        stage,
+        Stage{stage, StageSpace::World3D, {camera, prop}, {{{{}, {camera.id}}, ViewportOutput{}}}});
+    const PresentationOwner owner = SessionPresentationOwner{PresentationSessionId::from_number(1)};
+    const StageMount mount{{owner, id<StageMountSlotId>("main")}, stage};
+    StageOccurrences occurrences;
+    REQUIRE(occurrences.recompose(spatial, {mount}));
+    const StageNodeKey key{mount.key, {{}, {prop.id}}};
+    StagePresentationBackend backend(resources, {}, [](Rect) {
+        return Result<RenderSurfaceLease, Diagnostics>::success(
+            std::make_shared<RetainedRenderSurface>(RetainedRenderSurface{{1, 1}, {100, 100}}));
+    });
+    const auto publish = [&](std::uint64_t revision) {
+        return backend.reconcile(std::make_shared<const StageSnapshot>(occurrences.snapshot()),
+                                 PresentationSnapshotRevision::from_number(revision), {100, 100});
+    };
+    const auto color = [&] {
+        return std::get<WorldMeshBatch>(backend.frame()->outputs.front().world->pass.content)
+            .commands.front()
+            .color;
+    };
+    REQUIRE(publish(1));
+    CHECK(lease->pins() == 0);
+    CHECK(color() == Color{1, 1, 1, 1});
+    const auto hit = backend.pick({50, 50});
+    REQUIRE(hit);
+    // Exercise all eight layers through the real Stage realization boundary.
+    ModelPlayback playback;
+    for (std::uint8_t layer = 0; layer < model_layer_count; ++layer)
+        REQUIRE(playback.play(model.effective_playback_catalog(),
+                              {.clip = 0, .layer = layer, .clip_asset = motion}));
+    REQUIRE(playback.advance(.5, 0));
+    REQUIRE(occurrences.bind_model_playback({{key, playback}}));
+    REQUIRE(publish(2));
+    CHECK(color() == Color{1, .5f, .5f, 1});
+    const auto* committed = backend.frame();
+    const auto committed_color = color();
+    const auto pins = lease->pins();
+    const auto geometry_pins = resources.shared_model->pins();
+    REQUIRE(pins > 0);
+    CHECK(backend.pick({50, 50}) == hit);
+    resources.animation_libraries.erase(motion);
+    CHECK_FALSE(publish(3));
+    CHECK(backend.frame() == committed);
+    CHECK(color() == committed_color);
+    CHECK(backend.pick({50, 50}) == hit);
+    CHECK(lease->pins() == pins);
+    CHECK(resources.shared_model->pins() == geometry_pins);
+    animation.model.vrma->clips.front().duration = 2;
+    auto incompatible = std::make_shared<TestLeaseControl<assets::ModelAsset>>(animation);
+    resources.animation_libraries.emplace(motion, incompatible);
+    CHECK_FALSE(publish(4));
+    CHECK(backend.frame() == committed);
+    CHECK(color() == committed_color);
+    CHECK(backend.pick({50, 50}) == hit);
+    CHECK(lease->pins() == pins);
+    CHECK(incompatible->pins() == 0);
+    CHECK(resources.shared_model->pins() == geometry_pins);
 }
 
 TEST_CASE("Retained humanoid damping precedes weighted constraints and never changes picking",
