@@ -1071,13 +1071,17 @@ TEST_CASE("Stage resolve drafts precede Room composition and isolate staged Scen
     document["stages"] = nlohmann::json::parse(R"([
       {"id":"shared","space":"world-3d","continuity":"continuous","nodes":[
         {"id":"camera","camera":{"projection":"perspective-3d"}},
-        {"id":"object","light":{"kind":"point","intensity":1}}
+        {"id":"object","light":{"kind":"point","intensity":1}},
+        {"id":"avatar","model":{"asset":{"kind":"asset","id":"resolve-avatar"},"scene":0,
+          "activeNodeCount":1,"ozzClipCount":0,"structureHash":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","gaze":{"kind":"none"},
+          "playbackCatalog":{"nodeCount":1,"writableNodes":[0],"clips":[],
+                             "vrmExpressionKeys":["happy"]}}}
       ]}
     ])");
     document["resources"]["assets"].push_back(
         {{"id", "resolve-avatar"},
          {"kind", "model"},
-         {"path", "assets/resolve-avatar.ntpm"},
+         {"path", "assets/.prepared-models/resolve-avatar/model.ntpm"},
          {"aliases", nlohmann::json::array()},
          {"modelVrm", {{"animationOnly", false}, {"hasBoneTracks", true}}}});
     document["roomStageMounts"] = nlohmann::json::parse(R"({

@@ -1398,6 +1398,9 @@ TEST_CASE("Retained humanoid damping precedes weighted constraints and never cha
     asset.path = "project:/assets/.prepared-models/aim/model.ntpm";
     asset.model.scenes = {{"Scene", {0}}};
     asset.model.nodes.resize(3);
+    asset.model.nodes[0].name = "root";
+    asset.model.nodes[1].name = "head";
+    asset.model.nodes[2].name = "tracked";
     asset.model.nodes[0].children = {1, 2};
     for (auto& joint : asset.model.nodes)
         joint.rest_trs = Transform{};
@@ -1420,10 +1423,13 @@ TEST_CASE("Retained humanoid damping precedes weighted constraints and never cha
     model.playback_catalog->parents = std::vector<std::optional<std::uint32_t>>{std::nullopt, 0, 0};
     model.playback_catalog->vrm_expression_keys = std::set<std::string>{};
     model.playback_catalog->gameplay_tracked_ancestors = {0, 2};
+    model.node_keys = {{"root", 0}, {"head", 1}, {"tracked", 2}};
     InputRegion region{id<InputRegionId>("tracked"), Rect{-.1f, -.1f, .2f, .2f}};
     region.model_node = 2;
     StageNode camera{.id = id<StageNodeId>("camera")};
     camera.attachments.emplace_back(Camera{Perspective3D{60, 1, 20}});
+    StageNode other_camera{.id = id<StageNodeId>("other-camera")};
+    other_camera.attachments.emplace_back(Camera{Perspective3D{60, 1, 20}});
     StageNode prop{.id = id<StageNodeId>("prop")};
     prop.transform.position = {0, 0, -4};
     const auto stage = id<StageId>("world");
@@ -1440,19 +1446,27 @@ TEST_CASE("Retained humanoid damping precedes weighted constraints and never cha
         definitions.stages.emplace(
             stage, Stage{stage,
                          StageSpace::World3D,
-                         {camera, prop},
+                         {camera, other_camera, prop},
                          {{{{}, {camera.id}}, ViewportOutput{.bounds = {0, 0, .5f, 1}}},
-                          {{{}, {camera.id}}, ViewportOutput{.bounds = {.5f, 0, .5f, 1}}}}});
-        REQUIRE(occurrences.recompose(definitions, {mount}));
+                          {{{}, {other_camera.id}}, ViewportOutput{.bounds = {.5f, 0, .5f, 1}}}}});
+        auto composed = occurrences.recompose(definitions, {mount});
+        if (!composed)
+            for (const auto& diagnostic : composed.error())
+                UNSCOPED_INFO(diagnostic.code << ": " << diagnostic.message);
+        REQUIRE(composed);
         RuntimePresentationSnapshot snapshot;
         snapshot.revision = PresentationSnapshotRevision::from_number(revision);
         snapshot.stages = std::make_shared<const StageSnapshot>(occurrences.snapshot());
         snapshot.snap_audio_filters = snap;
-        return backend.reconcile(snapshot, {100, 100}, [reject](const auto&) {
+        auto result = backend.reconcile(snapshot, {100, 100}, [reject](const auto&) {
             return reject ? Result<void, Diagnostics>::failure(
                                 {{"test.rejected", "Injected admission failure."}})
                           : Result<void, Diagnostics>::success();
         });
+        if (!result && !reject)
+            for (const auto& diagnostic : result.error())
+                UNSCOPED_INFO(diagnostic.code << ": " << diagnostic.message);
+        return result;
     };
     const auto sample = [&] {
         const auto* frame = backend.frame();
