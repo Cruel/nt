@@ -3,6 +3,7 @@
 #include "native_runtime_artifact.hpp"
 #include "native_runtime_asset_references.hpp"
 #include "native_runtime_physical.hpp"
+#include "native_runtime_preparation_profile.hpp"
 #include "pseudo_localization.hpp"
 #include <noveltea/core/player_bootstrap.hpp>
 #include <noveltea/core/shader_binary_integrity.hpp>
@@ -23,9 +24,14 @@ namespace noveltea::tooling {
 namespace {
 using Json = nlohmann::json;
 namespace fs = std::filesystem;
+using cli::runtime_preparation_count;
+using cli::RuntimePreparationMetric;
+using cli::RuntimePreparationTimer;
 
 std::string digest(std::string_view bytes)
 {
+    RuntimePreparationTimer timer(RuntimePreparationMetric::runtimeArtifactShaMicros);
+    runtime_preparation_count(RuntimePreparationMetric::runtimeArtifactShaBytes, bytes.size());
     return "sha256:" + core::sha256_hex(std::as_bytes(std::span(bytes.data(), bytes.size())));
 }
 
@@ -44,6 +50,8 @@ bool safe_runtime_path(const std::string& relative)
 
 void write_bytes(const fs::path& path, std::string_view bytes)
 {
+    RuntimePreparationTimer timer(RuntimePreparationMetric::runtimeArtifactWriteMicros);
+    runtime_preparation_count(RuntimePreparationMetric::runtimeArtifactWriteBytes, bytes.size());
     std::ofstream file(path, std::ios::binary | std::ios::trunc);
     file.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
     file.close();
@@ -53,6 +61,7 @@ void write_bytes(const fs::path& path, std::string_view bytes)
 
 std::string read_bytes(const fs::path& path)
 {
+    RuntimePreparationTimer timer(RuntimePreparationMetric::runtimeArtifactReadMicros);
     constexpr auto limit = 512ull * 1024 * 1024;
     if (!fs::is_regular_file(fs::symlink_status(path)) || fs::file_size(path) > limit)
         throw std::runtime_error("Native runtime resource is not a bounded regular file.");
@@ -62,6 +71,7 @@ std::string read_bytes(const fs::path& path)
     if (!file.read(bytes.data(), static_cast<std::streamsize>(bytes.size())) ||
         file.peek() != std::char_traits<char>::eof() || file.bad())
         throw std::runtime_error("Native runtime resource changed during staging.");
+    runtime_preparation_count(RuntimePreparationMetric::runtimeArtifactReadBytes, bytes.size());
     return bytes;
 }
 
@@ -77,6 +87,7 @@ void remove_tree(const fs::path& path) noexcept
 // (shader/media manifests must never survive removal of their payloads).
 void trim_physical_cache(const fs::path& root) noexcept
 {
+    RuntimePreparationTimer timer(RuntimePreparationMetric::runtimeArtifactTrimMicros);
     try {
         constexpr std::uintmax_t byte_budget = 1024ull * 1024 * 1024;
         constexpr std::size_t file_budget = 16384;
@@ -175,8 +186,11 @@ WorkingRuntimeArtifacts::pin(std::string_view bytes, const std::string& expected
     if (digest(bytes) != expected)
         throw std::runtime_error("Native runtime resource changed after physical preparation.");
     if (const auto found = content_.find(expected); found != content_.end())
-        if (const auto retained = found->second.lock())
+        if (const auto retained = found->second.lock()) {
+            runtime_preparation_count(RuntimePreparationMetric::runtimeArtifactContentHits);
             return retained;
+        }
+    runtime_preparation_count(RuntimePreparationMetric::runtimeArtifactContentMisses);
     const auto path = root_ / "content" / expected.substr(7);
     // Never hard-link from a mutable Project source. Only links to our
     // independently verified private content are shared between artifacts.
@@ -243,6 +257,7 @@ Json WorkingRuntimeArtifacts::prepare(const Inputs& inputs, const std::function<
     if (stopped())
         return cancelled_result();
     try {
+        RuntimePreparationTimer timer(RuntimePreparationMetric::runtimeArtifactKeyMicros);
         // This identity contains only fragment/source digests and the small
         // output profile, never a serialized Project or compiled payload.
         Json key{{"dependencies", inputs.dependency_identity},
@@ -267,7 +282,10 @@ Json WorkingRuntimeArtifacts::prepare(const Inputs& inputs, const std::function<
         }
         ensure_root();
         const auto fingerprint = digest(key.dump());
+        timer.finish();
         const auto assemble = [&](const Json& project, const Json& compiled) {
+            RuntimePreparationTimer assembly(
+                RuntimePreparationMetric::runtimeArtifactAssemblyMicros);
             return cli::prepare_native_runtime_artifact(
                 project, compiled, cli::native_runtime_asset_references(inputs.project),
                 inputs.profile, inputs.effective_materials, inputs.project_root.generic_string(),
@@ -275,6 +293,7 @@ Json WorkingRuntimeArtifacts::prepare(const Inputs& inputs, const std::function<
         };
         Json assembled;
         if (inputs.preview_locale == authoring::pseudo_preview_locale) {
+            RuntimePreparationTimer pseudo(RuntimePreparationMetric::runtimeArtifactPseudoMicros);
             // Pseudo localization is a physical output projection of the
             // retained semantic catalog, not another semantic compilation.
             auto project = inputs.project;
@@ -326,6 +345,7 @@ Json WorkingRuntimeArtifacts::prepare(const Inputs& inputs, const std::function<
             std::erase_if(catalogs.get_ref<Json::array_t&>(),
                           [&](const Json& item) { return item.at("locale") == locale; });
             catalogs.push_back(std::move(translated));
+            pseudo.finish();
             assembled = assemble(project, compiled);
         } else {
             assembled = assemble(inputs.project, inputs.compiled);
@@ -334,6 +354,7 @@ Json WorkingRuntimeArtifacts::prepare(const Inputs& inputs, const std::function<
             return assembled;
         if (stopped())
             return cancelled_result();
+        timer.next(RuntimePreparationMetric::runtimeArtifactAdmissionCopyMicros);
         const Json admitted{{"project", inputs.project},
                             {"sourceRevisions", inputs.revisions},
                             {"materialEffectiveInputs", inputs.effective_materials}};
@@ -341,6 +362,7 @@ Json WorkingRuntimeArtifacts::prepare(const Inputs& inputs, const std::function<
         fs::create_directories(budget.root);
         const cli::WorkingRuntimePhysicalInputs physical{budget.root, inputs.overlays,
                                                          inputs.deletions};
+        timer.next(RuntimePreparationMetric::runtimeArtifactPhysicalMicros);
         auto prepared = cli::prepare_native_runtime_physical(assembled.at("artifact"), admitted,
                                                              inputs.project_root.generic_string(),
                                                              stopped, &physical);
@@ -348,6 +370,7 @@ Json WorkingRuntimeArtifacts::prepare(const Inputs& inputs, const std::function<
             return prepared;
         if (stopped())
             return cancelled_result();
+        timer.next(RuntimePreparationMetric::runtimeArtifactStageMicros);
         auto entry = std::make_shared<Entry>();
         entry->path = root_ / "artifacts" / std::to_string(++sequence_);
         entry->key = std::move(key);
@@ -374,6 +397,7 @@ Json WorkingRuntimeArtifacts::prepare(const Inputs& inputs, const std::function<
             if (!safe_runtime_path(relative) || !paths.insert(relative).second)
                 throw std::runtime_error("Invalid or duplicate native runtime resource path.");
             const auto content = pin(bytes, expected);
+            RuntimePreparationTimer link(RuntimePreparationMetric::runtimeArtifactLinkMicros);
             const auto path = entry->path / "resources" / relative;
             fs::create_directories(path.parent_path());
             std::error_code error;
@@ -412,6 +436,7 @@ Json WorkingRuntimeArtifacts::prepare(const Inputs& inputs, const std::function<
                 throw std::runtime_error("Native runtime shader size changed after preparation.");
             add(relative, bytes, proof.sha256);
         }
+        timer.next(RuntimePreparationMetric::runtimeArtifactManifestMicros);
         const auto& gameplay = artifact.at("gameplayJson").get_ref<const std::string&>();
         write_bytes(entry->path / "gameplay.json", gameplay);
         Json manifest{{"gameplayPath", "gameplay.json"},
@@ -432,6 +457,7 @@ Json WorkingRuntimeArtifacts::prepare(const Inputs& inputs, const std::function<
         entries_.push_front(entry);
         auto result = acquire(entry);
         evict();
+        timer.finish();
         return result;
     } catch (const std::exception& error) {
         if (stopped())

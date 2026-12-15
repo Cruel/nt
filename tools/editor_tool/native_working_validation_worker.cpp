@@ -1,6 +1,7 @@
 #include "native_working_validation_worker.hpp"
 #include "native_cli_test_catalog.hpp"
 #include "native_working_runtime_artifacts.hpp"
+#include "native_runtime_preparation_profile.hpp"
 #include "tooling_native_project_downstream_validation.hpp"
 #include "tooling_native_project_bundle.hpp"
 #include "tooling_native_project_localization.hpp"
@@ -497,6 +498,12 @@ public:
         }
         Json runtime_artifact;
         if (artifact_requested) {
+            cli::RuntimePreparationProfile profile;
+            const bool profile_requested = request.value("includeWorkCounters", false);
+            cli::RuntimePreparationProfileScope profile_scope(profile_requested ? &profile
+                                                                                : nullptr);
+            cli::RuntimePreparationTimer artifact_timer(
+                cli::RuntimePreparationMetric::runtimeArtifactTotalMicros);
             bool reused = false;
             if (!entrypoint) {
                 runtime_artifact = WorkingRuntimeArtifacts::blocked(
@@ -523,6 +530,9 @@ public:
             }
             result["work"]["runtimeArtifactPreparations"] = reused ? 0 : 1;
             result["work"]["runtimeArtifactReuses"] = reused ? 1 : 0;
+            artifact_timer.finish();
+            if (profile_requested)
+                profile.append(result["work"]);
         }
         // Validate downstream evidence first, including external font and
         // compiler proofs. Only elide location work/transport if the caller

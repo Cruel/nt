@@ -1,4 +1,5 @@
 #include "native_runtime_physical.hpp"
+#include "native_runtime_preparation_profile.hpp"
 #include "native_runtime_media.hpp"
 #include "native_compiled_project.hpp"
 #include <noveltea/core/domain_ids.hpp>
@@ -88,6 +89,7 @@ struct PreparationError : std::runtime_error {
 
 [[nodiscard]] std::string read_bytes(const fs::path& path, std::uintmax_t max_bytes)
 {
+    RuntimePreparationTimer timer(RuntimePreparationMetric::runtimePhysicalReadMicros);
     if (fs::file_size(path) > max_bytes)
         throw PreparationError("runtime-artifact.physical-source.limit", "/artifact/fileEntries",
                                "Project source exceeds the preparation size limit: '" +
@@ -101,11 +103,16 @@ struct PreparationError : std::runtime_error {
     if (stream.bad())
         throw PreparationError("runtime-artifact.physical-source.missing", "/artifact/fileEntries",
                                "Cannot finish Project source: '" + path.generic_string() + "'.");
+    runtime_preparation_count(RuntimePreparationMetric::runtimePhysicalReadCalls);
+    runtime_preparation_count(RuntimePreparationMetric::runtimePhysicalReadBytes, bytes.size());
     return bytes;
 }
 
 [[nodiscard]] std::string sha256(std::string_view bytes)
 {
+    RuntimePreparationTimer timer(RuntimePreparationMetric::runtimePhysicalShaMicros);
+    runtime_preparation_count(RuntimePreparationMetric::runtimePhysicalShaCalls);
+    runtime_preparation_count(RuntimePreparationMetric::runtimePhysicalShaBytes, bytes.size());
     return "sha256:" + core::sha256_hex(std::as_bytes(std::span(bytes.data(), bytes.size())));
 }
 
@@ -893,8 +900,10 @@ Json prepare_native_runtime_physical(const Json& assembled, const Json& admitted
             throw PreparationError("runtime-artifact.physical-source.unsafe", "/artifact",
                                    "Working preparation requires a separate private cache.");
         const auto& output_root = working ? working->cache_root : root;
+        RuntimePreparationTimer timer(RuntimePreparationMetric::runtimePhysicalCopyMicros);
         Json artifact = assembled;
         const auto& revisions = admitted.at("sourceRevisions");
+        timer.next(RuntimePreparationMetric::runtimePhysicalInitialProofMicros);
         for (const auto& entry : artifact.at("fileEntries")) {
             if (entry.at("kind") == "prepared-media")
                 continue;
@@ -903,20 +912,25 @@ Json prepare_native_runtime_physical(const Json& assembled, const Json& admitted
                 root, revisions, relative,
                 entry.at("kind") == "video" ? 512ull * 1024 * 1024 : 256ull * 1024 * 1024, working);
         }
+        timer.next(RuntimePreparationMetric::runtimePhysicalNoticesMicros);
         prepare_notices(artifact, admitted.at("project"), revisions, root);
         if (stopped())
             return cancelled_result();
+        timer.next(RuntimePreparationMetric::runtimePhysicalShadersMicros);
         prepare_shaders(artifact, admitted, root, cancelled, working);
         if (stopped())
             return cancelled_result();
+        timer.next(RuntimePreparationMetric::runtimePhysicalModelsMicros);
         prepare_runtime_models(artifact, admitted.at("project"), revisions, root, cancelled,
                                output_root);
         if (stopped())
             return cancelled_result();
+        timer.next(RuntimePreparationMetric::runtimePhysicalMediaMicros);
         prepare_native_runtime_media(artifact, admitted.at("project"), revisions, root, cancelled,
                                      working ? output_root : fs::path{});
         if (stopped())
             return cancelled_result();
+        timer.next(RuntimePreparationMetric::runtimePhysicalFileProofMicros);
         const auto pin_overlay = [&](Json& entry, const std::string& relative) {
             if (!working)
                 return;
@@ -936,6 +950,7 @@ Json prepare_native_runtime_physical(const Json& assembled, const Json& admitted
                 entry.at("kind") == "video" ? 512ull * 1024 * 1024 : 256ull * 1024 * 1024, working);
             pin_overlay(entry, relative);
         }
+        timer.next(RuntimePreparationMetric::runtimePhysicalPackageProofMicros);
         for (auto& entry : artifact.at("packageOptions").at("fileEntries")) {
             if (entry.at("packagePath")
                     .get<std::string>()

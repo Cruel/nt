@@ -236,6 +236,13 @@ try {
     return { result, lease, manifest, bytes };
   };
   const savedPlay = await play('saved-play', projection(), initial);
+  if (savedPlay.result.work) {
+    const counters = savedPlay.result.work;
+    assert.ok(counters.runtimeArtifactTotalMicros > 0);
+    assert.ok(counters.runtimePhysicalReadBytes > 0);
+    assert.ok(counters.runtimePhysicalShaBytes > 0);
+    assert.ok(counters.runtimeArtifactWriteBytes > 0);
+  }
   const warmPlay = await play('warm-play', projection(), initial);
   assert.notEqual(savedPlay.lease.leaseId, warmPlay.lease.leaseId);
   if (unchanged.sourceWatchEpoch !== 0) {
@@ -244,6 +251,15 @@ try {
       assert.equal(warmPlay.result.work.semanticCompilations, 0);
       assert.equal(warmPlay.result.work.runtimeArtifactPreparations, 0);
       assert.equal(warmPlay.result.work.runtimeArtifactReuses, 1);
+      for (const counter of [
+        'runtimeArtifactPhysicalMicros',
+        'runtimePhysicalReadBytes',
+        'runtimePhysicalShaBytes',
+        'runtimeArtifactReadBytes',
+        'runtimeArtifactWriteBytes',
+        'runtimeMediaFfmpegCalls',
+      ])
+        assert.equal(warmPlay.result.work[counter], 0, counter);
     }
   }
   // Exercise budget rollover without consuming a GiB of physical storage.

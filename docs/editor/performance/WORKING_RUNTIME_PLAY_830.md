@@ -26,6 +26,55 @@ work; the overall artifact key conservatively includes admitted loose sources.
 
 ## Lifetime and delivery witnesses
 
+### Physical preparation profile
+
+Follow-up on `e8a1e1495` using the same Debug CLI configuration and fixture,
+with opt-in `includeWorkCounters` timing/byte counters. No rendering is
+included. Stage times below are inclusive; do not add the nested I/O times
+to their enclosing stages.
+
+| Stage (ms) | Cold Play | New pseudo locale | Dirty project name |
+| --- | ---: | ---: | ---: |
+| Entire request | 20106 | 5405 | 6486 |
+| Artifact total | 8086 | 5374 | 5174 |
+| Assembly | 1439 | 1472 | 1410 |
+| Initial source proof | 867 | 864 | 873 |
+| Physical shaders | 2574 | 245 | 247 |
+| Models | 0.06 | 0.06 | 0.06 |
+| Media | 558 | 5 | 5 |
+| File-entry proof | 862 | 873 | 862 |
+| Package-entry proof | 865 | 867 | 863 |
+| Immutable staging | 669 | 676 | 656 |
+| Pseudo projection | 0 | 70 | 0 |
+
+Both misses after cold Play performed 118 physical reads and SHA-256 calls
+over 26,072,347 bytes, plus staging reads of 8,694,447 bytes. The physical
+read helper consumed about 0.95 s and the physical SHA helper about 1.64 s;
+staging SHA consumed another 0.68–0.70 s (includes gameplay/metadata digest).
+All three source proof passes are charged in the stage timings above. The
+stream-iterator reader contributes substantial Debug CPU cost. Despite 47
+content-cache hits and only one miss, staging still reads/hashes the source
+before checking its immutable content entry. Media hit its verified cache
+and launched no FFmpeg process in either changed request; cold Play used
+five FFmpeg calls (524 ms). This fixture does not meaningfully exercise model
+preparation. Warm Play took 34.15 ms total (2.70 ms artifact lookup); warm
+pseudo took 34.51 ms and equivalent Save took 119.96 ms, with zero physical
+reads, writes, SHA work or FFmpeg calls on each hit.
+
+Priority: reuse independently pinned physical resources across compatible
+semantic/profile changes, consolidate redundant source checks while retaining
+authoritative before/after fences and cryptographic output proofs, and then
+profile pure assembly. A bounded bulk reader could also reduce Debug overhead.
+These are not measured Release timings. No performance fix was applied in
+this profiling change. Related #835 is standalone focused rendering's repeated
+admission/reproof, not this Play artifact miss. Full optimized comparison
+remains #832's responsibility.
+
+The opt-in native worker witness verifies nonzero cold I/O counters and zero
+warm I/O; it passed on the minimal and spatial-reference fixtures.
+
+### Existing certification
+
 - Native Linux Debug runtime-cache certification and working-validation worker
   certification passed, including dirty source proofs and sparse-file cache
   budget rollover while an artifact remained leased.
