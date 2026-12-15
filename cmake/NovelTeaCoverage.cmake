@@ -18,9 +18,9 @@ if(NOVELTEA_ENABLE_COVERAGE)
                 # Runtime workers update shared counters; non-atomic increments corrupt profiles.
                 # -O0 makes the generated, recursive schema validators
                 # catastrophically slow under gcov (minutes per full-Project
-                # certification). -Og keeps debug information and native gcov
-                # counters while enabling essential non-inlining optimizations.
-                target_compile_options("${target}" PRIVATE --coverage -fprofile-update=atomic -Og -g)
+                # certification). -Og keeps essential non-inlining optimizations.
+                # gcov uses its own line mappings; -g0 overrides inherited Debug symbols.
+                target_compile_options("${target}" PRIVATE --coverage -fprofile-update=atomic -Og -g0)
                 if(NOT type STREQUAL "OBJECT_LIBRARY")
                     # Static libraries must propagate the gcov runtime to their final executable.
                     target_link_options("${target}" PUBLIC --coverage)

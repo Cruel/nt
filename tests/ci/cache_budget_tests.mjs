@@ -123,12 +123,12 @@ test('cache budget fails visibly rather than evicting unique or last-needed conf
 
 
 test('legacy Coverage cache retirement requires a verified compatible artifact replacement', () => {
-  const prefix = `Linux-X64-ccache-v2-linux-debug-coverage-v3-${'a'.repeat(16)}-${'b'.repeat(64)}-`;
+  const prefix = `Linux-X64-ccache-v2-linux-debug-coverage-v4-${'a'.repeat(16)}-${'b'.repeat(64)}-`;
   const ref = 'refs/heads/master';
   const caches = [
     { ...entry(1, prefix + 'r123-a1', 2 * GiB, '2026-11-24T00:00:00Z'), ref },
     { ...entry(2, prefix + 'r123-a1', 2 * GiB, '2026-11-24T00:00:00Z'), ref: 'refs/heads/other' },
-    { ...entry(3, prefix.replace('coverage-v3', 'release') + 'r123-a1', 2 * GiB, '2026-11-24T00:00:00Z'), ref },
+    { ...entry(3, prefix.replace('coverage-v4', 'release') + 'r123-a1', 2 * GiB, '2026-11-24T00:00:00Z'), ref },
   ];
   assert.deepEqual(planCachePrune(caches).deleteIds, []);
   const plan = planCachePrune(caches, 9 * GiB, [prefix]);

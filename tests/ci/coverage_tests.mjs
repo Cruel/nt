@@ -32,10 +32,11 @@ test('native coverage artifact restores exact executable, CTest and gcov inputs 
     writeFileSync(path.join(root, 'build/prebuilt-shader-assets/shader.bin'), 'shader');
     writeFileSync(path.join(root, 'build/prebuilt-shaderc-toolchain/resource'), 'tool');
     writeFileSync(path.join(root, 'editor/dist-electron/driver.mjs'), 'export {};');
-    run('cmake', ['-S', root, '-B', build, '-DNOVELTEA_ENABLE_COVERAGE=ON', '-DCMAKE_C_COMPILER=gcc', '-DCMAKE_CXX_COMPILER=g++']);
+    run('cmake', ['-S', root, '-B', build, '-DCMAKE_BUILD_TYPE=Debug', '-DCMAKE_CXX_FLAGS_DEBUG=-g1', '-DNOVELTEA_ENABLE_COVERAGE=ON', '-DCMAKE_C_COMPILER=gcc', '-DCMAKE_CXX_COMPILER=g++']);
     run('cmake', ['--build', build]);
     run('ctest', ['--test-dir', build, '--output-on-failure', '--no-tests=error']);
     const binary = path.join(build, 'tools/editor_tool/native-cli/noveltea');
+    assert.doesNotMatch(run('readelf', ['-SW', binary]).stdout, /\.debug_info\b/, 'Coverage must override inherited Debug symbols');
     const bytes = readFileSync(binary);
     const runner = path.join(build, 'tools/editor_tool/noveltea-engine-worker');
     const stagedRunner = path.join(path.dirname(binary), 'noveltea-engine-worker');
@@ -310,4 +311,13 @@ test('missing or malformed coverage is not silently reported as zero coverage', 
   assert.throws(() => coverageSummary('cpp', {}));
   assert.throws(() => coverageSummary('editor', { total: {} }));
   assert.throws(() => coverageSummary('combined', {}));
+});
+
+test('build resource monitor records diagnostics and propagates the command status', () => {
+  const monitor = path.resolve('scripts/ci/monitor-build-resources.py');
+  const result = spawnSync('python3', [monitor, process.execPath, '-e', 'process.exit(7)'], { encoding: 'utf8' });
+  assert.equal(result.status, 7, result.stderr);
+  assert.match(result.stdout, /MemAvailable:/);
+  assert.match(result.stdout, /workspace disk free:/);
+  assert.equal((result.stdout.match(/\[build resources\]/g) || []).length, 2);
 });
