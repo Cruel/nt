@@ -211,6 +211,7 @@ struct ModelGesturePlayback {
     std::set<std::uint32_t> mask;
     std::uint64_t fade_in_ms = 0;
     std::uint64_t fade_out_ms = 0;
+    std::optional<AssetId> clip_asset = std::nullopt;
     bool operator==(const ModelGesturePlayback&) const = default;
 };
 

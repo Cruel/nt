@@ -159,6 +159,7 @@ struct CharacterModelPresentation {
     std::optional<CharacterPoseId> pose_id = std::nullopt;
     std::optional<CharacterExpressionId> expression_id = std::nullopt;
     std::optional<CharacterIdleId> idle_id = std::nullopt;
+    std::set<AssetId> gesture_libraries = {};
     bool operator==(const CharacterModelPresentation&) const = default;
 };
 
@@ -198,6 +199,8 @@ struct Model {
     std::optional<ModelGazeIntent> gaze = std::nullopt;
     std::vector<ModelIkIntent> ik = {};
     std::optional<ModelGazeBinding> gaze_binding = std::nullopt;
+    std::map<std::string, std::uint32_t> humanoid_bone_keys = {};
+    std::optional<Vec3> spring_wind = std::nullopt;
 
     [[nodiscard]] ModelPlaybackCatalog effective_playback_catalog() const
     {
@@ -213,11 +216,46 @@ struct Model {
             return found->second;
         return std::nullopt;
     }
+    [[nodiscard]] std::optional<std::uint32_t>
+    resolve_clip(std::string_view key, const std::optional<AssetId>& library) const
+    {
+        if (!library)
+            return resolve_clip(key);
+        if (playback_catalog) {
+            const auto keys = playback_catalog->external_clip_keys.find(*library);
+            if (keys != playback_catalog->external_clip_keys.end()) {
+                const auto found = keys->second.find(std::string(key));
+                if (found != keys->second.end())
+                    return found->second;
+            }
+        }
+        return std::nullopt;
+    }
+    [[nodiscard]] const ModelClipDefinition*
+    clip_definition(std::uint32_t index, const std::optional<AssetId>& library = std::nullopt) const
+    {
+        if (!playback_catalog)
+            return nullptr;
+        const auto* clips = &playback_catalog->clips;
+        if (library) {
+            const auto found = playback_catalog->external_clips.find(*library);
+            if (found == playback_catalog->external_clips.end())
+                return nullptr;
+            clips = &found->second;
+        }
+        return index < clips->size() ? &(*clips)[index] : nullptr;
+    }
     [[nodiscard]] std::optional<std::uint32_t> resolve_node(std::string_view key) const
     {
         if (const auto found = node_keys.find(std::string(key)); found != node_keys.end())
             return found->second;
         return std::nullopt;
+    }
+    [[nodiscard]] std::optional<std::uint32_t>
+    resolve_character_mask_node(std::string_view key) const
+    {
+        const auto bone = humanoid_bone_keys.find(std::string(key));
+        return bone != humanoid_bone_keys.end() ? std::optional{bone->second} : resolve_node(key);
     }
     [[nodiscard]] std::optional<std::uint32_t> resolve_writable_node(std::string_view key) const
     {
@@ -293,6 +331,9 @@ select_spawn_model(const ModelSpawnCatalog& catalog, std::optional<std::string_v
                    const NamedModelTextures& textures,
                    const std::optional<ModelSceneOrdinal>& ordinal = {},
                    const NamedModelMaterials& material_overrides = {});
+[[nodiscard]] DiagnosticResult<void>
+apply_character_model_humanoid_profile(Model& model,
+                                       const compiled::CharacterModelProfile& profile);
 
 // All durable playback entrypoints share selector resolution and arbitration.
 struct ModelPoseInputs;
@@ -300,6 +341,8 @@ struct ModelPoseInputs;
 apply_model_playback_command(const Model& model, const ModelPlayback* previous,
                              const compiled::ModelPlaybackCommand& command, bool skipping = false,
                              const ModelPoseInputs* source = nullptr, bool disposable = false);
+[[nodiscard]] bool character_model_intent_command(compiled::ModelPlaybackAction action);
+[[nodiscard]] bool character_model_intent_only(const ModelPlayback& playback);
 
 struct Camera {
     CameraProjection projection;
@@ -630,6 +673,18 @@ struct StageCastEntry {
     std::optional<CharacterAppearanceId> appearance_id = std::nullopt;
     std::optional<CharacterIdleId> idle_id = std::nullopt;
 };
+
+// Stable derived identity used by cast realization, durable intents, and Save validation.
+[[nodiscard]] ScopedActorKey stage_cast_actor_key(const StageId& stage,
+                                                  const StageCastEntryId& cast);
+[[nodiscard]] StageNodeAddress stage_cast_model_address(const StageId& stage,
+                                                        const StageCastEntry& cast);
+[[nodiscard]] const StageCastEntry* find_stage_cast_model_target(const SpatialDefinitions& spatial,
+                                                                 const StageId& stage,
+                                                                 const StageNodeAddress& address);
+[[nodiscard]] std::optional<Model>
+select_stage_cast_model(const CompiledProject& project,
+                        const compiled::CharacterDefinition& character, const StageCastEntry& cast);
 
 struct Stage {
     StageId id;
@@ -1066,6 +1121,7 @@ struct ModelPoseInputs {
     std::map<std::uint32_t, TransformOverride> automatic_nodes = {};
     ModelMorphPose blink_morphs = {};
     ModelMorphPose automatic_morphs = {};
+    std::map<std::string, float, std::less<>> automatic_expressions = {};
     ModelAnimationLibraries animation_libraries = {};
     ModelHumanoidChannels humanoid = {};
     std::optional<ModelHumanoidChannels> visual_humanoid = std::nullopt;
@@ -1076,6 +1132,8 @@ struct ModelPoseInputs {
     std::optional<ModelGazeIntent> pointer_gaze = std::nullopt;
     std::optional<std::uint32_t> gaze_smooth_ms = std::nullopt;
     std::map<std::uint32_t, ModelMaterialExpressionSample> material_expressions = {};
+    std::optional<Vec3> spring_wind = std::nullopt;
+    std::set<std::string> character_facial_expression_keys = {};
 };
 using ModelPoseInputMap = std::map<StageOccurrenceId, std::shared_ptr<const ModelPoseInputs>>;
 

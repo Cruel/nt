@@ -748,6 +748,19 @@ ValidationResult validate_character_dependencies(std::string_view normalized_rec
     try {
         const auto record = Json::parse(normalized_record);
         const auto* data = member(&record, "data");
+        const auto check_clip_asset = [&](const Json* entry, const std::string& path) {
+            const auto* ref = member(entry, "clipAsset");
+            if (!ref)
+                return;
+            if (text(entry, "clip").empty())
+                add(result, path + "/clipAsset", "character.model.clip",
+                    "clipAsset requires a clip selector.");
+            const auto id = ref_id(ref);
+            const auto resource = fetched(resolve, "assets", id);
+            if (!resource || text(member(&*resource, "data"), "kind") != "model")
+                add(result, path + "/clipAsset/$ref", "character.model.clip",
+                    "External Character clips require a Model Asset.");
+        };
         const auto* profiles = member(data, "profiles");
         if (profiles && profiles->is_array())
             for (std::size_t i = 0; i < profiles->size(); ++i) {
@@ -760,6 +773,11 @@ ValidationResult validate_character_dependencies(std::string_view normalized_rec
                         add(result, path + "/asset/$ref", "character.model.asset",
                             "Model profile requires a Model Asset.");
                     model_materials(result, profile, path, resolve);
+                    const auto* poses = member(profile, "poses");
+                    if (poses && poses->is_array())
+                        for (std::size_t j = 0; j < poses->size(); ++j)
+                            check_clip_asset(element(poses, j),
+                                             path + "/poses/" + std::to_string(j));
                     continue;
                 }
                 const auto* poses = member(profile, "poses");
@@ -793,6 +811,7 @@ ValidationResult validate_character_dependencies(std::string_view normalized_rec
                     const auto* entry = element(overrides, j);
                     visual_layers(result, member(entry, "layers"), path + "/layers", resolve);
                     model_materials(result, entry, path, resolve);
+                    check_clip_asset(entry, path);
                 }
             }
         }
@@ -803,6 +822,9 @@ ValidationResult validate_character_dependencies(std::string_view normalized_rec
                 if (!profiles_in_gesture || !profiles_in_gesture->is_array())
                     continue;
                 for (std::size_t j = 0; j < profiles_in_gesture->size(); ++j) {
+                    check_clip_asset(element(profiles_in_gesture, j),
+                                     "/data/gestures/" + std::to_string(i) + "/profiles/" +
+                                         std::to_string(j));
                     const auto* cues = member(element(profiles_in_gesture, j), "cues");
                     if (!cues || !cues->is_array())
                         continue;
@@ -825,6 +847,16 @@ ValidationResult validate_character_dependencies(std::string_view normalized_rec
                                 "warning");
                     }
                 }
+            }
+        const auto* idles = member(data, "idles");
+        if (idles && idles->is_array())
+            for (std::size_t i = 0; i < idles->size(); ++i) {
+                const auto* mappings = member(element(idles, i), "profiles");
+                if (mappings && mappings->is_array())
+                    for (std::size_t j = 0; j < mappings->size(); ++j)
+                        check_clip_asset(element(mappings, j), "/data/idles/" + std::to_string(i) +
+                                                                   "/profiles/" +
+                                                                   std::to_string(j));
             }
         const auto* location = member(member(data, "initialWorldState"), "location");
         if (text(location, "kind") == "room") {

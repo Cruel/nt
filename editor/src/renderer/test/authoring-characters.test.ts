@@ -69,10 +69,29 @@ describe('authoring characters schema', () => {
       },
     };
     expect(characterPresentationProfileDataSchema.safeParse(profile).success).toBe(true);
+    expect(
+      characterPresentationProfileDataSchema.safeParse({
+        ...profile,
+        poses: [
+          { id: 'idle', label: 'Idle', clip: 'idle', clipAsset: characterAssetRef('vrma-idle') },
+        ],
+        layerMasks: { face: ['head', 'leftEye', 'rightEye'] },
+        automaticAnimations: {
+          blink: { intervalMs: 3000, vrm: true },
+          speaking: { vrm: true, syncMode: 'voice' },
+        },
+      }).success,
+    ).toBe(true);
     for (const invalid of [
       { ...profile, layers: [] },
       { ...profile, poses: [{ id: 'idle', label: 'Idle', morphWeights: { smile: 5 } }] },
       { ...profile, automaticAnimations: { blink: { intervalMs: 3000 } } },
+      { ...profile, automaticAnimations: { blink: { intervalMs: 3000, vrm: false } } },
+      {
+        ...profile,
+        automaticAnimations: { blink: { intervalMs: 3000, vrm: true, clip: 'Blink' } },
+      },
+      { ...profile, automaticAnimations: { speaking: { vrm: true, clip: 'Talk' } } },
       {
         ...profile,
         automaticAnimations: {

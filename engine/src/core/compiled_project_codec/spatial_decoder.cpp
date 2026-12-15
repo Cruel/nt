@@ -314,6 +314,7 @@ std::optional<Model> decode_model(Decoder& decoder, const Json& value, const std
                          "clips",
                          "clipKeys",
                          "nodeKeys",
+                         "humanoidBoneKeys",
                          "activeNodeCount",
                          "castShadows",
                          "receiveShadows",
@@ -875,6 +876,10 @@ std::optional<Model> decode_model(Decoder& decoder, const Json& value, const std
     };
     decode_key_map("clipKeys", result.clip_keys, result.ozz_clip_count);
     decode_key_map("nodeKeys", result.node_keys,
+                   result.playback_catalog
+                       ? static_cast<std::uint32_t>(result.playback_catalog->writable.size())
+                       : model_limits::asset_nodes);
+    decode_key_map("humanoidBoneKeys", result.humanoid_bone_keys,
                    result.playback_catalog
                        ? static_cast<std::uint32_t>(result.playback_catalog->writable.size())
                        : model_limits::asset_nodes);

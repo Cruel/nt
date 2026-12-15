@@ -60,8 +60,12 @@ bool sample_realized_character_model_pose(core::ModelPoseInputs& inputs,
         inputs.morph_tracks
             ? std::span<const std::vector<core::ModelMorphTrack>>(*inputs.morph_tracks)
             : std::span<const std::vector<core::ModelMorphTrack>>{};
-    const core::ModelPlaybackSampleSource source{*inputs.model, inputs.evaluator, tracks,
-                                                 inputs.morph_defaults};
+    const core::ModelPlaybackSampleSource source{*inputs.model,
+                                                 inputs.evaluator,
+                                                 tracks,
+                                                 inputs.morph_defaults,
+                                                 {},
+                                                 inputs.animation_libraries};
     auto semantic = displayed_character_model_semantics(source, state, playback);
     if (!semantic)
         return false;
@@ -73,6 +77,8 @@ bool sample_realized_character_model_pose(core::ModelPoseInputs& inputs,
     inputs.visual_clip_morphs = displayed.visual_clip_morphs
                                     ? std::move(*displayed.visual_clip_morphs)
                                     : std::move(displayed.clip_morphs);
+    inputs.visual_humanoid = displayed.visual_humanoid ? std::move(*displayed.visual_humanoid)
+                                                       : std::move(displayed.humanoid);
     return true;
 }
 
@@ -101,6 +107,7 @@ core::DiagnosticResult<bool> sample_character_model_automatic(
             : std::span<const std::vector<core::ModelMorphTrack>>{};
     std::map<std::uint32_t, core::TransformOverride> nodes;
     core::ModelMorphPose blink_morphs, morphs;
+    std::map<std::string, float, std::less<>> expressions;
     const auto clip = [&](const std::string& name, const std::optional<std::string>& mask,
                           double time, core::MotionTrackLoop loop) {
         const auto index = model.resolve_clip(name);
@@ -167,12 +174,26 @@ core::DiagnosticResult<bool> sample_character_model_automatic(
                 if (!clip(*name, std::nullopt, sample.elapsed_ms / 1000.0,
                           core::MotionTrackLoop::Once))
                     return fail();
-            } else if (!write_weights(
-                           std::get<core::compiled::CharacterModelMorphWeights>(blink->target),
-                           core::character_blink_weight(sample, blink->close_ms, blink->hold_ms,
-                                                        blink->open_ms),
-                           blink_morphs))
-                return fail();
+            } else {
+                const auto weight = core::character_blink_weight(sample, blink->close_ms,
+                                                                 blink->hold_ms, blink->open_ms);
+                if (const auto* weights =
+                        std::get_if<core::compiled::CharacterModelMorphWeights>(&blink->target)) {
+                    if (!write_weights(*weights, weight, blink_morphs))
+                        return fail();
+                } else {
+                    const auto& keys = catalog.vrm_expression_keys;
+                    if (!keys)
+                        return fail();
+                    if (keys->contains("blink"))
+                        expressions.emplace("blink", static_cast<float>(weight));
+                    else if (keys->contains("blinkLeft") && keys->contains("blinkRight")) {
+                        expressions.emplace("blinkLeft", static_cast<float>(weight));
+                        expressions.emplace("blinkRight", static_cast<float>(weight));
+                    } else
+                        return fail();
+                }
+            }
         }
     }
     if (const auto& speaking = state.semantic.speaking) {
@@ -185,21 +206,31 @@ core::DiagnosticResult<bool> sample_character_model_automatic(
                 signal, state.semantic.actor_speaking, dt, clock.gameplay_paused, reset);
             if (!reset && !write_weights(weights->weights, envelope, morphs))
                 return fail();
-        } else {
-            const auto& mouth = std::get<core::compiled::CharacterModelClip>(speaking->target);
+        } else if (const auto* mouth =
+                       std::get_if<core::compiled::CharacterModelClip>(&speaking->target)) {
             if (core::step_character_speech_clip(
                     state.speech_clip, speaking->sync_mode, speaking->voice_threshold, signal,
                     state.semantic.actor_speaking, dt, clock.gameplay_paused, reset) &&
-                !clip(mouth.clip, mouth.layer_mask, state.speech_clip.elapsed_seconds,
+                !clip(mouth->clip, mouth->layer_mask, state.speech_clip.elapsed_seconds,
                       core::MotionTrackLoop::Loop))
                 return fail();
+        } else {
+            if (!catalog.vrm_expression_keys || !catalog.vrm_expression_keys->contains("aa"))
+                return fail();
+            const auto weight = core::sample_character_vrm_speech(
+                state.speech_morph, speaking->sync_mode, signal, state.semantic.actor_speaking,
+                clock.gameplay_paused, reset);
+            if (weight > 0)
+                expressions.emplace("aa", static_cast<float>(weight));
         }
     }
     const bool changed = inputs.automatic_nodes != nodes || inputs.blink_morphs != blink_morphs ||
-                         inputs.automatic_morphs != morphs;
+                         inputs.automatic_morphs != morphs ||
+                         inputs.automatic_expressions != expressions;
     inputs.automatic_nodes = std::move(nodes);
     inputs.blink_morphs = std::move(blink_morphs);
     inputs.automatic_morphs = std::move(morphs);
+    inputs.automatic_expressions = std::move(expressions);
     return R::success(changed);
 }
 

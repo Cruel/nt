@@ -486,14 +486,21 @@ function Automatic({
       <legend className="text-xs">Automatic animation behavior</legend>
       <Choice
         label="Blink target"
-        value={blink ? (blink.clip ? 'clip' : 'morph') : ''}
-        options={list(['morph', 'clip']).filter((item) =>
-          item.key === 'morph' ? morphs.length > 0 : clips.length > 0,
+        value={blink ? (blink.vrm ? 'vrm' : blink.clip ? 'clip' : 'morph') : ''}
+        options={list(['morph', 'clip', 'vrm']).filter(
+          (item) =>
+            item.key === 'vrm' || (item.key === 'morph' ? morphs.length > 0 : clips.length > 0),
         )}
         onChange={(kind) => {
           if (!kind) setBlink(null);
           else {
-            const { clip: _clip, morphWeights: _weights, ...rest } = blink ?? { intervalMs: 3000 };
+            const {
+              clip: _clip,
+              morphWeights: _weights,
+              vrm: _vrm,
+              ...rest
+            } = blink ?? { intervalMs: 3000 };
+            if (kind === 'vrm') setBlink({ ...rest, vrm: true });
             if (kind === 'clip' && clips[0]) setBlink({ ...rest, clip: clips[0].key });
             if (kind === 'morph' && morphs[0])
               setBlink({ ...rest, morphWeights: { [morphs[0].key]: 1 } });
@@ -503,7 +510,7 @@ function Automatic({
       {blink && (
         <>
           <BlinkTimingFields blink={blink} onChange={setBlink} />
-          {blink.clip ? (
+          {blink.vrm ? null : blink.clip ? (
             <Choice
               label="Blink clip"
               required
@@ -535,23 +542,27 @@ function Automatic({
       )}
       <Choice
         label="Speaking target"
-        value={speaking ? ('clip' in speaking ? 'clip' : 'morph') : ''}
-        options={list(['morph', 'clip']).filter((item) =>
-          item.key === 'morph' ? morphs.length > 0 : clips.length > 0,
+        value={speaking ? ('vrm' in speaking ? 'vrm' : 'clip' in speaking ? 'clip' : 'morph') : ''}
+        options={list(['morph', 'clip', 'vrm']).filter(
+          (item) =>
+            item.key === 'vrm' || (item.key === 'morph' ? morphs.length > 0 : clips.length > 0),
         )}
         onChange={(kind) => {
           if (!kind) setSpeaking(null);
+          else if (kind === 'vrm') setSpeaking({ vrm: true, syncMode: speaking?.syncMode });
           else if (kind === 'clip' && clips[0])
             setSpeaking({
               clip: clips[0].key,
               syncMode: speaking?.syncMode,
-              voiceThreshold: speaking?.voiceThreshold,
+              voiceThreshold:
+                speaking && 'voiceThreshold' in speaking ? speaking.voiceThreshold : undefined,
             });
           else if (kind === 'morph' && morphs[0])
             setSpeaking({
               morphWeights: { [morphs[0].key]: 1 },
               syncMode: speaking?.syncMode,
-              voiceThreshold: speaking?.voiceThreshold,
+              voiceThreshold:
+                speaking && 'voiceThreshold' in speaking ? speaking.voiceThreshold : undefined,
             });
         }}
       />
@@ -569,14 +580,16 @@ function Automatic({
               })
             }
           />
-          <NumberField
-            label="Voice threshold"
-            value={speaking.voiceThreshold ?? 0.03}
-            min={0.005}
-            max={0.5}
-            onChange={(voiceThreshold) => setSpeaking({ ...speaking, voiceThreshold })}
-          />
-          {'clip' in speaking ? (
+          {!('vrm' in speaking) && (
+            <NumberField
+              label="Voice threshold"
+              value={speaking.voiceThreshold ?? 0.03}
+              min={0.005}
+              max={0.5}
+              onChange={(voiceThreshold) => setSpeaking({ ...speaking, voiceThreshold })}
+            />
+          )}
+          {'vrm' in speaking ? null : 'clip' in speaking ? (
             <>
               <Choice
                 label="Speaking clip"

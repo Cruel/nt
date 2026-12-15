@@ -54,6 +54,10 @@ struct CharacterSpeechMorphSettings {
 struct CharacterSpeechMorphState {
     double envelope = 0;
 };
+[[nodiscard]] double sample_character_vrm_speech(CharacterSpeechMorphState& state,
+                                                 SpeechSyncMode mode, SpeechSignalSample signal,
+                                                 bool actor_speaking, bool gameplay_paused,
+                                                 bool reset);
 [[nodiscard]] double step_character_speech_morph(CharacterSpeechMorphState& state,
                                                  const CharacterSpeechMorphSettings& settings,
                                                  SpeechSignalSample signal, bool actor_speaking,

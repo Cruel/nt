@@ -645,8 +645,11 @@ Json profile(const Json& source)
         auto result = source;
         result.erase("label");
         result["asset"] = reference(source.at("asset"), "asset");
-        for (auto& pose : result.at("poses"))
+        for (auto& pose : result.at("poses")) {
             pose.erase("label");
+            if (pose.contains("clipAsset"))
+                pose["clipAsset"] = reference(pose.at("clipAsset"), "asset");
+        }
         if (source.contains("materialOverrides"))
             result["materialOverrides"] = character_model_materials(source.at("materialOverrides"));
         const auto& automatic = object(source, "automaticAnimations");
@@ -689,6 +692,8 @@ Json appearance(const Json& source)
     for (const auto& profile : array(source, "profiles")) {
         if (!profile.contains("layers")) {
             auto result = profile;
+            if (profile.contains("clipAsset"))
+                result["clipAsset"] = reference(profile.at("clipAsset"), "asset");
             if (profile.contains("materialOverrides"))
                 result["materialOverrides"] =
                     character_model_materials(profile.at("materialOverrides"));
@@ -752,6 +757,8 @@ Json character_data(const Json& project, const NativeMessageProjection& messages
                                         {"pan", cue.at("pan")}});
                 }
                 auto result = p;
+                if (p.contains("clipAsset"))
+                    result["clipAsset"] = reference(p.at("clipAsset"), "asset");
                 result["cues"] = std::move(cues);
                 profiles.push_back(std::move(result));
             }
@@ -765,8 +772,12 @@ Json character_data(const Json& project, const NativeMessageProjection& messages
                         {"amplitude", idle.at("amplitude")},
                         {"periodMs", idle.at("periodMs")},
                         {"clock", idle.at("clock")}};
-            if (!array(idle, "profiles").empty())
+            if (!array(idle, "profiles").empty()) {
                 result["profiles"] = idle.at("profiles");
+                for (auto& mapping : result["profiles"])
+                    if (mapping.contains("clipAsset"))
+                        mapping["clipAsset"] = reference(mapping.at("clipAsset"), "asset");
+            }
             return result;
         });
     }
@@ -2522,6 +2533,10 @@ pinned_model_attachment_lowerer(const Json& project, const std::filesystem::path
                     result["clipKeys"] = std::move(clip_keys);
                 if (!node_keys.empty())
                     result["nodeKeys"] = node_keys;
+                if (record.prepared.model.vrm)
+                    for (const auto& [bone, binding] : record.prepared.model.vrm->humanoid.bones)
+                        if (subtree_nodes.contains(binding.node))
+                            result["humanoidBoneKeys"][bone] = binding.node;
                 std::set<std::string> morph_names;
                 for (const auto node : subtree_nodes) {
                     const auto mesh = record.prepared.model.nodes[node].mesh;

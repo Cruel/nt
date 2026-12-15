@@ -3169,28 +3169,29 @@ private:
     }
 
     std::optional<double> character_model_clip(const Model& model, const std::string& selector,
-                                               const std::string& path)
+                                               const std::string& path,
+                                               const std::optional<AssetId>& library = std::nullopt)
     {
-        const auto clip = model.resolve_clip(selector);
-        if (!clip || !model.playback_catalog || *clip >= model.playback_catalog->clips.size() ||
-            std::ranges::find(model.excluded_clips, *clip) != model.excluded_clips.end()) {
+        const auto clip = model.resolve_clip(selector, library);
+        const auto* definition = clip ? model.clip_definition(*clip, library) : nullptr;
+        if (!definition || (!library && std::ranges::find(model.excluded_clips, *clip) !=
+                                            model.excluded_clips.end())) {
             error("character.model.clip", "Unknown or excluded Character Model clip.", path);
             return std::nullopt;
         }
-        const auto& definition = model.playback_catalog->clips[*clip];
-        if (std::ranges::any_of(definition.channels,
+        if (std::ranges::any_of(definition->channels,
                                 [&](auto channel) {
                                     return channel.node >=
                                                model.playback_catalog->writable.size() ||
                                            !model.playback_catalog->writable[channel.node];
                                 }) ||
             !std::ranges::includes(model.playback_catalog->morph_channels,
-                                   definition.morph_channels)) {
+                                   definition->morph_channels)) {
             error("character.model.clip",
                   "Character Model clip targets an unselected or locked node or mesh.", path);
             return std::nullopt;
         }
-        return definition.duration;
+        return definition->duration;
     }
 
     void character_model_morphs(const Model& model, const CharacterModelMorphWeights& morphs,
@@ -3221,13 +3222,16 @@ private:
             profile.automatic_animations.blink || profile.automatic_animations.speaking ||
             !local_matrix(model.transform))
             error("character.model.profile", "Invalid Model Character Profile fields.", path);
+        auto humanoid = selected;
+        if (auto checked = apply_character_model_humanoid_profile(humanoid, model); !checked)
+            error(checked.error().code, checked.error().message, path);
         for (const auto& [mask, nodes] : model.layer_masks) {
             const auto where = composition_pointer_child(path + "/layerMasks", mask);
             if (mask.empty() || nodes.empty() || nodes.size() > 512)
                 error("character.model.mask", "Invalid Character Model layer mask.", where);
             std::set<std::uint32_t> seen;
             for (const auto& node : nodes) {
-                const auto index = selected.resolve_node(node);
+                const auto index = selected.resolve_character_mask_node(node);
                 if (!index || !seen.insert(*index).second)
                     error("character.model.node", "Unknown or duplicate Model mask node.", where);
             }
@@ -3241,7 +3245,9 @@ private:
             }
             const auto& p = *pose.model;
             if (p.clip)
-                character_model_clip(selected, *p.clip, where + "/clip");
+                character_model_clip(selected, *p.clip, where + "/clip", p.clip_asset);
+            else if (p.clip_asset)
+                error("character.model.clip", "clipAsset requires a clip selector.", where);
             if (!std::isfinite(p.rate) || p.rate <= 0 || p.rate > 64 || p.fade_ms > 10000 ||
                 p.loop_mode > MotionTrackLoop::PingPong)
                 error("character.model.pose", "Invalid Model Character pose playback policy.",
@@ -3263,9 +3269,15 @@ private:
                 error("character.model.blink", "Invalid Model Character blink timing.", where);
             if (const auto* clip = std::get_if<std::string>(&blink.target))
                 character_model_clip(selected, *clip, where + "/clip");
-            else
-                character_model_morphs(selected, std::get<CharacterModelMorphWeights>(blink.target),
-                                       where + "/morphWeights", 0, 1);
+            else if (const auto* weights = std::get_if<CharacterModelMorphWeights>(&blink.target))
+                character_model_morphs(selected, *weights, where + "/morphWeights", 0, 1);
+            else {
+                const auto& keys = selected.playback_catalog->vrm_expression_keys;
+                if (!keys || (!keys->contains("blink") &&
+                              !(keys->contains("blinkLeft") && keys->contains("blinkRight"))))
+                    error("character.model.blink", "VRM blink requires blink or both eye presets.",
+                          where);
+            }
         }
         if (model.speaking) {
             const auto where = path + "/automaticAnimations/speaking";
@@ -3277,8 +3289,9 @@ private:
             if (const auto* clip = std::get_if<CharacterModelClip>(&speaking.target)) {
                 character_model_clip(selected, clip->clip, where + "/clip");
                 character_model_mask(model, clip->layer_mask, where + "/layerMask");
-            } else {
-                const auto& morphs = std::get<CharacterModelSpeechMorphs>(speaking.target);
+            } else if (const auto* target =
+                           std::get_if<CharacterModelSpeechMorphs>(&speaking.target)) {
+                const auto& morphs = *target;
                 if (!std::isfinite(morphs.attack_ms) || morphs.attack_ms < 0 ||
                     morphs.attack_ms > 1000 || !std::isfinite(morphs.release_ms) ||
                     morphs.release_ms < 0 || morphs.release_ms > 2000 ||
@@ -3286,6 +3299,11 @@ private:
                     error("character.model.speaking", "Invalid Model speech envelope policy.",
                           where);
                 character_model_morphs(selected, morphs.weights, where + "/morphWeights", 0, 1);
+            } else {
+                const auto& keys = selected.playback_catalog->vrm_expression_keys;
+                if (!keys || !keys->contains("aa"))
+                    error("character.model.speaking", "VRM speaking requires the aa preset.",
+                          where);
             }
         }
     }
@@ -3479,7 +3497,8 @@ private:
                             const auto& override = *profile_override.model;
                             if constexpr (std::is_same_v<std::decay_t<decltype(entry)>,
                                                          CharacterAppearance>) {
-                                if (override.clip || override.layer_mask || override.fade_ms)
+                                if (override.clip || override.clip_asset || override.layer_mask ||
+                                    override.fade_ms || !override.expression_weights.empty())
                                     error("character.model.override-kind",
                                           "Model Appearance cannot use Expression playback.",
                                           override_path);
@@ -3494,9 +3513,23 @@ private:
                                 model != model_profiles.end()) {
                                 character_model_morphs(model->second, override.morph_weights,
                                                        override_path + "/morphWeights");
+                                for (const auto& [name, weight] : override.expression_weights) {
+                                    const auto& keys =
+                                        model->second.playback_catalog->vrm_expression_keys;
+                                    if (!keys || !keys->contains(name) || !std::isfinite(weight) ||
+                                        weight < 0 || weight > 1)
+                                        error("character.model.expression",
+                                              "Unknown VRM expression or invalid weight.",
+                                              composition_pointer_child(
+                                                  override_path + "/expressionWeights", name));
+                                }
                                 if (override.clip)
                                     character_model_clip(model->second, *override.clip,
-                                                         override_path + "/clip");
+                                                         override_path + "/clip",
+                                                         override.clip_asset);
+                                else if (override.clip_asset)
+                                    error("character.model.clip",
+                                          "clipAsset requires a clip selector.", override_path);
                                 character_model_mask(*profile->model, override.layer_mask,
                                                      override_path + "/layerMask");
                                 for (const auto& [node, visible] : override.node_visibility) {
@@ -3611,8 +3644,9 @@ private:
                         const auto model = model_profiles.find(profile->id);
                         if (model == model_profiles.end())
                             continue;
-                        const auto duration = character_model_clip(model->second, clip.clip,
-                                                                   gesture_profile_path + "/clip");
+                        const auto duration =
+                            character_model_clip(model->second, clip.clip,
+                                                 gesture_profile_path + "/clip", clip.clip_asset);
                         if (!duration || !std::isfinite(*duration) || *duration <= 0 ||
                             *duration >=
                                 static_cast<double>(std::numeric_limits<std::uint64_t>::max()) /
@@ -3680,7 +3714,8 @@ private:
                                          where + "/layerMask");
                     if (const auto model = model_profiles.find(profile->id);
                         model != model_profiles.end())
-                        character_model_clip(model->second, mapping.clip.clip, where + "/clip");
+                        character_model_clip(model->second, mapping.clip.clip, where + "/clip",
+                                             mapping.clip.clip_asset);
                 }
             }
             if (!profiles.contains(character.defaults.profile_id))

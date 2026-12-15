@@ -9,6 +9,7 @@ import { inventoryDefinitionSchema } from './authoring-inventories';
 import type { AuthoringProject, AuthoringRecordBase } from './authoring-project';
 import { withSchemaDocumentation } from './schema-documentation';
 import { nativeOperation } from './native-schema-operations';
+import { modelAuthoritativeGazeSchema, modelIkIntentSchema } from './authoring-spatial';
 
 export const characterPreviewBackgroundValues = [
   'transparent',
@@ -188,6 +189,7 @@ const modelBlinkTargets = {
   openMs: z.number().int().positive().optional(),
   morphWeights: mouthWeights.optional(),
   clip: selector.optional(),
+  vrm: z.literal(true).optional(),
 };
 const modelBlinkTarget = <T extends z.ZodRawShape>(timing: T) =>
   nativeOperation(
@@ -198,9 +200,12 @@ const modelBlinkTarget = <T extends z.ZodRawShape>(timing: T) =>
       .refine(
         (v) => {
           const target = v as z.infer<z.ZodObject<typeof modelBlinkTargets>>;
-          return (target.morphWeights !== undefined) !== (target.clip !== undefined);
+          return (
+            [target.morphWeights, target.clip, target.vrm].filter((v) => v !== undefined).length ===
+            1
+          );
         },
-        { message: 'Blink requires exactly one morph or clip target.' },
+        { message: 'Blink requires exactly one morph, clip, or VRM target.' },
       ),
   );
 export const model3dBlinkSchema = z.union([
@@ -236,12 +241,14 @@ export const model3dSpeakingSchema = z.union([
     })
     .strict(),
   z.object({ ...speechFields, clip: selector, layerMask: selector.optional() }).strict(),
+  z.object({ vrm: z.literal(true), syncMode: speechFields.syncMode }).strict(),
 ]);
 export const model3dPoseSchema = z
   .object({
     id: entityIdSchema,
     label: z.string().min(1),
     clip: selector.optional(),
+    clipAsset: characterAssetRefSchema.optional(),
     loopMode: z.enum(['loop', 'once', 'ping-pong']).optional(),
     rate: z.number().finite().positive().max(64).optional(),
     nodeOverrides: nodeOverrides.optional(),
@@ -260,6 +267,13 @@ export const model3dProfileSchema = z
     transform: transform.optional(),
     materialOverrides: materials.optional(),
     layerMasks: z.record(selector, z.array(selector).min(1).max(512)).optional(),
+    gaze: modelAuthoritativeGazeSchema.optional(),
+    gazeBinding: z
+      .object({ head: selector, neck: selector.optional(), chest: selector.optional() })
+      .strict()
+      .optional(),
+    ik: z.array(modelIkIntentSchema).max(4).optional(),
+    springWind: vec3.optional(),
     castShadows: z.boolean().optional(),
     receiveShadows: z.boolean().optional(),
     defaultPoseId: entityIdSchema,
@@ -317,6 +331,7 @@ export const characterGestureDataSchema = z
             .object({
               profileId: entityIdSchema,
               clip: selector,
+              clipAsset: characterAssetRefSchema.optional(),
               layerMask: selector.optional(),
               fadeInMs: fadeMs,
               fadeOutMs: fadeMs,
@@ -349,7 +364,9 @@ export const model3dExpressionOverrideSchema = z
   .object({
     profileId: entityIdSchema,
     morphWeights: morphWeights.optional(),
+    expressionWeights: mouthWeights.optional(),
     clip: selector.optional(),
+    clipAsset: characterAssetRefSchema.optional(),
     layerMask: selector.optional(),
     materialOverrides: materials.optional(),
     fadeMs,
@@ -403,6 +420,7 @@ export const characterIdleDataSchema = z
           .object({
             profileId: entityIdSchema,
             clip: selector,
+            clipAsset: characterAssetRefSchema.optional(),
             mode: z.enum(['override', 'additive']).optional(),
             layerMask: selector.optional(),
             weight: z.number().finite().min(0).max(1).optional(),

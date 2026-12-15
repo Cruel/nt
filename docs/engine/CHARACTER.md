@@ -77,7 +77,25 @@ Expressions and Appearances contribute their Profile-specific morphs and Materia
 Expressions may also select a facial clip and layer mask, while Appearances may override node
 visibility. Gestures select Model clips with optional masks and fade durations. Existing idle
 definitions retain their Stage-node motion and may additionally map to Model clips per Profile.
-Model automatic blink and speaking each select either morph weights or a Model clip, not both.
+Model automatic blink and speaking each select morph weights, a Model clip, or the opt-in
+VRM preset (`vrm: true`). VRM blink uses `blink` or both `blinkLeft` and `blinkRight`;
+speaking drives `aa` directly from Speech Signal intensity. Character Expressions can specify
+`expressionWeights` using admitted VRM expression names and weights in `[0, 1]`.
+Named layer masks on VRM Models also accept canonical humanoid bone names. Pose, Idle,
+Expression and Gesture clip selections can pair `clip` with a Model Asset `clipAsset` reference
+to a compatible VRMA library. External library identity is retained independently of the clip
+name, and the selected Character playback and eligible Gesture libraries are resident before
+the occurrence is published.
+
+Profiles may configure `gaze`, `ik` (at most four chains), and `springWind` (a finite
+world-space three-vector). VRM rigs accept canonical limb names; a non-VRM Model can instead
+declare `gazeBinding` (`head`, optional `neck` and `chest`) and explicit `start`, `mid`, `end`
+IK node selectors. All bindings must resolve to writable nodes in the selected Model subtree.
+Scene, Dialogue and Lua Model gaze/IK commands can address a unique Stage cast anchor. The
+durable key is the generated Character occurrence, not the anchor or Character definition:
+only its authoritative gaze/IK intents are saved; raw Model playback commands remain disallowed.
+Clearing an intent returns to the authored Profile default. Pose/Idle clocks and automatic
+blink/speech, smoothing, crossfades and spring simulation remain disposable.
 
 The compiled validator checks selectors against the prepared Model catalog, and Model Profiles
 require a World3D Stage. The feature graph includes their Model and Material dependencies.
@@ -102,6 +120,10 @@ Speech and blink are neutral during static sampling. Standalone `render model` w
 explicit `--time-ms` samples the first admitted clip in the selected scene (or rest if
 there are no clips); without that flag it renders rest. `render stage` samples its
 authored playback choices.
+The three render subjects accept `--gaze-target none|camera|world:x,y,z|node:path|anchor:id`
+and `--vrma asset-id[:clip-name]`. A Stage with more than one Model or Model Character occurrence
+requires `--target-node path`. Direct node paths use `/`; Composition instance paths use `::`
+between instance and local node paths. Overrides affect only the chosen private occurrence.
 
 ### Gestures and synchronized cues
 
