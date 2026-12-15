@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import sharp from 'sharp';
 import { afterEach, describe, expect, it } from 'vite-plus/test';
-import { generateAppIcons } from '../../main/services/icon-generation-service';
+import { generateAppIcons } from '../../test-support/legacy-platform-export/icon-generation-service';
 
 const roots: string[] = [];
 afterEach(() =>

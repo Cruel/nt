@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import sharp from 'sharp';
 import { afterEach, describe, expect, it } from 'vite-plus/test';
-import { stagePlatformExport } from '../../main/services/platform-staging-service';
+import { stagePlatformExport } from '../../test-support/legacy-platform-export/platform-staging-service';
 import {
   PLATFORM_EXPORT_PROFILE_FORMAT,
   TEMPLATE_DESCRIPTOR_FORMAT,
@@ -21,7 +21,7 @@ import { installPlayerTemplate } from '../../main/services/template-registry-ser
 import {
   configurePlatformFileModeService,
   resetPlatformFileModeService,
-} from '../../main/services/platform-host-service';
+} from '../../test-support/legacy-platform-export/platform-host-service';
 import { createTemplateLicenseFixture } from './player-template-license-fixture';
 
 const roots: string[] = [];

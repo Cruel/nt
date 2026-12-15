@@ -148,7 +148,7 @@ beforeEach(() => {
         });
         return {
           status: assessment.ready ? 'prepared' : 'blocked',
-          assessment,
+          assessment: { ...assessment, fileCount: assessment.fileEntries.length },
           diagnostics: assessment.diagnostics,
         };
       },
@@ -168,7 +168,7 @@ beforeEach(() => {
   vi.mocked(window.noveltea.selectPackageOutputPath).mockResolvedValue(
     '/project/custom/dialog-export.ntpkg',
   );
-  vi.mocked(window.noveltea.exportPackage).mockResolvedValue({
+  vi.mocked(window.noveltea.nativeProjectExportPackage).mockResolvedValue({
     ok: true,
     success: true,
     diagnostics: [],
@@ -686,14 +686,12 @@ describe('PackageExportDialog', () => {
         expect.stringContaining('localization quality warning(s)'),
       ),
     );
-    expect(window.noveltea.exportPackage).not.toHaveBeenCalled();
 
     confirm.mockReturnValue(true);
     fireEvent.click(screen.getByRole('button', { name: 'Export' }));
     await waitFor(() =>
       expect(window.noveltea.nativeProjectExportPackage).toHaveBeenCalledTimes(1),
     );
-    expect(window.noveltea.exportPackage).not.toHaveBeenCalled();
     confirm.mockRestore();
   });
 
@@ -792,6 +790,42 @@ describe('PackageExportDialog', () => {
     expect(await screen.findByText('linux-x64@build-1')).toBeInTheDocument();
     expect(screen.queryByRole('combobox', { name: /template/i })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Download' })).not.toBeInTheDocument();
+  });
+
+  it('forwards identity acknowledgement without granting unrequested localization overrides', async () => {
+    useTemplateRegistryStore.setState({
+      templates: [installedLinuxTemplate()],
+      loaded: true,
+      loading: false,
+      error: null,
+    });
+    const project = exportableProject();
+    project.settings.app!.applicationId = 'org.example.changed';
+    project.settings.app!.saveNamespace = 'changed-save';
+    project.editor = {
+      ...project.editor,
+      lastSuccessfulPlatformExportIdentity: {
+        applicationId: 'org.example.previous',
+        saveNamespace: 'previous-save',
+        completedAt: '2026-12-01T00:00:00.000Z',
+      },
+    };
+    renderExport(project, 'platform');
+    const exportButton = screen.getByRole('button', { name: 'Export' });
+    await waitFor(() => expect(exportButton).toBeEnabled());
+    fireEvent.click(exportButton);
+    expect(await screen.findByText('Confirm application identity change')).toBeInTheDocument();
+    expect(window.noveltea.exportProjectToPlatform).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Continue Export' }));
+    await waitFor(() =>
+      expect(window.noveltea.exportProjectToPlatform).toHaveBeenCalledWith(
+        expect.any(String),
+        expect.objectContaining({
+          allowIdentityChange: true,
+          allowLocalizationWarnings: false,
+        }),
+      ),
+    );
   });
 
   it('populates signing identities from the shared user export configuration', async () => {

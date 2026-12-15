@@ -1251,7 +1251,14 @@ links, and any mixed/changed revisions fail closed. Both directories block
 native clean-cache reuse while unsettled. These local-state files are not
 Project source and are excluded from Project exports.
 
-The installed-headless CLI continues to own the full Runtime Package compiler
+The editor export assessment uses the retained native validation worker's
+`exportAssessment` request with the selected profile ID (null for the default
+runtime profile). It returns compact native readiness evidence, not the
+effective Project or Prepared Runtime Artifact. Publication requires the
+clean saved revision and uses the native CLI export transaction with a
+session authorization fence. The standalone CLI does not require that fence.
+
+Historically, the installed-headless CLI continued to own the full Runtime Package compiler
 until the coordinated #474 cutover. Its package-export certification now
 cross-checks the parallel native `runtime-package-preparation` boundary against
 the same exact source revision manifest and selected runtime profile, and

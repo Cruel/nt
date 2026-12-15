@@ -1,6 +1,6 @@
 import path from 'node:path';
 import { access, readFile, stat } from 'node:fs/promises';
-import { runPlatformProcess } from './platform-host-service';
+import { runPlatformProcess } from './platform-process-service';
 
 export type AndroidToolName =
   | 'java'

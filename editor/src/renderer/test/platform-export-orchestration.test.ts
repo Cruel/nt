@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import sharp from 'sharp';
 import { afterEach, describe, expect, it, vi } from 'vite-plus/test';
-import { exportProjectToPlatform } from '../../main/services/platform-export-orchestration-service';
+import { exportProjectToPlatform } from '../../test-support/legacy-platform-export/platform-export-orchestration-service';
 import { exportPackage } from '../../main/services/native-runtime-tool-service';
 import {
   configureTemplateRegistryRoot,

@@ -8,7 +8,7 @@ import type {
 } from '../../shared/project-schema/platform-export-contracts';
 import { createPlatformExportValidationDiagnostic } from '../../shared/project-schema/project-diagnostic-projection';
 import type { AndroidToolchainProbeResult } from './android-toolchain-service';
-import { runPlatformProcess } from './platform-host-service';
+import { runPlatformProcess } from './platform-process-service';
 
 const run = runPlatformProcess;
 const sha256 = (data: Buffer) => createHash('sha256').update(data).digest('hex');

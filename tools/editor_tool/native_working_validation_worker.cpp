@@ -1,6 +1,8 @@
 #include "native_working_validation_worker.hpp"
 #include "native_cli_test_catalog.hpp"
 #include "native_working_runtime_artifacts.hpp"
+#include "native_runtime_artifact.hpp"
+#include "native_runtime_asset_references.hpp"
 #include "native_runtime_preparation_profile.hpp"
 #include "tooling_native_project_downstream_validation.hpp"
 #include "tooling_native_project_bundle.hpp"
@@ -371,10 +373,12 @@ public:
         const bool catalog_requested = request.value("includeTestCatalog", false);
         const bool test_requested = request.contains("testOperation");
         const bool artifact_requested = request.contains("runtimePreparation");
+        const bool assessment_requested = request.contains("exportAssessment");
         if (request.size() != 10 + request.contains("includeWorkCounters") + retain_diagnostics +
                                   request.contains("includePrediction") +
                                   request.contains("includeTestCatalog") + artifact_requested +
-                                  test_requested ||
+                                  test_requested + assessment_requested ||
+            (assessment_requested && (artifact_requested || test_requested)) ||
             !request.contains("changes") ||
             (request.contains("includeWorkCounters") &&
              !request.at("includeWorkCounters").is_boolean()) ||
@@ -402,6 +406,12 @@ public:
             const auto variant = options.at("shaderVariant").get<std::string>();
             if (variant != "glsl-330" && variant != "essl-300" && variant != "metal")
                 throw std::runtime_error("Unknown working runtime shader variant.");
+        }
+        if (assessment_requested) {
+            const auto& options = request.at("exportAssessment");
+            if (!options.is_object() || options.size() != 1 || !options.contains("profileId") ||
+                (!options.at("profileId").is_null() && !options.at("profileId").is_string()))
+                throw std::runtime_error("Malformed working export assessment request.");
         }
         const auto id = request.at("requestId").get<std::string>();
         const auto& base = request.at("baseProjectionId");
@@ -615,6 +625,27 @@ public:
             retained_location_evidence_.clear();
             return ack(id, "superseded", projection_id_);
         }
+        Json export_assessment;
+        if (assessment_requested) {
+            if (!entrypoint) {
+                export_assessment = WorkingRuntimeArtifacts::blocked(
+                    "runtime-package.entrypoint.required",
+                    "Choose a gameplay entrypoint before packaging the project.", "/entrypoint");
+            } else if (!result.value("valid", false) || !cache_.semantic_compilation_current ||
+                       !cache_.semantic_compilation) {
+                export_assessment = {{"status", "blocked"}, {"diagnostics", diagnostics}};
+            } else {
+                export_assessment = assess_export(next, request.at("exportAssessment"));
+            }
+            if (cancelled.load(std::memory_order_relaxed)) {
+                projection_id_ = target;
+                watch_epoch_ = epoch;
+                retained_diagnostics_id_.reset();
+                retained_raw_diagnostics_.clear();
+                retained_location_evidence_.clear();
+                return ack(id, "superseded", projection_id_);
+            }
+        }
         // Validate downstream evidence first, including external font and
         // compiler proofs. Only elide location work/transport if the caller
         // actually holds the previous batch and exact source identity agrees.
@@ -670,6 +701,8 @@ public:
             response["testCatalog"] = *test_catalog;
         if (artifact_requested)
             response["runtimeArtifact"] = std::move(runtime_artifact);
+        if (assessment_requested)
+            response["exportAssessment"] = std::move(export_assessment);
         if (test_requested)
             response["testResult"] = std::move(test_result);
         return response;
@@ -695,6 +728,46 @@ public:
     }
 
 private:
+    Json assess_export(const Projection& next, const Json& options)
+    {
+        const auto& compilation = *cache_.semantic_compilation;
+        const auto& project = next.project;
+        auto profile = project.at("export").at("runtime");
+        if (!options.at("profileId").is_null()) {
+            const auto& profiles = project.at("export").at("profiles");
+            const auto selected = std::ranges::find_if(profiles, [&](const auto& candidate) {
+                return candidate.at("id") == options.at("profileId");
+            });
+            if (selected == profiles.end())
+                return WorkingRuntimeArtifacts::blocked(
+                    "platform.profile_missing",
+                    "Native platform export profile is no longer available.", "/export/profiles");
+            profile = cli::platform_runtime_profile(profile, *selected);
+        }
+        const auto prepared = cli::prepare_native_runtime_artifact(
+            project, compilation.wire, cli::native_runtime_asset_references(project), profile,
+            compilation.material_inputs, root_.generic_string(), nullptr, {}, {},
+            &compilation.message_workflow);
+        if (prepared.value("status", "") != "prepared")
+            return prepared;
+        const auto& artifact = prepared.at("artifact");
+        const auto& manifest = artifact.at("manifestPreview");
+        const auto& localization = artifact.at("localization");
+        return {{"status", "prepared"},
+                {"diagnostics", artifact.at("diagnostics")},
+                {"summary",
+                 {{"sourceFingerprint", artifact.at("sourceFingerprint")},
+                  {"manifestPreview",
+                   {{"projectName", manifest.at("projectName")},
+                    {"projectVersion", manifest.at("projectVersion")},
+                    {"entryCount", manifest.at("entryCount")}}},
+                  {"fileCount", artifact.at("fileEntries").size()},
+                  {"excludedUnusedAssetCount", prepared.at("excludedUnusedAssetCount")},
+                  {"localization",
+                   {{"includedLocales", localization.at("includedLocales")},
+                    {"sourceFallback", localization.at("sourceFallback")}}}}}};
+    }
+
     Json prepare_artifact(const Projection& next, const Json& options, std::uint64_t epoch,
                           const std::atomic_bool& cancelled, bool& reused)
     {

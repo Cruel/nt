@@ -4,7 +4,7 @@ import { DEFAULT_EDITOR_LANGUAGE, editorI18n, initEditorI18n } from '@/i18n';
 import { createAuthoringProject } from '../../shared/project-schema/authoring-project';
 import { NOVELTEA_VERSION } from '../../shared/product-version';
 import type { ReadProjectTextSourcesRequest } from '../../shared/project-text-sources';
-import { configureSharpPlatformImageService } from '../../main/services/platform-image-sharp-service';
+import { configureSharpPlatformImageService } from '../../test-support/legacy-platform-export/platform-image-sharp-service';
 import {
   emptyEditorProjectState,
   stripEditorProjectState,
@@ -244,27 +244,12 @@ Object.defineProperty(window, 'noveltea', {
       ),
     onNativeProjectTestProgress: vi.fn().mockReturnValue(() => {}),
     nativeProjectReleaseRuntime: vi.fn().mockResolvedValue(true),
-    exportPackage: vi.fn().mockResolvedValue({
-      ok: true,
-      success: true,
-      diagnostics: [],
-      byteCount: 1,
-      manifest: { format: 'noveltea.runtime-package', entries: [] },
-      checksums: {},
-    }),
-    nativeProjectPrepareExport: vi.fn().mockResolvedValue({ status: 'cancelled', diagnostics: [] }),
+    nativeProjectPrepareExport: vi.fn().mockResolvedValue({ status: 'cancelled' }),
     nativeProjectExportPackage: vi.fn().mockResolvedValue({
       ok: true,
       success: true,
       diagnostics: [],
       byteCount: 1,
-    }),
-    stagePlatformExport: vi.fn().mockResolvedValue({
-      ok: true,
-      success: true,
-      cancelled: false,
-      operationId: 'mock',
-      diagnostics: [],
     }),
     exportProjectToPlatform: vi.fn().mockResolvedValue({
       ok: true,

@@ -35,13 +35,13 @@ import type {
   PreparedRuntimeArtifact,
   RuntimeArtifactPathAdapter,
 } from '../../shared/runtime-artifact-preparation';
-import { compiledProjectFeatures } from './native-runtime-tool-service';
+import { compiledProjectFeatures } from '../../main/services/native-runtime-tool-service';
 import { exportAndroidPlatform } from './android-export-service';
-import { resolveSigningSecret, signingFailure } from './export-signing-service';
+import { resolveSigningSecret, signingFailure } from '../../main/services/export-signing-service';
 import {
   nodeRuntimeArtifactPaths,
   nodeShaderCompilerAdapter,
-} from './node-runtime-artifact-adapters';
+} from '../../main/services/node-runtime-artifact-adapters';
 import {
   checkPlatformExportCancelled,
   clearPlatformExportCancellation,
@@ -51,7 +51,7 @@ import {
   resolvePlayerTemplate,
   templateRootForToken,
   verifyTemplateToken,
-} from './template-registry-service';
+} from '../../main/services/template-registry-service';
 
 const defaultNativeTools = {
   compiledProjectFeatures,

@@ -274,22 +274,24 @@ const api: NovelTeaElectronApi = {
       mode,
       profileId,
     ),
-  nativeProjectExportPackage: (projectSessionId, expectedRevision, outputPath) =>
+  nativeProjectExportPackage: (
+    projectSessionId,
+    expectedRevision,
+    outputPath,
+    allowLocalizationWarnings,
+  ) =>
     invokeGuarded(
       IPC_CHANNELS.NATIVE_PROJECT_EXPORT_PACKAGE,
       projectSessionId,
       expectedRevision,
       outputPath,
+      allowLocalizationWarnings,
     ),
   validateProject: (
     projectSessionId: string,
     project: unknown,
     authority: EditorValidationAuthority,
   ) => ipcRenderer.invoke(IPC_CHANNELS.VALIDATE_PROJECT, projectSessionId, project, authority),
-  exportPackage: (projectSessionId: string, project: unknown, outputPath: string, options) =>
-    ipcRenderer.invoke(IPC_CHANNELS.EXPORT_PACKAGE, projectSessionId, project, outputPath, options),
-  stagePlatformExport: (projectSessionId: string, request) =>
-    ipcRenderer.invoke(IPC_CHANNELS.STAGE_PLATFORM_EXPORT, projectSessionId, request),
   exportProjectToPlatform: (projectSessionId: string, request) =>
     ipcRenderer.invoke(IPC_CHANNELS.EXPORT_PROJECT_TO_PLATFORM, projectSessionId, request),
   onPlatformExportProgress: (callback) => {

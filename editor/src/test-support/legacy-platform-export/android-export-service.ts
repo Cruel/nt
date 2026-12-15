@@ -26,9 +26,9 @@ import {
 } from '../../shared/project-schema/platform-export-contracts';
 import { checkPlatformExportCancelled } from './platform-staging-service';
 import { generateAppIcons } from './icon-generation-service';
-import { probeAndroidToolchain } from './android-toolchain-service';
-import { verifyTemplateToken } from './template-registry-service';
-import { inspectAndroidArtifacts } from './android-artifact-inspection-service';
+import { probeAndroidToolchain } from '../../main/services/android-toolchain-service';
+import { verifyTemplateToken } from '../../main/services/template-registry-service';
+import { inspectAndroidArtifacts } from '../../main/services/android-artifact-inspection-service';
 import { platformFileMode, runPlatformProcess } from './platform-host-service';
 
 const run = runPlatformProcess;

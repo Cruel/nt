@@ -41,7 +41,10 @@ const retiredAuthority = new Set([
 ]);
 
 // #551 retired every TypeScript CLI adapter, not just the old entrypoint.
-const isRetiredSource = (module) => module.startsWith('src/cli/') || retiredAuthority.has(module);
+const isRetiredSource = (module) =>
+  module.startsWith('src/cli/') ||
+  module.startsWith('src/test-support/legacy-platform-export/') ||
+  retiredAuthority.has(module);
 
 const bundledExtensions = new Set(['.js', '.mjs', '.cjs']);
 

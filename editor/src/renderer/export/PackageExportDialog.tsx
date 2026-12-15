@@ -61,10 +61,8 @@ import {
   evaluateTemplateCompatibility,
   spatialRequiredFeatures,
 } from '../../shared/project-schema/template-compatibility';
-import {
-  hasAuthoringShadersOrMaterials,
-  type RuntimeArtifactAssessment,
-} from '../../shared/runtime-artifact-preparation';
+import { hasAuthoringShadersOrMaterials } from '../../shared/runtime-artifact-preparation';
+import type { NativeExportAssessment } from '../../shared/native-export-assessment';
 import { hostPathDirname, joinHostPath } from '../host-filesystem-path';
 import { exportProjectPreferenceKey } from './export-local-preferences';
 import { usePackageExportStore } from './package-export-store';
@@ -445,7 +443,7 @@ export function PackageExportDialog({
     };
   }, [project, selectedPlatformProfile]);
   const exportProjectId = project?.project.id ?? null;
-  const [preview, setPreview] = useState<RuntimeArtifactAssessment | null>(null);
+  const [preview, setPreview] = useState<NativeExportAssessment | null>(null);
   const [previewPending, setPreviewPending] = useState(false);
   const [previewFailure, setPreviewFailure] = useState<string | null>(null);
   const [pendingExportOwners, setPendingExportOwners] = useState<string[]>([]);
@@ -1044,13 +1042,13 @@ export function PackageExportDialog({
     }
     const localizationWarnings = localizationWarningDiagnostics(preview?.diagnostics ?? []);
     const allowLocalizationWarnings =
-      localizationWarnings.length === 0 ||
+      localizationWarnings.length > 0 &&
       window.confirm(
         t('settings:exportUi.confirmLocalizationWarnings', {
           count: localizationWarnings.length,
         }),
       );
-    if (!allowLocalizationWarnings) return;
+    if (localizationWarnings.length > 0 && !allowLocalizationWarnings) return;
     if (mode === 'runtime') {
       await runPackageExportWorkflow({
         project: currentProject,
@@ -1064,7 +1062,10 @@ export function PackageExportDialog({
     await runPlayablePlatformExport(allowLocalizationWarnings);
   }
 
-  async function runPlayablePlatformExport(allowLocalizationWarnings = false) {
+  async function runPlayablePlatformExport(
+    allowLocalizationWarnings = false,
+    allowIdentityChange = false,
+  ) {
     if (!selectedPlatformProfile || !template) return;
     const selectedTemplate =
       templates.find(
@@ -1099,6 +1100,7 @@ export function PackageExportDialog({
       sign: signingEnabled,
       allowUntrustedTemplate,
       allowLocalizationWarnings,
+      allowIdentityChange,
       localState: {
         ...toolchains,
         ...(Object.keys(signing).length > 0 ? { signing } : {}),
@@ -1110,6 +1112,7 @@ export function PackageExportDialog({
       result.diagnostics.some((item) => item.code === 'platform-output-exists') &&
       window.confirm(t('platformExport.confirmations.replaceArtifacts'))
     ) {
+      setOperationId(`${nextOperationId}-force`);
       result = await runProjectPlatformExportWorkflow(
         { ...exportRequest, operationId: `${nextOperationId}-force`, force: true },
         selectedPlatformProfile,
@@ -1608,7 +1611,7 @@ export function PackageExportDialog({
           </select>
         </div>
       </div>
-      {preview ? (
+      {preview?.localization ? (
         <p className="text-xs text-muted-foreground">
           {t('settings:exportUi.localizationClosureSummary', {
             locales: preview.localization.includedLocales.join(', '),
@@ -1845,22 +1848,22 @@ export function PackageExportDialog({
               <div>
                 {t('settings:exportUi.project')}{' '}
                 <span className="text-foreground">
-                  {preview?.manifestPreview.projectName ?? currentProject.project.name}
+                  {preview?.manifestPreview?.projectName ?? currentProject.project.name}
                 </span>
               </div>
               <div>
                 {t('settings:exportUi.version')}{' '}
                 <span className="text-foreground">
-                  {preview?.manifestPreview.projectVersion ?? currentProject.project.version}
+                  {preview?.manifestPreview?.projectVersion ?? currentProject.project.version}
                 </span>
               </div>
               <div>
                 {t('settings:exportUi.packageEntries')}{' '}
-                <span className="text-foreground">{preview?.manifestPreview.entryCount ?? 0}</span>
+                <span className="text-foreground">{preview?.manifestPreview?.entryCount ?? 0}</span>
               </div>
               <div>
                 {t('settings:exportUi.assetsIncluded')}{' '}
-                <span className="text-foreground">{preview?.fileEntries.length ?? 0}</span>
+                <span className="text-foreground">{preview?.fileCount ?? 0}</span>
               </div>
               {preview?.excludedUnusedAssetCount ? (
                 <div className="col-span-2">
@@ -2132,7 +2135,8 @@ export function PackageExportDialog({
                       count: localizationWarnings.length,
                     }),
                   );
-                if (acknowledged) void runPlayablePlatformExport(true);
+                if (acknowledged)
+                  void runPlayablePlatformExport(localizationWarnings.length > 0, true);
               }}
             >
               {t('settings:exportUi.continueExport')}

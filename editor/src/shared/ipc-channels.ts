@@ -73,8 +73,6 @@ export const IPC_CHANNELS = {
   NATIVE_PROJECT_PREPARE_EXPORT: 'noveltea:native-project-prepare-export',
   NATIVE_PROJECT_EXPORT_PACKAGE: 'noveltea:native-project-export-package',
   VALIDATE_PROJECT: 'noveltea:validate-project',
-  EXPORT_PACKAGE: 'noveltea:export-package',
-  STAGE_PLATFORM_EXPORT: 'noveltea:stage-platform-export',
   EXPORT_PROJECT_TO_PLATFORM: 'noveltea:export-project-to-platform',
   PLATFORM_EXPORT_PROGRESS_EVENT: 'noveltea:platform-export-progress-event',
   CANCEL_PLATFORM_EXPORT: 'noveltea:cancel-platform-export',

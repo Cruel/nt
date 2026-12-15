@@ -97,9 +97,35 @@ struct Arguments {
     bool no_daemon = false;
     bool help = false;
     bool version = false;
+    bool editor_export = false;
+    std::filesystem::path editor_cancel_path;
     std::string project;
     std::vector<std::string> command;
 };
+
+// The editor's native ProjectSession owns working-source authority. A saved
+// CLI export must not activate its staged output after that session changes.
+// This private, process-local handshake is independent of public CLI stdin.
+bool editor_export_cancelled(const std::filesystem::path& marker)
+{
+    if (marker.empty())
+        return false;
+    std::error_code error;
+    const auto status = std::filesystem::symlink_status(marker, error);
+    if (error == std::errc::no_such_file_or_directory)
+        return false;
+    return error || std::filesystem::exists(status);
+}
+
+bool editor_export_source_current(const std::filesystem::path& marker)
+{
+    if (editor_export_cancelled(marker))
+        return false;
+    std::cout << "{\"editorExport\":\"authorize-publication\"}\n" << std::flush;
+    std::string decision;
+    return std::getline(std::cin, decision) && decision == "publish" &&
+           !editor_export_cancelled(marker);
+}
 
 Arguments parse(const std::vector<std::string>& args)
 {
@@ -713,27 +739,96 @@ bool package_physical_pins_current(const Json& options)
         native_path_from_utf8(options.at("shaderAssetRoot").get<std::string>()));
 }
 
+bool same_runtime_profile(const Json& a, const Json& b)
+{
+    return nlohmann::json(a) == nlohmann::json(b);
+}
+
+Json probe_saved_platform_artifact(const std::filesystem::path& root, const Json& admitted,
+                                   const Json& profile)
+{
+    if (compiler_identity.empty())
+        return nullptr;
+    const auto cached = invoke_native_json(
+        noveltea_tooling_probe_runtime_cache_json,
+        {{"projectRoot", path_text(root)},
+         {"compilerIdentity", compiler_identity},
+         {"expectedSourceGeneration", admitted.at("sourceGeneration")},
+         {"editorPlatform", !same_runtime_profile(profile, admitted.at("profile"))}});
+    if (cached.value("ok", false) && cached.value("status", "") == "hit" &&
+        cached.contains("artifact") && cached.at("artifact").is_object() &&
+        same_runtime_profile(cached.at("artifact").value("profile", Json()), profile))
+        return cached.at("artifact");
+    return nullptr;
+}
+
+void retain_saved_platform_artifact(const std::filesystem::path& root, const Json& admitted,
+                                    const Json& artifact, const std::function<bool()>& cancelled)
+{
+    if (compiler_identity.empty() || (cancelled && cancelled()))
+        return;
+    // This is a best-effort acceleration of the *next* export, never an
+    // authority for this transaction. A cache failure cannot prevent a
+    // freshly proved artifact from being staged.
+    try {
+        const auto runtime_paths = cache_input_paths(root, false, admitted.at("sourcePaths"));
+        const auto test_paths = cache_input_paths(root, true);
+        const auto diagnostics = project_diagnostics(admitted);
+        const auto catalog = lower_test_catalog(admitted.at("project"), diagnostics);
+        (void)invoke_native_json(
+            noveltea_tooling_publish_runtime_cache_json,
+            {{"projectRoot", path_text(root)},
+             {"compilerIdentity", compiler_identity},
+             {"artifact", artifact},
+             {"catalog", catalog},
+             {"runtimeInputPaths", runtime_paths},
+             {"expectedRuntimeInputs", cache_input_metadata(root, runtime_paths)},
+             {"testInputPaths", test_paths},
+             {"expectedTestInputs", cache_input_metadata(root, test_paths)},
+             {"expectedSourceGeneration", admitted.at("sourceGeneration")},
+             {"artifactSourceGeneration", admitted.at("sourceGeneration")},
+             {"authoringDiagnostics", diagnostics},
+             {"editorPlatform",
+              !same_runtime_profile(artifact.at("profile"), admitted.at("profile"))},
+             {"cancelled", cancelled && cancelled()}});
+    } catch (const std::exception&) {
+        // The normal publication proof is still mandatory.
+    }
+}
+
 RuntimeBuild load_runtime(const std::filesystem::path& root, bool force = false,
                           bool include_unused = false, bool include_shader_sources = false,
-                          bool allow_pinned_snapshot = false)
+                          bool allow_pinned_snapshot = false, bool exact_saved_export = false)
 {
     RuntimeBuild result;
     const auto root_text = path_text(root);
+    Json admitted;
     const auto probe = [&]() {
-        return invoke_native_json(
-            noveltea_tooling_probe_runtime_cache_json,
-            {{"projectRoot", root_text}, {"compilerIdentity", compiler_identity}});
+        Json request{{"projectRoot", root_text}, {"compilerIdentity", compiler_identity}};
+        if (exact_saved_export)
+            request["expectedSourceGeneration"] = admitted.at("sourceGeneration");
+        return invoke_native_json(noveltea_tooling_probe_runtime_cache_json, request);
     };
+    if (exact_saved_export)
+        admitted =
+            native_request({{"action", "runtime-package-preparation"}, {"projectRoot", root_text}});
     result.cache =
         native_disposable_active()
             ? Json{{"ok", true}, {"status", "miss"}, {"reason", "pinned-native-generation"}}
+        : exact_saved_export && !admitted.value("ok", false)
+            ? Json{{"ok", true}, {"status", "miss"}, {"reason", "native-admission-failed"}}
             : probe();
     if (!force && !include_unused && !include_shader_sources && result.cache.value("ok", false) &&
         result.cache.value("status", "") == "hit" && result.cache.contains("artifact") &&
-        result.cache.at("artifact").is_object()) {
+        result.cache.at("artifact").is_object() &&
+        (!exact_saved_export ||
+         same_runtime_profile(result.cache.at("artifact").value("profile", Json()),
+                              admitted.at("profile")))) {
         result.artifact = result.cache.at("artifact");
         result.cached = true;
         result.diagnostics = result.cache.value("diagnostics", Json::array());
+        if (exact_saved_export)
+            result.source_generation = admitted.at("sourceGeneration").get<std::string>();
         return result;
     }
     const auto fail = [&](std::string code, std::string message, int exit_code) {
@@ -743,8 +838,9 @@ RuntimeBuild load_runtime(const std::filesystem::path& root, bool force = false,
         return result;
     };
     try {
-        const auto admitted =
-            native_request({{"action", "runtime-package-preparation"}, {"projectRoot", root_text}});
+        if (!exact_saved_export)
+            admitted = native_request(
+                {{"action", "runtime-package-preparation"}, {"projectRoot", root_text}});
         if (!admitted.value("ok", false)) {
             result.diagnostics = project_diagnostics(admitted);
             for (const auto& finding : admitted.value("projectDiagnostics", Json::array()))
@@ -810,6 +906,7 @@ RuntimeBuild load_runtime(const std::filesystem::path& root, bool force = false,
                                     {"testInputPaths", test_paths},
                                     {"expectedTestInputs", test_inputs},
                                     {"expectedSourceGeneration", result.source_generation},
+                                    {"artifactSourceGeneration", result.source_generation},
                                     {"authoringDiagnostics", result.diagnostics}});
             result.published = published.value("published", false);
             result.cache["published"] = result.published;
@@ -1271,7 +1368,8 @@ int package_from_native_runtime(const Arguments& args)
             noveltea_tooling_probe_runtime_cache_json,
             {{"projectRoot", root_text}, {"compilerIdentity", compiler_identity}});
     };
-    const auto runtime = load_runtime(root, force_rebuild, unused_assets, shader_sources);
+    const auto runtime =
+        load_runtime(root, force_rebuild, unused_assets, shader_sources, false, args.editor_export);
     const auto& cached = runtime.cache;
     Json cache_fields{{"runtimeCache",
                        {{"status", cached.value("status", "unusable")},
@@ -1537,6 +1635,10 @@ int package_from_native_runtime(const Arguments& args)
     if (!unchanged())
         return fail(5, "WORKSPACE_REVISION_CONFLICT",
                     "Runtime inputs changed before package publication.", cache_fields);
+    if (args.editor_export &&
+        (!editor_export_source_current(args.editor_cancel_path) || !unchanged()))
+        return fail(5, "WORKSPACE_REVISION_CONFLICT",
+                    "Editor Project changed before package publication.", cache_fields);
     const auto latest_status = std::filesystem::symlink_status(target);
     if (std::filesystem::exists(latest_status) &&
         (!std::filesystem::is_regular_file(latest_status) ||
@@ -2768,11 +2870,13 @@ int localization(const Arguments& args)
                           root_text, project_diagnostics(applied));
 }
 
-int run(const std::vector<std::string>& argv)
+int run(const std::vector<std::string>& argv, const std::filesystem::path& editor_cancel_path = {})
 {
     Arguments args;
     try {
         args = parse(argv);
+        args.editor_export = !editor_cancel_path.empty();
+        args.editor_cancel_path = editor_cancel_path;
     } catch (const std::invalid_argument& error) {
         return usage(std::find(argv.begin(), argv.end(), "--json") != argv.end(), error.what());
     }
@@ -3644,19 +3748,101 @@ int run(const std::vector<std::string>& argv)
         if (family == "platform") {
             const auto selected = project_root(args.project);
             PlatformExportTools platform_tools;
-            platform_tools.cancelled = [] {
+            platform_tools.cancelled = [&] {
                 return platform_interrupt_requested != 0 ||
-                       native_disposable_cancellation_requested();
+                       native_disposable_cancellation_requested() ||
+                       editor_export_cancelled(args.editor_cancel_path);
             };
+            if (args.editor_export) {
+                platform_tools.editor_source_current = [&] {
+                    return editor_export_source_current(args.editor_cancel_path);
+                };
+                platform_tools.progress = [](const std::string& stage, const std::string& message) {
+                    std::cout << Json{{"editorExport", "progress"},
+                                      {"stage", stage},
+                                      {"message", message}}
+                                     .dump()
+                              << '\n'
+                              << std::flush;
+                };
+            }
+            const auto checkpoint = [&]() {
+                if (platform_tools.cancelled())
+                    throw std::runtime_error("Platform export was cancelled.");
+            };
+            // One private saved-export process owns a single immutable
+            // admitted generation and projected profile. Template feature
+            // resolution, read-only assessment and package preparation must
+            // not each compile or probe that same generation independently.
+            Json editor_retained_artifact;
+            Json editor_compiled;
+            bool editor_probed = false;
+            const auto editor_probe = [&](const Json& admitted,
+                                          const Json& profile) -> const Json& {
+                if (!editor_probed) {
+                    editor_retained_artifact =
+                        probe_saved_platform_artifact(selected, admitted, profile);
+                    editor_probed = true;
+                }
+                return editor_retained_artifact;
+            };
+            const auto editor_compile = [&](const Json& admitted, const Json& profile,
+                                            bool check_only) -> const Json& {
+                if (editor_compiled.is_null()) {
+                    checkpoint();
+                    if (platform_tools.progress)
+                        platform_tools.progress(check_only ? "validating" : "writing-package",
+                                                "Compiling admitted saved runtime semantics");
+                    const nlohmann::json revisions = admitted.at("sourceRevisions");
+                    if (check_only) {
+                        // Preflight must remain read-only: shader and media
+                        // preparation belong to the publishing invocation.
+                        editor_compiled = compile_native_compiled_project(
+                            admitted.at("project"), &revisions,
+                            pinned_controller_source_reader(selected, revisions),
+                            pinned_model_attachment_lowerer(admitted.at("project"), selected,
+                                                            revisions),
+                            nullptr, nullptr, nullptr, checkpoint);
+                    } else {
+                        editor_compiled = tooling::compile_pinned_runtime_semantics(
+                            admitted.at("project"), revisions,
+                            admitted.at("materialEffectiveInputs"), profile, selected, checkpoint);
+                    }
+                }
+                return editor_compiled;
+            };
+            if (args.editor_export)
+                platform_tools.editor_feature_wire = [&](const Json& admitted, const Json& profile,
+                                                         bool check_only) -> Json {
+                    const auto& retained = editor_probe(admitted, profile);
+                    if (!retained.is_null())
+                        return retained.at("compiledProject");
+                    return editor_compile(admitted, profile, check_only);
+                };
             platform_tools.check_runtime = [&](const Json& admitted,
                                                const Json& native_profile) -> Json {
                 try {
+                    checkpoint();
+                    if (args.editor_export) {
+                        const auto& artifact = editor_probe(admitted, native_profile);
+                        if (!artifact.is_null()) {
+                            if (platform_tools.progress)
+                                platform_tools.progress("validating",
+                                                        "Reusing verified saved runtime artifact");
+                            return {{"ok", true},
+                                    {"diagnostics", artifact.value("diagnostics", Json::array())}};
+                        }
+                    }
                     const nlohmann::json source_revisions = admitted.at("sourceRevisions");
-                    const auto compiled = compile_native_compiled_project(
-                        admitted.at("project"), &source_revisions,
-                        pinned_controller_source_reader(selected, source_revisions),
-                        pinned_model_attachment_lowerer(admitted.at("project"), selected,
-                                                        source_revisions));
+                    const auto compiled =
+                        args.editor_export
+                            ? nlohmann::json(editor_compile(admitted, native_profile, true))
+                            : compile_native_compiled_project(
+                                  admitted.at("project"), &source_revisions,
+                                  pinned_controller_source_reader(selected, source_revisions),
+                                  pinned_model_attachment_lowerer(admitted.at("project"), selected,
+                                                                  source_revisions),
+                                  nullptr, nullptr, nullptr, checkpoint);
                     const auto checked = prepare_native_runtime_artifact(
                         admitted.at("project"), compiled, admitted.at("referencedAssetIds"),
                         native_profile, admitted.at("materialEffectiveInputs"),
@@ -3687,13 +3873,29 @@ int run(const std::vector<std::string>& argv)
                             {"ok", false},
                             {"code", "WORKSPACE_REVISION_CONFLICT"},
                             {"error", "Platform source generation changed before compilation."}};
-                    const nlohmann::json source_revisions = admitted.at("sourceRevisions");
-                    const auto compiled = tooling::compile_pinned_runtime_semantics(
-                        admitted.at("project"), source_revisions,
-                        admitted.at("materialEffectiveInputs"), runtime_profile, selected);
-                    auto prepared = prepare_native_runtime_artifact(
-                        admitted.at("project"), compiled, admitted.at("referencedAssetIds"),
-                        runtime_profile, admitted.at("materialEffectiveInputs"), root_text);
+                    checkpoint();
+                    Json retained =
+                        args.editor_export ? editor_probe(admitted, runtime_profile) : Json();
+                    const bool reused = !retained.is_null();
+                    Json prepared;
+                    if (reused) {
+                        if (platform_tools.progress)
+                            platform_tools.progress("writing-package",
+                                                    "Reusing verified saved runtime artifact");
+                        prepared = {{"status", "prepared"}, {"artifact", std::move(retained)}};
+                    } else {
+                        const nlohmann::json source_revisions = admitted.at("sourceRevisions");
+                        const auto compiled =
+                            args.editor_export
+                                ? nlohmann::json(editor_compile(admitted, runtime_profile, false))
+                                : tooling::compile_pinned_runtime_semantics(
+                                      admitted.at("project"), source_revisions,
+                                      admitted.at("materialEffectiveInputs"), runtime_profile,
+                                      selected, checkpoint);
+                        prepared = prepare_native_runtime_artifact(
+                            admitted.at("project"), compiled, admitted.at("referencedAssetIds"),
+                            runtime_profile, admitted.at("materialEffectiveInputs"), root_text);
+                    }
                     if (prepared.value("status", "") != "prepared")
                         return {{"ok", false},
                                 {"code", "native.runtime.artifact"},
@@ -3703,8 +3905,10 @@ int run(const std::vector<std::string>& argv)
                         return {{"ok", false},
                                 {"code", "WORKSPACE_REVISION_CONFLICT"},
                                 {"error", "Platform sources changed during compilation."}};
-                    prepared = prepare_native_runtime_physical(prepared.at("artifact"), admitted,
-                                                               root_text);
+                    if (!reused)
+                        prepared = prepare_native_runtime_physical(
+                            prepared.at("artifact"), admitted, root_text, platform_tools.cancelled);
+                    checkpoint();
                     if (prepared.value("status", "") != "prepared") {
                         std::string message = "Platform physical runtime preparation failed.";
                         const auto diagnostics = prepared.value("diagnostics", Json::array());
@@ -3740,6 +3944,9 @@ int run(const std::vector<std::string>& argv)
                         return {{"ok", false},
                                 {"code", "WORKSPACE_REVISION_CONFLICT"},
                                 {"error", "Platform physical inputs changed after packaging."}};
+                    if (args.editor_export && !reused)
+                        retain_saved_platform_artifact(selected, admitted, artifact,
+                                                       platform_tools.cancelled);
                     return {{"ok", true},
                             {"artifact", artifact},
                             {"diagnostics", written.value("diagnostics", Json::array())}};
@@ -4012,6 +4219,23 @@ int main(int argc, char** argv)
             return noveltea::tooling::run_working_validation_worker();
         if (args.size() == 2 && args[0] == "__editor-native")
             return run_editor_native_operation(args[1]);
+        if (!args.empty() && args[0] == "__editor-export") {
+            if (args.size() < 2 || !noveltea::cli::native_path_from_utf8(args[1]).is_absolute())
+                return noveltea::cli::failure(true, 2, "CLI_USAGE", "/",
+                                              "Missing private editor export cancellation path.",
+                                              "Missing private editor export cancellation path.");
+            const auto marker = noveltea::cli::native_path_from_utf8(args[1]);
+            args.erase(args.begin(), args.begin() + 2);
+            const auto parsed = noveltea::cli::parse(args);
+            if (!parsed.json || !parsed.no_daemon || parsed.project.empty() ||
+                parsed.command.size() < 2 ||
+                (parsed.command[0] != "package" && parsed.command[0] != "platform") ||
+                parsed.command[1] != "export" || parsed.help || parsed.version)
+                return noveltea::cli::failure(true, 2, "CLI_USAGE", "/",
+                                              "Invalid private editor export command.",
+                                              "Invalid private editor export command.");
+            return noveltea::cli::run(args, marker);
+        }
         if (!args.empty() && args[0] == "__render-preparation")
             return args.size() == 2 ? noveltea::cli::run_native_render_preparation(
                                           noveltea::cli::native_path_from_utf8(args[1]))

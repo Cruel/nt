@@ -31,14 +31,6 @@ beforeEach(() => {
   useWorkspaceStore.getState().setStatusMessage('');
   useProjectStore.getState().clearProject();
   useCommandStore.getState().resetCommandHistory();
-  vi.mocked(window.noveltea.exportPackage).mockResolvedValue({
-    ok: true,
-    success: true,
-    diagnostics: [],
-    manifest: { format: 'noveltea.runtime-package', entries: [{ path: 'game', size: 64 }] },
-    byteCount: 512,
-    checksums: { game: 'abcd' },
-  });
   vi.mocked(window.noveltea.nativeProjectExportPackage).mockResolvedValue({
     ok: true,
     success: true,
@@ -66,8 +58,8 @@ describe('package export workflow', () => {
         '11111111-1111-4111-8111-111111111111',
         7,
         '/project/native.ntpkg',
+        false,
       );
-      expect(window.noveltea.exportPackage).not.toHaveBeenCalled();
     }
   });
 
@@ -97,8 +89,7 @@ describe('package export workflow', () => {
       expect(window.noveltea.exportProjectToPlatform).toHaveBeenCalledWith(
         '11111111-1111-4111-8111-111111111111',
         expect.objectContaining({
-          project,
-          preparedRuntimeArtifact: undefined,
+          expectedRevision: 5,
           profileId: 'linux-release',
         }),
       );
@@ -120,9 +111,9 @@ describe('package export workflow', () => {
       '11111111-1111-4111-8111-111111111111',
       0,
       '/project/out.ntpkg',
+      false,
     );
     expect(window.noveltea.readProjectTextSources).not.toHaveBeenCalled();
-    expect(window.noveltea.exportPackage).not.toHaveBeenCalled();
   });
   it('uses revision-bound native export and stores the publication result', async () => {
     const project = validProject();
@@ -140,8 +131,8 @@ describe('package export workflow', () => {
       '11111111-1111-4111-8111-111111111111',
       0,
       '/project/out.ntpkg',
+      false,
     );
-    expect(window.noveltea.exportPackage).not.toHaveBeenCalled();
     expect(usePackageExportStore.getState().lastResult).toMatchObject({
       success: true,
       outputPath: '/project/out.ntpkg',
@@ -191,7 +182,6 @@ describe('package export workflow', () => {
       }),
     );
     expect(window.noveltea.nativeProjectExportPackage).toHaveBeenCalledOnce();
-    expect(window.noveltea.exportPackage).not.toHaveBeenCalled();
   });
 
   it('normalizes package publication diagnostics without changing failure behavior', async () => {
@@ -291,9 +281,9 @@ describe('package export workflow', () => {
       '11111111-1111-4111-8111-111111111111',
       0,
       '/project/out.ntpkg',
+      false,
     );
     expect(window.noveltea.compileShaders).not.toHaveBeenCalled();
-    expect(window.noveltea.exportPackage).not.toHaveBeenCalled();
   });
 
   it('applies streamed platform export progress for the active operation', async () => {
@@ -304,6 +294,7 @@ describe('package export workflow', () => {
       projectFilePath: '/project/game.json',
       projectSessionId: 'test-project-session',
     });
+    useCommandStore.getState().enableNativeCommandMode(0);
     let progress:
       | ((event: {
           operationId: string;
@@ -407,6 +398,7 @@ describe('package export workflow', () => {
       projectFilePath: '/project/game.json',
       projectSessionId: 'test-project-session',
     });
+    useCommandStore.getState().enableNativeCommandMode(0);
     vi.mocked(window.noveltea.exportProjectToPlatform).mockResolvedValue({
       ok: true,
       success: true,
@@ -455,6 +447,69 @@ describe('package export workflow', () => {
       applicationId: 'org.example.workflow',
       saveNamespace: 'workflow-save',
     });
+  });
+
+  it('does not record identity in another Project after the export session is replaced', async () => {
+    const project = validProject();
+    admitNativeRendererCommandFixture(project);
+    vi.mocked(window.noveltea.exportProjectToPlatform).mockImplementationOnce(async () => {
+      useProjectStore.setState({ projectSessionId: 'replacement-session' });
+      return {
+        ok: true,
+        success: true,
+        cancelled: false,
+        operationId: 'handoff-export',
+        diagnostics: [],
+      };
+    });
+    const result = await runProjectPlatformExportWorkflow(
+      {
+        operationId: 'handoff-export',
+        project,
+        projectRoot: '/project',
+        profileId: 'linux-release',
+        outputDirectory: '/project/dist/linux-release',
+      },
+      defaultPlatformExportProfile('linux'),
+    );
+    expect(result.success).toBe(true);
+    expect(window.noveltea.saveProjectEditorMetadata).not.toHaveBeenCalled();
+    expect(
+      editorProjectStateFromProject(useProjectStore.getState().document)
+        .lastSuccessfulPlatformExportIdentity,
+    ).toBeUndefined();
+  });
+
+  it('preserves successful publication when editor identity metadata synchronization fails', async () => {
+    const project = validProject();
+    admitNativeRendererCommandFixture(project);
+    vi.mocked(window.noveltea.exportProjectToPlatform).mockResolvedValueOnce({
+      ok: true,
+      success: true,
+      cancelled: false,
+      operationId: 'published-export',
+      diagnostics: [],
+    });
+    vi.mocked(window.noveltea.saveProjectEditorMetadata).mockRejectedValueOnce(
+      new Error('Editor metadata write failed'),
+    );
+    const result = await runProjectPlatformExportWorkflow(
+      {
+        operationId: 'published-export',
+        project,
+        projectRoot: '/project',
+        profileId: 'linux-release',
+        outputDirectory: '/project/dist/linux-release',
+      },
+      defaultPlatformExportProfile('linux'),
+    );
+    expect(result.success).toBe(true);
+    expect(result.diagnostics).toContainEqual(
+      expect.objectContaining({
+        code: 'platform-export.identity-history.write-failed',
+        severity: 'warning',
+      }),
+    );
   });
 
   it.each([

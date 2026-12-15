@@ -870,11 +870,166 @@ else:
         for path in files:
             assert packed.read(path) == (verified_output / path).read_bytes()
     initial_archive_sha = sha((root / 'verified-web.zip').read_bytes())
+    # Exercise the editor's private authorization handshake against the same
+    # native service, including refusal at the final publication boundary.
+    def editor_export(*args, reject_after=None, cancel_at=None, progress=None):
+        marker = root / 'editor-export-cancel'
+        marker.unlink(missing_ok=True)
+        command = [str(installed), '__editor-export', str(marker), '--no-daemon', '--json',
+                   *map(str, args)]
+        with subprocess.Popen(command, cwd=root, env=environment, stdin=subprocess.PIPE,
+                              stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                              text=True, bufsize=1) as process:
+            authorizations = 0
+            result = None
+            for line in process.stdout:
+                message = json.loads(line)
+                if message.get('editorExport') == 'authorize-publication':
+                    authorizations += 1
+                    response = 'reject' if authorizations == reject_after else 'publish'
+                    process.stdin.write(response + '\n')
+                    process.stdin.flush()
+                elif message.get('editorExport') == 'progress':
+                    if progress is not None:
+                        progress.append(message)
+                    if message['stage'] == cancel_at:
+                        marker.touch()
+                else:
+                    result = message
+            assert process.wait(timeout=90) == result['exitCode'], process.stderr.read()
+            return result, authorizations
+
+    editor_checked, checks = editor_export(
+        *verified_request, '--check', '--force', '--allow-untrusted-template')
+    assert editor_checked['success'] and checks == 1, editor_checked
+    editor_published, checks = editor_export(
+        *verified_request, '--force', '--allow-untrusted-template')
+    assert editor_published['success'] and checks >= 2, editor_published
+    assert sha((root / 'verified-web.zip').read_bytes()) == initial_archive_sha
+    # A bound compiler retains the exact saved profile. An unbound developer
+    # binary may export platforms, but must never publish reusable artifacts.
+    cache = platform_project / '.noveltea/cache/runtime/current'
+    if os.environ.get('NOVELTEA_TEST_COMPILER_IDENTITY'):
+        assert cache.exists(), 'Bound editor export must publish compatible runtime evidence'
+        canonical_pointer = cache.read_bytes()
+        matching_package = root / 'matching-runtime.ntpkg'
+        editor_package, package_checks = editor_export(
+            '--project', platform_project, 'package', 'export', '--output', matching_package,
+            '--allow-localization-warnings')
+        assert editor_package['success'] and package_checks == 1, editor_package
+        # The existing public package success envelope omits cache details
+        # on a hit; cold preparation reports its publication/cache fields.
+        assert 'runtimeCache' not in editor_package, editor_package
+        assert sha(matching_package.read_bytes()) == player['package']['sha256']
+        assert cache.read_bytes() == canonical_pointer
+        observed = []
+        warm, _ = editor_export(*verified_request, '--force', '--allow-untrusted-template',
+                                progress=observed)
+        assert warm['success'], warm
+        assert any('Reusing verified saved runtime artifact' in p['message']
+                   for p in observed), observed
+        assert cache.read_bytes() == canonical_pointer
+        observed = []
+        warm_check, _ = editor_export(*verified_request, '--check', '--force',
+                                      '--allow-untrusted-template', progress=observed)
+        assert warm_check['success'] and any('Reusing verified saved runtime artifact'
+                                              in p['message'] for p in observed), observed
+        assert cache.read_bytes() == canonical_pointer
+        # A different closure cannot consume the canonical profile or replace
+        # its generation. Repeating that profile reuses the private slot.
+        variant_output = root / 'variant-web'
+        variant_request = tuple(variant_output if part == verified_output else part
+                                for part in verified_request)
+        observed = []
+        variant, _ = editor_export(*variant_request, '--allow-untrusted-template',
+                                   '--include-unused-assets', progress=observed)
+        assert variant['success'] and not any('Reusing verified saved runtime artifact'
+                                               in p['message'] for p in observed), variant
+        private_cache = platform_project / '.noveltea/cache/editor-platform-runtime/current'
+        assert private_cache.exists()
+        private_pointer = private_cache.read_bytes()
+        observed = []
+        variant, _ = editor_export(*variant_request, '--force', '--allow-untrusted-template',
+                                   '--include-unused-assets', progress=observed)
+        assert variant['success'] and any('Reusing verified saved runtime artifact'
+                                           in p['message'] for p in observed), observed
+        assert cache.read_bytes() == canonical_pointer
+        assert private_cache.read_bytes() == private_pointer
+        # Same-size, timestamp-preserving source edits invalidate exact
+        # generation authority even if ordinary cache metadata still matches.
+        old_manifest = manifest_file.read_bytes()
+        stat = manifest_file.stat()
+        altered = old_manifest.replace(b'Canonical Web', b'Canonical Wex')
+        assert altered != old_manifest and len(altered) == len(old_manifest)
+        try:
+            manifest_file.write_bytes(altered)
+            os.utime(manifest_file, ns=(stat.st_atime_ns, stat.st_mtime_ns))
+            observed = []
+            changed, _ = editor_export(*verified_request, '--check', '--force',
+                                       '--allow-untrusted-template', progress=observed)
+            assert changed['success'] and not any('Reusing verified saved runtime artifact'
+                                                    in p['message'] for p in observed), observed
+            assert cache.read_bytes() == canonical_pointer
+        finally:
+            manifest_file.write_bytes(old_manifest)
+            os.utime(manifest_file, ns=(stat.st_atime_ns, stat.st_mtime_ns))
+    else:
+        assert not cache.exists(), 'Unbound compiler must not publish runtime evidence'
+    editor_rejected, refused = editor_export(
+        *verified_request, '--force', '--allow-untrusted-template', reject_after=checks)
+    assert not editor_rejected['success'] and refused == checks, editor_rejected
+    assert sha((root / 'verified-web.zip').read_bytes()) == initial_archive_sha
+    assert all(sha((verified_output / path).read_bytes()) == entry['sha256']
+               for path, entry in files.items())
+    editor_cancelled, _ = editor_export(
+        *verified_request, '--force', '--allow-untrusted-template', cancel_at='verifying')
+    assert editor_cancelled['exitCode'] == 130 and editor_cancelled['cancelled'], editor_cancelled
+    assert sha((root / 'verified-web.zip').read_bytes()) == initial_archive_sha
     assert run(*verified_request, '--allow-untrusted-template', code=4)[
         'diagnostics'][0]['code'] == 'platform-output-exists'
     assert run(*verified_request, '--allow-untrusted-template', '--force')['success']
     assert sha((root / 'verified-web.zip').read_bytes()) == initial_archive_sha
     assert not (root / 'verified-web.noveltea-publication-transaction.json').exists()
+
+    # Spatial feature resolution must share the same native wire as staging,
+    # not independently compile the Project on cold or compatible warm export.
+    assert run('platform', 'template', 'install', spatial_archive)['success']
+    world.write_text('id: world\nlabel: World\ndata:\n  space: world-3d\n  nodes:\n'
+                     '    - id: camera\n      camera: {projection: perspective-3d}\n')
+    spatial_output = root / 'editor-spatial-web'
+    spatial_publish = tuple(spatial_output if part == root / 'web-export' else part
+                            for part in spatial_request)
+    observed = []
+    spatial_cold, _ = editor_export(*spatial_publish, '--check', '--allow-untrusted-template',
+                                    progress=observed)
+    assert spatial_cold['success'], spatial_cold
+    assert sum('Compiling admitted saved runtime semantics' in p['message']
+               for p in observed) == 1, observed
+    observed = []
+    spatial_published, _ = editor_export(*spatial_publish, '--allow-untrusted-template',
+                                         progress=observed)
+    assert spatial_published['success'], spatial_published
+    assert sum('Compiling admitted saved runtime semantics' in p['message']
+               for p in observed) == 1, observed
+    if os.environ.get('NOVELTEA_TEST_COMPILER_IDENTITY'):
+        observed = []
+        spatial_warm, _ = editor_export(*spatial_publish, '--force', '--allow-untrusted-template',
+                                        progress=observed)
+        assert spatial_warm['success'], spatial_warm
+        assert not any('Compiling admitted saved runtime semantics' in p['message']
+                       for p in observed), observed
+        assert any('Reusing verified saved runtime artifact' in p['message']
+                   for p in observed), observed
+        wrong_template = tuple('sample@v1' if part == 'sample@spatial' else part
+                               for part in spatial_publish)
+        observed = []
+        incompatible, _ = editor_export(*wrong_template, '--check', '--force',
+                                        '--allow-untrusted-template', progress=observed)
+        assert incompatible['diagnostics'][0]['code'] == 'template-incompatible', incompatible
+        assert not any('Compiling admitted saved runtime semantics' in p['message']
+                       for p in observed), observed
+    world.unlink()
+    assert run('platform', 'template', 'remove', 'sample@spatial', '--force')['removed']
 
     # Failed replacement must retain the prior verified installation.
     malformed = root / 'invalid.zip'

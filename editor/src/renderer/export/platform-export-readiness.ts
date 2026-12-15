@@ -1,4 +1,4 @@
-import type { RuntimeArtifactAssessment } from '../../shared/runtime-artifact-preparation';
+import type { NativeExportAssessment } from '../../shared/native-export-assessment';
 import type { LastSuccessfulPlatformExportIdentity } from '../../shared/project-schema/editor-project-state';
 import { applicationIdPattern } from '../../shared/project-schema/authoring-project-settings';
 import type { PlatformExportProfile } from '../../shared/project-schema/platform-export-contracts';
@@ -60,7 +60,10 @@ export interface PlatformExportReadinessResult {
 }
 
 export interface EvaluatePlatformExportReadinessOptions {
-  runtimeExport: RuntimeArtifactAssessment;
+  runtimeExport: Pick<
+    NativeExportAssessment,
+    'diagnostics' | 'runtimeDiagnostics' | 'sourceFingerprint'
+  >;
   commonIdentity: PlatformExportCommonIdentity;
   profile: PlatformExportProfile;
   targetMetadata?: PlatformExportTargetMetadata;
