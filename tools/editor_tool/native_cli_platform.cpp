@@ -1497,7 +1497,14 @@ PlatformCliResult export_preflight(const std::vector<std::string>& command, cons
     } catch (const std::exception& error) {
         return fail("platform.local_state_invalid", "/.noveltea/editor/state.json", error.what());
     }
-    const auto application_id = app.at("applicationId").get<std::string>();
+    const auto android_id =
+        profile->value("target", "") == "android"
+            ? app.value("android", Json::object()).value("applicationId", Json())
+            : Json();
+    const auto application_id =
+        android_id.is_string() && !android_id.get_ref<const std::string&>().empty()
+            ? android_id.get<std::string>()
+            : app.at("applicationId").get<std::string>();
     const auto save_namespace = app.at("saveNamespace").get<std::string>();
     if (local_identity.state.contains("lastSuccessfulPlatformExportIdentity")) {
         const auto& prior = local_identity.state.at("lastSuccessfulPlatformExportIdentity");
@@ -1532,16 +1539,27 @@ PlatformCliResult export_preflight(const std::vector<std::string>& command, cons
         !project.value("compositions", Json::object()).empty() ||
         !project.value("motion-tracks", Json::object()).empty()) {
         try {
-            const auto wire = compile_native_compiled_project(
-                project, nullptr,
-                pinned_controller_source_reader(root, admitted.at("sourceRevisions")),
-                pinned_model_attachment_lowerer(project, root, admitted.at("sourceRevisions")));
+            const auto wire =
+                export_tools.editor_feature_wire
+                    ? export_tools.editor_feature_wire(
+                          admitted,
+                          platform_runtime_profile(admitted.at("profile"), *profile,
+                                                   options.include_unused_assets,
+                                                   options.include_shader_sources),
+                          options.check)
+                    : Json(compile_native_compiled_project(
+                          project, nullptr,
+                          pinned_controller_source_reader(root, admitted.at("sourceRevisions")),
+                          pinned_model_attachment_lowerer(project, root,
+                                                          admitted.at("sourceRevisions"))));
             auto compiled = noveltea::core::decode_compiled_project(wire, "platform-export");
             if (!compiled)
                 return fail("native.runtime.compiled", "/export/runtime",
                             "Cannot admit compiled Stage requirements.", 6);
             required_features = compiled.value_if()->required_features();
         } catch (const std::exception& error) {
+            if (cancelled())
+                return cancellation_result();
             return fail("native.runtime.compiled", "/export/runtime", error.what(), 6);
         }
     }
@@ -1767,7 +1785,7 @@ PlatformCliResult export_preflight(const std::vector<std::string>& command, cons
             });
         if (!published.envelope.value("success", false) && cancelled())
             return cancellation_result();
-        if (published.envelope.value("success", false) && !export_tools.editor_source_current) {
+        if (published.envelope.value("success", false)) {
             try {
                 if (!record_export_identity(root, local_identity, application_id, save_namespace))
                     published.envelope["diagnostics"].push_back(

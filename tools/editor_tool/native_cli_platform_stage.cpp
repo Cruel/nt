@@ -1,6 +1,6 @@
 #include "native_cli_platform_stage.hpp"
 #include "native_cli_paths.hpp"
-#include "native_runtime_artifact.hpp"
+#include "../project_authoring/native_runtime_artifact.hpp"
 
 #include "native_cli_macho.hpp"
 #include "native_cli_web_shell.hpp"

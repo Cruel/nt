@@ -47,13 +47,17 @@ export function cancelPlatformStageWorkflow(operationId: string) {
 async function recordSuccessfulExportIdentity(
   project: AuthoringProject,
   profile: PlatformExportProfile,
+  expectedSessionId: string,
 ) {
   const projectState = useProjectStore.getState();
   const liveProject = projectState.document as AuthoringProject | null;
-  if (!liveProject || !projectState.projectFilePath || !projectState.projectSessionId) {
+  // Native publication has already recorded the identity in the exported
+  // Project's sidecar. Never copy it into another Project after a handoff.
+  if (projectState.projectSessionId !== expectedSessionId) return null;
+  if (!liveProject || !projectState.projectFilePath) {
     return createPlatformExportValidationDiagnostic({
       code: 'platform-export.identity-history.project-file-required',
-      severity: 'error',
+      severity: 'warning',
       category: 'Export identity history',
       path: '/editor/lastSuccessfulPlatformExportIdentity',
       message:
@@ -79,15 +83,17 @@ async function recordSuccessfulExportIdentity(
       }),
     ),
   );
-  const result = await window.noveltea.saveProjectEditorMetadata(
-    projectState.projectSessionId,
-    editorState,
-    {},
-  );
+  const result = await window.noveltea
+    .saveProjectEditorMetadata(expectedSessionId, editorState, {})
+    .catch((error: unknown) => ({
+      success: false as const,
+      error: error instanceof Error ? error.message : String(error),
+    }));
+  if (useProjectStore.getState().projectSessionId !== expectedSessionId) return null;
   if (!result.success) {
     return createPlatformExportValidationDiagnostic({
       code: 'platform-export.identity-history.write-failed',
-      severity: 'error',
+      severity: 'warning',
       category: 'Export identity history',
       path: '/editor/lastSuccessfulPlatformExportIdentity',
       message: result.error ?? 'The successful export identity metadata could not be saved.',
@@ -106,6 +112,7 @@ export async function runProjectPlatformExportWorkflow(
 ): Promise<PlatformStageResult> {
   const store = usePackageExportStore.getState();
   const workspace = useWorkspaceStore.getState();
+  const exportSessionId = useProjectStore.getState().projectSessionId;
   store.start();
   store.setStage('validating');
   workspace.setStatusMessage(`Validating ${profile.label}`);
@@ -133,7 +140,7 @@ export async function runProjectPlatformExportWorkflow(
         ],
       };
     } else {
-      const projectSessionId = useProjectStore.getState().projectSessionId;
+      const projectSessionId = exportSessionId;
       if (!projectSessionId)
         throw new Error('Native platform export requires an active Project session.');
       const expectedRevision = useCommandStore.getState().nativeWorkingRevision;
@@ -172,16 +179,15 @@ export async function runProjectPlatformExportWorkflow(
   } finally {
     removeProgressListener();
   }
-  if (staged.success && !request.checkOnly && request.project) {
+  if (staged.success && !request.checkOnly && request.project && exportSessionId) {
     const metadataDiagnostic = await recordSuccessfulExportIdentity(
       request.project as AuthoringProject,
       profile,
+      exportSessionId,
     );
     if (metadataDiagnostic) {
       staged = {
         ...staged,
-        ok: false,
-        success: false,
         diagnostics: collectProjectValidationDiagnostics(staged.diagnostics, [metadataDiagnostic]),
       };
     }

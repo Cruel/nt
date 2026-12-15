@@ -991,6 +991,46 @@ else:
     assert sha((root / 'verified-web.zip').read_bytes()) == initial_archive_sha
     assert not (root / 'verified-web.noveltea-publication-transaction.json').exists()
 
+    # Spatial feature resolution must share the same native wire as staging,
+    # not independently compile the Project on cold or compatible warm export.
+    assert run('platform', 'template', 'install', spatial_archive)['success']
+    world.write_text('id: world\nlabel: World\ndata:\n  space: world-3d\n  nodes:\n'
+                     '    - id: camera\n      camera: {projection: perspective-3d}\n')
+    spatial_output = root / 'editor-spatial-web'
+    spatial_publish = tuple(spatial_output if part == root / 'web-export' else part
+                            for part in spatial_request)
+    observed = []
+    spatial_cold, _ = editor_export(*spatial_publish, '--check', '--allow-untrusted-template',
+                                    progress=observed)
+    assert spatial_cold['success'], spatial_cold
+    assert sum('Compiling admitted saved runtime semantics' in p['message']
+               for p in observed) == 1, observed
+    observed = []
+    spatial_published, _ = editor_export(*spatial_publish, '--allow-untrusted-template',
+                                         progress=observed)
+    assert spatial_published['success'], spatial_published
+    assert sum('Compiling admitted saved runtime semantics' in p['message']
+               for p in observed) == 1, observed
+    if os.environ.get('NOVELTEA_TEST_COMPILER_IDENTITY'):
+        observed = []
+        spatial_warm, _ = editor_export(*spatial_publish, '--force', '--allow-untrusted-template',
+                                        progress=observed)
+        assert spatial_warm['success'], spatial_warm
+        assert not any('Compiling admitted saved runtime semantics' in p['message']
+                       for p in observed), observed
+        assert any('Reusing verified saved runtime artifact' in p['message']
+                   for p in observed), observed
+        wrong_template = tuple('sample@v1' if part == 'sample@spatial' else part
+                               for part in spatial_publish)
+        observed = []
+        incompatible, _ = editor_export(*wrong_template, '--check', '--force',
+                                        '--allow-untrusted-template', progress=observed)
+        assert incompatible['diagnostics'][0]['code'] == 'template-incompatible', incompatible
+        assert not any('Compiling admitted saved runtime semantics' in p['message']
+                       for p in observed), observed
+    world.unlink()
+    assert run('platform', 'template', 'remove', 'sample@spatial', '--force')['removed']
+
     # Failed replacement must retain the prior verified installation.
     malformed = root / 'invalid.zip'
     with zipfile.ZipFile(malformed, 'w') as writer:

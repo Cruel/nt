@@ -26,6 +26,9 @@ struct PlatformExportTools {
     std::function<PlatformJson(const PlatformJson&)> resize_image;
     std::function<bool(const PlatformJson&)> physical_sources_current;
     std::function<PlatformJson(const PlatformJson&, const PlatformJson&)> check_runtime;
+    // The private editor operation shares the admitted compilation/artifact
+    // used for template feature resolution with the subsequent native stage.
+    std::function<PlatformJson(const PlatformJson&, const PlatformJson&, bool)> editor_feature_wire;
     std::function<bool()> cancelled;
     std::function<void(const std::string&, const std::string&)> progress;
     // Host-only, argv-based signing command runner; must never invoke a shell

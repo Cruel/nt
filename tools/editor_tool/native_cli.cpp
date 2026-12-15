@@ -3770,13 +3770,61 @@ int run(const std::vector<std::string>& argv, const std::filesystem::path& edito
                 if (platform_tools.cancelled())
                     throw std::runtime_error("Platform export was cancelled.");
             };
+            // One private saved-export process owns a single immutable
+            // admitted generation and projected profile. Template feature
+            // resolution, read-only assessment and package preparation must
+            // not each compile or probe that same generation independently.
+            Json editor_retained_artifact;
+            Json editor_compiled;
+            bool editor_probed = false;
+            const auto editor_probe = [&](const Json& admitted,
+                                          const Json& profile) -> const Json& {
+                if (!editor_probed) {
+                    editor_retained_artifact =
+                        probe_saved_platform_artifact(selected, admitted, profile);
+                    editor_probed = true;
+                }
+                return editor_retained_artifact;
+            };
+            const auto editor_compile = [&](const Json& admitted, const Json& profile,
+                                            bool check_only) -> const Json& {
+                if (editor_compiled.is_null()) {
+                    checkpoint();
+                    if (platform_tools.progress)
+                        platform_tools.progress(check_only ? "validating" : "writing-package",
+                                                "Compiling admitted saved runtime semantics");
+                    const nlohmann::json revisions = admitted.at("sourceRevisions");
+                    if (check_only) {
+                        // Preflight must remain read-only: shader and media
+                        // preparation belong to the publishing invocation.
+                        editor_compiled = compile_native_compiled_project(
+                            admitted.at("project"), &revisions,
+                            pinned_controller_source_reader(selected, revisions),
+                            pinned_model_attachment_lowerer(admitted.at("project"), selected,
+                                                            revisions),
+                            nullptr, nullptr, nullptr, checkpoint);
+                    } else {
+                        editor_compiled = tooling::compile_pinned_runtime_semantics(
+                            admitted.at("project"), revisions,
+                            admitted.at("materialEffectiveInputs"), profile, selected, checkpoint);
+                    }
+                }
+                return editor_compiled;
+            };
+            if (args.editor_export)
+                platform_tools.editor_feature_wire = [&](const Json& admitted, const Json& profile,
+                                                         bool check_only) -> Json {
+                    const auto& retained = editor_probe(admitted, profile);
+                    if (!retained.is_null())
+                        return retained.at("compiledProject");
+                    return editor_compile(admitted, profile, check_only);
+                };
             platform_tools.check_runtime = [&](const Json& admitted,
                                                const Json& native_profile) -> Json {
                 try {
                     checkpoint();
                     if (args.editor_export) {
-                        const auto artifact =
-                            probe_saved_platform_artifact(selected, admitted, native_profile);
+                        const auto& artifact = editor_probe(admitted, native_profile);
                         if (!artifact.is_null()) {
                             if (platform_tools.progress)
                                 platform_tools.progress("validating",
@@ -3786,12 +3834,15 @@ int run(const std::vector<std::string>& argv, const std::filesystem::path& edito
                         }
                     }
                     const nlohmann::json source_revisions = admitted.at("sourceRevisions");
-                    const auto compiled = compile_native_compiled_project(
-                        admitted.at("project"), &source_revisions,
-                        pinned_controller_source_reader(selected, source_revisions),
-                        pinned_model_attachment_lowerer(admitted.at("project"), selected,
-                                                        source_revisions),
-                        nullptr, nullptr, nullptr, checkpoint);
+                    const auto compiled =
+                        args.editor_export
+                            ? nlohmann::json(editor_compile(admitted, native_profile, true))
+                            : compile_native_compiled_project(
+                                  admitted.at("project"), &source_revisions,
+                                  pinned_controller_source_reader(selected, source_revisions),
+                                  pinned_model_attachment_lowerer(admitted.at("project"), selected,
+                                                                  source_revisions),
+                                  nullptr, nullptr, nullptr, checkpoint);
                     const auto checked = prepare_native_runtime_artifact(
                         admitted.at("project"), compiled, admitted.at("referencedAssetIds"),
                         native_profile, admitted.at("materialEffectiveInputs"),
@@ -3824,9 +3875,7 @@ int run(const std::vector<std::string>& argv, const std::filesystem::path& edito
                             {"error", "Platform source generation changed before compilation."}};
                     checkpoint();
                     Json retained =
-                        args.editor_export
-                            ? probe_saved_platform_artifact(selected, admitted, runtime_profile)
-                            : Json();
+                        args.editor_export ? editor_probe(admitted, runtime_profile) : Json();
                     const bool reused = !retained.is_null();
                     Json prepared;
                     if (reused) {
@@ -3836,10 +3885,13 @@ int run(const std::vector<std::string>& argv, const std::filesystem::path& edito
                         prepared = {{"status", "prepared"}, {"artifact", std::move(retained)}};
                     } else {
                         const nlohmann::json source_revisions = admitted.at("sourceRevisions");
-                        const auto compiled = tooling::compile_pinned_runtime_semantics(
-                            admitted.at("project"), source_revisions,
-                            admitted.at("materialEffectiveInputs"), runtime_profile, selected,
-                            checkpoint);
+                        const auto compiled =
+                            args.editor_export
+                                ? nlohmann::json(editor_compile(admitted, runtime_profile, false))
+                                : tooling::compile_pinned_runtime_semantics(
+                                      admitted.at("project"), source_revisions,
+                                      admitted.at("materialEffectiveInputs"), runtime_profile,
+                                      selected, checkpoint);
                         prepared = prepare_native_runtime_artifact(
                             admitted.at("project"), compiled, admitted.at("referencedAssetIds"),
                             runtime_profile, admitted.at("materialEffectiveInputs"), root_text);

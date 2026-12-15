@@ -449,6 +449,69 @@ describe('package export workflow', () => {
     });
   });
 
+  it('does not record identity in another Project after the export session is replaced', async () => {
+    const project = validProject();
+    admitNativeRendererCommandFixture(project);
+    vi.mocked(window.noveltea.exportProjectToPlatform).mockImplementationOnce(async () => {
+      useProjectStore.setState({ projectSessionId: 'replacement-session' });
+      return {
+        ok: true,
+        success: true,
+        cancelled: false,
+        operationId: 'handoff-export',
+        diagnostics: [],
+      };
+    });
+    const result = await runProjectPlatformExportWorkflow(
+      {
+        operationId: 'handoff-export',
+        project,
+        projectRoot: '/project',
+        profileId: 'linux-release',
+        outputDirectory: '/project/dist/linux-release',
+      },
+      defaultPlatformExportProfile('linux'),
+    );
+    expect(result.success).toBe(true);
+    expect(window.noveltea.saveProjectEditorMetadata).not.toHaveBeenCalled();
+    expect(
+      editorProjectStateFromProject(useProjectStore.getState().document)
+        .lastSuccessfulPlatformExportIdentity,
+    ).toBeUndefined();
+  });
+
+  it('preserves successful publication when editor identity metadata synchronization fails', async () => {
+    const project = validProject();
+    admitNativeRendererCommandFixture(project);
+    vi.mocked(window.noveltea.exportProjectToPlatform).mockResolvedValueOnce({
+      ok: true,
+      success: true,
+      cancelled: false,
+      operationId: 'published-export',
+      diagnostics: [],
+    });
+    vi.mocked(window.noveltea.saveProjectEditorMetadata).mockRejectedValueOnce(
+      new Error('Editor metadata write failed'),
+    );
+    const result = await runProjectPlatformExportWorkflow(
+      {
+        operationId: 'published-export',
+        project,
+        projectRoot: '/project',
+        profileId: 'linux-release',
+        outputDirectory: '/project/dist/linux-release',
+      },
+      defaultPlatformExportProfile('linux'),
+    );
+    expect(result.success).toBe(true);
+    expect(result.diagnostics).toContainEqual(
+      expect.objectContaining({
+        code: 'platform-export.identity-history.write-failed',
+        severity: 'warning',
+      }),
+    );
+  });
+
   it.each([
     {
       label: 'failed',

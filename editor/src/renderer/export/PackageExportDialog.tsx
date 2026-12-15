@@ -1062,7 +1062,10 @@ export function PackageExportDialog({
     await runPlayablePlatformExport(allowLocalizationWarnings);
   }
 
-  async function runPlayablePlatformExport(allowLocalizationWarnings = false) {
+  async function runPlayablePlatformExport(
+    allowLocalizationWarnings = false,
+    allowIdentityChange = false,
+  ) {
     if (!selectedPlatformProfile || !template) return;
     const selectedTemplate =
       templates.find(
@@ -1097,6 +1100,7 @@ export function PackageExportDialog({
       sign: signingEnabled,
       allowUntrustedTemplate,
       allowLocalizationWarnings,
+      allowIdentityChange,
       localState: {
         ...toolchains,
         ...(Object.keys(signing).length > 0 ? { signing } : {}),
@@ -2131,7 +2135,8 @@ export function PackageExportDialog({
                       count: localizationWarnings.length,
                     }),
                   );
-                if (acknowledged) void runPlayablePlatformExport(true);
+                if (acknowledged)
+                  void runPlayablePlatformExport(localizationWarnings.length > 0, true);
               }}
             >
               {t('settings:exportUi.continueExport')}

@@ -792,6 +792,42 @@ describe('PackageExportDialog', () => {
     expect(screen.queryByRole('button', { name: 'Download' })).not.toBeInTheDocument();
   });
 
+  it('forwards identity acknowledgement without granting unrequested localization overrides', async () => {
+    useTemplateRegistryStore.setState({
+      templates: [installedLinuxTemplate()],
+      loaded: true,
+      loading: false,
+      error: null,
+    });
+    const project = exportableProject();
+    project.settings.app!.applicationId = 'org.example.changed';
+    project.settings.app!.saveNamespace = 'changed-save';
+    project.editor = {
+      ...project.editor,
+      lastSuccessfulPlatformExportIdentity: {
+        applicationId: 'org.example.previous',
+        saveNamespace: 'previous-save',
+        completedAt: '2026-12-01T00:00:00.000Z',
+      },
+    };
+    renderExport(project, 'platform');
+    const exportButton = screen.getByRole('button', { name: 'Export' });
+    await waitFor(() => expect(exportButton).toBeEnabled());
+    fireEvent.click(exportButton);
+    expect(await screen.findByText('Confirm application identity change')).toBeInTheDocument();
+    expect(window.noveltea.exportProjectToPlatform).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Continue Export' }));
+    await waitFor(() =>
+      expect(window.noveltea.exportProjectToPlatform).toHaveBeenCalledWith(
+        expect.any(String),
+        expect.objectContaining({
+          allowIdentityChange: true,
+          allowLocalizationWarnings: false,
+        }),
+      ),
+    );
+  });
+
   it('populates signing identities from the shared user export configuration', async () => {
     vi.mocked(window.noveltea.loadUserExportConfig).mockResolvedValue({
       toolchains: {},

@@ -398,14 +398,19 @@ generations; the native transaction preserves previous output on a rejected publ
 
 The editor transport is private; standalone CLI commands and package formats are unchanged.
 Platform check-only requests use the native check-only path. The renderer retains only UI
-orchestration, readiness presentation and editor-local successful-export identity bookkeeping.
+orchestration, readiness presentation and synchronization of the live editor's identity display.
+The native publisher records the successful identity in the exported Project's dedicated
+sidecar, including the effective Android application ID; the renderer must not update another
+Project after a session handoff. Identity and localization acknowledgements remain independent.
 
 The saved export service reuses a native artifact only when the compiler identity, exact
 saved-source generation, complete projected runtime profile (including localization, shader
 variants and resource closure), and physical package pins match. The canonical runtime cache
 remains independent of the editor's single retained noncanonical platform generation. A
 read-only check may consume matching evidence but never creates or replaces it. A cache miss
-uses the generation-pinned native compiler and physical preparation; working Play leases are
+uses the generation-pinned native compiler and physical preparation. Spatial template feature
+resolution consumes that same invocation's compiled wire (or a compatible saved artifact),
+rather than invoking an independent compiler. Working Play leases are
 not accepted as saved-export authority. A private cooperative cancellation marker is checked
 at compilation, preparation and publication checkpoints on every host, including Windows.
 
