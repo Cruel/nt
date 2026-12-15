@@ -330,6 +330,8 @@ function VirtualDiagnosticList({
     getScrollElement: scrollElement,
     estimateSize: () => 25,
     overscan: 8,
+    // Electron supports scrollend; avoid a deferred fallback notification after unmount.
+    useScrollendEvent: true,
     scrollMargin,
     initialRect: { width: 900, height: 250 },
   });
@@ -391,6 +393,8 @@ function VirtualDiagnosticCards({
     getScrollElement: () => viewportRef.current,
     estimateSize: () => 128,
     overscan: 5,
+    // Electron supports scrollend; avoid a deferred fallback notification after unmount.
+    useScrollendEvent: true,
     gap: 4,
     initialRect: { width: 320, height: 320 },
   });

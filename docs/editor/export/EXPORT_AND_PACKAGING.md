@@ -408,7 +408,10 @@ saved-source generation, complete projected runtime profile (including localizat
 variants and resource closure), and physical package pins match. The canonical runtime cache
 remains independent of the editor's single retained noncanonical platform generation. A
 read-only check may consume matching evidence but never creates or replaces it. A cache miss
-uses the generation-pinned native compiler and physical preparation. Spatial template feature
+uses the generation-pinned native compiler and physical preparation. Cache publication is best-effort:
+a rejected cache write is reported in native export progress without changing the actual export
+verdict. Cache source proofs recognize equivalent Windows short-name and canonical Project paths
+without accepting linked files or directories below the Project root. Spatial template feature
 resolution consumes that same invocation's compiled wire (or a compatible saved artifact),
 rather than invoking an independent compiler. Working Play leases are
 not accepted as saved-export authority. A private cooperative cancellation marker is checked

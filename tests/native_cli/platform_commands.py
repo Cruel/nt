@@ -1,4 +1,5 @@
 """Exercise C++ platform/template commands through an installed native CLI."""
+from contextlib import ExitStack
 import hashlib
 import json
 import os
@@ -30,7 +31,7 @@ def sha(data):
     return hashlib.sha256(data).hexdigest()
 
 
-with tempfile.TemporaryDirectory(prefix='noveltea-native-platform-') as temporary:
+with tempfile.TemporaryDirectory(prefix='noveltea-native-platform-') as temporary, ExitStack() as cleanup:
     root = Path(temporary)
     installed = root / binary.name
     shutil.copy2(binary, installed)
@@ -54,6 +55,20 @@ with tempfile.TemporaryDirectory(prefix='noveltea-native-platform-') as temporar
         data = json.loads(process.stdout)
         assert data['exitCode'] == code and data['success'] == (code == 0), data
         return data
+
+    # Retire the broker before TemporaryDirectory cleanup even when an
+    # assertion fails. On Windows its clean-writer lease holds open a file.
+    def stop_daemon():
+        already_failed = sys.exc_info()[0] is not None
+        try:
+            if run('daemon', 'status')['daemon']['running']:
+                run('daemon', 'stop')
+        except Exception as error:
+            if not already_failed:
+                raise
+            print(f'Platform certification daemon cleanup failed: {error}', file=sys.stderr)
+
+    cleanup.callback(stop_daemon)
 
     # The native archive writer must preserve declared executable modes,
     # Unicode names and compression policy, independent of host file modes.
@@ -973,15 +988,17 @@ else:
     editor_checked, checks = editor_export(
         *verified_request, '--check', '--force', '--allow-untrusted-template')
     assert editor_checked['success'] and checks == 1, editor_checked
+    publication_progress = []
     editor_published, checks = editor_export(
-        *verified_request, '--force', '--allow-untrusted-template')
+        *verified_request, '--force', '--allow-untrusted-template', progress=publication_progress)
     assert editor_published['success'] and checks >= 2, editor_published
     assert sha((root / 'verified-web.zip').read_bytes()) == initial_archive_sha
     # A bound compiler retains the exact saved profile. An unbound developer
     # binary may export platforms, but must never publish reusable artifacts.
     cache = platform_project / '.noveltea/cache/runtime/current'
     if os.environ.get('NOVELTEA_TEST_COMPILER_IDENTITY'):
-        assert cache.exists(), 'Bound editor export must publish compatible runtime evidence'
+        assert cache.exists(), ('Bound editor export must publish compatible runtime evidence',
+                                publication_progress)
         canonical_pointer = cache.read_bytes()
         matching_package = root / 'matching-runtime.ntpkg'
         editor_package, package_checks = editor_export(
@@ -1006,6 +1023,18 @@ else:
         assert warm_check['success'] and any('Reusing verified saved runtime artifact'
                                               in p['message'] for p in observed), observed
         assert cache.read_bytes() == canonical_pointer
+        # The Windows runner's temporary path can use an 8.3 alias. Reopen
+        # using the resolved long path and prove the same cache is reusable.
+        if os.name == 'nt':
+            resolved_project = platform_project.resolve()
+            resolved_request = tuple(resolved_project if part == platform_project else part
+                                     for part in verified_request)
+            observed = []
+            resolved_check, _ = editor_export(*resolved_request, '--check', '--force',
+                                              '--allow-untrusted-template', progress=observed)
+            assert resolved_check['success'] and any('Reusing verified saved runtime artifact'
+                                                     in p['message'] for p in observed), observed
+            assert cache.read_bytes() == canonical_pointer
         # A different closure cannot consume the canonical profile or replace
         # its generation. Repeating that profile reuses the private slot.
         variant_output = root / 'variant-web'
