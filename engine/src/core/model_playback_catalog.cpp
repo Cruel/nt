@@ -1,7 +1,45 @@
 #include "noveltea/core/model_playback_catalog.hpp"
 #include "noveltea/core/prepared_model_codec.hpp"
+#include "noveltea/vrm/humanoid.hpp"
 
 namespace noveltea::core {
+DiagnosticResult<std::vector<ModelClipDefinition>>
+model_vrma_clip_catalog(const PreparedModel& library, const PreparedModel& target)
+{
+    using Result = DiagnosticResult<std::vector<ModelClipDefinition>>;
+    if (!library.animation_only || !library.vrma || !target.vrm ||
+        !vrm::retarget(library, target, ModelClipPose(library.nodes.size())))
+        return Result::failure({"model.clip_incompatible", "Incompatible VRMA humanoid rig."});
+    std::vector<ModelClipDefinition> definitions;
+    for (const auto& clip : library.vrma->clips) {
+        ModelClipDefinition definition{clip.duration, {}};
+        if (clip.model_clip) {
+            if (*clip.model_clip >= library.clips.size())
+                return Result::failure({"model.invalid_clip", "Invalid prepared VRMA clip."});
+            const auto sections =
+                inspect_model_clip(library.clips[*clip.model_clip], library.nodes.size(), &library);
+            if (!sections)
+                return Result::failure({"model.invalid_clip", "Invalid prepared VRMA clip."});
+            for (const auto& [name, bone] : library.vrma->humanoid.bones) {
+                const auto* mapped = vrm::find_bone(target.vrm->humanoid, name);
+                if (!mapped)
+                    continue;
+                const auto mask = std::to_integer<unsigned>(sections->masks[bone.node]);
+                if (mask & 2u)
+                    definition.channels.insert({mapped->node, ModelProperty::Rotation});
+                if (name == "hips" && (mask & 1u))
+                    definition.channels.insert({mapped->node, ModelProperty::Translation});
+            }
+        }
+        for (const auto& track : clip.expressions)
+            if (target.vrm->expressions.contains(track.expression))
+                definition.expression_channels.insert(track.expression);
+        definition.look_at = clip.look_at.has_value();
+        definitions.push_back(std::move(definition));
+    }
+    return Result::success(std::move(definitions));
+}
+
 DiagnosticResult<ModelPlaybackCatalog>
 model_playback_catalog(const PreparedModel& model, const PreparedModelStaticOccurrence& occurrence,
                        std::span<const std::uint32_t> excluded)

@@ -191,6 +191,13 @@ tracking. Native compilation records these exclusions in the playback catalog, a
 evaluation checks them against the prepared Model. Animation-only prepared assets finalize
 without creating GPU geometry buffers.
 
+External VRMA playback uses the same sparse clip layers as embedded Model playback.
+Compiled catalogs resolve bone channels in the target rig's node space and retain
+expression and look-at channel identities. The Stage candidate pins the admitted
+animation libraries and verifies their resolved catalogs before composing the pose.
+Expression and look-at clip samples follow the layer weights and disposable fades;
+node subtree masks filter only skeletal channels, not the non-node VRMA channels.
+
 ## Agent Rules
 
 Keep backend-neutral text/layout/state separate from bgfx submission and platform windowing details.

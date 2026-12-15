@@ -1,5 +1,6 @@
 #include "noveltea/stage_presentation.hpp"
 #include "noveltea/core/model_ozz_evaluator.hpp"
+#include "noveltea/core/model_playback_catalog.hpp"
 #include "noveltea/core/spatial_region_coverage.hpp"
 #include "noveltea/active_text_layout.hpp"
 #include "stage_realizers.hpp"
@@ -601,6 +602,42 @@ StagePresentationBackend::prepare(std::shared_ptr<const core::StageSnapshot> sna
                         return failure<std::shared_ptr<RealizedStageFrame>>(
                             "model.morph_defaults_invalid", "Invalid Model morph defaults.");
                     inputs->morph_defaults = *defaults;
+                    std::set<core::AssetId> animation_assets;
+                    const auto collect_clip = [&](const core::ModelClipRequest& request) {
+                        if (request.clip_asset)
+                            animation_assets.insert(*request.clip_asset);
+                    };
+                    for (const auto& request : model->initial_clips)
+                        collect_clip(request);
+                    if (model->character)
+                        for (const auto& request : model->character->clips)
+                            collect_clip(request);
+                    if (const auto playback = candidate->snapshot->model_playback.find(node.key);
+                        playback != candidate->snapshot->model_playback.end()) {
+                        for (const auto& [id, entry] : playback->second.entries())
+                            collect_clip(entry.request);
+                        for (const auto& [id, fade] : playback->second.crossfades())
+                            for (const auto& entry : fade.outgoing)
+                                collect_clip(entry.request);
+                    }
+                    for (const auto& id : animation_assets) {
+                        auto library = m_resources.resolve_animation_library(id);
+                        if (!library)
+                            return Result::failure({library.error()});
+                        const auto definitions =
+                            core::model_vrma_clip_catalog(*library.value(), asset.model);
+                        if (!definitions)
+                            return Result::failure({definitions.error()});
+                        if (!model->playback_catalog)
+                            return failure<std::shared_ptr<RealizedStageFrame>>(
+                                "model.clip_incompatible", "Missing external clip catalog.");
+                        const auto expected = model->playback_catalog->external_clips.find(id);
+                        if (expected == model->playback_catalog->external_clips.end() ||
+                            expected->second != definitions.value())
+                            return failure<std::shared_ptr<RealizedStageFrame>>(
+                                "model.clip_incompatible", "Prepared VRMA catalog changed.");
+                        inputs->animation_libraries.emplace(id, std::move(library).value());
+                    }
                     if (model->character) {
                         auto initial = core::initial_character_model_playback(*model);
                         if (!initial)
@@ -637,8 +674,12 @@ StagePresentationBackend::prepare(std::shared_ptr<const core::StageSnapshot> sna
                                 character.playback = old->second.playback;
                                 character.sampled_at = old->second.sampled_at;
                                 core::ModelPlaybackSampleSource source{
-                                    asset.model, old_input->second->evaluator, asset.morph_tracks,
-                                    old_input->second->morph_defaults};
+                                    asset.model,
+                                    old_input->second->evaluator,
+                                    asset.morph_tracks,
+                                    old_input->second->morph_defaults,
+                                    {},
+                                    old_input->second->animation_libraries};
                                 std::optional<core::CharacterModelPresentation> displayed;
                                 const auto capture_displayed = [&]() {
                                     if (!displayed)
@@ -787,8 +828,12 @@ StagePresentationBackend::prepare(std::shared_ptr<const core::StageSnapshot> sna
                                         return failure<std::shared_ptr<RealizedStageFrame>>(
                                             "model.pose_invalid", "Invalid Model audition clock.");
                                     const core::ModelPlaybackSampleSource source{
-                                        asset.model, inputs->evaluator, asset.morph_tracks,
-                                        inputs->morph_defaults};
+                                        asset.model,
+                                        inputs->evaluator,
+                                        asset.morph_tracks,
+                                        inputs->morph_defaults,
+                                        {},
+                                        inputs->animation_libraries};
                                     std::set<core::ModelEntryId> retained;
                                     for (const auto& [_, desired] : preview.base.entries()) {
                                         auto request = desired.request;
@@ -798,8 +843,8 @@ StagePresentationBackend::prepare(std::shared_ptr<const core::StageSnapshot> sna
                                             settings == preview.base.layers().end()
                                                 ? core::ModelLayerSettings{}
                                                 : settings->second;
-                                        const auto existing =
-                                            playback.find_clip(request.clip, request.layer);
+                                        const auto existing = playback.find_clip(
+                                            request.clip, request.layer, request.clip_asset);
                                         const auto existing_entry =
                                             existing ? playback.entries().find(*existing)
                                                      : playback.entries().end();

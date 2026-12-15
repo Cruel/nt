@@ -3127,6 +3127,8 @@ const modelClipDefinitionSchema = strict({
     )
     .max(3072),
   morphChannels: z.array(modelMorphChannelSchema).max(65536).optional(),
+  expressionChannels: z.array(z.string().min(1)).min(1).max(1024).optional(),
+  lookAt: z.literal(true).optional(),
 });
 const modelSmoothMsSchema = modelIndex.optional();
 const modelWorldPointSchema = strict({
@@ -3358,12 +3360,20 @@ const modelWireSchema = strict({
         playbackCatalog.writableNodes.some((node) => node >= playbackCatalog.nodeCount)
       )
         return false;
-      for (const clip of [
-        ...playbackCatalog.clips,
-        ...Object.values(playbackCatalog.externalClips ?? {}).flat(),
-      ]) {
+      const externalDefinitions = Object.values(playbackCatalog.externalClips ?? {}).flat();
+      if (
+        playbackCatalog.clips.some(
+          (clip) =>
+            (!clip.channels.length && !clip.morphChannels?.length) ||
+            clip.expressionChannels !== undefined ||
+            clip.lookAt !== undefined,
+        ) ||
+        externalDefinitions.some((clip) => clip.morphChannels?.length)
+      )
+        return false;
+      for (const clip of [...playbackCatalog.clips, ...externalDefinitions]) {
         if (
-          (!clip.channels.length && !clip.morphChannels?.length) ||
+          new Set(clip.expressionChannels ?? []).size !== (clip.expressionChannels ?? []).length ||
           new Set((clip.morphChannels ?? []).map(channelKey)).size !==
             (clip.morphChannels ?? []).length
         )
@@ -3398,6 +3408,8 @@ const modelWireSchema = strict({
           const channels = [
             ...definition.channels.map((ch) => `trs:${ch.node}:${ch.property}`),
             ...(definition.morphChannels ?? []).map((ch) => `morph:${channelKey(ch)}`),
+            ...(definition.expressionChannels ?? []).map((name) => `expression:${name}`),
+            ...(definition.lookAt ? ['lookAt'] : []),
           ];
           for (const key of channels) {
             if (ownedChannels.has(key)) return false;
@@ -3597,7 +3609,10 @@ const stageNodeWireSchema: z.ZodType<StageNodeWire> = z.lazy(() =>
           return !(node.model?.clips ?? []).some(
             (entry) =>
               entry.clock === 'ambient' &&
-              catalog.clips[entry.clip]?.channels.some((channel) => ancestors.has(channel.node)),
+              (entry.clipAsset
+                ? catalog.externalClips?.[entry.clipAsset.id]?.[entry.clip]
+                : catalog.clips[entry.clip]
+              )?.channels.some((channel) => ancestors.has(channel.node)),
           );
         },
         {

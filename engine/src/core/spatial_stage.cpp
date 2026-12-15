@@ -5,6 +5,7 @@
 #include "spatial_region_coverage_internal.hpp"
 #include "noveltea/core/feature_contract_graph.hpp"
 #include "noveltea/core/stage_motion.hpp"
+#include "noveltea/vrm/humanoid.hpp"
 
 #include <algorithm>
 #include <atomic>
@@ -1666,10 +1667,15 @@ Result<void, Diagnostics> validate_stage_node(const StageNode& node,
                     }))
                     return fail<void>("model.selection_invalid",
                                       "Invalid Model playback catalog dimensions.");
-                const auto valid_clip = [&](const ModelClipDefinition& clip) {
+                const auto valid_clip = [&](const ModelClipDefinition& clip, bool external) {
                     if (!std::isfinite(clip.duration) || clip.duration <= 0.0 ||
                         clip.duration > std::numeric_limits<float>::max() ||
-                        (clip.channels.empty() && clip.morph_channels.empty()) ||
+                        (!external &&
+                         (clip.empty() || !clip.expression_channels.empty() || clip.look_at)) ||
+                        (external && !clip.morph_channels.empty()) ||
+                        clip.expression_channels.size() > model_limits::asset_nodes ||
+                        std::ranges::any_of(clip.expression_channels,
+                                            [](const auto& name) { return name.empty(); }) ||
                         clip.channels.size() > catalog.writable.size() * 3u ||
                         clip.morph_channels.size() >
                             model_limits::asset_nodes * model_limits::morph_targets)
@@ -1684,12 +1690,14 @@ Result<void, Diagnostics> validate_stage_node(const StageNode& node,
                             return false;
                     return true;
                 };
-                if (!std::ranges::all_of(catalog.clips, valid_clip))
+                if (!std::ranges::all_of(catalog.clips,
+                                         [&](const auto& clip) { return valid_clip(clip, false); }))
                     return fail<void>("model.selection_invalid",
                                       "Invalid Model playback catalog clip definition.");
                 for (const auto& [asset, clips] : catalog.external_clips) {
                     if (clips.empty() || clips.size() > model_limits::clips ||
-                        !std::ranges::all_of(clips, valid_clip))
+                        !std::ranges::all_of(
+                            clips, [&](const auto& clip) { return valid_clip(clip, true); }))
                         return fail<void>("model.selection_invalid",
                                           "Invalid external Model Clip catalog definition.");
                 }
@@ -3658,9 +3666,8 @@ evaluate_world_output(const MountedStage& stage, const StageOutputSnapshot& outp
                     const auto& source = *input->second;
                     prepared_model = source.model.get();
                     if (model->playback_catalog &&
-                        !std::ranges::includes(
-                            model->playback_catalog->blocked_tracking_nodes,
-                            model_spring_tracking_nodes(*prepared_model)))
+                        !std::ranges::includes(model->playback_catalog->blocked_tracking_nodes,
+                                               model_spring_tracking_nodes(*prepared_model)))
                         return fail<WorldStageOutputFrame>(
                             "model.tracked_region_target",
                             "Compiled Model tracking exclusions omit prepared spring bones.");
@@ -3751,6 +3758,8 @@ evaluate_world_output(const MountedStage& stage, const StageOutputSnapshot& outp
                         }
                     }
                     if (!disposable.empty() || source.visual_clips || source.visual_clip_morphs ||
+                        !source.humanoid.expressions.empty() || source.visual_humanoid ||
+                        !model->expression_weights.empty() || !source.expression_weights.empty() ||
                         disposable_morphs || !source.automatic_nodes.empty() ||
                         !source.blink_morphs.empty() || !source.automatic_morphs.empty()) {
                         auto evaluated = evaluate_sampled_model_pose(
@@ -4022,19 +4031,24 @@ bool sample_model_playback_inputs(ModelPoseInputs& inputs, const ModelPlayback& 
 {
     if (!inputs.model)
         return false;
-    auto clips = playback.sample_clips(*inputs.model, inputs.evaluator);
+    auto clips =
+        playback.sample_clips(*inputs.model, inputs.evaluator, false, inputs.animation_libraries);
     const auto tracks = inputs.morph_tracks
                             ? std::span<const std::vector<ModelMorphTrack>>(*inputs.morph_tracks)
                             : std::span<const std::vector<ModelMorphTrack>>{};
     auto morphs = playback.sample_morphs(*inputs.model, tracks, inputs.morph_defaults);
-    if (!clips || !morphs)
+    auto humanoid = playback.sample_humanoid(*inputs.model, inputs.animation_libraries);
+    if (!clips || !morphs || !humanoid)
         return false;
     std::optional<ModelClipPose> visual_clips;
     std::optional<ModelMorphPose> visual_morphs;
+    std::optional<ModelHumanoidChannels> visual_humanoid;
     if (visual && !playback.crossfades().empty()) {
-        visual_clips = playback.sample_clips(*inputs.model, inputs.evaluator, true);
+        visual_clips = playback.sample_clips(*inputs.model, inputs.evaluator, true,
+                                             inputs.animation_libraries);
         visual_morphs = playback.sample_morphs(*inputs.model, tracks, inputs.morph_defaults, true);
-        if (!visual_clips || !visual_morphs)
+        visual_humanoid = playback.sample_humanoid(*inputs.model, inputs.animation_libraries, true);
+        if (!visual_clips || !visual_morphs || !visual_humanoid)
             return false;
     }
     inputs.clips = std::move(*clips);
@@ -4044,6 +4058,9 @@ bool sample_model_playback_inputs(ModelPoseInputs& inputs, const ModelPlayback& 
     inputs.desired = playback.overrides();
     inputs.node_visibility = playback.node_visibility();
     inputs.morph_weights = playback.morph_weights();
+    inputs.humanoid = std::move(*humanoid);
+    inputs.visual_humanoid = std::move(visual_humanoid);
+    inputs.expression_weights = playback.expression_weights();
     return true;
 }
 
@@ -4071,8 +4088,12 @@ bool sample_character_model_playback_inputs(ModelPoseInputs& inputs,
     const auto tracks = inputs.morph_tracks
                             ? std::span<const std::vector<ModelMorphTrack>>(*inputs.morph_tracks)
                             : std::span<const std::vector<ModelMorphTrack>>{};
-    const ModelPlaybackSampleSource source{*inputs.model, inputs.evaluator, tracks,
-                                           inputs.morph_defaults};
+    const ModelPlaybackSampleSource source{*inputs.model,
+                                           inputs.evaluator,
+                                           tracks,
+                                           inputs.morph_defaults,
+                                           {},
+                                           inputs.animation_libraries};
     const std::array<ModelPoseCompositionStep, 7> steps{
         ModelPoseLayerStep{1}, character.pose,       ModelPoseLayerStep{2}, character.expression,
         ModelPoseLayerStep{3}, character.appearance, ModelPoseLayerStep{4}};
@@ -4099,7 +4120,7 @@ DiagnosticResult<std::shared_ptr<const ModelPoseInputs>> sample_model_pose_input
     std::shared_ptr<const std::vector<std::optional<PreparedModelBounds>>> bounds,
     const ModelClipEvaluator& evaluator,
     std::shared_ptr<const std::vector<std::vector<ModelMorphTrack>>> morph_tracks,
-    ModelMorphPose morph_defaults)
+    ModelMorphPose morph_defaults, ModelAnimationLibraries libraries)
 {
     using R = DiagnosticResult<std::shared_ptr<const ModelPoseInputs>>;
     if (!model || !bounds)
@@ -4107,6 +4128,7 @@ DiagnosticResult<std::shared_ptr<const ModelPoseInputs>> sample_model_pose_input
     ModelPoseInputs inputs{std::move(model), std::move(bounds), {}, {}, evaluator};
     inputs.morph_tracks = std::move(morph_tracks);
     inputs.morph_defaults = std::move(morph_defaults);
+    inputs.animation_libraries = std::move(libraries);
     const auto attachment = std::ranges::find_if(node.attachments, [](const auto& value) {
         const auto* model = std::get_if<Model>(&value);
         return model && model->character.has_value();
@@ -4209,6 +4231,18 @@ evaluate_sampled_model_morphs(const Model& model, StageOccurrenceId occurrence,
         }
         if (!apply_channels(input.automatic_morphs))
             return R::failure({"model.pose_invalid", "Invalid automatic Model morph pose."});
+        if (input.model && input.model->vrm) {
+            auto desired =
+                (input.visual_humanoid ? *input.visual_humanoid : input.humanoid).expressions;
+            for (const auto& [name, weight] : model.expression_weights)
+                desired.insert_or_assign(name, static_cast<float>(weight));
+            for (const auto& [name, weight] : input.expression_weights)
+                desired.insert_or_assign(name, static_cast<float>(weight));
+            const auto expressions = vrm::evaluate_expressions(*input.model->vrm, desired);
+            for (const auto& [channel, delta] : expressions.morphs)
+                if (const auto current = pose.find(channel); current != pose.end())
+                    current->second = std::clamp(current->second + delta, -4.f, 4.f);
+        }
     }
     return R::success(std::move(pose));
 }

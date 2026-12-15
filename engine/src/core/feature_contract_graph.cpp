@@ -1361,6 +1361,21 @@ FeatureContractGraph::mounted_readiness(const StageSnapshot& snapshot) const
         for (const auto& node : stage.nodes) {
             collect_node(effective, node, node.authored_transform, m_animation_mask_images,
                          m_text_icon_assets);
+            if (const auto playback = snapshot.model_playback.find(node.key);
+                playback != snapshot.model_playback.end()) {
+                const auto collect_clip = [&](const ModelClipEntry& entry) {
+                    if (entry.request.clip_asset) {
+                        effective.edges.insert(*entry.request.clip_asset);
+                        effective.requires_model_vrm = true;
+                        effective.requires_model_ozz |= !entry.definition.channels.empty();
+                    }
+                };
+                for (const auto& [id, entry] : playback->second.entries())
+                    collect_clip(entry);
+                for (const auto& [id, fade] : playback->second.crossfades())
+                    for (const auto& entry : fade.outgoing)
+                        collect_clip(entry);
+            }
             if (const auto desired = snapshot.desired_motion.find(node.key);
                 desired != snapshot.desired_motion.end()) {
                 if (const auto* binding = std::get_if<BoundStageNodeMotion>(&desired->second);

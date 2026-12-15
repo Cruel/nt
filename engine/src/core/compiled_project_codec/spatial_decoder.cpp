@@ -604,7 +604,8 @@ std::optional<Model> decode_model(Decoder& decoder, const Json& value, const std
                     }
                 }
                 const auto decode_clips = [&](const Json& items, const std::string& clp,
-                                              std::vector<ModelClipDefinition>& definitions) {
+                                              std::vector<ModelClipDefinition>& definitions,
+                                              bool external = false) {
                     if (!items.is_array() || items.size() > model_limits::clips) {
                         decoder.error(k_code_type, "Invalid Model Clip definitions list.", clp);
                         return;
@@ -612,7 +613,9 @@ std::optional<Model> decode_model(Decoder& decoder, const Json& value, const std
                     for (std::size_t i = 0; i < items.size(); ++i) {
                         const auto& item = items[i];
                         const auto ep = pointer_index(clp, i);
-                        if (!decoder.object(item, ep, {"duration", "channels", "morphChannels"}))
+                        if (!decoder.object(item, ep,
+                                            {"duration", "channels", "morphChannels",
+                                             "expressionChannels", "lookAt"}))
                             continue;
                         const auto* dur_v = decoder.member(item, "duration", ep);
                         const auto* ch_v = decoder.member(item, "channels", ep);
@@ -627,11 +630,34 @@ std::optional<Model> decode_model(Decoder& decoder, const Json& value, const std
                         if (const auto* channels = field(item, "morphChannels"))
                             def.morph_channels =
                                 morph_channels(*channels, pointer_child(ep, "morphChannels"));
+                        if (const auto* expressions = field(item, "expressionChannels")) {
+                            const auto xp = pointer_child(ep, "expressionChannels");
+                            if (!external || !expressions->is_array() || expressions->empty() ||
+                                expressions->size() > model_limits::asset_nodes)
+                                decoder.error(k_code_type, "Invalid VRMA expression channels.", xp);
+                            else
+                                for (std::size_t j = 0; j < expressions->size(); ++j) {
+                                    const auto name =
+                                        decoder.string((*expressions)[j], pointer_index(xp, j));
+                                    if (!name || name->empty() ||
+                                        !def.expression_channels.insert(*name).second)
+                                        decoder.error(k_code_type, "Invalid VRMA expression name.",
+                                                      pointer_index(xp, j));
+                                }
+                        }
+                        if (const auto* look = field(item, "lookAt")) {
+                            const auto lp = pointer_child(ep, "lookAt");
+                            const auto enabled = decoder.boolean(*look, lp);
+                            if (!external || !enabled || !*enabled)
+                                decoder.error(k_code_type, "Invalid VRMA look-at channel.", lp);
+                            else
+                                def.look_at = true;
+                        }
                         // Like TRS channels, clip definitions are asset-wide.
                         // Playback rejects targets outside the selected subtrees.
                         const auto chp = pointer_child(ep, "channels");
                         if (!ch_v || !ch_v->is_array() ||
-                            (ch_v->empty() && def.morph_channels.empty()) ||
+                            (!external && ch_v->empty() && def.morph_channels.empty()) ||
                             ch_v->size() > static_cast<std::size_t>(*node_count) * 3u)
                             decoder.error(k_code_type, "Invalid Model Clip channels list.", chp);
                         else {
@@ -679,7 +705,7 @@ std::optional<Model> decode_model(Decoder& decoder, const Json& value, const std
                             const auto ep = pointer_child(xp, key);
                             const auto id = decoder.id<AssetId>(Json(key), ep);
                             if (id)
-                                decode_clips(items, ep, catalog.external_clips[*id]);
+                                decode_clips(items, ep, catalog.external_clips[*id], true);
                         }
                 }
                 result.playback_catalog = std::move(catalog);

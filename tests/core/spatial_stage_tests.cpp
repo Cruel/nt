@@ -3166,7 +3166,8 @@ TEST_CASE("Raw Model humanoid Save V1 round-trips external clip identity and spa
           "asset":{"kind":"asset","id":"prop"},"scene":0,"ozzClipCount":0,
           "structureHash":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
           "playbackCatalog":{"nodeCount":3,"writableNodes":[0,1,2],"nodeParents":[null,0,1],"clips":[],
-            "externalClips":{"motion":[{"duration":2,"channels":[{"node":0,"property":"rotation"}]}]}},
+            "externalClips":{"motion":[{"duration":2,"channels":[{"node":0,"property":"rotation"}],
+              "expressionChannels":["happy"],"lookAt":true}]}},
           "clips":[{"clip":0,"clipAsset":{"kind":"asset","id":"motion"}}],
           "expressionWeights":{"happy":0.5},"gaze":{"kind":"activeCamera","smoothMs":50},
           "ik":[{"binding":{"start":0,"mid":1,"end":2},"target":{"kind":"worldPoint","position":[1,2,3]}}]
@@ -3207,6 +3208,8 @@ TEST_CASE("Raw Model humanoid Save V1 round-trips external clip identity and spa
     REQUIRE(encoded);
     const auto& wire = encoded.value()["presentation"]["stageNodes"][0]["modelPlayback"];
     CHECK(wire["entries"][0]["clipAsset"] == "motion");
+    CHECK(wire["entries"][0]["expressionChannels"] == nlohmann::json::array({"happy"}));
+    CHECK(wire["entries"][0]["lookAt"] == true);
     CHECK(wire["gaze"]["kind"] == "anchor");
     CHECK_FALSE(wire["gaze"].contains("smoothMs"));
     CHECK_FALSE(wire["ik"][0].contains("smoothMs"));

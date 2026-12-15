@@ -1,5 +1,6 @@
 #include "native_authoring_shared.hpp"
 #include <noveltea/core/model_playback.hpp>
+#include <noveltea/core/model_playback_catalog.hpp>
 #include <noveltea/core/prepared_model_codec.hpp>
 #if NOVELTEA_ENABLE_OZZ_ANIMATION
 #include "model_ozz_conversion.hpp"
@@ -2074,7 +2075,8 @@ pinned_model_attachment_lowerer(const Json& project, const std::filesystem::path
         std::map<std::uint32_t, Json> materials = {};
     };
     return [&project, root, &revisions, preview_scene,
-            cache = std::map<std::string, PreparedAsset>{}](
+            cache = std::map<std::string, PreparedAsset>{},
+            animation_cache = std::map<std::string, ModelPreparation>{}](
                const Json& authored, const std::string& path) mutable -> Json {
         const auto fail = [&](std::string code, std::string message) -> void {
             throw NativeCompileDiagnostic(path, std::move(code), std::move(message));
@@ -2403,8 +2405,7 @@ pinned_model_attachment_lowerer(const Json& project, const std::filesystem::path
                         if (subtree_nodes.contains(child))
                             parents[child] = node;
                 result["playbackCatalog"]["nodeParents"] = std::move(parents);
-                catalog.blocked_tracking_nodes =
-                    model_spring_tracking_nodes(record.prepared.model);
+                catalog.blocked_tracking_nodes = model_spring_tracking_nodes(record.prepared.model);
                 if (!catalog.blocked_tracking_nodes.empty())
                     result["playbackCatalog"]["blockedTrackingNodes"] =
                         catalog.blocked_tracking_nodes;
@@ -2560,21 +2561,73 @@ pinned_model_attachment_lowerer(const Json& project, const std::filesystem::path
                     ModelPlayback probe;
                     Json lowered_clips = Json::array();
                     for (const auto& raw_clip : array(authored, "clips")) {
-                        // #823 owns VRMA preparation/retargeting into the
-                        // occurrence-specific external clip catalog. Never
-                        // reinterpret its selector as an embedded clip.
-                        if (raw_clip.contains("clipAsset"))
-                            fail("model.clip_unavailable",
-                                 "External Model Clip realization is unavailable.");
                         const auto selector = raw_clip.at("clip").get<std::string>();
-                        const auto resolved_clip =
-                            resolve_model_name(record.prepared.binding_source, record.bindings,
-                                               ModelBindingKind::Clip, occurrence.scene, selector);
-                        if (!resolved_clip) {
-                            const auto diag = model_binding_diagnostic(resolved_clip.error());
-                            fail(diag.code, diag.message);
+                        ModelClipRequest req{0};
+                        if (raw_clip.contains("clipAsset")) {
+                            const auto ref = reference(raw_clip.at("clipAsset"), "asset");
+                            const auto external_id = ref.at("id").get<std::string>();
+                            const auto asset_id = AssetId::create(external_id);
+                            if (!asset_id || !assets.contains(external_id) ||
+                                assets.at(external_id).at("data").at("kind") != "model")
+                                fail("model.clip_unavailable", "Unknown VRMA Model Asset.");
+                            req.clip_asset = asset_id.value();
+                            auto found_library = animation_cache.find(external_id);
+                            if (found_library == animation_cache.end())
+                                found_library =
+                                    animation_cache
+                                        .emplace(external_id, prepare_pinned_model_asset(
+                                                                  assets.at(external_id).at("data"),
+                                                                  root, revisions, path))
+                                        .first;
+                            const auto& library = found_library->second.model;
+                            if (!catalog.external_clips.contains(*req.clip_asset)) {
+                                auto definitions =
+                                    model_vrma_clip_catalog(library, record.prepared.model);
+                                if (!definitions)
+                                    fail(definitions.error().code, definitions.error().message);
+                                Json wire = Json::array();
+                                for (const auto& definition : definitions.value()) {
+                                    Json channels = Json::array();
+                                    for (const auto channel : definition.channels)
+                                        channels.push_back(
+                                            {{"node", channel.node},
+                                             {"property",
+                                              channel.property == ModelProperty::Rotation
+                                                  ? "rotation"
+                                                  : "translation"}});
+                                    Json item{{"duration", definition.duration},
+                                              {"channels", std::move(channels)}};
+                                    if (!definition.expression_channels.empty())
+                                        item["expressionChannels"] = definition.expression_channels;
+                                    if (definition.look_at)
+                                        item["lookAt"] = true;
+                                    wire.push_back(std::move(item));
+                                }
+                                result["playbackCatalog"]["externalClips"][external_id] =
+                                    std::move(wire);
+                                catalog.external_clips.emplace(*req.clip_asset,
+                                                               std::move(definitions).value());
+                            }
+                            std::optional<std::uint32_t> index;
+                            for (std::uint32_t i = 0; i < library.vrma->clips.size(); ++i)
+                                if (library.vrma->clips[i].name == selector) {
+                                    if (index)
+                                        fail("model.clip_unavailable", "Ambiguous VRMA clip name.");
+                                    index = i;
+                                }
+                            if (!index)
+                                fail("model.clip_unavailable", "Unknown VRMA clip: " + selector);
+                            req.clip = *index;
+                        } else {
+                            const auto resolved_clip = resolve_model_name(
+                                record.prepared.binding_source, record.bindings,
+                                ModelBindingKind::Clip, occurrence.scene, selector);
+                            if (!resolved_clip) {
+                                const auto diag = model_binding_diagnostic(resolved_clip.error());
+                                fail(diag.code, diag.message);
+                            }
+                            req.clip = resolved_clip.value().index;
                         }
-                        ModelClipRequest req{resolved_clip.value().index};
                         const auto loop_str = raw_clip.value("loopMode", std::string("once"));
                         req.loop = loop_str == "loop"        ? MotionTrackLoop::Loop
                                    : loop_str == "ping-pong" ? MotionTrackLoop::PingPong
@@ -2609,6 +2662,8 @@ pinned_model_attachment_lowerer(const Json& project, const std::filesystem::path
                         if (!played)
                             fail(played.error().code, played.error().message);
                         Json item{{"clip", req.clip}};
+                        if (req.clip_asset)
+                            item["clipAsset"] = {{"kind", "asset"}, {"id", req.clip_asset->text()}};
                         if (loop_str != "once")
                             item["loopMode"] = loop_str;
                         if (clock_str != "gameplay")

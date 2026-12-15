@@ -1048,6 +1048,10 @@ struct ModelPoseInputs {
     std::map<std::uint32_t, TransformOverride> automatic_nodes = {};
     ModelMorphPose blink_morphs = {};
     ModelMorphPose automatic_morphs = {};
+    ModelAnimationLibraries animation_libraries = {};
+    ModelHumanoidChannels humanoid = {};
+    std::optional<ModelHumanoidChannels> visual_humanoid = std::nullopt;
+    std::map<std::string, double> expression_weights = {};
 };
 using ModelPoseInputMap = std::map<StageOccurrenceId, std::shared_ptr<const ModelPoseInputs>>;
 
@@ -1070,7 +1074,7 @@ sample_character_model_playback_inputs(ModelPoseInputs& inputs,
     std::shared_ptr<const std::vector<std::optional<PreparedModelBounds>>> bounds,
     const ModelClipEvaluator& evaluator,
     std::shared_ptr<const std::vector<std::vector<ModelMorphTrack>>> morph_tracks = {},
-    ModelMorphPose morph_defaults = {});
+    ModelMorphPose morph_defaults = {}, ModelAnimationLibraries libraries = {});
 
 struct StageEvaluationSamples {
     std::map<StageOccurrenceId, std::shared_ptr<const std::vector<WorldModelPrimitive>>> models =
