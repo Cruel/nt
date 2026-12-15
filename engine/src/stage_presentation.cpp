@@ -1437,6 +1437,17 @@ StagePresentationBackend::prepare(std::shared_ptr<const core::StageSnapshot> sna
             auto& batch = std::get<WorldMeshBatch>(realized.world->pass.content);
             batch.shadow_stage = output.stage;
             batch.shadow_revision = revision;
+            if (previous) {
+                const auto retained =
+                    std::ranges::find_if(previous->outputs, [&](const auto& prior) {
+                        return prior.world && prior.world->definition.stage == output.stage;
+                    });
+                if (retained != previous->outputs.end()) {
+                    const auto& old_batch = std::get<WorldMeshBatch>(retained->world->pass.content);
+                    batch.mtoon_elapsed_seconds = old_batch.mtoon_elapsed_seconds;
+                    batch.mtoon_clock_epoch = old_batch.mtoon_clock_epoch;
+                }
+            }
         } else {
             auto prepared =
                 prepare_canvas(realized, *stage, output,
@@ -1963,6 +1974,12 @@ bool StagePresentationBackend::set_focused_preview_sample_time(std::optional<std
     reset_reactive();
     reset_speech();
     m_fixed_sample = false;
+    for (auto& output : frame.outputs)
+        if (output.world) {
+            auto& batch = std::get<WorldMeshBatch>(output.world->pass.content);
+            batch.mtoon_elapsed_seconds = 0;
+            batch.mtoon_clock_epoch.reset();
+        }
     const auto epoch = time_ms ? std::optional{std::chrono::microseconds{0}} : std::nullopt;
     for (auto& [_, sprite] : frame.sprites) {
         sprite.started_at = sprite.material_started_at = sprite.material_unscaled_started_at =
@@ -2133,7 +2150,8 @@ StagePresentationBackend::resize(Size viewport, bool raster_changed, const Admis
 bool StagePresentationBackend::restore_revision(
     core::PresentationSnapshotRevision revision) noexcept
 {
-    if (!m_frames.contains(revision))
+    const auto restored = m_frames.find(revision);
+    if (restored == m_frames.end())
         return false;
     reset_reactive();
     reset_speech();
@@ -2144,6 +2162,12 @@ bool StagePresentationBackend::restore_revision(
         m_input_sample_resources.reset();
     }
     m_revision = revision;
+    for (auto& output : restored->second->outputs)
+        if (output.world) {
+            auto& batch = std::get<WorldMeshBatch>(output.world->pass.content);
+            batch.mtoon_elapsed_seconds = 0;
+            batch.mtoon_clock_epoch.reset();
+        }
     return true;
 }
 
@@ -2309,8 +2333,20 @@ void StagePresentationBackend::realize(const core::RuntimeClockUpdate& live_cloc
             if (!highlight.unscaled_start)
                 highlight.unscaled_start = clock.unscaled_presentation_time;
         }
-        for (auto& output : frame->outputs)
+        for (auto& output : frame->outputs) {
             sample_canvas_groups(output, clock);
+            if (output.world && !m_fixed_sample &&
+                (!m_focused_replacement || m_focused_model_live || m_character_audition_live)) {
+                auto& batch = std::get<WorldMeshBatch>(output.world->pass.content);
+                if (!batch.mtoon_clock_epoch ||
+                    clock.unscaled_presentation_time < *batch.mtoon_clock_epoch)
+                    batch.mtoon_clock_epoch = clock.unscaled_presentation_time;
+                batch.mtoon_elapsed_seconds =
+                    std::chrono::duration<float>(
+                        elapsed_since(clock.unscaled_presentation_time, batch.mtoon_clock_epoch))
+                        .count();
+            }
+        }
         bool changed = advance_character_speech(
             frame->sprites, clock, nullptr, m_focused_replacement || m_fixed_sample, live_sprites);
         changed |=

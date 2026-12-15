@@ -11,7 +11,7 @@ import {
 } from '../../shared/project-schema/authoring-material-presets';
 
 describe('Material contract registry projection', () => {
-  it('defines the seven current roles and twenty-three stable V1 preset identities', () => {
+  it('defines the seven current roles and twenty-four stable V1 preset identities', () => {
     expect(materialContractRoleIds).toEqual([
       'engine-2d',
       'active-text',
@@ -45,6 +45,7 @@ describe('Material contract registry projection', () => {
       'engine-3d-unlit',
       'engine-3d-pbr',
       'engine-3d-toon',
+      'engine-3d-mtoon',
     ]);
     expect(materialPresetIdValues).toEqual(materialContractPresetIds);
 
@@ -99,6 +100,12 @@ describe('Material contract registry projection', () => {
       ['s_normal', 2],
       ['s_occlusion', 3],
       ['s_emissive', 4],
+      ['s_mtoonShade', 5],
+      ['s_mtoonShadingShift', 6],
+      ['s_mtoonMatcap', 7],
+      ['s_mtoonRim', 8],
+      ['s_mtoonOutlineWidth', 9],
+      ['s_mtoonUvMask', 10],
       ['s_shadowMap0', 12],
       ['s_shadowMap1', 13],
       ['s_shadowMap2', 14],

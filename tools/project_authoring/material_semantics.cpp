@@ -565,11 +565,22 @@ ValidationResult validate_material_shader_compiler_result(std::string_view resul
             add(result, path, "material.shader.sampler-stage",
                 "Reflected sampler does not declare its compiled stage.");
     }
+    const auto* outline_preset =
+        text(&material, "preset") == "engine-3d-mtoon" ? preset_for("engine-3d-mtoon") : nullptr;
+    const auto used_by_outline = [&](std::string_view field, const std::string& name) {
+        if (!outline_preset)
+            return false;
+        if (field == "parameters")
+            return outline_preset->at("defaultParameters").contains(name);
+        const auto& samplers = outline_preset->at("capabilities").at("samplers");
+        return samplers.contains(name) && samplers.at(name) != "disabled";
+    };
     for (const auto* key : {"authoredParameters", "authoredTextures"}) {
         const auto field =
             std::string_view(key) == "authoredParameters" ? "parameters" : "textures";
         for (const auto& entry : material.at(key).object_range())
-            if (!reflected.contains(std::string(entry.key())))
+            if (!reflected.contains(std::string(entry.key())) &&
+                !used_by_outline(field, std::string(entry.key())))
                 add(result, prefix + "/" + field + "/" + escape(entry.key()),
                     "material.shader.orphan", "Authored override has no reflected Shader input.",
                     "warning");

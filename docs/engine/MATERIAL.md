@@ -73,6 +73,15 @@ remain with the existing editor source-file service until final migration cutove
 
 Built-in Material Presets are stable engine contracts. Current preset IDs include `engine-2d`, `active-text`, `rmlui-decorator`, `postprocess-tint`, `hotspot-overlay-alpha`, and `hotspot-overlay-custom`.
 
+The `engine-3d-mtoon` preset is also available to ordinary World Meshes and Model slot
+Material applications. Imported VRM MToon slots automatically use its built-in shading
+unless the slot selects another Material. Author parameters and defaults are defined by
+the generated Material contract registry; in particular `u_mtoonPipeline` packs
+transparent-with-Z-write, render queue offset, outline mode (0 none, 1 world, 2 screen),
+and outline width. These controls are evaluated from the effective occurrence parameter
+sample, not persisted as new Material fields. Reachable MToon Materials require the
+`model-3d-vrm` compiled feature.
+
 A preset defines:
 
 - rendering role;

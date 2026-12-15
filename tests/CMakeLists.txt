@@ -740,7 +740,8 @@ add_executable(noveltea_render_backend_tests
 )
 target_include_directories(noveltea_render_backend_tests PRIVATE "${CMAKE_SOURCE_DIR}/engine/src")
 target_compile_definitions(noveltea_render_backend_tests PRIVATE
-    NOVELTEA_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
+    NOVELTEA_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
+    NOVELTEA_ENABLE_MODEL_VRM=$<BOOL:${NOVELTEA_ENABLE_MODEL_VRM}>)
 target_link_libraries(noveltea_render_backend_tests PRIVATE
     noveltea_engine
     bgfx::bgfx

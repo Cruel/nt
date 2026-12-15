@@ -323,6 +323,15 @@ void rebuild_world(RealizedStageOutput& output, const Sprites& sprites, const St
             command.model->node = part->node;
             command.model->skin = part->skin;
             command.model->skin_matrices = part->skin_matrices;
+            command.model->material_expression = part->material_expression;
+            if (part->material_expression) {
+                if (part->material_expression->uv_transform)
+                    command.model->uv_transform = *part->material_expression->uv_transform;
+                if (const auto& base =
+                        part->material_expression
+                            ->colors[static_cast<std::size_t>(core::ModelExpressionColor::Color)])
+                    command.color = {(*base)[0], (*base)[1], (*base)[2], (*base)[3]};
+            }
             const auto& primitive = asset.model.meshes[part->mesh].primitives[part->primitive];
             if (!primitive.morph_deltas.empty()) {
                 auto pin =
@@ -363,6 +372,18 @@ void rebuild_world(RealizedStageOutput& output, const Sprites& sprites, const St
                     }
                 }
                 command.model->pbr = std::move(pbr);
+            }
+            if (material.mtoon) {
+                ModelMToonDraw mtoon{*material.mtoon};
+                if (index) {
+                    for (std::size_t i = 0; i < core::model_mtoon_texture_channels.size(); ++i) {
+                        const auto texture =
+                            resource.textures.find({*index, core::model_mtoon_texture_channels[i]});
+                        if (texture != resource.textures.end())
+                            mtoon.textures[i] = Texture{texture->second.asset().handle};
+                    }
+                }
+                command.model->mtoon = std::move(mtoon);
             }
             if (custom != resource.materials.end()) {
                 auto& binding = command.material_binding.emplace();

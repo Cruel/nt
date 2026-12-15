@@ -159,7 +159,9 @@ struct TextureAssetRequest {
                                                                   MaterialTextureSampler sampler)
 {
     TextureAssetRequest request{.path = std::string(source), .sampler = sampler};
-    if (role == ShaderRole::Engine3D && (name == "s_baseColor" || name == "s_emissive")) {
+    if (role == ShaderRole::Engine3D &&
+        (name == "s_baseColor" || name == "s_emissive" || name == "s_mtoonShade" ||
+         name == "s_mtoonMatcap" || name == "s_mtoonRim")) {
         const bool repeat = sampler == MaterialTextureSampler::RepeatLinear ||
                             sampler == MaterialTextureSampler::RepeatNearest;
         const bool nearest = sampler == MaterialTextureSampler::ClampNearest ||

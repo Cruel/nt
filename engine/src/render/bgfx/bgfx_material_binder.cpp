@@ -211,6 +211,8 @@ Engine3DMaterialInputs pack_world_material_inputs(const WorldMeshBatch& batch,
 {
     Engine3DMaterialInputs result;
     result.world_transform = command.world;
+    result.mtoon_view = batch.camera.view;
+    result.mtoon_elapsed_seconds = batch.mtoon_elapsed_seconds;
     if (command.model) {
         result.skin_params = command.model->skin_params;
         result.skin_texture = {command.model->skin_texture.handle};
@@ -254,6 +256,73 @@ Engine3DMaterialInputs pack_world_material_inputs(const WorldMeshBatch& batch,
         }
     }
     return result;
+}
+
+WorldMaterialPipeline world_material_pipeline(const ShaderMaterialProject* project,
+                                              const WorldMeshCommand& command)
+{
+    WorldMaterialPipeline result;
+    result.alpha_mode = command.model         ? command.model->alpha_mode
+                        : command.transparent ? core::ModelAlphaMode::Blend
+                                              : core::ModelAlphaMode::Opaque;
+    std::array<float, 4> pipeline{};
+    if (command.material_binding) {
+        const auto& binding = *command.material_binding;
+        const auto* material = project ? find_material(*project, binding.material) : nullptr;
+        const auto* shader = material ? find_shader(*project, material->shader) : nullptr;
+        if (material && !command.model && material->role == ShaderRole::Engine3D)
+            result.alpha_mode = static_cast<core::ModelAlphaMode>(material->alpha_mode);
+        if (shader && shader->interface_contract == "noveltea.material-preset:engine-3d-mtoon:1") {
+            result.mtoon = true;
+            const auto* assignment = find_uniform_assignment(*material, "u_mtoonPipeline");
+            const auto override =
+                std::ranges::find(binding.material_uniform_overrides, "u_mtoonPipeline",
+                                  &MaterialUniformOverride::name);
+            const auto uniform = std::ranges::find(shader->uniforms, "u_mtoonPipeline",
+                                                   &ShaderUniformDeclaration::name);
+            if (override != binding.material_uniform_overrides.end())
+                pipeline = pack_material_uniform(override->value).value;
+            else if (assignment)
+                pipeline = pack_material_uniform(assignment->value).value;
+            else if (uniform != shader->uniforms.end())
+                pipeline = pack_material_uniform(uniform->default_value).value;
+        }
+    } else if (command.model && command.model->mtoon) {
+        result.mtoon = true;
+        const auto& toon = command.model->mtoon->parameters;
+        pipeline = {toon.transparent_with_z_write ? 1.f : 0.f,
+                    static_cast<float>(toon.render_queue_offset),
+                    static_cast<float>(toon.outline_mode), toon.outline_width};
+    }
+    if (result.mtoon) {
+        result.transparent_with_z_write =
+            result.alpha_mode == core::ModelAlphaMode::Blend && pipeline[0] >= .5f;
+        if (std::isfinite(pipeline[1]))
+            result.queue_offset = static_cast<int>(
+                std::clamp(pipeline[1], result.transparent_with_z_write ? 0.f : -9.f,
+                           result.transparent_with_z_write ? 9.f : 0.f));
+        result.outline = (pipeline[2] == 1.f || pipeline[2] == 2.f) && std::isfinite(pipeline[3]) &&
+                         pipeline[3] > 0;
+    }
+    return result;
+}
+
+std::array<float, 4> model_expression_uniform(const ModelDrawBuffers* slot,
+                                              std::string_view uniform,
+                                              std::array<float, 4> value) noexcept
+{
+    if (!slot || !slot->material_expression)
+        return value;
+    constexpr std::array<std::string_view, 6> names{"u_baseColorFactor", "u_emissiveFactor",
+                                                    "u_mtoonShadeColor", "u_mtoonMatcapColor",
+                                                    "u_mtoonRimColor",   "u_mtoonOutlineColor"};
+    const auto match = std::ranges::find(names, uniform);
+    if (match == names.end())
+        return value;
+    const auto& sample = slot->material_expression->colors[match - names.begin()];
+    if (sample)
+        std::copy_n(sample->begin(), match == names.begin() ? 4 : 3, value.begin());
+    return value;
 }
 
 std::optional<uint64_t> material_pipeline_state(const MaterialDefinition& material,
@@ -492,13 +561,15 @@ bool BgfxMaterialBinder::bind_unmaterialed_world_mesh(const WorldMeshCommand& co
 bool BgfxMaterialBinder::bind_model_pbr(const WorldMeshCommand& command,
                                         const WorldMeshBatch& batch, bgfx::TextureHandle white,
                                         bgfx::TextureHandle neutral_normal,
-                                        std::span<const bgfx::TextureHandle> shadow_textures)
+                                        std::span<const bgfx::TextureHandle> shadow_textures,
+                                        bool outline)
 {
     if (!command.model || !command.model->pbr || !bgfx::isValid(white) ||
         !bgfx::isValid(neutral_normal))
         return false;
     const auto& part = *command.model;
     const auto& pbr = *part.pbr;
+    const auto* toon = part.mtoon ? &part.mtoon->parameters : nullptr;
     auto factors = pbr.factors;
     if (!pbr.textures[static_cast<std::size_t>(core::ModelTextureChannel::Normal)].valid())
         factors[2] = 0.0f;
@@ -518,7 +589,13 @@ bool BgfxMaterialBinder::bind_model_pbr(const WorldMeshCommand& command,
         const auto handle = uniform_handle(name, type, count);
         if (!bgfx::isValid(handle))
             return false;
-        bgfx::setUniform(handle, values.data(), count);
+        if (type == bgfx::UniformType::Vec4 && count == 1) {
+            std::array<float, 4> value{};
+            std::ranges::copy(values, value.begin());
+            value = model_expression_uniform(&part, name, value);
+            bgfx::setUniform(handle, value.data());
+        } else
+            bgfx::setUniform(handle, values.data(), count);
         return true;
     };
     if (!bind("u_worldTransform", command.world, bgfx::UniformType::Mat4) ||
@@ -534,6 +611,49 @@ bool BgfxMaterialBinder::bind_model_pbr(const WorldMeshCommand& command,
         !bind("u_shadowMatrices", world.shadow_matrices, bgfx::UniformType::Mat4) ||
         !bind("u_shadowParams", world.shadow_params))
         return false;
+    if (toon) {
+        const auto vec = [](Vec3 v, float w = 1.f) {
+            return std::array<float, 4>{v.x, v.y, v.z, w};
+        };
+        const std::array<float, 4> shading{toon->shading_shift, toon->shading_shift_texture_scale,
+                                           toon->shading_toony, toon->gi_equalization};
+        const std::array<float, 4> rim{toon->parametric_rim_fresnel_power,
+                                       toon->parametric_rim_lift, toon->rim_lighting_mix,
+                                       factors[2]};
+        const std::array<float, 4> animation{toon->uv_animation_scroll_x,
+                                             toon->uv_animation_scroll_y,
+                                             toon->uv_animation_rotation, 0};
+        const std::array<float, 4> pipeline{toon->transparent_with_z_write ? 1.f : 0.f,
+                                            static_cast<float>(toon->render_queue_offset),
+                                            static_cast<float>(toon->outline_mode),
+                                            toon->outline_width};
+        const std::array<float, 4> state{world.mtoon_elapsed_seconds, outline ? 1.f : 0.f,
+                                         part.mtoon->textures[1].valid() ? 1.f : 0.f,
+                                         part.mtoon->textures[2].valid() ? 1.f : 0.f};
+        if (!bind("u_mtoonShadeColor", vec(toon->shade_color)) ||
+            !bind("u_mtoonShading", shading) ||
+            !bind("u_mtoonMatcapColor", vec(toon->matcap_factor)) ||
+            !bind("u_mtoonRimColor", vec(toon->parametric_rim_color)) ||
+            !bind("u_mtoonRimParams", rim) || !bind("u_mtoonUvAnimation", animation) ||
+            !bind("u_mtoonOutlineColor", vec(toon->outline_color, toon->outline_lighting_mix)) ||
+            !bind("u_mtoonPipeline", pipeline) || !bind("u_mtoonState", state) ||
+            !bind("u_mtoonView", world.mtoon_view, bgfx::UniformType::Mat4) ||
+            (outline &&
+             (!bind("u_mtoonOutlineTime", state) || !bind("u_mtoonOutlineUv", part.uv_transform) ||
+              !bind("u_mtoonOutlineRotation", rotation))))
+            return false;
+        constexpr std::array<std::string_view, 6> names{
+            "s_mtoonShade", "s_mtoonShadingShift", "s_mtoonMatcap",
+            "s_mtoonRim",   "s_mtoonOutlineWidth", "s_mtoonUvMask"};
+        for (std::uint8_t i = 0; i < names.size(); ++i) {
+            const auto sampler = sampler_handle(names[i]);
+            if (!bgfx::isValid(sampler))
+                return false;
+            const auto texture = part.mtoon->textures[i];
+            bgfx::setTexture(static_cast<std::uint8_t>(5 + i), sampler,
+                             texture.valid() ? bgfx::TextureHandle{texture.handle} : white);
+        }
+    }
     constexpr std::array<std::string_view, 5> samplers{"s_baseColor", "s_metallicRoughness",
                                                        "s_normal", "s_occlusion", "s_emissive"};
     for (std::uint8_t stage = 0; stage < samplers.size(); ++stage) {
@@ -737,6 +857,32 @@ BgfxMaterialBindResult BgfxMaterialBinder::bind_resolved_material(
             !bind_renderer("u_shadowMatrices", world.shadow_matrices) ||
             !bind_renderer("u_shadowParams", world.shadow_params))
             return {};
+        if (std::ranges::any_of(resolution.samplers, [](const auto& sampler) {
+                return sampler.name == "s_mtoonUvMask";
+            })) {
+            const auto supplied = [&](std::string_view name, std::size_t index) {
+                const auto* assignment = find_texture_assignment(material, name);
+                return (assignment && !assignment->source.empty()) ||
+                       std::ranges::any_of(inputs.occurrence_texture_overrides,
+                                           [&](const auto& entry) {
+                                               return entry.name == name && !entry.source.empty();
+                                           }) ||
+                       (inputs.model_slot && inputs.model_slot->mtoon &&
+                        inputs.model_slot->mtoon->textures[index].valid());
+            };
+            const std::array<float, 4> state{world.mtoon_elapsed_seconds,
+                                             world.mtoon_outline ? 1.f : 0.f,
+                                             supplied("s_mtoonShadingShift", 1) ? 1.f : 0.f,
+                                             supplied("s_mtoonMatcap", 2) ? 1.f : 0.f};
+            if (!bind_renderer("u_mtoonState", state) ||
+                !bind_renderer("u_mtoonView", world.mtoon_view))
+                return {};
+            if (world.mtoon_outline &&
+                (!bind_renderer("u_mtoonOutlineTime", state) ||
+                 !bind_renderer("u_mtoonOutlineUv", world.uv_transform) ||
+                 !bind_renderer("u_mtoonOutlineRotation", world.uv_rotation)))
+                return {};
+        }
     }
     if (inputs.role == ShaderRole::ActiveText) {
         constexpr std::array<std::string_view, 4> names = {
@@ -781,7 +927,8 @@ BgfxMaterialBindResult BgfxMaterialBinder::bind_resolved_material(
                 return {};
             continue;
         }
-        if (!bind_uniform(uniform.name, packed.value))
+        if (!bind_uniform(uniform.name,
+                          model_expression_uniform(inputs.model_slot, uniform.name, packed.value)))
             return {};
     }
 
@@ -963,6 +1110,21 @@ BgfxMaterialBindResult BgfxMaterialBinder::bind_resolved_material(
                 occurrence_texture_override = &*found;
         }
         const auto* assignment = find_texture_assignment(material, sampler.name);
+        if (engine_3d && inputs.model_slot && inputs.model_slot->mtoon &&
+            !occurrence_texture_override && (!assignment || assignment->source.empty())) {
+            constexpr std::array<std::string_view, 6> names{
+                "s_mtoonShade", "s_mtoonShadingShift", "s_mtoonMatcap",
+                "s_mtoonRim",   "s_mtoonOutlineWidth", "s_mtoonUvMask"};
+            const auto match = std::ranges::find(names, sampler.name);
+            if (match != names.end()) {
+                const auto texture = inputs.model_slot->mtoon->textures[match - names.begin()];
+                if (texture.valid()) {
+                    if (!bind_texture(sampler.stage, sampler.name, {texture.handle}, UINT32_MAX))
+                        return {};
+                    continue;
+                }
+            }
+        }
         if (engine_3d && inputs.model_slot && inputs.model_slot->pbr &&
             !occurrence_texture_override) {
             constexpr std::array<std::string_view, 5> names{

@@ -132,11 +132,12 @@ function validateRegistry(registry) {
     'engine-3d-unlit',
     'engine-3d-pbr',
     'engine-3d-toon',
+    'engine-3d-mtoon',
   ];
   if (JSON.stringify(roleIds) !== JSON.stringify(expectedRoleIds))
     fail('roles must define exactly the seven current Material roles in canonical order.');
   if (JSON.stringify(presetIds) !== JSON.stringify(expectedPresetIds))
-    fail('presets must define exactly the twenty-three current Material presets in canonical order.');
+    fail('presets must define exactly the twenty-four current Material presets in canonical order.');
 
   const roleSet = new Set(roleIds);
   for (const [index, role] of roles.entries()) {

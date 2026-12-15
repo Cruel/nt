@@ -132,6 +132,67 @@ data:
     rejected = export_command("validate", success=False)
     assert any(d["code"] == "model.animation_only_asset" for d in rejected["diagnostics"]), rejected
 
+    # The standalone preset must derive VRM even without a reachable Model Asset.
+    # Export also exercises the physical shader-metadata rebuild of the interface.
+    (export_project / "records/materials/vrm-standalone.yaml").write_text(
+        """id: vrm-standalone
+label: Standalone MToon
+data:
+  base: {kind: preset, preset: engine-3d-mtoon}
+  parameters: {}
+  textures: {}
+""", encoding="utf-8")
+    stage.write_text(stage.read_text().replace(
+        f"model: {{asset: {motion_id}}}",
+        "mesh: {primitive: box, size: [1, 1, 1], materialApplication: {material: vrm-standalone}}"),
+        encoding="utf-8")
+    if compiler_identity:
+        standalone = root / "mtoon.ntpkg"
+        export_command("package", "export", "--output", standalone)
+        with ZipFile(standalone) as archive:
+            features = json.loads(archive.read("manifest.json"))["required_features"]
+            assert "model-3d-vrm" in features and "model-3d" in features, features
+            assert "model-3d-ozz" not in features, features
+            assert f"assets/.prepared-models/{avatar_id}/model.ntpm" not in archive.namelist()
+            assert f"assets/.prepared-models/{motion_id}/model.ntpm" not in archive.namelist()
+
+        # Replacing the surface fragment must not discard bindings used by
+        # the built-in outline (even though they are absent in reflection).
+        shader_dir = export_project / "shaders"
+        shader_dir.mkdir(exist_ok=True)
+        (shader_dir / "custom-mtoon.fs.sc").write_text(
+            """$input v_texcoord0, v_color0, v_worldPos, v_worldNormal, v_worldTangent
+#include "bgfx_shader.sh"
+#define NOVELTEA_3D_UNLIT
+#include "world/noveltea_3d_lighting.sc"
+uniform vec4 u_baseColorFactor;
+void main()
+{
+    gl_FragColor = noveltea_3d_output(u_baseColorFactor.rgb, u_baseColorFactor.a);
+}
+""", encoding="utf-8")
+        material = export_project / "records/materials/vrm-standalone.yaml"
+        material.write_text(
+            material.read_text().replace(
+                "  parameters: {}",
+                """  shader:
+    fragment: {kind: project, path: shaders/custom-mtoon.fs.sc}
+  parameters:
+    u_mtoonPipeline: {value: [0, 0, 1, 0.1]}
+    u_mtoonOutlineColor: {value: [0, 0, 1, 0]}"""),
+            encoding="utf-8")
+        custom_package = root / "custom-mtoon.ntpkg"
+        export_command("package", "export", "--output", custom_package)
+        with ZipFile(custom_package) as archive:
+            metadata = json.loads(archive.read("shader-materials.json"))
+            custom = metadata["materials"]["vrm-standalone"]
+            shader = metadata["shaders"][custom["shader"]]
+            assert custom["uniforms"]["u_mtoonPipeline"] == [0, 0, 1, 0.1]
+            assert shader["uniforms"]["u_mtoonOutlineColor"]["type"] == "vec4"
+            assert shader["samplers"]["s_mtoonOutlineWidth"]["stage"] == 9
+            assert shader["samplers"]["s_mtoonUvMask"]["stage"] == 10
+            assert "model-3d-vrm" in json.loads(archive.read("manifest.json"))["required_features"]
+
     image = (repo / "tests/projects/feature-lab/assets/images/ui-pattern.png").read_bytes()
     positions = struct.pack("<9f", 0, 0, 0, 1, 0, 0, 0, 1, 0)
     document = scene_document()

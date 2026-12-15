@@ -1283,12 +1283,25 @@ model_texture_requests(const ModelAsset& asset, const ModelTextureDemand& demand
                 continue;
             const auto index = *primitive.material;
             const auto& material = asset.model.materials[index];
-            for (const auto channel : core::model_texture_channels) {
+            static constexpr auto all_channels = [] {
+                std::array<core::ModelTextureChannel, core::model_texture_channels.size() +
+                                                          core::model_mtoon_texture_channels.size()>
+                    channels{};
+                std::ranges::copy(core::model_texture_channels, channels.begin());
+                std::ranges::copy(core::model_mtoon_texture_channels,
+                                  channels.begin() + core::model_texture_channels.size());
+                return channels;
+            }();
+            const auto channels =
+                material.mtoon
+                    ? std::span<const core::ModelTextureChannel>{all_channels}
+                    : std::span<const core::ModelTextureChannel>{core::model_texture_channels};
+            for (const auto channel : channels) {
                 const core::ModelTextureKey key{index, channel};
                 if (material.unlit && channel != core::ModelTextureChannel::BaseColor &&
                     !demand.images.contains(key))
                     continue;
-                const auto& slot = material.texture(channel);
+                const auto slot = material.runtime_texture(channel);
                 const auto image = demand.images.find(key);
                 if (!slot && image == demand.images.end())
                     continue;
@@ -1305,10 +1318,14 @@ model_texture_requests(const ModelAsset& asset, const ModelTextureDemand& demand
                         asset.path.substr(0, asset.path.rfind('/') + 1) +
                         core::prepared_model_image_filename(slot->image, image_info.mime_type);
                 }
-                const auto color_space = channel == core::ModelTextureChannel::BaseColor ||
-                                                 channel == core::ModelTextureChannel::Emissive
-                                             ? TextureColorSpace::Srgb
-                                             : TextureColorSpace::Linear;
+                const auto color_space =
+                    channel == core::ModelTextureChannel::BaseColor ||
+                            channel == core::ModelTextureChannel::Emissive ||
+                            channel == core::ModelTextureChannel::MToonShade ||
+                            channel == core::ModelTextureChannel::MToonMatcap ||
+                            channel == core::ModelTextureChannel::MToonRim
+                        ? TextureColorSpace::Srgb
+                        : TextureColorSpace::Linear;
                 request.model_sampling = model_texture_sampling(
                     slot.value_or(core::PreparedModelTextureSlot{}), filter, color_space);
                 result.emplace(key, std::move(request));

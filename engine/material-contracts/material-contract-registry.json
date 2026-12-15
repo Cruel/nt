@@ -424,6 +424,16 @@
             "name": "u_modelViewProj",
             "physicalType": "mat4",
             "semantic": "bgfx.model_view_projection"
+          },
+          {
+            "name": "u_viewProj",
+            "physicalType": "mat4",
+            "semantic": "bgfx.view_projection"
+          },
+          {
+            "name": "u_proj",
+            "physicalType": "mat4",
+            "semantic": "bgfx.projection"
           }
         ],
         "rendererUniforms": [
@@ -531,6 +541,41 @@
             "semantic": "engine.world3d.shadowParams",
             "arraySize": 3,
             "stage": "fragment"
+          },
+          {
+            "name": "u_mtoonState",
+            "physicalType": "vec4",
+            "semantic": "engine.world3d.mtoonState",
+            "arraySize": 1,
+            "stage": "fragment"
+          },
+          {
+            "name": "u_mtoonView",
+            "physicalType": "mat4",
+            "semantic": "engine.world3d.mtoonView",
+            "arraySize": 1,
+            "stage": "fragment"
+          },
+          {
+            "name": "u_mtoonOutlineTime",
+            "physicalType": "vec4",
+            "semantic": "engine.world3d.mtoonOutlineTime",
+            "arraySize": 1,
+            "stage": "vertex"
+          },
+          {
+            "name": "u_mtoonOutlineUv",
+            "physicalType": "vec4",
+            "semantic": "engine.world3d.mtoonOutlineUv",
+            "arraySize": 1,
+            "stage": "vertex"
+          },
+          {
+            "name": "u_mtoonOutlineRotation",
+            "physicalType": "vec4",
+            "semantic": "engine.world3d.mtoonOutlineRotation",
+            "arraySize": 1,
+            "stage": "vertex"
           }
         ],
         "samplers": [
@@ -613,6 +658,102 @@
               "linear"
             ],
             "observation": "rgba-color"
+          },
+          {
+            "name": "s_mtoonShade",
+            "semantic": "material.mtoon.shadeMultiply",
+            "physicalType": "texture2d",
+            "stage": 5,
+            "sourceOwnership": "author",
+            "addressPolicy": [
+              "clamp",
+              "repeat"
+            ],
+            "filterPolicy": [
+              "nearest",
+              "linear"
+            ],
+            "observation": "rgba-color"
+          },
+          {
+            "name": "s_mtoonShadingShift",
+            "semantic": "material.mtoon.shadingShift",
+            "physicalType": "texture2d",
+            "stage": 6,
+            "sourceOwnership": "author",
+            "addressPolicy": [
+              "clamp",
+              "repeat"
+            ],
+            "filterPolicy": [
+              "nearest",
+              "linear"
+            ],
+            "observation": "linear-data"
+          },
+          {
+            "name": "s_mtoonMatcap",
+            "semantic": "material.mtoon.matcap",
+            "physicalType": "texture2d",
+            "stage": 7,
+            "sourceOwnership": "author",
+            "addressPolicy": [
+              "clamp",
+              "repeat"
+            ],
+            "filterPolicy": [
+              "nearest",
+              "linear"
+            ],
+            "observation": "rgba-color"
+          },
+          {
+            "name": "s_mtoonRim",
+            "semantic": "material.mtoon.rimMultiply",
+            "physicalType": "texture2d",
+            "stage": 8,
+            "sourceOwnership": "author",
+            "addressPolicy": [
+              "clamp",
+              "repeat"
+            ],
+            "filterPolicy": [
+              "nearest",
+              "linear"
+            ],
+            "observation": "rgba-color"
+          },
+          {
+            "name": "s_mtoonOutlineWidth",
+            "semantic": "material.mtoon.outlineWidthMultiply",
+            "physicalType": "texture2d",
+            "stage": 9,
+            "sourceOwnership": "author",
+            "addressPolicy": [
+              "clamp",
+              "repeat"
+            ],
+            "filterPolicy": [
+              "nearest",
+              "linear"
+            ],
+            "observation": "linear-data"
+          },
+          {
+            "name": "s_mtoonUvMask",
+            "semantic": "material.mtoon.uvAnimationMask",
+            "physicalType": "texture2d",
+            "stage": 10,
+            "sourceOwnership": "author",
+            "addressPolicy": [
+              "clamp",
+              "repeat"
+            ],
+            "filterPolicy": [
+              "nearest",
+              "linear"
+            ],
+            "observation": "linear-data"
           },
           {
             "name": "s_shadowMap0",
@@ -1236,7 +1377,12 @@
           "u_lightColorIntensity": "disabled",
           "u_lightSpotShadow": "disabled",
           "u_shadowMatrices": "disabled",
-          "u_shadowParams": "disabled"
+          "u_shadowParams": "disabled",
+          "u_mtoonState": "disabled",
+          "u_mtoonView": "disabled",
+          "u_mtoonOutlineTime": "disabled",
+          "u_mtoonOutlineUv": "disabled",
+          "u_mtoonOutlineRotation": "disabled"
         },
         "samplers": {
           "s_baseColor": "optional",
@@ -1304,7 +1450,12 @@
           "u_lightColorIntensity": "optional",
           "u_lightSpotShadow": "optional",
           "u_shadowMatrices": "optional",
-          "u_shadowParams": "optional"
+          "u_shadowParams": "optional",
+          "u_mtoonState": "disabled",
+          "u_mtoonView": "disabled",
+          "u_mtoonOutlineTime": "disabled",
+          "u_mtoonOutlineUv": "disabled",
+          "u_mtoonOutlineRotation": "disabled"
         },
         "samplers": {
           "s_baseColor": "optional",
@@ -1381,7 +1532,12 @@
           "u_lightColorIntensity": "optional",
           "u_lightSpotShadow": "optional",
           "u_shadowMatrices": "optional",
-          "u_shadowParams": "optional"
+          "u_shadowParams": "optional",
+          "u_mtoonState": "disabled",
+          "u_mtoonView": "disabled",
+          "u_mtoonOutlineTime": "disabled",
+          "u_mtoonOutlineUv": "disabled",
+          "u_mtoonOutlineRotation": "disabled"
         },
         "samplers": {
           "s_baseColor": "optional",
@@ -1453,6 +1609,167 @@
       },
       "preview": {
         "fixture": "engine-3d-toon-cube",
+        "geometry": "cube",
+        "background": "dark"
+      }
+    },
+    {
+      "id": "engine-3d-mtoon",
+      "label": "Engine 3D MToon",
+      "role": "engine-3d",
+      "contractIdentity": "noveltea.material-preset:engine-3d-mtoon:1",
+      "shader": {
+        "vertexSource": "engine:/world/vs_engine_3d.sc",
+        "fragmentSource": "engine:/world/fs_engine_3d_mtoon.sc",
+        "varyingDefinition": "engine:/world/varying.def.sc",
+        "programName": "engine_3d_mtoon",
+        "standardUniforms": {}
+      },
+      "capabilities": {
+        "uniforms": {
+          "u_worldTransform": "optional",
+          "u_normalMatrix": "optional",
+          "u_skinParams": "optional",
+          "u_uvTransform": "optional",
+          "u_uvRotation": "optional",
+          "u_alphaParams": "optional",
+          "u_cameraWorldPos": "optional",
+          "u_hemiSky": "optional",
+          "u_hemiGround": "optional",
+          "u_lightPosType": "optional",
+          "u_lightDirRange": "optional",
+          "u_lightColorIntensity": "optional",
+          "u_lightSpotShadow": "optional",
+          "u_shadowMatrices": "optional",
+          "u_shadowParams": "optional",
+          "u_mtoonState": "optional",
+          "u_mtoonView": "optional",
+          "u_mtoonOutlineTime": "optional",
+          "u_mtoonOutlineUv": "optional",
+          "u_mtoonOutlineRotation": "optional"
+        },
+        "samplers": {
+          "s_baseColor": "optional",
+          "s_metallicRoughness": "disabled",
+          "s_normal": "optional",
+          "s_occlusion": "disabled",
+          "s_emissive": "optional",
+          "s_shadowMap0": "optional",
+          "s_shadowMap1": "optional",
+          "s_shadowMap2": "optional",
+          "s_skinMatrices": "optional",
+          "s_mtoonShade": "optional",
+          "s_mtoonShadingShift": "optional",
+          "s_mtoonMatcap": "optional",
+          "s_mtoonRim": "optional",
+          "s_mtoonOutlineWidth": "optional",
+          "s_mtoonUvMask": "optional"
+        }
+      },
+      "defaultParameters": {
+        "u_baseColorFactor": {
+          "type": "vec4",
+          "default": [
+            1,
+            1,
+            1,
+            1
+          ],
+          "label": "Base color"
+        },
+        "u_emissiveFactor": {
+          "type": "vec4",
+          "default": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "label": "Emissive"
+        },
+        "u_mtoonShadeColor": {
+          "type": "vec4",
+          "default": [
+            1,
+            1,
+            1,
+            1
+          ],
+          "label": "Shade color"
+        },
+        "u_mtoonShading": {
+          "type": "vec4",
+          "default": [
+            0,
+            1,
+            0.9,
+            0.9
+          ],
+          "label": "Shading (shift, shift texture scale, toony, GI equalization)"
+        },
+        "u_mtoonMatcapColor": {
+          "type": "vec4",
+          "default": [
+            1,
+            1,
+            1,
+            1
+          ],
+          "label": "Matcap color"
+        },
+        "u_mtoonRimColor": {
+          "type": "vec4",
+          "default": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "label": "Parametric rim color"
+        },
+        "u_mtoonRimParams": {
+          "type": "vec4",
+          "default": [
+            5,
+            0,
+            1,
+            1
+          ],
+          "label": "Rim (Fresnel, lift, lighting mix, normal scale)"
+        },
+        "u_mtoonUvAnimation": {
+          "type": "vec4",
+          "default": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "label": "UV animation (scroll X, scroll Y, rotation)"
+        },
+        "u_mtoonOutlineColor": {
+          "type": "vec4",
+          "default": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "label": "Outline color and lighting mix"
+        },
+        "u_mtoonPipeline": {
+          "type": "vec4",
+          "default": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "label": "Pipeline (Z write, queue offset, outline mode, width)"
+        }
+      },
+      "preview": {
+        "fixture": "engine-3d-mtoon-cube",
         "geometry": "cube",
         "background": "dark"
       }
