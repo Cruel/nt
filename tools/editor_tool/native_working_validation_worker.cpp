@@ -5,6 +5,7 @@
 #include "tooling_native_project_bundle.hpp"
 #include "tooling_native_project_localization.hpp"
 #include "../project_authoring/material_semantics.hpp"
+#include "../project_authoring/pseudo_localization.hpp"
 #include "../project_authoring/source_authority.hpp"
 #include "../project_authoring/working_validation_error.hpp"
 #include "../project_authoring/working_diagnostic_locations.hpp"
@@ -611,14 +612,14 @@ private:
         const auto& localization = project.at("localization");
         const auto& requested = options.at("previewLocale");
         std::string locale = localization.at("defaultLocale").get<std::string>();
+        bool pseudo = false;
         if (requested.is_string()) {
             const auto value = requested.get<std::string>();
-            if (value == "__noveltea_pseudo__")
-                return WorkingRuntimeArtifacts::blocked(
-                    "localization.preview.pseudo-unavailable",
-                    "Native pseudo-localized runtime preparation is not yet available.",
-                    "/localization");
-            if (localization.at("locales").contains(value))
+            if (value == authoring::pseudo_preview_locale) {
+                pseudo = true;
+                locale = authoring::pseudo_runtime_locale(
+                    localization.at("sourceLocale").get<std::string>());
+            } else if (localization.at("locales").contains(value))
                 locale = value;
         }
         auto& selection = profile.at("localization");
@@ -646,17 +647,18 @@ private:
                             {"reflection", compilation.shader_evidence},
                             {"materials", compilation.material_inputs},
                             {"physical", physical}};
-        const WorkingRuntimeArtifacts::Inputs inputs{root_,
-                                                     project,
-                                                     compilation.wire,
-                                                     compilation.material_inputs,
-                                                     next.revisions,
-                                                     next.overlays,
-                                                     next.deletions,
-                                                     identity,
-                                                     profile,
-                                                     locale,
-                                                     epoch};
+        const WorkingRuntimeArtifacts::Inputs inputs{
+            root_,
+            project,
+            compilation.wire,
+            compilation.material_inputs,
+            next.revisions,
+            next.overlays,
+            next.deletions,
+            identity,
+            profile,
+            pseudo ? std::string(authoring::pseudo_preview_locale) : locale,
+            epoch};
         return artifacts_.prepare(
             inputs, [&] { return cancelled.load(std::memory_order_relaxed); }, reused);
     }

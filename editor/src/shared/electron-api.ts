@@ -194,6 +194,7 @@ interface NovelTeaElectronApiContract {
     shaderVariant: import('./shader-variants').ShaderVariant,
     previewLocale?: string | null,
   ): Promise<import('./editor-runtime-cache').EditorPreviewRuntimePreparationResult>;
+  nativeProjectReleaseRuntime(projectSessionId: string, artifactHandle: string): Promise<boolean>;
   nativeProjectPrepareFocusedWorking(
     projectSessionId: string,
     expectedRevision: number,
@@ -254,12 +255,6 @@ interface NovelTeaElectronApiContract {
     authority: EditorValidationAuthority,
   ): Promise<ValidationResponse>;
   listPlaybackTests(project: unknown): Promise<TestListResponse>;
-  prepareEditorRuntime(
-    projectSessionId: string,
-    project: unknown,
-    recoveryFingerprint: unknown,
-    shaderVariant: import('./shader-variants').ShaderVariant,
-  ): Promise<import('./editor-runtime-cache').EditorRuntimePreparationResult>;
   runPlaybackTest(
     projectSessionId: string | null,
     project: unknown,

@@ -90,7 +90,7 @@ The native working-validation seam is the production validation route:
 `noveltea __editor-native working-validation-worker` accepts only the current
 protocol v1 validate envelope with `changes: { replacements, removals }`.
 
-### Working runtime artifact preparation (#830, intermediate cutover)
+### Working runtime artifact preparation (#830)
 
 The worker also accepts an optional `runtimePreparation` demand on the same
 acknowledged validation envelope. Once the generation is valid and its retained
@@ -105,10 +105,15 @@ and retained by any remaining lease. The host serializes explicit preparation
 and release demands with downstream validation, without transferring compiled
 Project objects in worker responses.
 
-This is the native preparation and transport seam, not yet the production Play
-cutover. Play's scoped loopback delivery, renderer/WASM consumer migration,
-pseudo-localization, physical-cache reclamation and abnormal-exit cleanup remain
-to be completed before the new route replaces existing runtime preparation.
+Production Play consumes these leases directly. Main rechecks admission before
+publishing a scoped loopback capability; the renderer receives only the capability,
+fingerprint and diagnostics, not a compiled Project or package object. The widget
+fetches the manifest and verified bytes directly, stages resources before
+installing them, and passes the existing canonical gameplay file to the native
+load ABI. The preview-only locale selection (including pseudo-localization)
+projects the retained catalog without rerunning semantic compilation.
+Releasing a Play capability or switching Projects relinquishes its native lease.
+Physical-cache reclamation and abnormal-exit cleanup remain to be certified.
 
 ### Working validation wire contract (continued)
 

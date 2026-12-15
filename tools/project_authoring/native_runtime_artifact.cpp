@@ -5,6 +5,7 @@
 #include "native_runtime_materials.hpp"
 #include "tooling_native_project_localization.hpp"
 #include "localization_semantics.hpp"
+#include "pseudo_localization.hpp"
 
 #include <noveltea/core/compiled_project_codec.hpp>
 #include <noveltea/core/feature_contract_graph.hpp>
@@ -530,7 +531,9 @@ Json prepare_native_runtime_artifact(const Json& project, const Json& compiled_p
             const auto numeric = value.get<std::uint64_t>();
             for (const auto& locale_value : selected) {
                 const auto locale = locale_value.get<std::string>();
-                if (locale == source_locale)
+                if (locale == source_locale ||
+                    (preview_locale == authoring::pseudo_preview_locale &&
+                     locale == default_locale))
                     continue;
                 const auto target = effective_target(project, locale, id, "translations");
                 const auto path = "/localization/translations/" + locale + "/" + id;
@@ -584,7 +587,9 @@ Json prepare_native_runtime_artifact(const Json& project, const Json& compiled_p
             (void)compiled_numeric;
             for (const auto& locale_value : selected) {
                 const auto locale = locale_value.get<std::string>();
-                if (locale == source_locale)
+                if (locale == source_locale ||
+                    (preview_locale == authoring::pseudo_preview_locale &&
+                     locale == default_locale))
                     continue;
                 const auto target = effective_target(project, locale, id, "translations");
                 if (target.is_null() || (target.is_object() && target.value("useSource", false)))

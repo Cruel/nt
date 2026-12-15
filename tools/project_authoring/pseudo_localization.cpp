@@ -6,6 +6,15 @@
 #include <regex>
 
 namespace noveltea::authoring {
+std::string pseudo_runtime_locale(std::string_view source_locale)
+{
+    std::string language(source_locale.substr(0, source_locale.find('-')));
+    for (auto& ch : language)
+        if (ch >= 'A' && ch <= 'Z')
+            ch = static_cast<char>(ch - 'A' + 'a');
+    return (language.empty() ? "en" : language) + "-x-noveltea-pseudo";
+}
+
 namespace {
 // Use explicit UTF-8 literals independent of the host execution character set.
 constexpr std::array<std::u8string_view, 26> lower{

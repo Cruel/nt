@@ -16,15 +16,12 @@ import {
   NativeWorkingRuntimePreparationCache,
   runNativeWorkingTest,
 } from './native-authoring-runtime-preparation';
-import { projectWithPreviewLocale, effectivePreviewLocale } from '../../shared/preview-locale';
-import { PSEUDO_PREVIEW_LOCALE } from '../../shared/pseudo-localization';
 import {
   prepareNativeFocusedWorking,
   type PreparedFocusedWorking,
 } from './native-focused-preview-preparation';
 import type { EnginePreviewServer } from '../engine-preview-server';
 import type { ShaderVariant } from '../../shared/shader-variants';
-import type { EditorRuntimePreparationResult } from '../../shared/editor-runtime-cache';
 import type {
   PlaybackReportResponse,
   NativeRecoveredInvalidDrafts,
@@ -67,6 +64,7 @@ import {
 import type {
   WorkingValidationDiagnostic,
   WorkingValidationProjection,
+  WorkingRuntimeArtifactLease,
 } from '../../shared/working-validation-worker-contract';
 import {
   NativeWorkingSourcePublisher,
@@ -258,11 +256,14 @@ export class NativeEditorSessionController {
    * Main-only callers instead reconcile directly against the same native owner. */
   private async reconcileValidationSources(
     sessionId: string,
-    sequence: number,
+    sequence: number | undefined,
     expectedRevision: number,
   ): Promise<number | undefined> {
     await this.working.observeValidationSources?.();
-    if (!this.isAdmitted(sessionId) || sequence !== this.validationSequence) return;
+    const superseded = () =>
+      !this.isAdmitted(sessionId) ||
+      (sequence !== undefined && sequence !== this.validationSequence);
+    if (superseded()) return;
     const failure = () => {
       const error = this.validationSourceFailures.values().next().value;
       if (error)
@@ -273,7 +274,7 @@ export class NativeEditorSessionController {
     if (!this.validationOptions.reconcileThroughRenderer) {
       let revision = expectedRevision;
       for (const owner of [...this.validationSourceOwners.keys()].sort()) {
-        if (!this.isAdmitted(sessionId) || sequence !== this.validationSequence) return;
+        if (superseded()) return;
         const result = await this.reconcile(sessionId, revision, owner);
         if (!result.accepted)
           throw workingValidationSourceConflict(
@@ -294,12 +295,7 @@ export class NativeEditorSessionController {
         else resolve();
       };
       const check = () => {
-        if (
-          sequence !== this.validationSequence ||
-          !this.isAdmitted(sessionId) ||
-          !this.validationSourceOwners.size ||
-          this.validationSourceFailures.size
-        )
+        if (superseded() || !this.validationSourceOwners.size || this.validationSourceFailures.size)
           finish();
       };
       const timer = setTimeout(
@@ -1613,7 +1609,7 @@ export class NativeEditorSessionController {
       throw new Error('Stale native validation working revision.');
     const sequence = ++this.validationSequence;
     this.notifyValidationSourceWaiters();
-    this.validationWorker?.supersede();
+    this.validationWorker?.supersedeValidation();
     let projectionId: string | null = null;
     let semanticValid = false;
     let entrypointConfigured = false;
@@ -2078,80 +2074,108 @@ export class NativeEditorSessionController {
     });
   }
 
-  /** Prepare playable content from the native complete Project, including
-   * acknowledged dirty YAML and text/shader overlays. No renderer Project
-   * argument is used to fill missing records or compile a separate copy. */
+  /** Demand a lease from the retained native working generation. Only the
+   * admitted delta and source fences cross the authoring owner boundary. */
   async prepareRuntime(
     projectSessionId: string,
     expectedRevision: number,
     shaderVariant: ShaderVariant,
     previewLocale: string | null = null,
-  ): Promise<EditorRuntimePreparationResult> {
+  ): Promise<
+    | {
+        status: 'prepared';
+        lease: WorkingRuntimeArtifactLease;
+        release: () => Promise<boolean>;
+        assertPublicationCurrent: () => Promise<void>;
+      }
+    | { status: 'blocked'; diagnostics: NativeProjectValidationResponse['diagnostics'] }
+  > {
     if (!this.isAdmitted(projectSessionId))
       throw new Error('Native Project is not admitted for this editor session.');
     const generation = this.generation;
     const root = this.authority.requireActiveProjectRoot(projectSessionId);
     if (this.working.workingRevision() !== expectedRevision)
       throw new Error('Stale native runtime preparation revision.');
-    const prepared = await this.working.prepareCompleteWorking();
-    const effective = prepared.accepted ? projectFromNativeCompletePreparation(prepared) : null;
-    const project = effective
-      ? projectWithPreviewLocale({ ...effective, editor: { ...effective.editor, previewLocale } })
-      : null;
-    const locale = project ? effectivePreviewLocale(project) : null;
-    const buildContext: EditorRuntimePreparationResult['buildContext'] =
-      effective && locale !== effective.localization.defaultLocale && locale
-        ? locale === PSEUDO_PREVIEW_LOCALE
-          ? { kind: 'pseudo-preview-locale', locale, shaderVariant }
-          : { kind: 'preview-locale', locale, shaderVariant }
-        : { kind: 'canonical', shaderVariant };
-    const result = await this.runtimeCache.prepare({
-      prepared,
-      projectRoot: root,
-      sourceRevisionFor: this.sourceRevisionFor(),
-      shaderVariant,
-      previewLocale,
-    });
-    if (
-      generation !== this.generation ||
-      !this.isAdmitted(projectSessionId) ||
-      this.working.workingRevision() !== expectedRevision
-    ) {
-      if (result.status === 'prepared') await result.dispose();
-      throw new Error('Native runtime preparation was superseded by another edit or Project.');
-    }
-    if (result.status === 'blocked') {
-      return {
-        status: 'blocked',
-        diagnostics: result.diagnostics.map((diagnostic) => ({
-          code: 'native.runtime.prepare',
-          severity: 'error' as const,
-          category: 'Native runtime preparation',
-          path: diagnostic.path,
-          message: diagnostic.message,
-          boundaries: ['runtime-package'] as const,
-          ownerPaths: [diagnostic.path],
-        })),
-        buildContext,
-        cache: { scope: 'session-local', status: 'prepared' },
-      };
-    }
-    // The cache retains the prepared input roots until eviction or close.
-    // Release the caller lease, not the verified backing files.
-    const artifact = result.artifact;
-    await result.dispose();
-    if (
-      generation !== this.generation ||
-      !this.isAdmitted(projectSessionId) ||
-      this.working.workingRevision() !== expectedRevision
-    )
-      throw new Error('Native runtime preparation was superseded during publication.');
-    return {
-      status: 'prepared',
-      artifact,
-      buildContext,
-      cache: { scope: 'session-local', status: 'prepared' },
+    const current = () =>
+      generation === this.generation &&
+      this.isAdmitted(projectSessionId) &&
+      this.working.workingRevision() === expectedRevision;
+    const assertCurrent = () => {
+      if (!current())
+        throw new Error('Native runtime preparation was superseded by another edit or Project.');
     };
+    const blocked = (diagnostics: Parameters<typeof classifyProjectValidationDiagnostics>[0]) => ({
+      status: 'blocked' as const,
+      diagnostics: classifyProjectValidationDiagnostics(diagnostics, {
+        producer: 'runtime-export',
+      }),
+    });
+    if (!this.working.workingValidationProjection || !this.working.locateWorkingDiagnostics)
+      throw new Error('Native downstream runtime preparation is unavailable.');
+    const locate = this.working.locateWorkingDiagnostics.bind(this.working);
+    const projectionFor = this.working.workingValidationProjection.bind(this.working);
+    // Use the same reconciliation and physical fence as explicit Validate.
+    await this.reconcileValidationSources(projectSessionId, undefined, expectedRevision);
+    assertCurrent();
+    const physicalSequence = this.validationPhysicalSequence;
+    const validated = await this.working.validateWorking();
+    assertCurrent();
+    await this.fenceValidationObservation(physicalSequence, validated.semanticValid);
+    if (!validated.semanticValid) return blocked(validated.diagnostics);
+    if (!validated.entrypointConfigured)
+      return blocked([
+        {
+          code: 'runtime-package.entrypoint.required',
+          severity: 'error',
+          path: '/entrypoint',
+          message: 'Choose a gameplay entrypoint before running or packaging the project.',
+        },
+      ]);
+    this.validationWorker ??= new NativeWorkingValidationWorker(root, projectSessionId);
+    const worker = this.validationWorker;
+    const downstream = await worker.prepareRuntime(
+      async (base) => {
+        if (!current()) return null;
+        const projection = await projectionFor(base);
+        if (!current() || projection.workingRevision !== expectedRevision) return null;
+        if (projection.status === 'resync-required') return projection;
+        if (
+          projection.status !== 'ok' ||
+          !projection.semanticValid ||
+          !projection.entrypointConfigured
+        )
+          throw workingValidationSourceConflict(
+            'Working runtime sources changed during projection.',
+          );
+        await this.fenceValidationObservation(physicalSequence, true);
+        return current() ? projection : null;
+      },
+      { shaderVariant, previewLocale },
+    );
+    if (downstream.status !== 'complete')
+      throw new Error('Native runtime preparation was superseded.');
+    const artifact = downstream.ack.runtimeArtifact;
+    if (!artifact) throw new Error('Native runtime preparation did not return an artifact result.');
+    const release = () =>
+      artifact.status === 'prepared'
+        ? worker.releaseRuntimeArtifact(artifact.leaseId)
+        : Promise.resolve(false);
+    try {
+      assertCurrent();
+      const stage1 = await locate(downstream.projection, validated.diagnostics);
+      await this.fenceValidationObservation(physicalSequence, true);
+      assertCurrent();
+      if (artifact.status === 'blocked') return blocked([...stage1, ...artifact.diagnostics]);
+      const assertPublicationCurrent = async () => {
+        assertCurrent();
+        await this.fenceValidationObservation(physicalSequence, true);
+        assertCurrent();
+      };
+      return { status: 'prepared', lease: artifact, release, assertPublicationCurrent };
+    } catch (error) {
+      await release();
+      throw error;
+    }
   }
 
   async testReadiness(

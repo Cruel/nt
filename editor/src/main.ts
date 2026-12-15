@@ -55,6 +55,7 @@ import {
   nativeProjectPatchArgumentsSchema,
   nativeProjectPrepareExportArgumentsSchema,
   nativeProjectPrepareRuntimeArgumentsSchema,
+  nativeProjectReleaseRuntimeArgumentsSchema,
   nativeProjectPrepareFocusedWorkingArgumentsSchema,
   nativeProjectInspectModelAssetArgumentsSchema,
   nativeProjectPlanModelStageImportArgumentsSchema,
@@ -1836,27 +1837,48 @@ void app.whenReady().then(async () => {
     async (projectSessionId, expectedRevision, shaderVariant, previewLocale) => {
       if (!nativeEditorAdmission)
         throw new Error('Native runtime preparation is not enabled for this editor.');
-      const result = await nativeEditorAdmission.prepareRuntime(
+      const controller = nativeEditorAdmission;
+      const projectRoot = activeProjectSessions.requireActiveProjectRoot(projectSessionId);
+      enginePreviewServer.setProjectFilePath(
+        path.join(projectRoot, 'project.yaml'),
+        projectSessionId,
+      );
+      const expectedGeneration = enginePreviewServer.captureFocusedGeneration(projectSessionId);
+      const result = await controller.prepareRuntime(
         projectSessionId,
         expectedRevision,
         shaderVariant,
         previewLocale,
       );
       if (result.status !== 'prepared') return result;
-      const projectRoot = activeProjectSessions.requireActiveProjectRoot(projectSessionId);
-      enginePreviewServer.setProjectFilePath(
-        path.join(projectRoot, 'project.yaml'),
-        projectSessionId,
-      );
-      return {
-        ...result,
-        previewAssets: await enginePreviewServer.registerRuntimeAssets({
-          fileEntries: result.artifact.packageOptions.fileEntries,
-          requiredShaderBinaryPaths: result.artifact.requiredShaderBinaryPaths,
-          shaderAssetRoot: result.artifact.packageOptions.shaderAssetRoot,
-        }),
-      };
+      let artifactHandle: string | undefined;
+      try {
+        artifactHandle = await enginePreviewServer.registerRuntimeArtifact({
+          projectSessionId,
+          expectedGeneration,
+          lease: result.lease,
+          release: result.release,
+        });
+        await result.assertPublicationCurrent();
+        return {
+          status: 'prepared' as const,
+          artifactHandle,
+          sourceFingerprint: result.lease.sourceFingerprint,
+          diagnostics: result.lease.diagnostics,
+        };
+      } catch (error) {
+        if (artifactHandle) await enginePreviewServer.releaseRuntimeArtifact(artifactHandle);
+        else await result.release();
+        throw error;
+      }
     },
+  );
+
+  guardedIpc.handle(
+    IPC_CHANNELS.NATIVE_PROJECT_RELEASE_RUNTIME,
+    (args) => nativeProjectReleaseRuntimeArgumentsSchema.parse(args),
+    (projectSessionId, artifactHandle) =>
+      enginePreviewServer.releaseRuntimeArtifact(artifactHandle, projectSessionId),
   );
 
   guardedIpc.handle(

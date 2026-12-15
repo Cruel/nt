@@ -205,6 +205,8 @@ const api: NovelTeaElectronApi = {
       shaderVariant,
       previewLocale,
     ),
+  nativeProjectReleaseRuntime: (projectSessionId, artifactHandle) =>
+    invokeGuarded(IPC_CHANNELS.NATIVE_PROJECT_RELEASE_RUNTIME, projectSessionId, artifactHandle),
   nativeProjectPrepareFocusedWorking: (
     projectSessionId,
     expectedRevision,
@@ -278,19 +280,6 @@ const api: NovelTeaElectronApi = {
   ) => ipcRenderer.invoke(IPC_CHANNELS.VALIDATE_PROJECT, projectSessionId, project, authority),
   listPlaybackTests: (project: unknown) =>
     ipcRenderer.invoke(IPC_CHANNELS.LIST_PLAYBACK_TESTS, project),
-  prepareEditorRuntime: (
-    projectSessionId: string,
-    project: unknown,
-    recoveryFingerprint: unknown,
-    shaderVariant: import('./shared/shader-variants').ShaderVariant,
-  ) =>
-    ipcRenderer.invoke(
-      IPC_CHANNELS.PREPARE_EDITOR_RUNTIME,
-      projectSessionId,
-      project,
-      recoveryFingerprint,
-      shaderVariant,
-    ),
   runPlaybackTest: (
     projectSessionId: string | null,
     project: unknown,

@@ -67,27 +67,25 @@ package metadata; it never writes those fallbacks into authoring content or reco
 ## Preview Runtime
 
 The dedicated Play preview owns its engine iframe for the open-tab lifetime. A
-`runtime-load-compiled-project` transport message stages the canonical compiled value and referenced
-preview assets, then invokes the narrow preview C ABI. `PreviewHost` uses the same `GameHost` load
+`runtime-load-compiled-project` transport message carries an opaque native artifact capability.
+The widget stages the canonical compiled bytes and referenced resources from that capability,
+then invokes the narrow preview C ABI. `PreviewHost` uses the same `GameHost` load
 path as packaged playback;
 `runtime::RunningGame::create` receives only the validated typed package and constructs one
 `runtime::RuntimeSession`.
 
-Native runtime preparation retains physical source filenames for export, including absolute
-Project paths and disposable dirty text/shader overlays. Play does not pass these physical
-filenames as preview asset fetch paths. Electron main registers the prepared package file entries
-and compiled shader binaries with the loopback `EnginePreviewServer`, which returns opaque,
-Project-relative `__runtime-prepared/<token>/<index>` fetch identities. The renderer forwards this
-mapping unchanged in `runtime-load-compiled-project`; the widget validates both relative paths
-and stages the verified bytes into their compiled runtime destinations. The prepared runtime
-artifact's `assets/.prepared-media/manifest.json` text entry is also carried into the Play
-message and staged alongside video streams; the C++ loose-project loader decodes that existing
-catalog and admits its browser/alpha stream paths into the same synthetic runtime package
-inventory. A subsequent load without prepared video removes the previous catalog so stale
-motions cannot affect another session. The server serves only explicitly registered sources,
-retains a bounded number of generations for simultaneous preview tabs, and revokes its
-registrations on Project switch and shutdown. A file that disappears from a retired native
-preparation is not silently replaced by a same-named Project file.
+The persistent native working-validation worker owns immutable runtime artifact
+leases, including acknowledged dirty records, text and shader sources. Electron main
+registers a lease with the loopback `EnginePreviewServer`; neither the renderer nor
+the iframe receives host filenames or a compiled Project object. The widget fetches
+the manifest and resources via `__runtime-prepared/<handle>/<index>` with the
+active Project capability. It checks each destination, byte count and SHA-256
+digest, stages the bytes privately and installs them only after all fetches verify.
+Gameplay, shader metadata, notice indexes, localization catalogs and prepared-media
+manifests use the same delivery path. A subsequent load removes obsolete files
+from the previous runtime generation. Independent preview leases remain available
+until release or Project rotation; neither eviction of an unleased generation
+nor a newer edit substitutes bytes for an older lease.
 
 The transport message name is an external protocol operation, not a schema name. Its `project`
 payload must be `noveltea.compiled.project` format version 1.

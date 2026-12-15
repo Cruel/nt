@@ -81,139 +81,127 @@ describe('EnginePreviewServer', () => {
     await expect(server.getSession()).resolves.toEqual(initial);
   });
 
-  it('serves runtime preparation files from project and native overlays without exposing absolute paths', async () => {
+  it('delivers independently leased runtime bytes and revokes only released handles', async () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'noveltea-preview-server-'));
-    const overlay = fs.mkdtempSync(path.join(os.tmpdir(), 'noveltea-native-preview-'));
-    temporaryRoots.push(root, overlay);
-    fs.writeFileSync(path.join(root, 'index.html'), '<!doctype html><title>Preview</title>');
-    fs.mkdirSync(path.join(root, 'assets'), { recursive: true });
-    fs.writeFileSync(path.join(root, 'assets', 'photo.png'), 'image-content');
-    fs.mkdirSync(path.join(root, 'licenses'), { recursive: true });
-    fs.writeFileSync(path.join(root, 'licenses', 'attribution.txt'), 'notice-content');
-    const shaderRoot = path.join(root, '.noveltea', 'build');
-    fs.mkdirSync(path.join(shaderRoot, 'shaders'), { recursive: true });
-    fs.writeFileSync(path.join(shaderRoot, 'shaders', 'native.bin'), 'shader-binary');
-    fs.writeFileSync(path.join(overlay, 'dirty.lua'), 'dirty-working-content');
-    process.env.NOVELTEA_ENGINE_PREVIEW_ROOT = root;
-
-    const server = new EnginePreviewServer();
-    servers.push(server);
-    server.setProjectFilePath(path.join(root, 'project.yaml'));
-    const session = await server.getSession();
-    const assets = await server.registerRuntimeAssets({
-      fileEntries: [
-        { source: path.join(root, 'assets', 'photo.png'), packagePath: 'images/photo.png' },
-        { source: path.join(overlay, 'dirty.lua'), packagePath: 'scripts/dirty.lua' },
-        {
-          source: path.join(root, 'licenses', 'attribution.txt'),
-          packagePath: 'licenses/attribution.txt',
-        },
-      ],
-      shaderAssetRoot: shaderRoot,
-      requiredShaderBinaryPaths: ['shaders/native.bin'],
-    });
-
-    expect(assets).toHaveLength(4);
-    for (const asset of assets) {
-      expect(asset.sourcePath).toMatch(/^__runtime-prepared\/[a-f0-9]+\/\d+$/);
-      expect(asset.sourcePath).not.toContain(root);
-      expect(asset.sourcePath).not.toContain(overlay);
-    }
-    expect(assets.map((asset) => asset.runtimePath)).toEqual([
-      'images/photo.png',
-      'scripts/dirty.lua',
-      'licenses/attribution.txt',
-      'shaders/native.bin',
-    ]);
-    expect(
-      await (
-        await fetch(
-          `${session.origin}/project-assets/${assets[0]!.sourcePath}?sessionToken=${session.sessionToken}`,
-        )
-      ).text(),
-    ).toBe('image-content');
-    expect(
-      await (
-        await fetch(
-          `${session.origin}/project-assets/${assets[1]!.sourcePath}?sessionToken=${session.sessionToken}`,
-        )
-      ).text(),
-    ).toBe('dirty-working-content');
-    expect(
-      await (
-        await fetch(
-          `${session.origin}/project-assets/${assets[2]!.sourcePath}?sessionToken=${session.sessionToken}`,
-        )
-      ).text(),
-    ).toBe('notice-content');
-    expect(
-      await (
-        await fetch(
-          `${session.origin}/project-assets/${assets[3]!.sourcePath}?sessionToken=${session.sessionToken}`,
-        )
-      ).text(),
-    ).toBe('shader-binary');
-
-    server.setProjectFilePath(path.join(root, 'project.yaml'));
-    expect(
-      (
-        await fetch(
-          `${session.origin}/project-assets/${assets[0]!.sourcePath}?sessionToken=${session.sessionToken}`,
-        )
-      ).status,
-    ).toBe(200);
-
-    fs.rmSync(overlay, { recursive: true, force: true });
-    expect(
-      (
-        await fetch(
-          `${session.origin}/project-assets/${assets[1]!.sourcePath}?sessionToken=${session.sessionToken}`,
-        )
-      ).status,
-    ).toBe(404);
-
-    server.setProjectFilePath(path.join(overlay, 'project.yaml'));
-    expect(
-      (
-        await fetch(
-          `${session.origin}/project-assets/${assets[0]!.sourcePath}?sessionToken=${session.sessionToken}`,
-        )
-      ).status,
-    ).toBe(403);
-  });
-
-  it('rejects unsafe runtime destinations and non-absolute source files', async () => {
-    const server = new EnginePreviewServer();
-    servers.push(server);
-    server.setProjectFilePath('/tmp/preview-project/project.yaml');
-    await expect(
-      server.registerRuntimeAssets({
-        fileEntries: [{ source: '/tmp/asset.png', packagePath: '../escape.png' }],
-        requiredShaderBinaryPaths: [],
-      }),
-    ).rejects.toThrow(/runtime asset path/i);
-    await expect(
-      server.registerRuntimeAssets({
-        fileEntries: [{ source: 'asset.png', packagePath: 'assets/asset.png' }],
-        requiredShaderBinaryPaths: [],
-      }),
-    ).rejects.toThrow(/absolute/i);
-  });
-
-  it('does not register files from a Project that switches during asynchronous admission', async () => {
-    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'noveltea-preview-switch-'));
     temporaryRoots.push(root);
-    const source = path.join(root, 'asset.png');
-    fs.writeFileSync(source, 'asset');
+    fs.writeFileSync(path.join(root, 'index.html'), '<!doctype html><title>Preview</title>');
+    process.env.NOVELTEA_ENGINE_PREVIEW_ROOT = root;
     const server = new EnginePreviewServer();
     servers.push(server);
-    server.setProjectFilePath(path.join(root, 'project.yaml'));
-    const registering = server.registerRuntimeAssets({
-      fileEntries: [{ source, packagePath: 'images/asset.png' }],
-      requiredShaderBinaryPaths: [],
+    server.setProjectFilePath(path.join(root, 'project.yaml'), 'current');
+    const session = await server.getSession();
+    const expectedGeneration = server.captureFocusedGeneration('current');
+    const prepare = (name: string, text: string) => {
+      const staging = path.join(root, name);
+      fs.mkdirSync(path.join(staging, 'resources', 'scripts'), { recursive: true });
+      const gameplay = '{"project":{"name":"' + name + '"}}';
+      const sha = (bytes: string) => 'sha256:' + createHash('sha256').update(bytes).digest('hex');
+      fs.writeFileSync(path.join(staging, 'gameplay.json'), gameplay);
+      fs.writeFileSync(path.join(staging, 'resources', 'scripts', 'dirty.lua'), text);
+      const manifestPath = path.join(staging, 'manifest.json');
+      fs.writeFileSync(
+        manifestPath,
+        JSON.stringify({
+          gameplayPath: 'gameplay.json',
+          gameplaySha256: sha(gameplay),
+          gameplayByteSize: Buffer.byteLength(gameplay),
+          shaderMetadataPath: null,
+          files: [
+            {
+              runtimePath: 'scripts/dirty.lua',
+              sha256: sha(text),
+              byteSize: Buffer.byteLength(text),
+            },
+          ],
+        }),
+      );
+      const release = vi.fn(async () => {
+        fs.rmSync(staging, { recursive: true, force: true });
+      });
+      return {
+        projectSessionId: 'current',
+        expectedGeneration,
+        lease: {
+          status: 'prepared' as const,
+          leaseId: name,
+          artifactId: name,
+          root: staging,
+          manifestPath,
+          sourceFingerprint: sha(gameplay),
+          diagnostics: [],
+        },
+        release,
+      };
+    };
+    const first = prepare('saved', 'saved bytes');
+    const second = prepare('dirty', 'dirty bytes');
+    const a = await server.registerRuntimeArtifact(first);
+    const b = await server.registerRuntimeArtifact(second);
+    expect(a).not.toBe(b);
+    const resource = (token: string, relative: string, sessionToken = session.sessionToken) =>
+      fetch(
+        `${session.origin}/project-assets/__runtime-prepared/${token}/${relative}?sessionToken=${sessionToken}`,
+      );
+    const manifest = await (await resource(a, 'manifest')).json();
+    expect(manifest.gameplay).toMatchObject({
+      runtimePath: 'editor-compiled-project.json',
+      sourcePath: `__runtime-prepared/${a}/0`,
     });
-    server.setProjectFilePath(path.join(root, 'other', 'project.yaml'));
-    await expect(registering).rejects.toThrow(/Project changed during asset registration/);
+    expect(JSON.stringify(manifest)).not.toContain(root);
+    expect(await (await resource(a, '0')).text()).toContain('saved');
+    expect(await (await resource(a, '1')).text()).toBe('saved bytes');
+    expect(await (await resource(b, '1')).text()).toBe('dirty bytes');
+    expect((await resource(a, '1', 'wrong')).status).toBe(403);
+    expect((await resource(a, '2')).status).toBe(404);
+    expect(await server.releaseRuntimeArtifact(a, 'wrong')).toBe(false);
+    expect(await server.releaseRuntimeArtifact(a, 'current')).toBe(true);
+    expect(first.release).toHaveBeenCalledTimes(1);
+    expect((await resource(a, 'manifest')).status).toBe(404);
+    expect(await (await resource(b, '1')).text()).toBe('dirty bytes');
+    server.setProjectFilePath(path.join(root, 'project.yaml'), 'other');
+    expect(second.release).toHaveBeenCalledTimes(1);
+    expect((await resource(b, '1')).status).toBe(403);
+  });
+
+  it('rejects unsafe artifact paths and a Project switch during registration', async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'noveltea-runtime-switch-'));
+    temporaryRoots.push(root);
+    const server = new EnginePreviewServer();
+    servers.push(server);
+    server.setProjectFilePath(path.join(root, 'project.yaml'), 'current');
+    const manifestPath = path.join(root, 'manifest.json');
+    const sha256 = 'sha256:' + 'a'.repeat(64);
+    const manifest = {
+      gameplayPath: 'gameplay.json',
+      gameplaySha256: sha256,
+      gameplayByteSize: 1,
+      shaderMetadataPath: null,
+      files: [{ runtimePath: '../escape.png', sha256, byteSize: 1 }],
+    };
+    fs.writeFileSync(manifestPath, JSON.stringify(manifest));
+    const options = {
+      projectSessionId: 'current',
+      expectedGeneration: server.captureFocusedGeneration('current'),
+      lease: {
+        status: 'prepared' as const,
+        leaseId: 'lease',
+        artifactId: 'artifact',
+        root,
+        manifestPath,
+        sourceFingerprint: sha256,
+        diagnostics: [],
+      },
+      release: vi.fn(async () => {}),
+    };
+    await expect(server.registerRuntimeArtifact(options)).rejects.toThrow(/runtime asset path/i);
+    await expect(
+      server.registerRuntimeArtifact({ ...options, lease: { ...options.lease, root: 'relative' } }),
+    ).rejects.toThrow(/artifact root/i);
+    manifest.files = [];
+    fs.writeFileSync(manifestPath, JSON.stringify(manifest));
+    const registering = server.registerRuntimeArtifact(options);
+    server.setProjectFilePath(path.join(root, 'other', 'project.yaml'), 'other');
+    await expect(registering).rejects.toThrow(/Project/);
   });
 
   it('serves only pinned focused bytes and revokes registrations on Project rotation', async () => {

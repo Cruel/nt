@@ -105,7 +105,7 @@ import {
   type AssetMemoryProfile,
 } from '../../../shared/project-schema/platform-export-contracts';
 import {
-  collectProjectValidationDiagnostics,
+  classifyProjectValidationDiagnostics,
   projectValidationBlocksBoundary,
   type ProjectValidationDiagnostic,
 } from '../../../shared/project-schema/project-diagnostic-projection';
@@ -113,7 +113,6 @@ import {
   recordedTestDraftToTestData,
   type RecordedRuntimeInputKind,
 } from '../../../shared/project-schema/recorded-test-draft';
-import { PREPARED_MEDIA_MANIFEST_PATH } from '../../../shared/prepared-media';
 import type { ShaderVariant } from '../../../shared/shader-variants';
 import { DebugReportExportButton } from './DebugReportExportButton';
 import { RmlUiDebuggerControls } from './RmlUiDebuggerControls';
@@ -472,11 +471,7 @@ async function compiledProjectDiagnosticEntries(
   projectSessionId: string | null,
   activeShaderVariant: ShaderVariant,
 ): Promise<{
-  compiledProject: unknown;
-  shaderMaterialMetadata: unknown;
-  previewAssets: Array<{ sourcePath: string; runtimePath: string }>;
-  noticeIndexText: string | undefined;
-  preparedMediaManifestText: string | undefined;
+  artifactHandle: string | null;
   sourceFingerprint: string | null;
   blockers: ProjectValidationDiagnostic[];
   entries: Omit<RuntimeLogEntry, 'id'>[];
@@ -485,11 +480,7 @@ async function compiledProjectDiagnosticEntries(
   if (!project) {
     return {
       ok: false,
-      compiledProject: null,
-      shaderMaterialMetadata: null,
-      previewAssets: [],
-      noticeIndexText: undefined,
-      preparedMediaManifestText: undefined,
+      artifactHandle: null,
       sourceFingerprint: null,
       blockers: [],
       entries: [
@@ -509,11 +500,7 @@ async function compiledProjectDiagnosticEntries(
       } catch (error) {
         return {
           ok: false,
-          compiledProject: null,
-          shaderMaterialMetadata: null,
-          previewAssets: [],
-          noticeIndexText: undefined,
-          preparedMediaManifestText: undefined,
+          artifactHandle: null,
           sourceFingerprint: null,
           blockers: [],
           entries: [
@@ -535,24 +522,18 @@ async function compiledProjectDiagnosticEntries(
       project?.editor.previewLocale ?? null,
     );
     if (shared.status === 'prepared') {
-      const diagnostics = collectProjectValidationDiagnostics(shared.artifact.diagnostics);
+      const diagnostics = classifyProjectValidationDiagnostics(shared.diagnostics, {
+        producer: 'runtime-export',
+      });
       return {
         ok: true,
-        compiledProject: shared.artifact.compiledProject,
-        shaderMaterialMetadata: shared.artifact.shaderMaterialMetadata ?? null,
-        previewAssets: shared.previewAssets,
-        noticeIndexText: shared.artifact.packageOptions.textEntries.find(
-          (entry) => entry.packagePath === 'licenses/index.json',
-        )?.text,
-        preparedMediaManifestText: shared.artifact.packageOptions.textEntries.find(
-          (entry) => entry.packagePath === PREPARED_MEDIA_MANIFEST_PATH,
-        )?.text,
+        artifactHandle: shared.artifactHandle,
         sourceFingerprint:
           recoveryFingerprint &&
           typeof recoveryFingerprint === 'object' &&
           Object.keys(recoveryFingerprint).length > 0
-            ? `${shared.artifact.sourceFingerprint}:pending:${localizationTrackingFingerprint(JSON.stringify(recoveryFingerprint))}`
-            : shared.artifact.sourceFingerprint,
+            ? `${shared.sourceFingerprint}:pending:${localizationTrackingFingerprint(JSON.stringify(recoveryFingerprint))}`
+            : shared.sourceFingerprint,
         blockers: diagnostics.filter((diagnostic) =>
           projectValidationBlocksBoundary(diagnostic, 'runtime-package'),
         ),
@@ -566,11 +547,7 @@ async function compiledProjectDiagnosticEntries(
     if (shared.status === 'blocked') {
       return {
         ok: false,
-        compiledProject: null,
-        shaderMaterialMetadata: null,
-        previewAssets: [],
-        noticeIndexText: undefined,
-        preparedMediaManifestText: undefined,
+        artifactHandle: null,
         sourceFingerprint: null,
         blockers: shared.diagnostics.filter((diagnostic) =>
           projectValidationBlocksBoundary(diagnostic, 'runtime-package'),
@@ -586,11 +563,7 @@ async function compiledProjectDiagnosticEntries(
 
   return {
     ok: false,
-    compiledProject: null,
-    shaderMaterialMetadata: null,
-    previewAssets: [],
-    noticeIndexText: undefined,
-    preparedMediaManifestText: undefined,
+    artifactHandle: null,
     sourceFingerprint: null,
     blockers: [],
     entries: [
@@ -2882,11 +2855,7 @@ export function FullGamePreviewEditor({
     Awaited<ReturnType<typeof compiledProjectDiagnosticEntries>>
   >({
     ok: false,
-    compiledProject: null,
-    shaderMaterialMetadata: null,
-    previewAssets: [],
-    noticeIndexText: undefined,
-    preparedMediaManifestText: undefined,
+    artifactHandle: null,
     sourceFingerprint: null,
     blockers: [],
     entries: [],
@@ -2916,6 +2885,13 @@ export function FullGamePreviewEditor({
       return undefined;
     }
     let current = true;
+    let lease: string | null = null;
+    const release = (handle: string) => {
+      if (projectSessionId)
+        void window.noveltea
+          .nativeProjectReleaseRuntime(projectSessionId, handle)
+          .catch(() => undefined);
+    };
     setCompiledProjectPreparationPending(true);
     void compiledProjectDiagnosticEntries(
       project,
@@ -2924,7 +2900,11 @@ export function FullGamePreviewEditor({
       activeShaderVariant,
     )
       .then((result) => {
-        if (!current) return;
+        if (!current) {
+          if (result.artifactHandle) release(result.artifactHandle);
+          return;
+        }
+        lease = result.artifactHandle;
         setExportedCompiledProject(result);
         setCompiledProjectPreparationPending(false);
         if (!result.ok && result.entries.length > 0) {
@@ -2944,11 +2924,7 @@ export function FullGamePreviewEditor({
         const message = error instanceof Error ? error.message : String(error);
         setExportedCompiledProject({
           ok: false,
-          compiledProject: null,
-          shaderMaterialMetadata: null,
-          previewAssets: [],
-          noticeIndexText: undefined,
-          preparedMediaManifestText: undefined,
+          artifactHandle: null,
           sourceFingerprint: null,
           blockers: [],
           entries: [{ label: 'Runtime preparation failed', detail: message, severity: 'error' }],
@@ -2964,6 +2940,7 @@ export function FullGamePreviewEditor({
       });
     return () => {
       current = false;
+      if (lease) release(lease);
     };
   }, [
     activeShaderVariant,
@@ -2975,7 +2952,7 @@ export function FullGamePreviewEditor({
     preparationAttempt,
   ]);
   const canReloadLatestProject =
-    exportedCompiledProject.ok && !!exportedCompiledProject.compiledProject;
+    exportedCompiledProject.ok && !!exportedCompiledProject.artifactHandle;
   const showPlayStartupWaiting =
     compiledProjectPreparationPending &&
     compiledProjectState.loadedSourceFingerprint === null &&
@@ -3092,7 +3069,7 @@ export function FullGamePreviewEditor({
     async (context: EnginePreviewControlsContext | null = controlsRef.current) => {
       if (!context) return false;
       const exported = exportedCompiledProject;
-      if (!exported.ok || !exported.compiledProject) {
+      if (!exported.ok || !exported.artifactHandle) {
         setState((current) => ({
           ...current,
           eventLog: exported.entries.reduce(
@@ -3106,13 +3083,7 @@ export function FullGamePreviewEditor({
         return false;
       }
       setRuntimeLoadError(null);
-      await context.controller.loadCompiledProject(
-        exported.compiledProject,
-        exported.previewAssets,
-        exported.shaderMaterialMetadata,
-        exported.noticeIndexText,
-        exported.preparedMediaManifestText,
-      );
+      await context.controller.loadCompiledProject(exported.artifactHandle);
       usePreviewManagerStore.getState().clearPreviewDiagnosticsForTarget({
         kind: 'runtime',
         collection: 'project',

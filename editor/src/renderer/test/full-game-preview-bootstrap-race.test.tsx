@@ -116,16 +116,9 @@ beforeEach(() => {
     configurable: true,
     value: vi.fn().mockResolvedValue({
       status: 'prepared',
-      previewAssets: [],
-      artifact: {
-        compiledProject: { rooms: {} },
-        shaderMaterialMetadata: null,
-        fileEntries: [],
-        requiredShaderBinaryPaths: [],
-        packageOptions: { textEntries: [] },
-        sourceFingerprint: 'test-source-fingerprint',
-        diagnostics: [],
-      },
+      artifactHandle: '0123456789abcdef0123456789abcdef',
+      sourceFingerprint: 'test-source-fingerprint',
+      diagnostics: [],
     }),
   });
 });

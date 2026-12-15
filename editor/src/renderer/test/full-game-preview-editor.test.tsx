@@ -147,41 +147,9 @@ beforeEach(() => {
       }
       return {
         status: 'prepared' as const,
-        previewAssets: [
-          {
-            sourcePath: '__runtime-prepared/0123456789abcdef0123456789abcdef/0',
-            runtimePath: 'images/demo.png',
-          },
-        ],
-        artifact: {
-          compiledProject: {
-            schema: 'noveltea.compiled.project',
-            entrypoint:
-              document?.entrypoint && typeof document.entrypoint === 'object'
-                ? {
-                    kind: 'room',
-                    room: { kind: 'room', id: (document.entrypoint as { id: string }).id },
-                  }
-                : null,
-            definitions: {
-              rooms: Object.values((document?.rooms as Record<string, unknown> | undefined) ?? {}),
-            },
-          },
-          fileEntries: [],
-          requiredShaderBinaryPaths: [],
-          packageOptions: {
-            textEntries: [
-              {
-                packagePath: 'assets/.prepared-media/manifest.json',
-                text: '{"schema":"noveltea.private.prepared-media","version":1,"motions":[]}',
-              },
-            ],
-            shaderAssetRoot: null,
-          },
-          sourceFingerprint: fingerprint,
-          shaderMaterialMetadata: null,
-          diagnostics: [],
-        },
+        artifactHandle: createHash('md5').update(fingerprint).digest('hex'),
+        sourceFingerprint: fingerprint,
+        diagnostics: [],
       };
     }),
   });
@@ -537,7 +505,7 @@ describe('FullGamePreviewEditor', () => {
           null,
         ),
       );
-      expect(window.noveltea.prepareEditorRuntime).not.toHaveBeenCalled();
+      expect('prepareEditorRuntime' in window.noveltea).toBe(false);
     } finally {
       Reflect.deleteProperty(window.noveltea, 'nativeProjectPrepareRuntime');
     }
@@ -722,23 +690,13 @@ describe('FullGamePreviewEditor', () => {
     await waitFor(() =>
       expect(latestRequest(editorPort, 'runtime-load-compiled-project')).toBeDefined(),
     );
-    const request = latestRequest(editorPort, 'runtime-load-compiled-project') as
-      | { compiledProject?: unknown; assets?: unknown; preparedMediaManifestText?: string }
-      | undefined;
-    expect(request?.compiledProject).toMatchObject({
-      schema: 'noveltea.compiled.project',
-      definitions: { rooms: [expect.objectContaining({ id: 'foyer' })] },
-      entrypoint: { kind: 'room', room: { kind: 'room', id: 'foyer' } },
+    const request = latestRequest(editorPort, 'runtime-load-compiled-project');
+    expect(request).toEqual({
+      version: 1,
+      type: 'runtime-load-compiled-project',
+      requestId: expect.any(String),
+      artifactHandle: expect.stringMatching(/^[a-f0-9]{32}$/u),
     });
-    expect(request?.assets).toEqual([
-      {
-        sourcePath: '__runtime-prepared/0123456789abcdef0123456789abcdef/0',
-        runtimePath: 'images/demo.png',
-      },
-    ]);
-    expect(request?.preparedMediaManifestText).toBe(
-      '{"schema":"noveltea.private.prepared-media","version":1,"motions":[]}',
-    );
     await resolveLatest(editorPort, previewPort, 'runtime-load-compiled-project');
     await waitFor(() =>
       expect(latestRequest(editorPort, 'runtime-request-debug-snapshot')).toBeDefined(),

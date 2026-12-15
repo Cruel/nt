@@ -13,6 +13,7 @@ import { NativeEditorSessionController } from '../../main/services/native-editor
 import { NativeEditorProjectHandoff } from '../../main/services/native-editor-project-handoff';
 import { createNativeEditorProject } from '../../main/services/native-editor-project-create';
 import { exportPackage } from '../../main/services/native-runtime-tool-service';
+import { compiledProjectWireSchema } from '../../shared/project-schema/compiled-project';
 import {
   exportNativeEditorPackage,
   prepareNativeEditorExportAssessment,
@@ -105,17 +106,15 @@ describe.skipIf(!process.env.NOVELTEA_AUTHORING_NODE_ADDON)(
         if (prepared.status !== 'prepared') return;
         // Compare native working preparation with the *same native-admitted*
         // clean export path and a reference-independent runtime expectation.
-        expect(prepared.artifact.manifestPreview.projectName).toBe('Native Run');
-        expect(prepared.artifact.compiledProject.definitions.rooms).toEqual(
+        const readGameplay = async (lease: typeof prepared.lease) =>
+          compiledProjectWireSchema.parse(
+            JSON.parse(await readFile(path.join(lease.root, 'gameplay.json'), 'utf8')),
+          );
+        const savedGameplay = await readGameplay(prepared.lease);
+        expect(savedGameplay.project.name).toBe('Native Run');
+        expect(savedGameplay.definitions.rooms).toEqual(
           expect.arrayContaining([expect.objectContaining({ id: 'native-room' })]),
         );
-        const previewBundle = path.join(parent, 'native-preview.ntpkg');
-        const previewPublished = await exportPackage(
-          prepared.artifact.compiledProject,
-          previewBundle,
-          prepared.artifact.packageOptions,
-        );
-        expect(previewPublished).toMatchObject({ success: true });
         const report = await native.runTest(id, opened.nativeWorkingRevision!, 'native-smoke');
         expect(report, JSON.stringify(report)).toMatchObject({
           ok: true,
@@ -143,7 +142,13 @@ describe.skipIf(!process.env.NOVELTEA_AUTHORING_NODE_ADDON)(
         );
         expect(nativePackage).toMatchObject({ success: true });
         expect((await readFile(nativePackagePath)).length).toBeGreaterThan(0);
-        expect(await readFile(nativePackagePath)).toEqual(await readFile(previewBundle));
+        const warm = await native.prepareRuntime(id, opened.nativeWorkingRevision!, 'glsl-330');
+        expect(warm.status).toBe('prepared');
+        if (warm.status === 'prepared') {
+          expect(warm.lease.artifactId).toBe(prepared.lease.artifactId);
+          expect(warm.lease.leaseId).not.toBe(prepared.lease.leaseId);
+          await warm.release();
+        }
 
         // Native editor admission must use acknowledged dirty content for
         // Preview/Tests without silently falling back to the saved manifest.
@@ -154,8 +159,14 @@ describe.skipIf(!process.env.NOVELTEA_AUTHORING_NODE_ADDON)(
         const dirtyRevision = dirty.workingRevision;
         const dirtyPreview = await native.prepareRuntime(id, dirtyRevision, 'glsl-330');
         expect(dirtyPreview.status).toBe('prepared');
-        if (dirtyPreview.status === 'prepared')
-          expect(dirtyPreview.artifact.manifestPreview.projectName).toBe('Unsaved Native Preview');
+        if (dirtyPreview.status === 'prepared') {
+          expect((await readGameplay(dirtyPreview.lease)).project.name).toBe(
+            'Unsaved Native Preview',
+          );
+          expect((await readGameplay(prepared.lease)).project.name).toBe('Native Run');
+          await dirtyPreview.release();
+        }
+        await prepared.release();
         expect(await readFile(manifestPath, 'utf8')).not.toContain('Unsaved Native Preview');
         expect(await native.runTest(id, dirtyRevision, 'native-smoke')).toMatchObject({
           ok: true,
@@ -172,14 +183,20 @@ describe.skipIf(!process.env.NOVELTEA_AUTHORING_NODE_ADDON)(
         const roomSource = await readFile(roomPath, 'utf8');
         expect(roomSource).toContain('width: 1920');
         await writeFile(roomPath, roomSource.replace('width: 1920', 'width: 1600'));
-        const externalEdit = await native.prepareRuntime(id, dirtyRevision, 'glsl-330');
-        if (externalEdit.status === 'prepared') {
+        const externalEdit = await native
+          .prepareRuntime(id, dirtyRevision, 'glsl-330')
+          .catch((error: Error) => {
+            expect(error.message).toMatch(/superseded|changed|conflict/i);
+            return null;
+          });
+        if (externalEdit?.status === 'prepared') {
           expect(
-            externalEdit.artifact.compiledProject.stages
+            (await readGameplay(externalEdit.lease)).stages
               ?.find((stage) => stage.id === 'room:native-room:default')
               ?.nodes.find((node) => node.id === 'camera')?.camera,
           ).toMatchObject({ containment: { width: 1600 } });
-        } else {
+          await externalEdit.release();
+        } else if (externalEdit) {
           expect(externalEdit.status).toBe('blocked');
         }
       } finally {

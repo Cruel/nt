@@ -200,10 +200,10 @@ try {
     assert.equal(warm.work.dropMaskInspections, 0);
   }
   const runtimePreparation = { shaderVariant: 'glsl-330', previewLocale: null };
-  const play = async (id, target, base) => {
+  const play = async (id, target, base, options = runtimePreparation) => {
     const result = await send({
       ...workingValidationRequest(id, target, base, true),
-      runtimePreparation,
+      runtimePreparation: options,
     });
     assert.equal(result.status, 'ok', JSON.stringify(result));
     assert.equal(result.runtimeArtifact.status, 'prepared', JSON.stringify(result.runtimeArtifact));
@@ -230,6 +230,29 @@ try {
       assert.equal(warmPlay.result.work.runtimeArtifactReuses, 1);
     }
   }
+  const pseudoPlay = await play('pseudo-play', projection(), initial, {
+    ...runtimePreparation,
+    previewLocale: '__noveltea_pseudo__',
+  });
+  const pseudo = JSON.parse(pseudoPlay.bytes).localization;
+  assert.equal(pseudo.defaultLocale, 'en-x-noveltea-pseudo');
+  assert.ok(
+    pseudo.catalogs
+      .find((catalog) => catalog.locale === pseudo.defaultLocale)
+      .entries.some((entry) => entry.value.startsWith('⟦')),
+  );
+  if (pseudoPlay.result.work) assert.equal(pseudoPlay.result.work.semanticCompilations, 0);
+  assert.deepEqual(
+    await readFile(path.join(savedPlay.lease.root, savedPlay.manifest.gameplayPath)),
+    savedPlay.bytes,
+  );
+  const pseudoReleased = await send({
+    protocolVersion: 1,
+    type: 'releaseRuntimeArtifact',
+    requestId: 'release-pseudo',
+    leaseId: pseudoPlay.lease.leaseId,
+  });
+  assert.equal(pseudoReleased.releasedRuntimeArtifact, true);
   const mismatched = workingValidationRequest('wrong-base', unchanged, initial, true);
   mismatched.baseProjectionId = 'not-acknowledged';
   const rejected = await send(mismatched);

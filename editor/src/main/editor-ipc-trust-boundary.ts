@@ -914,6 +914,10 @@ export const nativeProjectPrepareRuntimeArgumentsSchema = z.tuple([
   shaderVariantSchema,
   z.string().max(128).nullable(),
 ]);
+export const nativeProjectReleaseRuntimeArgumentsSchema = z.tuple([
+  projectSessionIdSchema,
+  z.string().regex(/^[a-f0-9]{32}$/u),
+]);
 export const nativeProjectRunTestArgumentsSchema = z.tuple([
   projectSessionIdSchema,
   z.number().int().nonnegative(),
@@ -1095,12 +1099,6 @@ const runtimeRecoveryFingerprintSchema = z.record(
   z.string().min(1).max(MAX_SAVE_LABEL_LENGTH),
   z.record(z.string().min(1).max(MAX_PROJECT_PATH_LENGTH), editorPendingRawInputSchema),
 );
-export const prepareEditorRuntimeArgumentsSchema = z.tuple([
-  projectSessionIdSchema,
-  z.unknown(),
-  runtimeRecoveryFingerprintSchema,
-  shaderVariantSchema,
-]);
 export const runPlaybackTestArgumentsSchema = z.tuple([
   projectSessionIdSchema.nullable(),
   z.unknown(),

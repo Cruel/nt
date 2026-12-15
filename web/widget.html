@@ -718,7 +718,6 @@
     const focusedCommittedResources = new Map();
     const focusedPendingRequests = new Map();
     const focusedStagingControllers = new Map();
-    const editorCompiledProjectPath = '/assets/project/editor-compiled-project.json';
     const editorCompiledProjectLogicalPath = 'project:/editor-compiled-project.json';
     let showFpsCounter = params.get('showFps') === '1' || params.get('showFps') === 'true';
     let fpsCap = Math.max(0, Math.min(1000, Number.parseInt(params.get('fpsCap') || '0', 10) || 0));
@@ -1971,6 +1970,7 @@ thead, tbody, tfoot {
       return true;
     }
 
+    let stagedRuntimePaths = new Set();
     async function loadCompiledProject(message) {
       if (!nativeExportAvailable('noveltea_runtime_load_project')) {
         failCommand(message, 'Preview widget build does not export noveltea_runtime_load_project. Rebuild the editor preview.', { category: 'preview-export' });
@@ -1981,40 +1981,60 @@ thead, tbody, tfoot {
         failCommand(message, 'Preview widget filesystem is unavailable. Rebuild the editor preview with FS exported.', { category: 'compiled-project' });
         return;
       }
-      const assets = Array.isArray(message.assets) ? message.assets : [];
-      for (const asset of assets) {
-        if (!asset || !safeProjectAssetPath(asset.sourcePath) || !safeProjectAssetPath(asset.runtimePath)) {
-          failCommand(message, 'Runtime preview asset mapping is invalid.', { category: 'compiled-project' });
-          return;
-        }
-        if (!(await stageProjectAsset(message, fs, asset.sourcePath, asset.runtimePath))) return;
+      const handle = message.artifactHandle;
+      if (typeof handle !== 'string' || !/^[a-f0-9]{32}$/.test(handle) ||
+          Object.keys(message).some((key) => !['version', 'type', 'requestId', 'artifactHandle'].includes(key))) {
+        failCommand(message, 'Invalid runtime artifact capability.', { category: 'compiled-project' });
+        return;
       }
+      const prefix = `__runtime-prepared/${handle}/`;
+      const stagingRoot = `/assets/.noveltea-runtime-staging/${handle}`;
+      const staged = [];
       try {
-        fs.mkdirTree('/assets/project');
-        fs.writeFile(editorCompiledProjectPath, JSON.stringify(message.compiledProject || {}, null, 2));
-        // Editor preview runs a compiled Project directly, not an .ntpkg. Mirror its
-        // prepared package index into the same AssetManager namespace used by players.
-        // Entry texts are supplied by the existing verified preview asset manifest.
-        if (typeof message.preparedMediaManifestText === 'string' && message.preparedMediaManifestText.length <= 1024 * 1024) {
-          fs.mkdirTree('/assets/project/assets/.prepared-media');
-          fs.writeFile('/assets/project/assets/.prepared-media/manifest.json', message.preparedMediaManifestText);
-        } else {
-          try { fs.unlink('/assets/project/assets/.prepared-media/manifest.json'); } catch {}
+        const response = await fetch(projectAssetFetchUrl(prefix + 'manifest'), { cache: 'no-store' });
+        if (!response.ok) throw new Error('Runtime artifact is unavailable or expired.');
+        const manifest = await response.json();
+        if (!manifest || manifest.gameplay?.runtimePath !== 'editor-compiled-project.json' ||
+            (manifest.shaderMetadata !== null && manifest.shaderMetadata?.runtimePath !== 'shader-materials.json') ||
+            !Array.isArray(manifest.files)) throw new Error('Invalid runtime artifact manifest.');
+        const entries = [manifest.gameplay, ...(manifest.shaderMetadata ? [manifest.shaderMetadata] : []), ...manifest.files];
+        const paths = new Set();
+        for (const [index, asset] of entries.entries()) {
+          if (!asset || asset.sourcePath !== prefix + index || !safeProjectAssetPath(asset.runtimePath) ||
+              asset.runtimePath.split('/').includes('.noveltea') ||
+              asset.runtimePath.split('/').includes('.noveltea-preview') ||
+              paths.has(asset.runtimePath) || !Number.isSafeInteger(asset.byteSize) ||
+              asset.byteSize < 0 || asset.byteSize > 512 * 1024 * 1024 ||
+              typeof asset.sha256 !== 'string' || !/^sha256:[0-9a-f]{64}$/.test(asset.sha256))
+            throw new Error('Invalid runtime resource proof.');
+          paths.add(asset.runtimePath);
+          const resource = await fetch(projectAssetFetchUrl(asset.sourcePath), { cache: 'no-store' });
+          if (!resource.ok) throw new Error('Runtime artifact resource expired.');
+          const bytes = await readBoundedResponse(resource, asset.byteSize, 512 * 1024 * 1024);
+          if (await sha256Prefixed(bytes) !== asset.sha256) throw new Error('Runtime artifact resource digest changed.');
+          const temporary = `${stagingRoot}/${index}`;
+          fs.mkdirTree(stagingRoot);
+          fs.writeFile(temporary, bytes);
+          staged.push({ temporary, runtimePath: asset.runtimePath });
         }
-        if (typeof message.noticeIndexText === 'string' && message.noticeIndexText.length <= 1024 * 1024) {
-          fs.mkdirTree('/assets/project/licenses');
-          fs.writeFile('/assets/project/licenses/index.json', message.noticeIndexText);
-        } else {
-          try { fs.unlink('/assets/project/licenses/index.json'); } catch {}
+        // Only replace the live WASM namespace after every byte has passed
+        // the lease's proof. A failed fetch leaves the previously loaded game intact.
+        for (const { temporary, runtimePath } of staged) {
+          const destination = `/assets/project/${runtimePath}`;
+          fs.mkdirTree(destination.slice(0, destination.lastIndexOf('/')));
+          fs.rename(temporary, destination);
         }
-        if (message.shaderMaterialMetadata) {
-          fs.writeFile('/assets/project/shader-materials.json', JSON.stringify(message.shaderMaterialMetadata));
-        } else {
-          try { fs.unlink('/assets/project/shader-materials.json'); } catch {}
-        }
+        for (const old of stagedRuntimePaths)
+          if (!paths.has(old)) fs.unlink('/assets/project/' + old);
+        stagedRuntimePaths = paths;
       } catch (error) {
         failCommand(message, `Could not write compiled project into preview filesystem: ${error && error.message ? error.message : String(error)}`, { category: 'compiled-project' });
         return;
+      } finally {
+        for (const { temporary } of staged) {
+          try { fs.unlink(temporary); } catch {}
+        }
+        try { fs.rmdir(stagingRoot); } catch {}
       }
       latestNativeErrorDiagnostic = null;
       const ok = Module.ccall('noveltea_runtime_load_project', 'number', ['string'], [editorCompiledProjectLogicalPath]);

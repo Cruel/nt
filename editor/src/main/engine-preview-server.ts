@@ -5,6 +5,8 @@ import { createReadStream, existsSync, realpathSync, statSync } from 'node:fs';
 import { readFile, realpath, rm, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { app } from 'electron';
+import { z } from 'zod';
+import type { WorkingRuntimeArtifactLease } from '../shared/working-validation-worker-contract';
 import type { EnginePreviewSession } from '../shared/preview-protocol';
 import {
   FOCUSED_EDITOR_DOCUMENT_LIMITS,
@@ -50,6 +52,34 @@ interface PinnedFocusedGeneration {
   assets: readonly PinnedFocusedAsset[];
 }
 
+const runtimeDigest = z.string().regex(/^sha256:[0-9a-f]{64}$/u);
+const runtimeSize = z.number().int().nonnegative().safe();
+const runtimeManifestSchema = z
+  .object({
+    gameplayPath: z.literal('gameplay.json'),
+    gameplaySha256: runtimeDigest,
+    gameplayByteSize: runtimeSize,
+    shaderMetadataPath: z.literal('shader-materials.json').nullable(),
+    shaderMetadataSha256: runtimeDigest.optional(),
+    shaderMetadataByteSize: runtimeSize.optional(),
+    files: z.array(
+      z
+        .object({
+          runtimePath: z.string(),
+          sha256: runtimeDigest,
+          byteSize: runtimeSize,
+        })
+        .strict(),
+    ),
+  })
+  .strict();
+
+interface PinnedRuntimeGeneration {
+  manifest: string;
+  sources: readonly { source: string; byteSize: number }[];
+  release: () => Promise<unknown>;
+}
+
 export interface FocusedAssetRegistration {
   fetchPaths: Readonly<Record<string, string>>;
   release(): Promise<void>;
@@ -65,7 +95,7 @@ export class EnginePreviewServer {
   private projectRoot: string | null = null;
   private projectSessionId: string | null = null;
   private projectGeneration = 0;
-  private readonly runtimeAssets = new Map<string, readonly string[]>();
+  private readonly runtimeAssets = new Map<string, PinnedRuntimeGeneration>();
   private readonly focusedAssets = new Map<string, PinnedFocusedGeneration>();
 
   setProjectFilePath(
@@ -75,7 +105,8 @@ export class EnginePreviewServer {
     const nextRoot = projectFilePath ? path.dirname(path.resolve(projectFilePath)) : null;
     if (nextRoot !== this.projectRoot || projectSessionId !== this.projectSessionId) {
       this.projectGeneration++;
-      this.runtimeAssets.clear();
+      for (const token of this.runtimeAssets.keys())
+        void this.releaseRuntimeArtifact(token).catch(() => undefined);
       this.clearFocusedAssets();
       if (this.server && this.session) this.session = createSession(this.server);
     }
@@ -168,49 +199,97 @@ export class EnginePreviewServer {
 
   /** Only main-owned prepared artifacts can register physical sources. The widget
    * receives opaque relative fetch identities, never host/temporary file paths. */
-  async registerRuntimeAssets(options: {
-    fileEntries: readonly { source: string; packagePath: string }[];
-    requiredShaderBinaryPaths: readonly string[];
-    shaderAssetRoot?: string;
-  }): Promise<Array<{ sourcePath: string; runtimePath: string }>> {
-    const generation = this.projectGeneration;
-    if (!this.projectRoot) throw new Error('Runtime preview Project is not active.');
-    const entries = options.fileEntries.map((entry) => ({
-      source: entry.source,
-      runtimePath: entry.packagePath,
-    }));
-    if (options.requiredShaderBinaryPaths.length && !options.shaderAssetRoot)
-      throw new Error('Runtime preview shader asset root is unavailable.');
-    for (const runtimePath of options.requiredShaderBinaryPaths) {
-      if (!safeRuntimeAssetPath(runtimePath)) throw new Error('Invalid runtime asset path.');
-      entries.push({
-        source: path.resolve(options.shaderAssetRoot!, runtimePath),
-        runtimePath,
-      });
-    }
-    const sources = await Promise.all(
-      entries.map(async ({ source, runtimePath }) => {
-        if (!safeRuntimeAssetPath(runtimePath)) throw new Error('Invalid runtime asset path.');
-        if (!path.isAbsolute(source))
-          throw new Error('Runtime preview requires absolute source paths.');
-        const canonical = await realpath(source);
-        if (!(await stat(canonical)).isFile())
-          throw new Error('Runtime preview asset is not a file.');
-        return canonical;
-      }),
-    );
-    if (generation !== this.projectGeneration)
-      throw new Error('Runtime preview Project changed during asset registration.');
+  async registerRuntimeArtifact(options: {
+    projectSessionId: string;
+    expectedGeneration: number;
+    lease: WorkingRuntimeArtifactLease;
+    release: () => Promise<unknown>;
+  }): Promise<string> {
+    const assertCurrent = () => {
+      if (this.captureFocusedGeneration(options.projectSessionId) !== options.expectedGeneration)
+        throw new Error('Runtime preview Project changed during artifact registration.');
+    };
+    assertCurrent();
+    const { lease } = options;
+    if (
+      !path.isAbsolute(lease.root) ||
+      path.normalize(lease.manifestPath) !== path.join(lease.root, 'manifest.json')
+    )
+      throw new Error('Invalid native runtime artifact root.');
+    const root = await realpath(lease.root);
+    const manifestFile = path.join(root, 'manifest.json');
+    if (
+      (await realpath(manifestFile)) !== manifestFile ||
+      (await stat(manifestFile)).size > 16 * 1024 * 1024
+    )
+      throw new Error('Invalid native runtime artifact manifest.');
+    const manifest = runtimeManifestSchema.parse(JSON.parse(await readFile(manifestFile, 'utf8')));
     const token = randomBytes(16).toString('hex');
-    this.runtimeAssets.set(token, sources);
-    // Old Play sessions stage the bytes into their own filesystem. Retain a
-    // small bounded window for concurrent preview tabs and pending transfers.
-    while (this.runtimeAssets.size > 8)
-      this.runtimeAssets.delete(this.runtimeAssets.keys().next().value!);
-    return entries.map((entry, index) => ({
-      sourcePath: `__runtime-prepared/${token}/${index}`,
-      runtimePath: entry.runtimePath,
-    }));
+    const sources: { source: string; byteSize: number }[] = [];
+    const paths = new Set<string>();
+    const register = (relative: string, runtimePath: string, sha256: string, byteSize: number) => {
+      if (
+        !safeRuntimeAssetPath(relative) ||
+        !safeRuntimeAssetPath(runtimePath) ||
+        paths.has(runtimePath) ||
+        byteSize > 512 * 1024 * 1024
+      )
+        throw new Error('Invalid native runtime asset path or size.');
+      paths.add(runtimePath);
+      const source = path.join(root, relative);
+      const sourcePath = `__runtime-prepared/${token}/${sources.length}`;
+      sources.push({ source, byteSize });
+      return { sourcePath, runtimePath, sha256, byteSize };
+    };
+    const gameplay = register(
+      manifest.gameplayPath,
+      'editor-compiled-project.json',
+      manifest.gameplaySha256,
+      manifest.gameplayByteSize,
+    );
+    let shaderMetadata = null;
+    if (manifest.shaderMetadataPath !== null) {
+      if (
+        manifest.shaderMetadataSha256 === undefined ||
+        manifest.shaderMetadataByteSize === undefined
+      )
+        throw new Error('Incomplete native shader metadata proof.');
+      shaderMetadata = register(
+        manifest.shaderMetadataPath,
+        'shader-materials.json',
+        manifest.shaderMetadataSha256,
+        manifest.shaderMetadataByteSize,
+      );
+    }
+    const files = manifest.files.map((file) => {
+      if (
+        file.runtimePath === 'editor-compiled-project.json' ||
+        file.runtimePath === 'shader-materials.json'
+      )
+        throw new Error('Reserved native runtime path.');
+      return register(
+        'resources/' + file.runtimePath,
+        file.runtimePath,
+        file.sha256,
+        file.byteSize,
+      );
+    });
+    assertCurrent();
+    this.runtimeAssets.set(token, {
+      manifest: JSON.stringify({ gameplay, shaderMetadata, files }),
+      sources,
+      release: options.release,
+    });
+    return token;
+  }
+
+  async releaseRuntimeArtifact(token: string, projectSessionId?: string): Promise<boolean> {
+    if (projectSessionId !== undefined && projectSessionId !== this.projectSessionId) return false;
+    const generation = this.runtimeAssets.get(token);
+    if (!generation) return false;
+    this.runtimeAssets.delete(token);
+    await generation.release();
+    return true;
   }
 
   async getSession(): Promise<EnginePreviewSession> {
@@ -371,18 +450,34 @@ export class EnginePreviewServer {
         }
         const preparedPrefix = `${projectAssetPrefix}__runtime-prepared/`;
         if (pathname.startsWith(preparedPrefix)) {
-          const match = /^([a-f0-9]{32})\/(0|[1-9]\d*)$/u.exec(
+          const match = /^([a-f0-9]{32})\/(manifest|0|[1-9]\d*)$/u.exec(
             pathname.slice(preparedPrefix.length),
           );
-          const source = match ? this.runtimeAssets.get(match[1]!)?.[Number(match[2])] : undefined;
-          if (!source) {
+          const generation = match ? this.runtimeAssets.get(match[1]!) : undefined;
+          if (generation && match?.[2] === 'manifest') {
+            response
+              .writeHead(200, {
+                'Content-Type': 'application/json; charset=utf-8',
+                'Cache-Control': 'no-store',
+              })
+              .end(generation.manifest);
+            return;
+          }
+          const source = generation?.sources[Number(match?.[2])];
+          if (!source || !match) {
             response.writeHead(404).end('Prepared runtime asset not found');
           } else {
-            // A native preparation can be evicted while an older Play tab is
-            // still open. A removed temporary root is a 404, not an uncaught
-            // filesystem exception in Electron main.
             try {
-              serveFileFromRoot(path.dirname(source), path.basename(source), response);
+              if (
+                realpathSync(source.source) !== source.source ||
+                statSync(source.source).size !== source.byteSize
+              )
+                throw new Error('Prepared runtime asset changed.');
+              serveFileFromRoot(
+                path.dirname(source.source),
+                path.basename(source.source),
+                response,
+              );
             } catch {
               if (!response.headersSent)
                 response.writeHead(404).end('Prepared runtime asset expired');
@@ -421,7 +516,11 @@ export class EnginePreviewServer {
     this.builtinSession = null;
     this.startPromise = null;
     this.editorAssetsRoot = null;
-    this.runtimeAssets.clear();
+    await Promise.all(
+      [...this.runtimeAssets.keys()].map((token) =>
+        this.releaseRuntimeArtifact(token).catch(() => undefined),
+      ),
+    );
     this.projectGeneration++;
     await Promise.all(
       [...this.focusedAssets.keys()].map((token) =>
