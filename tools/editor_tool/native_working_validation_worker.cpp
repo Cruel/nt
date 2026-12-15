@@ -334,7 +334,8 @@ void apply_fragment(Projection& next, SemanticChanges& semantic, std::set<std::s
 
 class Worker {
 public:
-    Json handle(const Json& request, const std::atomic_bool& cancelled)
+    Json handle(const Json& request, const std::atomic_bool& cancelled,
+                const ProtocolOutput& output)
     {
         if (!request.is_object() || request.at("protocolVersion") != 1)
             throw std::runtime_error("Unsupported working validation protocol.");
@@ -577,7 +578,21 @@ public:
                         if (request.at("testOperation").at("execute").get<bool>()) {
                             test_result = artifacts_.run_test(
                                 lease, *test_catalog, request.at("testOperation").at("testId"),
-                                [&] { return cancelled.load(std::memory_order_relaxed); });
+                                [&] { return cancelled.load(std::memory_order_relaxed); },
+                                [&](std::size_t completed, std::size_t total,
+                                    std::string_view test) {
+                                    if (cancelled.load(std::memory_order_relaxed))
+                                        return;
+                                    const Json event{
+                                        {"protocolVersion", 1},
+                                        {"type", "testProgress"},
+                                        {"requestId", id},
+                                        {"completed", completed},
+                                        {"total", total},
+                                        {"testId", test.empty() ? Json() : Json(test)}};
+                                    if (output.write(event) != ProtocolOutput::WriteResult::Written)
+                                        throw std::runtime_error("Cannot write Test progress.");
+                                });
                             result["work"]["testExecutions"] = 1;
                         } else {
                             test_result = {{"status", "ready"}};
@@ -1064,7 +1079,7 @@ int run_working_validation_worker()
         const auto& request = queued->value;
         Json response;
         try {
-            response = worker.handle(request, *queued->cancelled);
+            response = worker.handle(request, *queued->cancelled, output);
         } catch (const authoring::WorkingValidationSourceGenerationUnproved& error) {
             response = worker.failed(request, error.code);
         } catch (const std::exception& error) {

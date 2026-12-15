@@ -20,6 +20,7 @@ import type { EnginePreviewServer } from '../engine-preview-server';
 import type { ShaderVariant } from '../../shared/shader-variants';
 import type {
   PlaybackReportResponse,
+  NativeTestProgress,
   NativeRecoveredInvalidDrafts,
   NativeProjectValidationResponse,
   NativeValidationStatus,
@@ -192,7 +193,10 @@ export class NativeEditorSessionController {
       NativeDirtyCheckpointStore,
       'readResult' | 'write'
     > = new NativeDirtyCheckpointStore(),
-    private readonly validationOptions: { reconcileThroughRenderer?: boolean } = {},
+    private readonly validationOptions: {
+      reconcileThroughRenderer?: boolean;
+      publishTestProgress?: (event: NativeTestProgress) => void;
+    } = {},
   ) {
     this.workingSourcePublisher = new NativeWorkingSourcePublisher(
       200,
@@ -2199,7 +2203,19 @@ export class NativeEditorSessionController {
     };
     const downstream = await ('runtime' in operation
       ? worker.prepareRuntime(prepareProjection, operation.runtime)
-      : worker.requestTest(prepareProjection, operation.test));
+      : operation.test.execute
+        ? worker.requestTest(prepareProjection, operation.test, (progress) => {
+            if (!current() || physicalSequence !== this.validationPhysicalSequence) return;
+            this.validationOptions.publishTestProgress?.({
+              projectSessionId,
+              workingRevision: expectedRevision,
+              requestedTestId: operation.test.testId,
+              testId: progress.testId,
+              completed: progress.completed,
+              total: progress.total,
+            });
+          })
+        : worker.requestTest(prepareProjection, operation.test));
     if (downstream.status !== 'complete')
       throw new Error('Native runtime preparation was superseded.');
     const artifact = downstream.ack.runtimeArtifact;

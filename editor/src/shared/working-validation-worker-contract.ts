@@ -173,6 +173,23 @@ const workingTestResultSchema = z.discriminatedUnion('status', [
 ]);
 export type WorkingTestResult = z.infer<typeof workingTestResultSchema>;
 
+export const workingTestProgressSchema = z
+  .object({
+    ...protocol,
+    type: z.literal('testProgress'),
+    requestId: identity,
+    completed: revision,
+    total: revision,
+    testId: identity.nullable(),
+  })
+  .strict()
+  .refine((progress) =>
+    progress.testId === null
+      ? progress.completed === progress.total
+      : progress.completed < progress.total,
+  );
+export type WorkingTestProgress = z.infer<typeof workingTestProgressSchema>;
+
 export const workingValidationAckSchema = z
   .object({
     ...protocol,

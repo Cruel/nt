@@ -22,12 +22,16 @@ struct NativeOperationResult {
 [[nodiscard]] NativeOperationResult run_headless_test(std::string_view request_json);
 [[nodiscard]] NativeOperationResult run_test_suite(std::string_view request_json);
 [[nodiscard]] NativeOperationResult run_ui_test(std::string_view request_json);
+using RetainedTestProgress = std::function<void(std::size_t, std::size_t, std::string_view)>;
+
 // Only the retained artifact owner may supply this immutable resource tree.
 // Keep the public standalone runner request contract unchanged.
-[[nodiscard]] nlohmann::json run_retained_artifact_test(
-    const std::filesystem::path& artifact_root, const nlohmann::json& shader_variants,
-    const nlohmann::json& catalog, const nlohmann::json& test_id,
-    const std::function<bool()>& cancelled);
+[[nodiscard]] nlohmann::json run_retained_artifact_test(const std::filesystem::path& artifact_root,
+                                                        const nlohmann::json& shader_variants,
+                                                        const nlohmann::json& catalog,
+                                                        const nlohmann::json& test_id,
+                                                        const std::function<bool()>& cancelled,
+                                                        const RetainedTestProgress& progress = {});
 [[nodiscard]] NativeOperationResult export_package(std::string_view request_json);
 [[nodiscard]] NativeOperationResult validate_font_coverage(std::string_view request_json);
 // Resident-only proof from the native Project watcher. Not exposed to the JSON
@@ -83,8 +87,8 @@ struct FontCoverageProjection {
     bool operator==(const FontCoverageProjection&) const = default;
 };
 
-[[nodiscard]] std::string compute_font_coverage_locale_fingerprint(
-    const FontCoverageLocaleInput& locale);
+[[nodiscard]] std::string
+compute_font_coverage_locale_fingerprint(const FontCoverageLocaleInput& locale);
 [[nodiscard]] nlohmann::json validate_font_coverage_structured(
     const std::filesystem::path& project_root, const FontCoverageProjection& projection,
     const std::map<std::string, std::string>* observed_project_revisions,

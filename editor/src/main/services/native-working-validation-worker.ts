@@ -13,6 +13,8 @@ import {
   workingValidationAckSchema,
   workingValidationRequestParts,
   workingTestResponseSchema,
+  workingTestProgressSchema,
+  type WorkingTestProgress,
   type WorkingValidationAck,
   type WorkingValidationProjection,
   type WorkingValidationOffer,
@@ -38,6 +40,7 @@ type Job = {
   includePrediction: boolean;
   runtimePreparation?: WorkingRuntimePreparation;
   testOperation?: WorkingTestOperation;
+  onTestProgress?: (progress: WorkingTestProgress) => void;
   resolve: (result: Outcome) => void;
   reject: (error: Error) => void;
   superseded?: boolean;
@@ -47,7 +50,11 @@ type Connection = {
   child: ChildProcessWithoutNullStreams;
   artifactRoot: string;
   exited: Promise<void>;
-  exchange?: { resolve: (ack: WorkingValidationAck) => void; reject: (error: Error) => void };
+  exchange?: {
+    resolve: (ack: WorkingValidationAck) => void;
+    reject: (error: Error) => void;
+    progress?: (event: WorkingTestProgress) => void;
+  };
   acknowledged: string | null;
   retainedDiagnostics?: Pick<WorkingValidationAck, 'diagnosticsId' | 'diagnostics'>;
   leases: Set<string>;
@@ -135,10 +142,18 @@ export class NativeWorkingValidationWorker {
   requestTest(
     projection: ProjectionPreparation,
     testOperation: WorkingTestOperation,
+    onTestProgress?: (event: WorkingTestProgress) => void,
   ): Promise<Outcome> {
     if (this.closed) return Promise.reject(new Error('Working validation Project closed.'));
     return new Promise((resolve, reject) => {
-      this.explicit.push({ projection, testOperation, includePrediction: false, resolve, reject });
+      this.explicit.push({
+        projection,
+        testOperation,
+        onTestProgress,
+        includePrediction: false,
+        resolve,
+        reject,
+      });
       this.pump();
     });
   }
@@ -332,9 +347,15 @@ export class NativeWorkingValidationWorker {
           const payload = new TextDecoder('utf-8', { fatal: true }).decode(frame);
           frame = null;
           frameBytes = 0;
-          const ack = workingValidationAckSchema.parse(JSON.parse(payload));
+          const message: unknown = JSON.parse(payload);
           const exchange = connection.exchange;
           if (!exchange) throw new Error('Unexpected working validation response.');
+          if (message && typeof message === 'object' && 'type' in message) {
+            if (!exchange.progress) throw new Error('Unexpected working Test progress.');
+            exchange.progress(workingTestProgressSchema.parse(message));
+            continue;
+          }
+          const ack = workingValidationAckSchema.parse(message);
           connection.exchange = undefined;
           exchange.resolve(ack);
         }
@@ -356,14 +377,45 @@ export class NativeWorkingValidationWorker {
     let watchdog: ReturnType<typeof setTimeout> | undefined;
     try {
       const ack = await new Promise<WorkingValidationAck>((resolve, reject) => {
-        const activeExchange = { resolve, reject };
-        connection.exchange = activeExchange;
-        watchdog = setTimeout(
-          () => reject(new Error('Working validation worker timed out.')),
+        const timeoutMs =
           cancellation?.job.runtimePreparation || cancellation?.job.testOperation
             ? (this.options.runtimeWatchdogMs ?? this.options.watchdogMs ?? 300_000)
-            : (this.options.watchdogMs ?? 30_000),
-        );
+            : (this.options.watchdogMs ?? 30_000);
+        const armWatchdog = () => {
+          if (watchdog) clearTimeout(watchdog);
+          watchdog = setTimeout(
+            () => reject(new Error('Working validation worker timed out.')),
+            timeoutMs,
+          );
+        };
+        let priorProgress: WorkingTestProgress | undefined;
+        const activeExchange = {
+          resolve,
+          reject,
+          progress: cancellation?.job.testOperation?.execute
+            ? (event: WorkingTestProgress) => {
+                const { job, requestId } = cancellation;
+                if (
+                  event.requestId !== requestId ||
+                  (job.testOperation?.testId !== null &&
+                    (event.total !== 1 ||
+                      (event.testId !== null && event.testId !== job.testOperation?.testId))) ||
+                  (!priorProgress && event.completed !== 0) ||
+                  (priorProgress &&
+                    (event.total !== priorProgress.total ||
+                      event.completed !== priorProgress.completed + 1))
+                )
+                  throw new Error('Working Test progress identity or sequence mismatch.');
+                priorProgress = event;
+                if (!job.superseded && !this.closed) {
+                  armWatchdog();
+                  job.onTestProgress?.(event);
+                }
+              }
+            : undefined,
+        };
+        connection.exchange = activeExchange;
+        armWatchdog();
         // Bound each write and respect pipe backpressure. A large logical
         // request has no frame-sized Project limit. The same watchdog covers
         // all chunks and the worker's response.

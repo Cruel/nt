@@ -29,6 +29,7 @@ import {
   WORKING_VALIDATION_REQUEST_CONTINUATION,
   workingValidationAckSchema,
   workingTestResponseSchema,
+  workingTestProgressSchema,
   workingValidationOfferSchema,
   workingValidationRequestParts,
   workingValidationRequestSchema,
@@ -79,8 +80,9 @@ function frames(body, chunkSize = WORKING_VALIDATION_MAX_REQUEST_BYTES) {
   return Buffer.concat(chunks);
 }
 
-async function* responses(stdout) {
+async function* responses(stdout, onProgress) {
   let buffered = Buffer.alloc(0);
+  let progress = [];
   for await (const chunk of stdout) {
     buffered = Buffer.concat([buffered, chunk]);
     while (buffered.length >= 4) {
@@ -90,9 +92,20 @@ async function* responses(stdout) {
         'Invalid response frame',
       );
       if (buffered.length < size + 4) break;
-      const ack = workingValidationAckSchema.parse(
-        JSON.parse(buffered.subarray(4, size + 4).toString()),
-      );
+      const message = JSON.parse(buffered.subarray(4, size + 4).toString());
+      buffered = buffered.subarray(size + 4);
+      if (message.type === 'testProgress') {
+        const event = workingTestProgressSchema.parse(message);
+        progress.push(event);
+        onProgress?.(event);
+        continue;
+      }
+      const ack = workingValidationAckSchema.parse(message);
+      if (progress.length) {
+        assert.ok(progress.every((event) => event.requestId === ack.requestId));
+        ack.progress = progress;
+        progress = [];
+      }
       if (ack.testResult?.status === 'executed') {
         const responsePath = ack.testResult.responsePath;
         ack.testResult.response = workingTestResponseSchema.parse(
@@ -101,7 +114,6 @@ async function* responses(stdout) {
         await rm(responsePath);
       }
       yield ack;
-      buffered = buffered.subarray(size + 4);
     }
   }
   assert.equal(buffered.length, 0, 'Partial response frame');
@@ -399,6 +411,13 @@ try {
     JSON.stringify(savedRun.reply.testResult),
   );
   assert.equal(savedRun.reply.testResult.response.report.passed, true);
+  assert.deepEqual(
+    savedRun.reply.progress.map(({ completed, total, testId }) => ({ completed, total, testId })),
+    [
+      { completed: 0, total: 1, testId: 'probe-smoke' },
+      { completed: 1, total: 1, testId: null },
+    ],
+  );
   if (savedRun.reply.work) {
     assert.equal(savedRun.reply.work.runtimeArtifactPreparations, 0);
     assert.equal(savedRun.reply.work.testCatalogCompilations, 0);
@@ -425,6 +444,10 @@ try {
   assert.equal(suiteRun.reply.testResult.status, 'executed');
   assert.equal(suiteRun.reply.testResult.response.ok, true);
   assert.equal(suiteRun.reply.testResult.response.success, false);
+  assert.equal(
+    suiteRun.reply.progress.at(-1).completed,
+    suiteRun.reply.testResult.response.report.counts.total,
+  );
   if (suiteRun.reply.work) assert.equal(suiteRun.reply.work.runtimeArtifactPreparations, 0);
   patch([
     {
@@ -1158,7 +1181,15 @@ if (uiFixture) {
     const revision = () => JSON.parse(native.snapshot(uiHandle)).workingRevision;
     uiWorker = spawn(cli, args, { stdio: ['pipe', 'pipe', 'pipe'] });
     const exited = once(uiWorker, 'exit');
-    const replies = responses(uiWorker.stdout);
+    let cancelledDuringExecution = false;
+    const replies = responses(uiWorker.stdout, (event) => {
+      if (event.requestId === 'cancel-ui-test' && event.testId === 'ui-probe') {
+        cancelledDuringExecution = true;
+        uiWorker.stdin.write(
+          frame({ protocolVersion: 1, type: 'cancel', requestId: event.requestId }),
+        );
+      }
+    });
     let stderr = '';
     uiWorker.stderr.on('data', (chunk) => (stderr += chunk));
     const send = async (request) => {
@@ -1216,15 +1247,13 @@ if (uiFixture) {
     assert.equal(await readFile(path.join(projectRoot, luaPath), 'utf8'), lua);
     const cancelledTarget = capture(uiHandle, revision(), base.projectionId);
     uiWorker.stdin.write(
-      Buffer.concat([
-        frame({
-          ...workingValidationRequest('cancel-ui-test', cancelledTarget, base, true),
-          testOperation: { testId: 'ui-probe', execute: true },
-        }),
-        frame({ protocolVersion: 1, type: 'cancel', requestId: 'cancel-ui-test' }),
-      ]),
+      frame({
+        ...workingValidationRequest('cancel-ui-test', cancelledTarget, base, true),
+        testOperation: { testId: 'ui-probe', execute: true },
+      }),
     );
     const cancelled = (await replies.next()).value;
+    assert.equal(cancelledDuringExecution, true);
     assert.equal(cancelled.status, 'superseded', JSON.stringify(cancelled));
     assert.equal(cancelled.acknowledgedProjectionId, cancelledTarget.projectionId);
     assert.equal(cancelled.testResult, undefined);

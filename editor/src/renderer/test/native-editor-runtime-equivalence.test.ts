@@ -160,6 +160,7 @@ describe.skipIf(!process.env.NOVELTEA_AUTHORING_NODE_ADDON)(
       const parent = await mkdtemp(path.join(tmpdir(), 'native-editor-smoke-'));
       const root = path.join(parent, 'starter');
       const sessions = new ActiveProjectSessionService();
+      const testProgress: import('../../shared/editor-tooling').NativeTestProgress[] = [];
       const handoff = new NativeEditorProjectHandoff(sessions, () => {
         const bridge = new NativeAuthoringSessionBridge(sessions, {
           addonPath: process.env.NOVELTEA_AUTHORING_NODE_ADDON!,
@@ -172,6 +173,8 @@ describe.skipIf(!process.env.NOVELTEA_AUTHORING_NODE_ADDON)(
           sessions,
           bridge,
           new NativeAuthoringWorkingProject(bridge),
+          undefined,
+          { publishTestProgress: (event) => testProgress.push(event) },
         );
       });
       let browser: Browser | undefined;
@@ -256,6 +259,24 @@ describe.skipIf(!process.env.NOVELTEA_AUTHORING_NODE_ADDON)(
           ok: true,
           report: { id: 'native-smoke', passed: true },
         });
+        expect(testProgress).toEqual([
+          {
+            projectSessionId: id,
+            workingRevision: opened.nativeWorkingRevision,
+            requestedTestId: 'native-smoke',
+            testId: 'native-smoke',
+            completed: 0,
+            total: 1,
+          },
+          {
+            projectSessionId: id,
+            workingRevision: opened.nativeWorkingRevision,
+            requestedTestId: 'native-smoke',
+            testId: null,
+            completed: 1,
+            total: 1,
+          },
+        ]);
         expect((await native.prepareCleanExport(id)).project.id).toBe('native-run');
         const nativePreflight = await prepareNativeEditorExportAssessment(
           native,

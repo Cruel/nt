@@ -230,6 +230,9 @@ interface NovelTeaElectronApiContract {
     expectedRevision: number,
     testId: string,
   ): Promise<import('./editor-tooling').PlaybackReportResponse>;
+  onNativeProjectTestProgress(
+    callback: (event: import('./editor-tooling').NativeTestProgress) => void,
+  ): () => void;
   nativeProjectRunSuite(
     projectSessionId: string,
     expectedRevision: number,
@@ -254,25 +257,6 @@ interface NovelTeaElectronApiContract {
     project: unknown,
     authority: EditorValidationAuthority,
   ): Promise<ValidationResponse>;
-  listPlaybackTests(project: unknown): Promise<TestListResponse>;
-  runPlaybackTest(
-    projectSessionId: string | null,
-    project: unknown,
-    testId: string,
-    recoveryFingerprint?: unknown,
-  ): Promise<PlaybackReportResponse>;
-  runPlaybackSuite(
-    projectSessionId: string | null,
-    project: unknown,
-    recoveryFingerprint?: unknown,
-  ): Promise<PlaybackReportResponse>;
-  runPlaybackSpec(project: unknown, spec: unknown): Promise<PlaybackReportResponse>;
-  runUiPlaybackSpec(
-    projectSessionId: string | null,
-    project: unknown,
-    spec: unknown,
-    shaderMaterialMetadata: unknown,
-  ): Promise<PlaybackReportResponse>;
   exportPackage(
     projectSessionId: string,
     project: unknown,
@@ -573,6 +557,5 @@ import type {
   SaveProjectResponse,
   ShaderCompileOptions,
   ShaderCompileResponse,
-  TestListResponse,
   ValidationResponse,
 } from './editor-tooling';

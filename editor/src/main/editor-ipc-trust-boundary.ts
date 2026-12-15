@@ -32,10 +32,7 @@ import {
 import { authoringCollectionKeys } from '../shared/project-schema/authoring-collections';
 import { entityIdSchema } from '../shared/project-schema/authoring-common';
 import { nativeTextReconciliationOwner } from '../shared/native-external-source-owners';
-import {
-  editorPendingRawInputSchema,
-  editorProjectStateSchema,
-} from '../shared/project-schema/editor-project-state';
+import { editorProjectStateSchema } from '../shared/project-schema/editor-project-state';
 import { compiledProjectWireSchema } from '../shared/project-schema/compiled-project';
 import { preparedRuntimeArtifactSchema } from '../shared/project-schema/prepared-runtime-artifact';
 import {
@@ -49,10 +46,7 @@ import {
   templateCompatibilityRequirementsSchema,
   templateDownloadRequestSchema,
 } from '../shared/project-schema/platform-export-contracts';
-import {
-  shaderMaterialProjectWireSchema,
-  shaderSourceProgramsSchema,
-} from '../shared/project-schema/shader-material-project';
+import { shaderSourceProgramsSchema } from '../shared/project-schema/shader-material-project';
 import { PROJECT_TEXT_SOURCE_LIMITS } from '../shared/project-text-sources';
 import { userExportConfigSchema } from '../shared/project-schema/platform-export-contracts';
 import { novelTeaUserPreferencesSchema } from '../shared/user-config';
@@ -80,7 +74,6 @@ const MAX_SAVE_UNITS = 10_000;
 const MAX_SAVE_LABEL_LENGTH = 1_024;
 const MAX_SOURCE_RESTORATION_CHARACTERS = 64 * 1024 * 1024;
 const MAX_PLAYBACK_TEST_ID_LENGTH = 1_024;
-const MAX_PLAYBACK_STEPS = 100_000;
 const MAX_SHADER_VARIANTS = 256;
 const MAX_SHADER_VARIANT_LENGTH = 256;
 const MAX_EXPORT_IDENTIFIER_LENGTH = 512;
@@ -1008,117 +1001,10 @@ export const terminalNotificationArgumentsSchema = z.tuple([
     .strict(),
 ]);
 
-const playbackSubjectSchema = z.discriminatedUnion('kind', [
-  z
-    .object({
-      kind: z.literal('character'),
-      id: z.string().min(1).max(MAX_PLAYBACK_TEST_ID_LENGTH),
-    })
-    .strict(),
-  z
-    .object({
-      kind: z.literal('interactable'),
-      id: z.string().min(1).max(MAX_PLAYBACK_TEST_ID_LENGTH),
-    })
-    .strict(),
-  z
-    .object({
-      kind: z.literal('feature'),
-      ownerKind: z.enum(['room', 'interactable']),
-      ownerId: z.string().min(1).max(MAX_PLAYBACK_TEST_ID_LENGTH),
-      featureId: z.string().min(1).max(MAX_PLAYBACK_TEST_ID_LENGTH),
-    })
-    .strict(),
-]);
-const playbackInputSchema = z.discriminatedUnion('type', [
-  z
-    .object({
-      type: z.literal('advance-time'),
-      microseconds: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
-    })
-    .strict(),
-  z.object({ type: z.literal('continue') }).strict(),
-  z
-    .object({
-      type: z.literal('select-subjects'),
-      subjects: z.array(playbackSubjectSchema).max(10_000),
-    })
-    .strict(),
-  z.object({ type: z.literal('clear-selection') }).strict(),
-  z
-    .object({
-      type: z.literal('invoke-interaction'),
-      verb: z.string().min(1).max(MAX_PLAYBACK_TEST_ID_LENGTH),
-      bindings: z
-        .array(
-          z
-            .object({
-              slotId: z.string().min(1).max(MAX_PLAYBACK_TEST_ID_LENGTH),
-              subject: playbackSubjectSchema,
-            })
-            .strict(),
-        )
-        .max(64),
-    })
-    .strict(),
-  z
-    .object({
-      type: z.literal('load'),
-      slot: z.discriminatedUnion('kind', [
-        z.object({ kind: z.literal('autosave') }).strict(),
-        z
-          .object({
-            kind: z.literal('manual'),
-            number: z.number().int().nonnegative().max(0xffff_ffff),
-          })
-          .strict(),
-      ]),
-    })
-    .strict(),
-]);
-const playbackSpecSchema = z
-  .object({
-    schema: z.literal('noveltea.editor.playback'),
-    version: z.literal(1),
-    id: z.string().min(1).max(MAX_PLAYBACK_TEST_ID_LENGTH),
-    steps: z
-      .array(
-        z.object({ index: z.number().int().nonnegative(), input: playbackInputSchema }).strict(),
-      )
-      .max(MAX_PLAYBACK_STEPS),
-  })
-  .strict();
-
 export const validateProjectArgumentsSchema = z.tuple([
   projectSessionIdSchema,
   z.unknown(),
   z.enum(['disk-authoritative', 'session-local']),
-]);
-export const listPlaybackTestsArgumentsSchema = z.tuple([z.unknown()]);
-const runtimeRecoveryFingerprintSchema = z.record(
-  z.string().min(1).max(MAX_SAVE_LABEL_LENGTH),
-  z.record(z.string().min(1).max(MAX_PROJECT_PATH_LENGTH), editorPendingRawInputSchema),
-);
-export const runPlaybackTestArgumentsSchema = z.tuple([
-  projectSessionIdSchema.nullable(),
-  z.unknown(),
-  z.string().min(1).max(MAX_PLAYBACK_TEST_ID_LENGTH),
-  runtimeRecoveryFingerprintSchema.default({}),
-]);
-export const runPlaybackSuiteArgumentsSchema = z.tuple([
-  projectSessionIdSchema.nullable(),
-  z.unknown(),
-  runtimeRecoveryFingerprintSchema.default({}),
-]);
-export const runPlaybackSpecArgumentsSchema = z.tuple([
-  compiledProjectWireSchema,
-  playbackSpecSchema,
-]);
-export const runUiPlaybackSpecArgumentsSchema = z.tuple([
-  projectSessionIdSchema.nullable(),
-  compiledProjectWireSchema,
-  playbackSpecSchema,
-  shaderMaterialProjectWireSchema.nullable(),
 ]);
 export const previewSessionArgumentsSchema = z.tuple([projectSessionIdSchema]);
 export const builtinPreviewSessionArgumentsSchema = z.tuple([z.literal('viewport-demo')]);

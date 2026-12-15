@@ -618,7 +618,9 @@ window.noveltea.nativeProjectRunSuite(projectSessionId, revision)
 The retained working-validation worker lowers the Test catalog independently of gameplay and
 leases a native-owned immutable runtime artifact. The editor receives readiness, diagnostics and
 playback reports, not a Compiled Project. Concurrent identical operations can join while current;
-completed Test executions are not cached. Dirty Layout RML/RCSS/Lua and gameplay Script Module
+completed Test executions are not cached. Test progress reports the current Test and
+completed/total count through the generation-fenced editor transport; final reports
+retain complete traces. Dirty Layout RML/RCSS/Lua and gameplay Script Module
 sources resolve from the pinned artifact through the same `project:/` namespace as normal
 execution, not the mutable saved Project. The private engine worker continues to execute UI Tests.
 Unlike `run-test`, the UI operation instantiates the real RuntimeUI/RmlUi

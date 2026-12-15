@@ -946,6 +946,7 @@ export function TestsEditor({ tab }: WorkbenchEditorProps) {
   const setStatusMessage = useWorkspaceStore((state) => state.setStatusMessage);
   const lastPlaybackReport = useWorkspaceStore((state) => state.lastPlaybackReport);
   const setBottomPanel = useBottomPanelStore((state) => state.setActivePanelId);
+  const [runningTest, setRunningTest] = useState(false);
   const [readiness, setReadiness] = useState<TestRunReadiness>({
     runnable: false,
     reason: 'not-runnable-invalid-test',
@@ -1249,6 +1250,16 @@ export function TestsEditor({ tab }: WorkbenchEditorProps) {
   }
 
   async function runCurrentTest() {
+    if (runningTest) return;
+    setRunningTest(true);
+    try {
+      await executeCurrentTest();
+    } finally {
+      setRunningTest(false);
+    }
+  }
+
+  async function executeCurrentTest() {
     setBottomPanel('test-playback');
     // A test run consumes the native acknowledged authoring state, never a
     // transient renderer draft. Incomplete/rejected edits must block the run.
@@ -1327,8 +1338,8 @@ export function TestsEditor({ tab }: WorkbenchEditorProps) {
             </p>
           ) : null}
         </div>
-        <Button size="sm" onClick={() => void runCurrentTest()}>
-          Run Test
+        <Button size="sm" onClick={() => void runCurrentTest()} disabled={runningTest}>
+          {runningTest ? 'Running…' : 'Run Test'}
         </Button>
       </div>
       <AuthoredRecordErrors fields={fields} collection="tests" recordId={activeTestId} />

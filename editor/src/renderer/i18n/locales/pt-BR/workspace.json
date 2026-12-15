@@ -2694,6 +2694,7 @@
     "summary": "{{passed}} aprovados · {{failed}} falharam · {{blocked}} bloqueados · {{error}} com erro",
     "runAll": "Executar todos",
     "running": "Executando…",
+    "runningProgress": "Executando… {{completed}}/{{total}}",
     "open": "Abrir",
     "report": "Relatório",
     "run": "Executar",

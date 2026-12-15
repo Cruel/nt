@@ -149,6 +149,14 @@ Concurrent identical Test requests join one in-flight operation for the same
 revision and source observation; later executions run anew. Cancelled reports
 are discarded by their native owner instead of accumulating unpublished files.
 The UI runner is interrupted and reaped when cancellation reaches its parent.
+Execution streams bounded `testProgress` frames with request identity, completed
+count, total count and current Test ID. They do not acknowledge a generation
+or contain reports; the final acknowledgment still owns the result. Main
+rejects malformed progress sequences, suppresses obsolete progress, and
+refreshes the execution watchdog on valid progress. Renderer events carry the
+Project session and working revision. The legacy full-Project Test catalog
+and direct-spec Electron IPC routes are removed; standalone CLI tooling
+commands retain their existing contracts.
 
 ### Working validation wire contract (continued)
 

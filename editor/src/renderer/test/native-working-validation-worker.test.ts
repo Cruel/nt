@@ -132,6 +132,16 @@ process.stdin.on('data', (chunk) => {
       continue;
     }
     if (request.testOperation) {
+      for (const [completed, testId] of [[0, request.testOperation.testId], [1, null]]) {
+        const payload = Buffer.from(JSON.stringify({
+          protocolVersion: 1, type: 'testProgress', requestId: request.requestId,
+          completed, total: 1, testId,
+        }));
+        const header = Buffer.alloc(4);
+        header.writeUInt32BE(payload.length);
+        process.stdout.write(header);
+        process.stdout.write(payload);
+      }
       const root = path.join(owner, 'native');
       fs.mkdirSync(root, { recursive: true });
       const responsePath = path.join(root, 'test-response.json');
@@ -389,7 +399,12 @@ describe('persistent working validation transport', () => {
       transport.supersede();
       expect(await obsolete).toEqual({ status: 'superseded' });
       const background = transport.validate(projection('background', 3, 'new', 'new'));
-      const execution = transport.requestTest(projection('latest-test', 3, 'new', 'new'), options);
+      const progress: number[] = [];
+      const execution = transport.requestTest(
+        projection('latest-test', 3, 'new', 'new'),
+        options,
+        (event) => progress.push(event.completed),
+      );
       transport.supersedeValidation();
       expect(await background).toEqual({ status: 'superseded' });
       const result = await execution;
@@ -400,6 +415,7 @@ describe('persistent working validation transport', () => {
         targetProjectionId: 'latest-test',
         testOperation: options,
       });
+      expect(progress).toEqual([0, 1]);
       expect(result.testResponse?.report).toEqual({ id: 'smoke', passed: true });
       expect(existsSync(result.ack.testResult.responsePath)).toBe(false);
     } finally {

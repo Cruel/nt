@@ -266,15 +266,14 @@ bool WorkingRuntimeArtifacts::release(const std::string& lease)
 }
 
 Json WorkingRuntimeArtifacts::run_test(const std::string& lease, const Json& catalog,
-                                      const Json& test_id,
-                                      const std::function<bool()>& cancelled) const
+                                       const Json& test_id, const std::function<bool()>& cancelled,
+                                       const RetainedTestProgress& progress) const
 {
     const auto entry = leases_.find(lease);
     if (entry == leases_.end())
         throw std::runtime_error("Unknown retained Test artifact lease.");
-    const auto report = run_retained_artifact_test(entry->second->path,
-                                                    entry->second->shader_variants, catalog,
-                                                    test_id, cancelled);
+    const auto report = run_retained_artifact_test(
+        entry->second->path, entry->second->shader_variants, catalog, test_id, cancelled, progress);
     if (cancelled && cancelled())
         return cancelled_result();
     // A suite can contain many complete traces. Keep those bytes out of the
@@ -282,7 +281,8 @@ Json WorkingRuntimeArtifacts::run_test(const std::string& lease, const Json& cat
     // descriptor crosses the framing boundary.
     const auto path = root_ / "test-response.json";
     write_bytes(path, report.dump());
-    return {{"status", "executed"}, {"responsePath", path.generic_string()}};
+    const auto utf8 = path.generic_u8string();
+    return {{"status", "executed"}, {"responsePath", std::string(utf8.begin(), utf8.end())}};
 }
 
 void WorkingRuntimeArtifacts::discard_test_response() const noexcept

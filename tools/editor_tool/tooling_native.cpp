@@ -894,8 +894,8 @@ bool diagnostics_have_errors(const Diagnostics& diagnostics)
 }
 
 nlohmann::json run_compiled_playback(const nlohmann::json& request,
-                                    bool immutable_resources = false,
-                                    const std::function<bool()>& cancelled = {})
+                                     bool immutable_resources = false,
+                                     const std::function<bool()>& cancelled = {})
 {
     const auto stopped = [&] { return cancelled && cancelled(); };
     if (stopped())
@@ -1699,7 +1699,8 @@ UiTestRunnerProcessResult run_ui_test_runner_process(const std::filesystem::path
             (void)kill(process, SIGKILL);
             while (waitpid(process, &status, 0) < 0 && errno == EINTR) {}
             return {.status = 124,
-                    .detail = cancelled && cancelled() ? "cancelled" : "timed out after 120 seconds"};
+                    .detail =
+                        cancelled && cancelled() ? "cancelled" : "timed out after 120 seconds"};
         }
         std::this_thread::sleep_for(std::chrono::milliseconds(10));
     }
@@ -1714,7 +1715,7 @@ UiTestRunnerProcessResult run_ui_test_runner_process(const std::filesystem::path
 }
 
 nlohmann::json run_external_ui_playback(const nlohmann::json& request,
-                                       const std::function<bool()>& cancelled = {})
+                                        const std::function<bool()>& cancelled = {})
 {
     if (cancelled && cancelled())
         return fail("Runtime Test cancelled.");
@@ -1834,9 +1835,9 @@ nlohmann::json suite_error_diagnostics(const nlohmann::json& response, std::stri
                                             std::string("Native test execution failed."))}}});
 }
 
-nlohmann::json run_test_suite_impl(const nlohmann::json& request,
-                              bool immutable_resources = false,
-                              const std::function<bool()>& cancelled = {})
+nlohmann::json run_test_suite_impl(const nlohmann::json& request, bool immutable_resources = false,
+                                   const std::function<bool()>& cancelled = {},
+                                   const noveltea::tooling::RetainedTestProgress& progress = {})
 {
     nlohmann::json error_response;
     auto project = compiled_project_from_request(request, error_response);
@@ -1884,8 +1885,8 @@ nlohmann::json run_test_suite_impl(const nlohmann::json& request,
             preflight_request["preparedModelEntries"] = *models;
         if (auto variants = request.find("shaderVariants"); variants != request.end())
             preflight_request["shaderVariants"] = *variants;
-        const auto preflight = run_compiled_playback(preflight_request, immutable_resources,
-                                                     cancelled);
+        const auto preflight =
+            run_compiled_playback(preflight_request, immutable_resources, cancelled);
         if (!json_access::value_or(preflight, "ok", false))
             return preflight;
         const auto preflight_report = preflight.find("report");
@@ -1905,6 +1906,8 @@ nlohmann::json run_test_suite_impl(const nlohmann::json& request,
         if (id.empty() || id == previous_id)
             return fail("Lowered test catalog contains invalid or duplicate test IDs.");
         previous_id = id;
+        if (progress)
+            progress(report_entries.size(), entries.size(), id);
         const auto status = json_access::value_or(entry, "status", std::string{});
         if (status == "blocked") {
             auto diagnostics = json_access::value_or(entry, "diagnostics", nlohmann::json::array());
@@ -1972,6 +1975,8 @@ nlohmann::json run_test_suite_impl(const nlohmann::json& request,
     }
 
     const auto total = entries.size();
+    if (progress)
+        progress(total, total, {});
     return ok({{"success", failed == 0 && errors == 0},
                {"report",
                 {{"schema", "noveltea.test-suite-report"},
@@ -2167,10 +2172,11 @@ NativeOperationResult run_ui_test(std::string_view request_json)
 }
 
 nlohmann::json run_retained_artifact_test(const std::filesystem::path& artifact_root,
-                                         const nlohmann::json& shader_variants,
-                                         const nlohmann::json& catalog,
-                                         const nlohmann::json& test_id,
-                                         const std::function<bool()>& cancelled)
+                                          const nlohmann::json& shader_variants,
+                                          const nlohmann::json& catalog,
+                                          const nlohmann::json& test_id,
+                                          const std::function<bool()>& cancelled,
+                                          const RetainedTestProgress& progress)
 {
     const auto gameplay = read_file(artifact_root / "gameplay.json");
     if (!gameplay)
@@ -2198,20 +2204,24 @@ nlohmann::json run_retained_artifact_test(const std::filesystem::path& artifact_
     }
     if (test_id.is_null()) {
         request["catalog"] = catalog;
-        return run_test_suite_impl(request, true, cancelled);
+        return run_test_suite_impl(request, true, cancelled, progress);
     }
     const auto& entries = catalog.at("entries");
-    const auto found = std::find_if(entries.begin(), entries.end(), [&](const auto& entry) {
-        return entry.at("id") == test_id;
-    });
+    const auto found = std::find_if(entries.begin(), entries.end(),
+                                    [&](const auto& entry) { return entry.at("id") == test_id; });
     if (found == entries.end() || found->at("status") != "runnable")
         return fail("Retained Test is not runnable.");
     request["spec"] = found->at("spec");
-    if (found->at("runner") == "runtime-ui") {
+    if (progress)
+        progress(0, 1, found->at("id").get_ref<const std::string&>());
+    if (found->at("runner") == "runtime-ui")
         request["useCompiledDefaultLocale"] = true;
-        return run_external_ui_playback(request, cancelled);
-    }
-    return run_compiled_playback(request, true, cancelled);
+    auto response = found->at("runner") == "runtime-ui"
+                        ? run_external_ui_playback(request, cancelled)
+                        : run_compiled_playback(request, true, cancelled);
+    if (progress && !(cancelled && cancelled()))
+        progress(1, 1, {});
+    return response;
 }
 
 NativeOperationResult export_package(std::string_view request_json)

@@ -382,12 +382,10 @@ export function WorkspacePage() {
   const markEditorMetadataPersisted = useProjectStore((state) => state.markEditorMetadataPersisted);
   const setProjectSaving = useProjectStore((state) => state.setSaving);
   const setProjectSaveError = useProjectStore((state) => state.setSaveError);
-  const tests = useWorkspaceStore((state) => state.playbackTests);
   const setProjectPath = useWorkspaceStore((state) => state.setProjectPath);
   const setProjectFilePath = useWorkspaceStore((state) => state.setProjectFilePath);
   const setProject = useWorkspaceStore((state) => state.setProject);
   const setDiagnostics = useWorkspaceStore((state) => state.setDiagnostics);
-  const setPlaybackTests = useWorkspaceStore((state) => state.setPlaybackTests);
   const setLastPlaybackReport = useWorkspaceStore((state) => state.setLastPlaybackReport);
   const setLastExportResult = useWorkspaceStore((state) => state.setLastExportResult);
   const setStatusMessage = useWorkspaceStore((state) => state.setStatusMessage);
@@ -407,7 +405,7 @@ export function WorkspacePage() {
   const forgetDeletedAsset = useAssetTrashStore((state) => state.forgetDeletedAsset);
   const clearAssetTrashProject = useAssetTrashStore((state) => state.clearProject);
   const resetCommandHistory = useCommandStore((state) => state.resetCommandHistory);
-  const nodes = useMemo(() => buildProjectTree(project, tests), [project, tests]);
+  const nodes = useMemo(() => buildProjectTree(project), [project]);
   const externalConflict = useMemo(() => {
     if (!project) return null;
     const recovery = editorProjectStateFromProject(project).recovery;
@@ -559,7 +557,6 @@ export function WorkspacePage() {
       scriptSourcePaths,
     });
     resetCommandHistory();
-    setPlaybackTests([]);
     restoreEditorProjectState(toJsonValue(document), projectFilePathValue, editorState);
     setDiagnostics(diagnostics);
     return diagnostics;
@@ -946,7 +943,6 @@ export function WorkspacePage() {
     externalPhysicalSourceDiagnosticsRef.current = [];
     externalAssetDiagnosticsRef.current = [];
     setDiagnostics([]);
-    setPlaybackTests([]);
     setLastPlaybackReport(null);
     setLastExportResult(null);
     ignoredUntrackedAssetPaths.current = new Set();
@@ -1106,7 +1102,6 @@ export function WorkspacePage() {
         setProjectFilePath(null);
         setProject(null);
         setDiagnostics([]);
-        setPlaybackTests([]);
       }
       if (message.includes('Native Project') || message.includes('Native recovery')) {
         setAlert({
@@ -2324,7 +2319,6 @@ export function WorkspacePage() {
     addTimelineEntry({ source: 'command', message: latest.label, detail: latest });
     setStatusMessage(latest.label);
     if (project && commandTouchedTests(latest.affectedPaths)) {
-      setPlaybackTests([]);
     }
   });
 
@@ -2681,34 +2675,7 @@ export function WorkspacePage() {
       setStatusMessage(`Opened test ${testId}`);
       return;
     }
-    if (tests.length === 0) {
-      setStatusMessage('No playback tests are available.');
-      return;
-    }
-    try {
-      if (useCommandStore.getState().nativeWorkingRevision !== null)
-        await flushNativeProjectSources();
-      const nativeRevision = useCommandStore.getState().nativeWorkingRevision;
-      const result = await (nativeRevision !== null && projectSessionId
-        ? window.noveltea.nativeProjectRunTest(projectSessionId, nativeRevision, tests[0]!.id)
-        : window.noveltea.runPlaybackTest(
-            projectSessionId,
-            latestProject,
-            tests[0]!.id,
-            usePendingInputStore.getState().entriesBySaveUnitId,
-          ));
-      setLastPlaybackReport(result.report ?? result);
-      setStatusMessage(
-        result.ok ? `Ran test ${tests[0]!.id}` : (result.error ?? 'Test run failed'),
-      );
-      addTimelineEntry({
-        source: 'playback',
-        message: result.ok ? `Ran test ${tests[0]!.id}` : (result.error ?? 'Test run failed'),
-        detail: result,
-      });
-    } catch (error) {
-      setStatusMessage(error instanceof Error ? error.message : 'Test preparation failed.');
-    }
+    setStatusMessage('No native Project is admitted.');
   }
 
   function exportRuntimePackage() {

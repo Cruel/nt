@@ -242,33 +242,8 @@ Object.defineProperty(window, 'noveltea', {
           ? '#include "bgfx_shader.sh"\nvoid main() { gl_Position = mul(u_modelViewProj, vec4(1.0)); }\n'
           : null,
       ),
-    listPlaybackTests: vi
-      .fn()
-      .mockResolvedValue({ ok: true, tests: [{ id: 'smoke', steps: 1 }], diagnostics: [] }),
+    onNativeProjectTestProgress: vi.fn().mockReturnValue(() => {}),
     nativeProjectReleaseRuntime: vi.fn().mockResolvedValue(true),
-    runPlaybackTest: vi
-      .fn()
-      .mockResolvedValue({ ok: true, report: { id: 'smoke', passed: true }, diagnostics: [] }),
-    runPlaybackSuite: vi.fn().mockResolvedValue({
-      ok: true,
-      success: true,
-      report: {
-        schema: 'noveltea.test-suite-report',
-        counts: { total: 0, passed: 0, failed: 0, blocked: 0, error: 0 },
-        entries: [],
-      },
-      diagnostics: [],
-    }),
-    runPlaybackSpec: vi.fn().mockResolvedValue({
-      ok: true,
-      report: { id: 'smoke', passed: true, observations: [] },
-      diagnostics: [],
-    }),
-    runUiPlaybackSpec: vi.fn().mockResolvedValue({
-      ok: true,
-      report: { id: 'smoke', passed: true, observations: [], trace: [] },
-      diagnostics: [],
-    }),
     exportPackage: vi.fn().mockResolvedValue({
       ok: true,
       success: true,
