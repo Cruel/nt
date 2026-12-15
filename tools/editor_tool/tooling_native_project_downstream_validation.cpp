@@ -107,12 +107,126 @@ stage_text_projection_revisions(const std::map<std::string, std::string>* revisi
     return inputs;
 }
 
+namespace {
+
+bool valid_font_fingerprint(std::string_view value)
+{
+    constexpr std::string_view prefix = "xxh3-128:";
+    if (!value.starts_with(prefix) || value.size() != prefix.size() + 32)
+        return false;
+    return std::all_of(value.begin() + prefix.size(), value.end(), [](unsigned char c) {
+        return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f');
+    });
+}
+
+bool font_projection_keys_match(const FontCoverageProjection& left,
+                                const FontCoverageProjection& right)
+{
+    if (left.locales.size() != right.locales.size())
+        return false;
+    for (std::size_t i = 0; i < left.locales.size(); ++i) {
+        const auto& a = left.locales[i];
+        const auto& b = right.locales[i];
+        if (a.locale != b.locale || a.supported != b.supported ||
+            a.has_active_text != b.has_active_text || a.locale_fingerprint != b.locale_fingerprint ||
+            a.font_sources != b.font_sources)
+            return false;
+    }
+    return true;
+}
+
+Json font_coverage_projection_to_keys_json(const FontCoverageProjection& projection)
+{
+    Json keys = Json::array();
+    for (const auto& locale : projection.locales)
+        keys.push_back({{"locale", locale.locale},
+                        {"supported", locale.supported},
+                        {"hasActiveText", locale.has_active_text},
+                        {"fingerprint", locale.locale_fingerprint},
+                        {"fontSources", locale.font_sources}});
+    return keys;
+}
+
+std::optional<FontCoverageProjection> restore_font_coverage_keys_json(const Json& keys)
+{
+    if (!keys.is_array() || keys.size() > 256)
+        return std::nullopt;
+    FontCoverageProjection projection;
+    projection.materialized = false;
+    projection.locales.reserve(keys.size());
+    std::set<std::string> seen;
+    for (const auto& item : keys) {
+        if (!item.is_object() || item.size() != 5 || !item.at("locale").is_string() ||
+            !item.at("supported").is_boolean() || !item.at("hasActiveText").is_boolean() ||
+            !item.at("fingerprint").is_string() || !item.at("fontSources").is_array())
+            return std::nullopt;
+        FontCoverageLocaleInput locale;
+        locale.locale = item.at("locale").get<std::string>();
+        if (locale.locale.empty() || !seen.insert(locale.locale).second)
+            return std::nullopt;
+        locale.supported = item.at("supported").get<bool>();
+        locale.has_active_text = item.at("hasActiveText").get<bool>();
+        locale.locale_fingerprint = item.at("fingerprint").get<std::string>();
+        if (!valid_font_fingerprint(locale.locale_fingerprint))
+            return std::nullopt;
+        std::set<std::string> sources;
+        for (const auto& font : item.at("fontSources")) {
+            if (!font.is_string())
+                return std::nullopt;
+            sources.insert(font.get<std::string>());
+        }
+        sources.insert(std::string(noveltea::kSystemFontAsset));
+        locale.font_sources.assign(sources.begin(), sources.end());
+        projection.locales.push_back(std::move(locale));
+    }
+    return projection;
+}
+
+Json font_coverage_projection_to_json(const FontCoverageProjection& projection)
+{
+    Json result = Json::array();
+    for (const auto& locale : projection.locales) {
+        Json messages = Json::array();
+        for (const auto& message : locale.messages) {
+            Json entry{{"messageId", message.message_id},
+                       {"sourcePath", message.source_path},
+                       {"text", message.text}};
+            if (message.font_stack_index != FontCoverageMessageUse::kDefaultIndex)
+                entry["fonts"] = locale.font_stacks.at(message.font_stack_index);
+            if (message.style_index != FontCoverageMessageUse::kDefaultIndex) {
+                const auto& style = locale.styles.at(message.style_index);
+                if (style.explicit_typography) {
+                    entry["fontSize"] = style.font_size;
+                    entry["letterSpacing"] = style.letter_spacing;
+                    entry["openTypeFeatures"] = style.open_type_features;
+                    if (!style.text_style.empty())
+                        entry["textStyle"] = style.text_style;
+                    entry["styleSignature"] = style.style_signature;
+                }
+            }
+            messages.push_back(std::move(entry));
+        }
+        result.push_back({{"locale", locale.locale},
+                          {"supported", locale.supported},
+                          {"hasActiveText", locale.has_active_text},
+                          {"fonts", locale.default_fonts},
+                          {"fingerprint", std::string{}},
+                          {"messages", std::move(messages)}});
+    }
+    return result;
+}
+
+} // namespace
+
+FontCoverageProjection native_font_coverage_projection(const NativeDownstreamValidationSource& source,
+                                                       const Json& project);
+
 bool can_reuse_font_result(const NativeDownstreamValidationCache& state,
                            const NativeDownstreamValidationSource& source)
 {
     if (!state.certified_font_result || !state.certified_font_inputs || !state.font_inputs ||
         (state.certified_font_inputs != state.font_inputs &&
-         *state.certified_font_inputs != *state.font_inputs) ||
+         !font_projection_keys_match(*state.certified_font_inputs, *state.font_inputs)) ||
         !source.watcher_proven() || state.certified_system_font_generation == 0 ||
         state.certified_system_font_generation !=
             noveltea::tooling::retained_font_system_sources_generation())
@@ -134,18 +248,30 @@ void validate_or_reuse_font_result(NativeDownstreamValidationCache& state,
     if (can_reuse_font_result(state, source)) {
         result["fontCoverageResult"] = *state.certified_font_result;
         result["work"]["fontCoverageRuns"] = 0;
-        result["work"]["fontCoverageReusedLocales"] = state.font_inputs->size();
+        result["work"]["fontCoverageReusedLocales"] = state.font_inputs->locales.size();
         return;
     }
-    const auto coverage = [&] {
+    const auto materialize_on_miss = [&]() -> const FontCoverageProjection* {
+        if (!state.complete_project) {
+            state.complete_project = source.prepare_complete_project(result);
+            state.complete_project_sources = complete_project_source_revisions(source.revisions());
+            state.complete_project_compiler_sources =
+                compiled_semantic_source_revisions(source.revisions());
+        }
+        noveltea::authoring::count_validation_work<
+            noveltea::authoring::WorkCounter::FontPreparations>();
+        state.font_inputs = std::make_shared<const FontCoverageProjection>(
+            native_font_coverage_projection(source, *state.complete_project));
+        return state.font_inputs.get();
+    };
+    result["fontCoverageResult"] = [&] {
         noveltea::authoring::ScopedValidationStageTime<
             noveltea::authoring::WorkCounter::FontCoverageMicros>
             timed;
-        return noveltea::tooling::validate_font_coverage(
-            Json{{"projectRoot", source.root.string()}, {"locales", *state.font_inputs}}.dump(),
-            source.revisions(), state.current_font_proofs(source.watch_epoch()));
+        return noveltea::tooling::validate_font_coverage_structured(
+            source.root, *state.font_inputs, source.revisions(),
+            state.current_font_proofs(source.watch_epoch()), materialize_on_miss);
     }();
-    result["fontCoverageResult"] = Json::parse(coverage.response_json);
     const auto work = result["fontCoverageResult"].value("work", Json::object());
     result["work"]["fontCoverageRuns"] = work.value("executedLocales", 0);
     result["work"]["fontCoverageReusedLocales"] = work.value("reusedLocales", 0);
@@ -161,31 +287,20 @@ void validate_or_reuse_font_result(NativeDownstreamValidationCache& state,
     const auto* revisions = source.revisions();
     if (!revisions)
         return;
-    const auto prove_fonts = [&](const Json& object) {
-        for (const auto& font : object.value("fonts", Json::array())) {
-            if (!font.is_string())
-                return false;
-            const auto path = font.get<std::string>();
+    for (const auto& locale : state.font_inputs->locales) {
+        for (const auto& path : locale.font_sources) {
             if (path == noveltea::kSystemFontAsset)
                 continue; // Separately fenced by the system-font proof generation.
             if (!path.starts_with("project:/"))
-                return false; // Unknown external font binding: full physical check.
+                return; // Unknown external font binding: full physical check.
             const auto relative = path.substr(std::string_view("project:/").size());
             const auto found = revisions->find(relative);
             if (found == revisions->end() ||
                 (!found->second.starts_with("physical:") &&
                  !(source.working_shaders && found->second.starts_with("xxh3-128:"))))
-                return false;
+                return;
             state.certified_font_sources.emplace(relative, found->second);
         }
-        return true;
-    };
-    for (const auto& locale : *state.font_inputs) {
-        if (!prove_fonts(locale))
-            return;
-        for (const auto& message : locale.at("messages"))
-            if (!prove_fonts(message))
-                return;
     }
     const auto system_generation = noveltea::tooling::retained_font_system_sources_generation();
     if (system_generation == 0)
@@ -216,10 +331,10 @@ Json stage_ledger(const NativeDownstreamValidationCache& state)
     if (!state.portable_check || !state.notice_check || !state.font_inputs ||
         !state.material_records || !state.material_assets)
         return nullptr;
-    Json projection = {{"fontCoverageInputs", *state.font_inputs},
+    Json projection = {{"fontCoverageKeys", font_coverage_projection_to_keys_json(*state.font_inputs)},
                        {"materialCompilerPrograms", state.material_programs},
                        {"materialEffectiveInputs", state.material_effective}};
-    return {{"projection", projection},
+    return {{"projection", std::move(projection)},
             {"projectionSources", state.external_projection_sources},
             {"portable",
              {{"inputs", state.portable_check->inputs},
@@ -242,7 +357,7 @@ Json stage_ledger(const NativeDownstreamValidationCache& state)
                         {"labelIndependentRecords", state.spatial_label_independent_records},
                         {"layoutTextProofs", state.spatial_layout_text_proofs}}
                  : Json(nullptr)},
-            {"fonts", Json::parse(noveltea::tooling::font_coverage_ledger())},
+            {"fonts", noveltea::tooling::font_coverage_ledger_json()},
             {"shaders", state.shader_cache.ledger()}};
 }
 
@@ -301,17 +416,41 @@ void validate_material_stage(NativeDownstreamValidationCache& state,
 // generation may authorize reuse. A projection-only caller has no
 // compiled-spatial evidence, so these proofs must be independent of it.
 void capture_external_projection_records(NativeDownstreamValidationCache& state,
-                                         const NativeDownstreamValidationSource& source)
+                                         const NativeDownstreamValidationSource& source,
+                                         const SourceRevisions* previous_sources = nullptr)
 {
-    state.external_projection_label_independent_records.clear();
-    for (const auto& [path, revision] : state.external_projection_sources)
+    if (!previous_sources || state.external_projection_label_independent_records.empty()) {
+        state.external_projection_label_independent_records.clear();
+        for (const auto& [path, revision] : state.external_projection_sources)
+            if (auto record = source.label_independent_record(path, revision))
+                state.external_projection_label_independent_records.emplace(path,
+                                                                           std::move(*record));
+        return;
+    }
+    for (auto it = state.external_projection_label_independent_records.begin();
+         it != state.external_projection_label_independent_records.end();) {
+        if (!state.external_projection_sources.contains(it->first))
+            it = state.external_projection_label_independent_records.erase(it);
+        else
+            ++it;
+    }
+    for (const auto& [path, revision] : state.external_projection_sources) {
+        const auto prev = previous_sources->find(path);
+        if (prev != previous_sources->end() && prev->second == revision &&
+            state.external_projection_label_independent_records.contains(path))
+            continue;
         if (auto record = source.label_independent_record(path, revision))
-            state.external_projection_label_independent_records.emplace(path, std::move(*record));
+            state.external_projection_label_independent_records.insert_or_assign(
+                path, std::move(*record));
+        else
+            state.external_projection_label_independent_records.erase(path);
+    }
 }
 
 bool restore_stages(NativeDownstreamValidationCache& state,
                     const NativeDownstreamValidationSource& source, std::string_view serialized,
-                    Json& result, bool retain_resident = false)
+                    Json& result, bool retain_resident = false,
+                    bool emit_font_coverage_inputs = false)
 {
     if (retain_resident) {
         // An unchanged semantic generation or certified presentation-only
@@ -330,7 +469,19 @@ bool restore_stages(NativeDownstreamValidationCache& state,
             !state.notice_check->matches(current) ||
             !notice_fences_current(state.notice_check->inputs, source.root))
             return false;
-        result["fontCoverageInputs"] = *state.font_inputs;
+        if (emit_font_coverage_inputs) {
+            if (!state.font_inputs->materialized) {
+                if (!state.complete_project) {
+                    state.complete_project = source.prepare_complete_project(result);
+                    state.complete_project_sources = complete_project_source_revisions(current);
+                    state.complete_project_compiler_sources =
+                        compiled_semantic_source_revisions(current);
+                }
+                state.font_inputs = std::make_shared<const FontCoverageProjection>(
+                    native_font_coverage_projection(source, *state.complete_project));
+            }
+            result["fontCoverageInputs"] = font_coverage_projection_to_json(*state.font_inputs);
+        }
         result["materialCompilerPrograms"] = state.material_programs;
         result["materialEffectiveInputs"] = state.material_effective;
         result["work"]["retainedStageProjections"] = 1;
@@ -348,10 +499,15 @@ bool restore_stages(NativeDownstreamValidationCache& state,
                 !ledger.at("materialSources").is_object())
                 throw std::runtime_error("Malformed external validation ledger.");
             const auto& projection = ledger.at("projection");
-            if (!projection.at("fontCoverageInputs").is_array() ||
+            if (!projection.contains("fontCoverageKeys") ||
+                !projection.at("fontCoverageKeys").is_array() ||
                 !projection.at("materialCompilerPrograms").is_object() ||
                 !projection.at("materialEffectiveInputs").is_object())
                 throw std::runtime_error("Malformed external validation projection.");
+            const auto restored_font_keys =
+                restore_font_coverage_keys_json(projection.at("fontCoverageKeys"));
+            if (!restored_font_keys)
+                throw std::runtime_error("Malformed compact font coverage projection keys.");
             const auto* revisions = source.revisions();
             if (!revisions)
                 throw std::runtime_error("No verified external validation source revision.");
@@ -396,7 +552,7 @@ bool restore_stages(NativeDownstreamValidationCache& state,
                 throw std::runtime_error("Stale distribution notice proof.");
             noveltea::tooling::MaterialShaderValidationCache restored_shaders;
             if (!restored_shaders.restore_ledger(source.root, ledger.at("shaders")) ||
-                !noveltea::tooling::restore_font_coverage_ledger(ledger.at("fonts").dump()))
+                !noveltea::tooling::restore_font_coverage_ledger_json(ledger.at("fonts")))
                 throw std::runtime_error("Malformed font or shader validation evidence.");
             state.shader_cache = std::move(restored_shaders);
             state.portable_check = portable;
@@ -406,7 +562,7 @@ bool restore_stages(NativeDownstreamValidationCache& state,
             state.material_sources = sources;
             state.material_programs = projection.at("materialCompilerPrograms");
             state.material_effective = projection.at("materialEffectiveInputs");
-            state.font_inputs = std::make_shared<const Json>(projection.at("fontCoverageInputs"));
+            state.font_inputs = std::make_shared<const FontCoverageProjection>(*restored_font_keys);
             state.stage_text_projection_sources = text_sources;
             // Import semantic compiler evidence only for its exact verified
             // source set. Never stamp stale diagnostics with a new generation.
@@ -441,7 +597,19 @@ bool restore_stages(NativeDownstreamValidationCache& state,
             // verified YAML/localization generation for later resident reuse.
             state.external_projection_sources = projection_sources;
             capture_external_projection_records(state, source);
-            result.update(projection);
+            result["materialCompilerPrograms"] = state.material_programs;
+            result["materialEffectiveInputs"] = state.material_effective;
+            if (emit_font_coverage_inputs) {
+                if (!state.complete_project) {
+                    state.complete_project = source.prepare_complete_project(result);
+                    state.complete_project_sources = complete_project_source_revisions(revisions);
+                    state.complete_project_compiler_sources =
+                        compiled_semantic_source_revisions(revisions);
+                }
+                state.font_inputs = std::make_shared<const FontCoverageProjection>(
+                    native_font_coverage_projection(source, *state.complete_project));
+                result["fontCoverageInputs"] = font_coverage_projection_to_json(*state.font_inputs);
+            }
         } catch (...) {
             // An optional, stale or malformed persisted stage cannot revoke
             // otherwise proven resident Material/shader candidates. The fallback
@@ -471,7 +639,7 @@ void restore_independent_stage_evidence(NativeDownstreamValidationCache& state,
                                     ledger.size() != 10 && ledger.size() != 11))
             return;
         state.shader_cache.restore_ledger(root, ledger.at("shaders"));
-        noveltea::tooling::restore_font_coverage_ledger(ledger.at("fonts").dump());
+        noveltea::tooling::restore_font_coverage_ledger_json(ledger.at("fonts"));
     } catch (...) {
         // Optional acceleration only; a malformed stage is a normal miss.
     }
@@ -831,14 +999,15 @@ Json effective_translation(const Json& localization, std::string locale, const s
     return nullptr;
 }
 
-Json native_font_coverage_inputs(const NativeDownstreamValidationSource& source,
-                                 const Json& project)
+FontCoverageProjection native_font_coverage_projection(const NativeDownstreamValidationSource& source,
+                                                       const Json& project)
 {
     trace_native_validation("native font inputs: entering");
     const auto& localization = project.at("localization");
     const auto& locales = localization.at("locales");
+    FontCoverageProjection projection;
     if (locales.empty())
-        return Json::array();
+        return projection;
     const auto source_locale = localization.at("sourceLocale").get<std::string>();
     trace_native_validation("native font inputs: resolving source localization views");
     // The internal opt-in source view also covers the source locale; the public
@@ -848,7 +1017,6 @@ Json native_font_coverage_inputs(const NativeDownstreamValidationSource& source,
     if (!sources.value("ok", false) || !sources.contains("messages"))
         throw std::runtime_error(sources.value(
             "error", std::string("Native localization source projection is unavailable.")));
-    Json result = Json::array();
     // Locale names are rendered in the language selector even when the
     // authored Message inventory contains no text in that language. Keep the
     // native coverage projection aware of the runtime's deterministic autonyms.
@@ -898,20 +1066,134 @@ Json native_font_coverage_inputs(const NativeDownstreamValidationSource& source,
             typed.font_stack = typography.fallback_font_stack;
         typed_localization.locales.push_back(std::move(typed));
     }
-    const auto asset_path = [&](const core::AssetId& id) -> std::string {
-        const auto& assets = project.at("assets");
+    static const Json empty_assets = Json::object();
+    const auto& assets = project.contains("assets") && project.at("assets").is_object()
+                             ? project.at("assets")
+                             : empty_assets;
+    std::map<std::string, std::string> asset_path_cache;
+    const auto asset_path = [&](const core::AssetId& id) -> const std::string& {
+        if (const auto cached = asset_path_cache.find(id.text()); cached != asset_path_cache.end())
+            return cached->second;
         if (!assets.contains(id.text()))
             throw std::runtime_error("Unknown Font Asset: " + id.text());
         const auto& asset = assets.at(id.text()).at("data");
         if (asset.value("kind", std::string{}) != "font")
             throw std::runtime_error("Font Family face must reference a font Asset: " + id.text());
-        return "project:/" + asset.at("source").at("path").get<std::string>();
+        return asset_path_cache
+            .emplace(id.text(), "project:/" + asset.at("source").at("path").get<std::string>())
+            .first->second;
     };
-    const auto usage_formats = sources.value("usageFormats", Json::object());
+    const Json empty_formats = Json::object();
+    const auto& usage_formats =
+        sources.contains("usageFormats") && sources.at("usageFormats").is_object()
+            ? sources.at("usageFormats")
+            : empty_formats;
     const bool has_active_text =
         std::any_of(usage_formats.begin(), usage_formats.end(), [](const Json& format) {
             return format.is_object() && format.value("markup", std::string{}) == "active-text";
         });
+
+    // Pre-extract locale-independent message metadata and usages once across all locales.
+    struct UsageSpec {
+        std::string source_path;
+        bool is_active_text = false;
+        bool static_text = false;
+        std::optional<core::TextStyleId> style_id;
+        std::vector<core::TextStyleId> allowed_styles;
+    };
+    struct MessageSourceSpec {
+        std::string id;
+        bool named = false;
+        std::string source_text;
+        const Json* source_pattern = nullptr;
+        std::vector<UsageSpec> usages;
+    };
+    const Json empty_messages = Json::object();
+    const auto& named_messages =
+        localization.contains("messages") && localization.at("messages").is_object()
+            ? localization.at("messages")
+            : empty_messages;
+    std::vector<MessageSourceSpec> source_specs;
+    source_specs.reserve(sources.at("messages").size());
+    for (const auto& view : sources.at("messages")) {
+        MessageSourceSpec spec;
+        spec.id = view.at("id").get<std::string>();
+        spec.named = view.value("kind", std::string{}) == "named";
+        spec.source_text = view.at("source").get<std::string>();
+        if (spec.named && named_messages.contains(spec.id)) {
+            const auto& source_entry = named_messages.at(spec.id);
+            if (source_entry.contains("pattern"))
+                spec.source_pattern = &source_entry.at("pattern");
+        }
+        std::vector<std::string> usage_paths;
+        if (view.contains("usages") && view.at("usages").is_array() && !view.at("usages").empty()) {
+            usage_paths.reserve(view.at("usages").size());
+            for (const auto& usage : view.at("usages"))
+                usage_paths.push_back(usage.get<std::string>());
+        } else {
+            usage_paths.push_back("/localization/messages/" + spec.id + "/source");
+        }
+        spec.usages.reserve(usage_paths.size());
+        for (auto& source_path : usage_paths) {
+            UsageSpec usage;
+            usage.source_path = std::move(source_path);
+            if (const auto fmt_it = usage_formats.find(usage.source_path);
+                fmt_it != usage_formats.end() && fmt_it->is_object()) {
+                const auto& format = *fmt_it;
+                usage.is_active_text = format.value("markup", std::string{}) == "active-text";
+                usage.static_text = format.value("staticText", false);
+                if (format.contains("allowedStyles")) {
+                    std::set<std::string> sorted_styles;
+                    for (const auto& style : format.at("allowedStyles"))
+                        sorted_styles.insert(style.get<std::string>());
+                    usage.allowed_styles.reserve(sorted_styles.size());
+                    for (const auto& style : sorted_styles) {
+                        auto parsed = core::TextStyleId::create(style);
+                        if (!parsed)
+                            throw std::runtime_error("Invalid Text Style ID.");
+                        usage.allowed_styles.push_back(std::move(parsed).value());
+                    }
+                } else if (format.contains("style") && format.at("style").is_string()) {
+                    auto parsed = core::TextStyleId::create(format.at("style").get<std::string>());
+                    if (!parsed)
+                        throw std::runtime_error("Invalid Text Style ID.");
+                    usage.style_id = std::move(parsed).value();
+                }
+            }
+            spec.usages.push_back(std::move(usage));
+        }
+        source_specs.push_back(std::move(spec));
+    }
+
+    // Share ActiveText BBCode parsing across locales whenever text and parse options match.
+    using RichTextKey = std::tuple<std::string, bool, unsigned>;
+    std::map<RichTextKey, core::RichTextDocument> rich_text_cache;
+    const auto parse_rich_cached = [&](const std::string& text, bool static_text,
+                                       unsigned default_font_size) -> const core::RichTextDocument& {
+        RichTextKey key{text, static_text, default_font_size};
+        if (const auto found = rich_text_cache.find(key); found != rich_text_cache.end())
+            return found->second;
+        core::RichTextParseOptions options;
+        options.static_text = static_text;
+        options.default_style.font_size = default_font_size;
+        return rich_text_cache.emplace(std::move(key), core::parse_rich_text(text, options))
+            .first->second;
+    };
+
+    const auto append_pattern_strings = [&](const auto& self, const Json& pattern,
+                                            std::vector<std::string>& texts) -> void {
+        if (!pattern.is_object())
+            return;
+        if (pattern.value("kind", std::string{}) == "text") {
+            if (pattern.contains("text") && pattern.at("text").is_string())
+                texts.push_back(pattern.at("text").get<std::string>());
+        } else if (pattern.contains("cases") && pattern.at("cases").is_object()) {
+            for (const auto& [_, value] : pattern.at("cases").items())
+                self(self, value, texts);
+        }
+    };
+
+    projection.locales.reserve(typed_localization.locales.size());
     for (const auto& locale_definition : typed_localization.locales) {
         const auto& locale = locale_definition.locale;
         const auto& definition = locales.at(locale);
@@ -920,11 +1202,20 @@ Json native_font_coverage_inputs(const NativeDownstreamValidationSource& source,
             typography, typed_localization, locale, std::nullopt);
         if (!default_style)
             throw std::runtime_error(default_style.error().front().message);
-        const auto stack_for = [&](const std::string& alias, unsigned style_bits) {
-            Json fonts = Json::array();
+
+        FontCoverageLocaleInput locale_input;
+        locale_input.locale = locale;
+        locale_input.supported = definition.value("supported", false);
+        locale_input.has_active_text = has_active_text;
+
+        std::set<std::string> distinct_fonts{std::string(noveltea::kSystemFontAsset)};
+        std::map<std::pair<std::string, unsigned>, std::uint32_t> stack_index_cache;
+        const auto build_stack = [&](const std::string& alias, unsigned style_bits) {
+            std::vector<std::string> fonts;
+            fonts.reserve(1 + locale_definition.font_stack.size());
             const auto append = [&](const std::string& family_id) {
                 if (family_id == "sys") {
-                    fonts.push_back(noveltea::kSystemFontAsset);
+                    fonts.emplace_back(noveltea::kSystemFontAsset);
                     return;
                 }
                 auto id = core::FontFamilyId::create(family_id);
@@ -935,7 +1226,9 @@ Json native_font_coverage_inputs(const NativeDownstreamValidationSource& source,
                     const auto face = typography_model::select_typography_face(
                         found->second, (style_bits & core::FontBold) != 0,
                         (style_bits & core::FontItalic) != 0);
-                    fonts.push_back(asset_path(face.asset));
+                    const auto& resolved_path = asset_path(face.asset);
+                    fonts.push_back(resolved_path);
+                    distinct_fonts.insert(resolved_path);
                 } else {
                     throw std::runtime_error("Unknown Font Family: " + family_id);
                 }
@@ -945,24 +1238,92 @@ Json native_font_coverage_inputs(const NativeDownstreamValidationSource& source,
                 append(id.text());
             return fonts;
         };
-        const auto fonts = stack_for(default_style.value().font_family.text(), core::FontRegular);
-        const auto project_use = [&](const Json& message, const Json& format, Json& output) {
-            std::optional<core::TextStyleId> style_id;
-            if (format.contains("style") && format.at("style").is_string()) {
-                auto parsed = core::TextStyleId::create(format.at("style").get<std::string>());
-                if (!parsed)
-                    throw std::runtime_error("Invalid Text Style ID.");
-                style_id = std::move(parsed).value();
+        const auto stack_index_for = [&](const std::string& alias,
+                                         unsigned style_bits) -> std::uint32_t {
+            const std::pair<std::string, unsigned> key{alias, style_bits};
+            if (const auto found = stack_index_cache.find(key); found != stack_index_cache.end())
+                return found->second;
+            const auto index = static_cast<std::uint32_t>(locale_input.font_stacks.size());
+            locale_input.font_stacks.push_back(build_stack(alias, style_bits));
+            stack_index_cache.emplace(key, index);
+            return index;
+        };
+        locale_input.default_fonts =
+            build_stack(default_style.value().font_family.text(), core::FontRegular);
+
+        // Memoize resolved typography and style specs per locale.
+        std::map<std::string, std::optional<typography_model::ResolvedTypography>>
+            resolved_style_cache;
+        const auto resolve_style_cached =
+            [&](const std::optional<core::TextStyleId>& style_id,
+                bool throw_on_error) -> const typography_model::ResolvedTypography* {
+            if (!style_id)
+                return &default_style.value();
+            const auto& key = style_id->text();
+            auto found = resolved_style_cache.find(key);
+            if (found == resolved_style_cache.end()) {
+                const auto resolved =
+                    typography_model::resolve_typography(typography, typed_localization, locale,
+                                                         style_id);
+                if (!resolved) {
+                    if (throw_on_error)
+                        throw std::runtime_error(resolved.error().front().message);
+                    found = resolved_style_cache.emplace(key, std::nullopt).first;
+                } else {
+                    found = resolved_style_cache.emplace(key, resolved.value()).first;
+                }
             }
-            const auto resolved = typography_model::resolve_typography(
-                typography, typed_localization, locale, style_id);
-            if (!resolved)
-                throw std::runtime_error(resolved.error().front().message);
-            const auto& style = resolved.value();
-            const auto append = [&](std::string text, const std::string& alias, unsigned bits,
-                                    double size,
-                                    const typography_model::ResolvedTypography& run_style) {
-                if (text.empty())
+            return found->second ? &*found->second : nullptr;
+        };
+
+        using StyleCacheKey = std::tuple<std::string, unsigned, double, double, double,
+                                         std::map<std::string, std::uint32_t>, bool, std::string>;
+        std::map<StyleCacheKey, std::uint32_t> style_index_cache;
+        const auto style_index_for =
+            [&](const std::string& alias, unsigned bits, double size,
+                const typography_model::ResolvedTypography& run_style,
+                const std::string& text_style_name) -> std::uint32_t {
+            StyleCacheKey key{alias,
+                              bits,
+                              size,
+                              run_style.line_height,
+                              run_style.letter_spacing,
+                              run_style.open_type_features,
+                              run_style.synthetic_styles,
+                              text_style_name};
+            if (const auto found = style_index_cache.find(key); found != style_index_cache.end())
+                return found->second;
+            FontCoverageStyleSpec spec;
+            spec.font_size = size;
+            spec.letter_spacing = run_style.letter_spacing;
+            spec.open_type_features = run_style.open_type_features;
+            spec.text_style = text_style_name;
+            spec.style_signature =
+                Json{{"family", alias},
+                     {"fontStyle", bits},
+                     {"size", size},
+                     {"lineHeight", run_style.line_height},
+                     {"letterSpacing", run_style.letter_spacing},
+                     {"openTypeFeatures", run_style.open_type_features},
+                     {"syntheticStyles", run_style.synthetic_styles}}
+                    .dump();
+            spec.explicit_typography = true;
+            const auto index = static_cast<std::uint32_t>(locale_input.styles.size());
+            locale_input.styles.push_back(std::move(spec));
+            style_index_cache.emplace(std::move(key), index);
+            return index;
+        };
+
+        const auto project_use = [&](const std::string& message_id, const std::string& source_path,
+                                     const std::string& text, bool is_active_text, bool static_text,
+                                     const std::optional<core::TextStyleId>& style_id) {
+            const auto* style_ptr = resolve_style_cached(style_id, true);
+            const auto& style = *style_ptr;
+            const std::string text_style_name = style_id ? style_id->text() : std::string{};
+            const auto append_run = [&](std::string run_text, const std::string& alias,
+                                        unsigned bits, double size,
+                                        const typography_model::ResolvedTypography& run_style) {
+                if (run_text.empty())
                     return;
                 // Invalid inline font references are Compiled Project findings,
                 // not operational font failures. Continue checking other runs.
@@ -970,34 +1331,22 @@ Json native_font_coverage_inputs(const NativeDownstreamValidationSource& source,
                 if (alias != "sys" &&
                     (!family || !typography.font_families.contains(family.value())))
                     return;
-                auto use = message;
-                use["text"] = std::move(text);
-                use["fonts"] = stack_for(alias, bits);
-                use["fontSize"] = size;
-                use["letterSpacing"] = run_style.letter_spacing;
-                use["openTypeFeatures"] = run_style.open_type_features;
-                if (style_id)
-                    use["textStyle"] = style_id->text();
-                use["styleSignature"] = Json{{"family", alias},
-                                             {"fontStyle", bits},
-                                             {"size", size},
-                                             {"lineHeight", run_style.line_height},
-                                             {"letterSpacing", run_style.letter_spacing},
-                                             {"openTypeFeatures", run_style.open_type_features},
-                                             {"syntheticStyles", run_style.synthetic_styles}}
-                                            .dump();
-                output.push_back(std::move(use));
+                locale_input.messages.push_back(FontCoverageMessageUse{
+                    .message_id = message_id,
+                    .source_path = source_path,
+                    .text = std::move(run_text),
+                    .font_stack_index = stack_index_for(alias, bits),
+                    .style_index =
+                        style_index_for(alias, bits, size, run_style, text_style_name),
+                });
             };
-            const auto text = message.at("text").get<std::string>();
-            if (format.value("markup", std::string{}) != "active-text") {
-                append(text, style.font_family.text(), core::FontRegular, style.size, style);
+            if (!is_active_text) {
+                append_run(text, style.font_family.text(), core::FontRegular, style.size, style);
                 return;
             }
             // Use the same BBCode grammar as the runtime, including real bold/italic faces.
-            core::RichTextParseOptions options;
-            options.static_text = format.value("staticText", false);
-            options.default_style.font_size = static_cast<unsigned>(style.size);
-            const auto rich = core::parse_rich_text(text, options);
+            const auto& rich =
+                parse_rich_cached(text, static_text, static_cast<unsigned>(style.size));
             for (const auto& run : rich.runs) {
                 if (run.icon)
                     continue;
@@ -1005,91 +1354,73 @@ Json native_font_coverage_inputs(const NativeDownstreamValidationSource& source,
                     const auto id = core::TextStyleId::create(run.style.style_id);
                     if (!id)
                         continue;
-                    const auto inline_style = typography_model::resolve_typography(
-                        typography, typed_localization, locale, id.value());
+                    const auto* inline_style = resolve_style_cached(id.value(), false);
                     if (!inline_style)
                         continue;
-                    append(run.text,
-                           run.style.font_alias.empty() ? inline_style.value().font_family.text()
-                                                        : run.style.font_alias,
-                           run.style.font_style,
-                           run.style.explicit_size ? run.style.font_size
-                                                   : inline_style.value().size,
-                           inline_style.value());
+                    append_run(run.text,
+                               run.style.font_alias.empty() ? inline_style->font_family.text()
+                                                            : run.style.font_alias,
+                               run.style.font_style,
+                               run.style.explicit_size ? run.style.font_size : inline_style->size,
+                               *inline_style);
                 } else {
-                    append(run.text,
-                           run.style.font_alias.empty() ? style.font_family.text()
-                                                        : run.style.font_alias,
-                           run.style.font_style,
-                           run.style.explicit_size ? run.style.font_size : style.size, style);
+                    append_run(run.text,
+                               run.style.font_alias.empty() ? style.font_family.text()
+                                                            : run.style.font_alias,
+                               run.style.font_style,
+                               run.style.explicit_size ? run.style.font_size : style.size, style);
                 }
             }
         };
-        Json messages = Json::array();
-        for (const auto& view : sources.at("messages")) {
-            const auto id = view.at("id").get<std::string>();
-            const bool named = view.value("kind", std::string{}) == "named";
-            std::string path = "/localization/messages/" + id + "/source";
-            if (!named && view.contains("usages") && view.at("usages").is_array() &&
-                !view.at("usages").empty())
-                path = view.at("usages")[0].get<std::string>();
-            const auto target = effective_translation(localization, locale, id);
+
+        std::vector<std::string> effective_texts;
+        for (const auto& spec : source_specs) {
+            const auto target = effective_translation(localization, locale, spec.id);
             const bool translated = target.is_object() && !target.value("useSource", false);
-            const auto text = translated ? target.value("text", std::string{})
-                                         : view.at("source").get<std::string>();
+            const std::string text =
+                translated ? target.value("text", std::string{}) : spec.source_text;
             const Json* pattern = nullptr;
             if (translated && target.contains("pattern"))
                 pattern = &target.at("pattern");
-            else if (!translated && named && localization.at("messages").contains(id)) {
-                const auto& source = localization.at("messages").at(id);
-                if (source.contains("pattern"))
-                    pattern = &source.at("pattern");
-            }
-            auto usages = view.value("usages", Json::array());
-            if (usages.empty())
-                usages.push_back(path);
-            for (const auto& usage : usages) {
-                const auto source_path = usage.get<std::string>();
-                const auto format = usage_formats.value(source_path, Json::object());
-                Json effective =
-                    Json::array({{{"messageId", id}, {"sourcePath", source_path}, {"text", text}}});
-                if (pattern)
-                    append_pattern_texts(*pattern, id, source_path, effective);
-                for (const auto& message : effective) {
-                    if (format.contains("allowedStyles")) {
-                        std::set<std::string> styles;
-                        for (const auto& style : format.at("allowedStyles"))
-                            styles.insert(style.get<std::string>());
-                        for (const auto& style : styles) {
-                            auto selected = format;
-                            selected["style"] = style;
-                            project_use(message, selected, messages);
-                        }
-                    } else
-                        project_use(message, format, messages);
+            else if (!translated)
+                pattern = spec.source_pattern;
+            effective_texts.clear();
+            effective_texts.push_back(text);
+            if (pattern)
+                append_pattern_strings(append_pattern_strings, *pattern, effective_texts);
+            for (const auto& usage : spec.usages) {
+                for (const auto& candidate_text : effective_texts) {
+                    if (!usage.allowed_styles.empty()) {
+                        for (const auto& allowed_style : usage.allowed_styles)
+                            project_use(spec.id, usage.source_path, candidate_text,
+                                        usage.is_active_text, usage.static_text, allowed_style);
+                    } else {
+                        project_use(spec.id, usage.source_path, candidate_text,
+                                    usage.is_active_text, usage.static_text, usage.style_id);
+                    }
                 }
             }
         }
+
         auto language = locale.substr(0, locale.find('-'));
         std::transform(language.begin(), language.end(), language.begin(),
                        [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
         const auto native_name = autonyms.contains(language) ? autonyms.at(language) : locale;
-        messages.push_back({{"messageId", "locale-name:" + locale},
-                            {"sourcePath", "/localization/locales/" + locale + "/displayName"},
-                            {"text", native_name}});
+        locale_input.messages.push_back(FontCoverageMessageUse{
+            .message_id = "locale-name:" + locale,
+            .source_path = "/localization/locales/" + locale + "/displayName",
+            .text = native_name});
         if (definition.contains("displayName") && definition.at("displayName").is_string() &&
             definition.at("displayName") != native_name)
-            messages.push_back({{"messageId", "locale-display-name:" + locale},
-                                {"sourcePath", "/localization/locales/" + locale + "/displayName"},
-                                {"text", definition.at("displayName")}});
-        result.push_back({{"locale", locale},
-                          {"supported", definition.value("supported", false)},
-                          {"hasActiveText", has_active_text},
-                          {"fonts", fonts},
-                          {"fingerprint", std::string{}},
-                          {"messages", std::move(messages)}});
+            locale_input.messages.push_back(FontCoverageMessageUse{
+                .message_id = "locale-display-name:" + locale,
+                .source_path = "/localization/locales/" + locale + "/displayName",
+                .text = definition.at("displayName").get<std::string>()});
+        locale_input.font_sources.assign(distinct_fonts.begin(), distinct_fonts.end());
+        locale_input.locale_fingerprint = compute_font_coverage_locale_fingerprint(locale_input);
+        projection.locales.push_back(std::move(locale_input));
     }
-    return result;
+    return projection;
 }
 
 namespace {
@@ -1287,7 +1618,8 @@ bool validate_native_downstream(NativeDownstreamValidationCache& state,
                 if (rechecked.value("ok", false)) {
                     for (const auto& path : *changes)
                         state.portable_check->source_revisions[path] = revisions->at(path);
-                    incremental_text_restored = restore_stages(state, source, {}, result, true);
+                    incremental_text_restored = restore_stages(
+                        state, source, {}, result, true, options.emit_font_coverage_inputs);
                     if (incremental_text_restored) {
                         result["work"]["portableSourceReuses"] = 0;
                         result["work"]["portableSourceIncrementalRechecks"] = changes->size();
@@ -1302,8 +1634,9 @@ bool validate_native_downstream(NativeDownstreamValidationCache& state,
     // Rebuild against the freshly certified physical generation instead.
     if (external_stages &&
         (options.readmitted ||
-         (!incremental_text_restored && !restore_stages(state, source, options.saved_stage_ledger,
-                                                        result, retain_stage_projections)))) {
+         (!incremental_text_restored &&
+          !restore_stages(state, source, options.saved_stage_ledger, result,
+                          retain_stage_projections, options.emit_font_coverage_inputs)))) {
         // No record source or global/localization generation changed: the
         // previously assembled YAML Project remains authoritative. The
         // physical source generation and independent external stages are
@@ -1436,15 +1769,24 @@ bool validate_native_downstream(NativeDownstreamValidationCache& state,
                      (work.rechecked_records == 0 && work.rechecked_contributions == 0 &&
                       work.reference_indexed_records == 0))))));
             if (retain_inputs) {
-                result["fontCoverageInputs"] = *state.font_inputs;
+                if (options.emit_font_coverage_inputs) {
+                    if (!state.font_inputs->materialized)
+                        state.font_inputs = std::make_shared<const FontCoverageProjection>(
+                            native_font_coverage_projection(source, admitted));
+                    result["fontCoverageInputs"] =
+                        font_coverage_projection_to_json(*state.font_inputs);
+                }
                 result["work"]["fontInputReuses"] = 1;
                 state.stage_text_projection_sources =
                     stage_text_projection_revisions(source.revisions());
             } else {
                 noveltea::authoring::count_validation_work<
                     noveltea::authoring::WorkCounter::FontPreparations>();
-                result["fontCoverageInputs"] = native_font_coverage_inputs(source, admitted);
-                state.font_inputs = std::make_shared<const Json>(result["fontCoverageInputs"]);
+                state.font_inputs = std::make_shared<const FontCoverageProjection>(
+                    native_font_coverage_projection(source, admitted));
+                if (options.emit_font_coverage_inputs)
+                    result["fontCoverageInputs"] =
+                        font_coverage_projection_to_json(*state.font_inputs);
                 state.stage_text_projection_sources =
                     stage_text_projection_revisions(source.revisions());
                 result["work"]["fontInputReuses"] = 0;
@@ -1456,113 +1798,134 @@ bool validate_native_downstream(NativeDownstreamValidationCache& state,
         }
         ScopedPhysicalValidationStage material_physical(work_counts, physical_stages,
                                                         "materialsAndShaders");
-        const Json materials = admitted.value("materials", Json::object());
-        const Json assets = admitted.value("assets", Json::object());
-        const bool same_assets = state.material_assets && *state.material_assets == assets;
-        // The clean Project snapshot owns the canonical authored inputs.
-        // Explorer labels/descriptions do not affect a Material's shader
-        // request, but its base Material is a transitive dependency.
-        const auto authored_shader_inputs = [](Json records) {
-            for (auto& [id, record] : records.items()) {
-                (void)id;
-                if (record.is_object()) {
-                    record.erase("label");
-                    record.erase("description");
+        const auto current_material_sources = material_source_revisions(source.revisions());
+        if (state.material_records && state.material_assets &&
+            state.material_sources == current_material_sources) {
+            result["work"]["materialInputReuses"] = 1;
+            result["materialCompilerPrograms"] = state.material_programs;
+            result["materialEffectiveInputs"] = state.material_effective;
+        } else {
+            static const Json empty_object = Json::object();
+            const Json& materials =
+                admitted.contains("materials") ? admitted.at("materials") : empty_object;
+            const Json& assets = admitted.contains("assets") ? admitted.at("assets") : empty_object;
+            const bool same_assets = state.material_assets && *state.material_assets == assets;
+            // The clean Project snapshot owns the canonical authored inputs.
+            // Explorer labels/descriptions do not affect a Material's shader
+            // request, but its base Material is a transitive dependency.
+            const auto material_shader_fields_equal = [](const Json& left, const Json& right) {
+                if (!left.is_object() || !right.is_object())
+                    return left == right;
+                std::size_t left_count = 0;
+                for (const auto& [key, val] : left.items()) {
+                    if (key == "label" || key == "description")
+                        continue;
+                    ++left_count;
+                    const auto found = right.find(key);
+                    if (found == right.end() || *found != val)
+                        return false;
                 }
-            }
-            return records;
-        };
-        const Json previous_inputs = state.material_records
-                                         ? authored_shader_inputs(*state.material_records)
-                                         : Json::object();
-        const Json current_inputs = authored_shader_inputs(materials);
-        std::set<std::string> changed_materials;
-        for (const auto& [id, authored] : current_inputs.items())
-            if (!same_assets || !previous_inputs.contains(id) ||
-                previous_inputs.at(id) != authored || !state.material_effective.contains(id))
-                changed_materials.insert(id);
-        // If a base is modified, its inheritors must resolve their
-        // effective inputs again, even if their own YAML is unchanged.
-        bool expanded;
-        do {
-            expanded = false;
-            for (const auto& [id, authored] : current_inputs.items()) {
-                if (changed_materials.contains(id) || !authored.is_object())
-                    continue;
-                const auto& data = authored.value("data", Json::object());
-                if (!data.is_object())
-                    continue;
-                const auto& base = data.value("base", Json::object());
-                if (!base.is_object() || base.value("kind", std::string{}) != "material")
-                    continue;
-                // Normalized native references are {$ref: {id: ...}},
-                // unlike the shorthand stored in authored YAML.
-                const auto reference = base.value("material", Json::object());
-                if (!reference.is_object())
-                    continue;
-                const auto target = reference.value("$ref", Json::object());
-                if (target.is_object() &&
-                    changed_materials.contains(target.value("id", std::string{})))
-                    expanded = changed_materials.insert(id).second || expanded;
-            }
-        } while (expanded);
+                std::size_t right_count = 0;
+                for (const auto& [key, _] : right.items())
+                    if (key != "label" && key != "description")
+                        ++right_count;
+                return left_count == right_count;
+            };
+            std::set<std::string> changed_materials;
+            for (const auto& [id, authored] : materials.items())
+                if (!same_assets || !state.material_records ||
+                    !state.material_records->contains(id) ||
+                    !material_shader_fields_equal(state.material_records->at(id), authored) ||
+                    !state.material_effective.contains(id))
+                    changed_materials.insert(id);
+            // If a base is modified, its inheritors must resolve their
+            // effective inputs again, even if their own YAML is unchanged.
+            bool expanded;
+            do {
+                expanded = false;
+                for (const auto& [id, authored] : materials.items()) {
+                    if (changed_materials.contains(id) || !authored.is_object())
+                        continue;
+                    const auto data_it = authored.find("data");
+                    if (data_it == authored.end() || !data_it->is_object())
+                        continue;
+                    const auto base_it = data_it->find("base");
+                    if (base_it == data_it->end() || !base_it->is_object() ||
+                        base_it->value("kind", std::string{}) != "material")
+                        continue;
+                    // Normalized native references are {$ref: {id: ...}},
+                    // unlike the shorthand stored in authored YAML.
+                    const auto ref_it = base_it->find("material");
+                    if (ref_it == base_it->end() || !ref_it->is_object())
+                        continue;
+                    const auto target_it = ref_it->find("$ref");
+                    if (target_it != ref_it->end() && target_it->is_object() &&
+                        changed_materials.contains(target_it->value("id", std::string{})))
+                        expanded = changed_materials.insert(id).second || expanded;
+                }
+            } while (expanded);
 
-        // Retain the old verified results only for unchanged owners.
-        // Stage the replacement locally so failures never leave a half-
-        // updated resident Material cache.
-        Json material_programs = Json::object();
-        Json material_effective = Json::object();
-        result["work"]["materialInputReuses"] = changed_materials.empty() ? 1 : 0;
-        for (const auto& [id, _] : materials.items()) {
-            if (!changed_materials.contains(id)) {
-                material_effective[id] = state.material_effective.at(id);
-                if (state.material_programs.contains(id))
-                    material_programs[id] = state.material_programs.at(id);
-                continue;
-            }
-            {
-                noveltea::authoring::count_validation_work<
-                    noveltea::authoring::WorkCounter::MaterialShaderPreparations>();
-                const auto resolved = source.material_effective(id);
-                if (!resolved)
-                    throw std::runtime_error("Native validated Material resolution failed: " + id);
-                const auto effective_material = Json::parse(*resolved);
-                material_effective[id] = effective_material;
-                // The effective Material has already been resolved,
-                // including inheritance and physical shader inputs.
-                // Do not resolve it a second time for compiler requests.
-                const auto compiler_request =
-                    noveltea::authoring::material_shader_program_request(id, *resolved);
-                if (!compiler_request.empty()) {
-                    const auto programs = Json::parse(compiler_request).at("programs");
-                    if (!programs.empty())
-                        material_programs[id] = programs;
+            // Retain the old verified results only for unchanged owners.
+            // Stage the replacement locally so failures never leave a half-
+            // updated resident Material cache.
+            Json material_programs = Json::object();
+            Json material_effective = Json::object();
+            result["work"]["materialInputReuses"] = changed_materials.empty() ? 1 : 0;
+            for (const auto& [id, _] : materials.items()) {
+                if (!changed_materials.contains(id)) {
+                    material_effective[id] = state.material_effective.at(id);
+                    if (state.material_programs.contains(id))
+                        material_programs[id] = state.material_programs.at(id);
+                    continue;
                 }
-                // Public validate certifies preset programs too; unlike
-                // regular runtime lowering, it cannot trust preset binaries
-                // without the native stage's physical compiler evidence.
-                if (!effective_material.at("custom").get<bool>()) {
-                    const auto& source = effective_material.at("shader");
-                    Json program = Json::object();
-                    for (const auto* field :
-                         {"vertexSource", "fragmentSource", "varyingDefinition"})
-                        program[field] = source.at(field);
-                    program["interfaceContract"] = effective_material.at("interfaceContract");
-                    program["interfaceFingerprint"] = effective_material.at("interfaceFingerprint");
-                    const auto key = "preset-" + effective_material.at("preset").get<std::string>();
-                    material_programs[id][key] = std::move(program);
+                {
+                    noveltea::authoring::count_validation_work<
+                        noveltea::authoring::WorkCounter::MaterialShaderPreparations>();
+                    const auto resolved = source.material_effective(id);
+                    if (!resolved)
+                        throw std::runtime_error("Native validated Material resolution failed: " +
+                                                 id);
+                    const auto effective_material = Json::parse(*resolved);
+                    material_effective[id] = effective_material;
+                    // The effective Material has already been resolved,
+                    // including inheritance and physical shader inputs.
+                    // Do not resolve it a second time for compiler requests.
+                    const auto compiler_request =
+                        noveltea::authoring::material_shader_program_request(id, *resolved);
+                    if (!compiler_request.empty()) {
+                        const auto programs = Json::parse(compiler_request).at("programs");
+                        if (!programs.empty())
+                            material_programs[id] = programs;
+                    }
+                    // Public validate certifies preset programs too; unlike
+                    // regular runtime lowering, it cannot trust preset binaries
+                    // without the native stage's physical compiler evidence.
+                    if (!effective_material.at("custom").get<bool>()) {
+                        const auto& shader_source = effective_material.at("shader");
+                        Json program = Json::object();
+                        for (const auto* field :
+                             {"vertexSource", "fragmentSource", "varyingDefinition"})
+                            program[field] = shader_source.at(field);
+                        program["interfaceContract"] = effective_material.at("interfaceContract");
+                        program["interfaceFingerprint"] =
+                            effective_material.at("interfaceFingerprint");
+                        const auto key =
+                            "preset-" + effective_material.at("preset").get<std::string>();
+                        material_programs[id][key] = std::move(program);
+                    }
                 }
             }
+            state.material_records = materials;
+            state.material_assets = assets;
+            state.material_sources = current_material_sources;
+            state.material_programs = std::move(material_programs);
+            state.material_effective = std::move(material_effective);
+            result["materialCompilerPrograms"] = state.material_programs;
+            result["materialEffectiveInputs"] = state.material_effective;
         }
-        state.material_records = materials;
-        state.material_assets = assets;
-        state.material_sources = material_source_revisions(source.revisions());
-        state.material_programs = material_programs;
-        state.material_effective = material_effective;
-        result["materialCompilerPrograms"] = material_programs;
-        result["materialEffectiveInputs"] = material_effective;
+        const auto previous_external_sources = std::move(state.external_projection_sources);
         state.external_projection_sources = current_projection_sources;
-        capture_external_projection_records(state, source);
+        capture_external_projection_records(state, source, &previous_external_sources);
     }
     if (external_stages) {
         {

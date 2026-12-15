@@ -7,6 +7,8 @@
 #include "../project_authoring/source_analysis.hpp"
 #include "tooling_native_project_sync.hpp"
 
+#include <noveltea/core/fingerprint.hpp>
+
 #include <algorithm>
 #include <cstdint>
 #include <fstream>
@@ -124,6 +126,28 @@ std::string fnv1a(std::string_view source)
     return hex.str();
 }
 
+std::string strip_angle_tags(std::string_view source)
+{
+    std::string result;
+    result.reserve(source.size());
+    std::size_t pos = 0;
+    while (pos < source.size()) {
+        const auto open = source.find('<', pos);
+        if (open == std::string_view::npos) {
+            result.append(source.substr(pos));
+            break;
+        }
+        result.append(source.substr(pos, open - pos));
+        const auto close = source.find('>', open + 1);
+        if (close == std::string_view::npos) {
+            result.append(source.substr(open));
+            break;
+        }
+        pos = close + 1;
+    }
+    return result;
+}
+
 std::string linguistic(std::string_view source)
 {
     // Mirror the editor's cue projection: escaped brackets are literal, and only
@@ -154,7 +178,7 @@ std::string linguistic(std::string_view source)
         }
         index = close + 1;
     }
-    const auto text = normalized_text(std::regex_replace(plain, std::regex("<[^>]*>"), ""));
+    const auto text = normalized_text(strip_angle_tags(plain));
     if (objects.empty())
         return text;
     std::string result = text + std::string(1, '\0') + "objects:";
@@ -266,10 +290,8 @@ std::string native_authoring_rml_semantic_fingerprint(std::string_view source)
             contract += '|';
         contract += key + ":" + value.get<std::string>();
     }
-    return fnv1a(
-        std::string("semantic\0", 9) +
-        normalized_text(std::regex_replace(std::string(source), std::regex("<[^>]*>"), "")) + '\0' +
-        contract);
+    return fnv1a(std::string("semantic\0", 9) + normalized_text(strip_angle_tags(source)) + '\0' +
+                 contract);
 }
 
 Json native_project_localization(const Json& request, ProjectSession& session,
@@ -598,6 +620,7 @@ static Json project_localization_view(const Json& request, const Json& project,
     if (!accepted.contains(status))
         return failure("Unknown localization view status filter.");
     const auto& localization = project.at("localization");
+    const bool for_font_coverage = request.value("forFontCoverage", false);
     const bool source_locale = locale == localization.at("sourceLocale").get<std::string>();
     if ((source_locale && !request.value("allowSourceLocale", false)) ||
         (!source_locale && !localization.at("locales").contains(locale)))
@@ -619,21 +642,27 @@ static Json project_localization_view(const Json& request, const Json& project,
             view["key"] = source.at("key");
             named_keys[source.at("key").get<std::string>()] = id;
         }
-        for (const auto* field_name : {"context", "translatorNote"})
-            if (source.contains(field_name))
-                view[field_name] = source.at(field_name);
-        view["sourceFingerprint"] = message_fingerprint(source);
-        presentations[id] =
-            fnv1a(std::string("presentation\0", 13) + source.at("source").get<std::string>() +
-                  '\0' + pattern_contract(source.value("pattern", Json(nullptr)), 0, false) + '\0');
-        guidance[id] = fnv1a(std::string("guidance\0", 9) + source.value("context", std::string{}) +
-                             '\0' + source.value("translatorNote", std::string{}));
+        if (!for_font_coverage) {
+            for (const auto* field_name : {"context", "translatorNote"})
+                if (source.contains(field_name))
+                    view[field_name] = source.at(field_name);
+            view["sourceFingerprint"] = message_fingerprint(source);
+            presentations[id] =
+                fnv1a(std::string("presentation\0", 13) + source.at("source").get<std::string>() +
+                      '\0' + pattern_contract(source.value("pattern", Json(nullptr)), 0, false) +
+                      '\0');
+            guidance[id] =
+                fnv1a(std::string("guidance\0", 9) + source.value("context", std::string{}) + '\0' +
+                      source.value("translatorNote", std::string{}));
+        }
         messages[id] = std::move(view);
     }
     std::string record_dependencies = Json(named_keys).dump();
     record_dependencies.push_back('\0');
     record_dependencies.append(localization.at("structuredMessageIds").dump());
-    record_dependencies.append("\0typography-usage-v2", 20);
+    record_dependencies.push_back('\0');
+    record_dependencies.append(for_font_coverage ? "typography-usage-font"
+                                                 : "typography-usage-full");
     // Inherited Archetypes, Traits and Variables can change effective text
     // without modifying the consumer's normalized record.
     for (const auto& [owner, snapshot] : record_snapshots)
@@ -670,6 +699,12 @@ static Json project_localization_view(const Json& request, const Json& project,
             else if (location->contains("style"))
                 format["style"] = location->at("style");
             (*projected_usage_formats)[path] = std::move(format);
+        }
+        if (for_font_coverage) {
+            (*projected_messages)[identity] = {
+                {"id", identity}, {"kind", "local"}, {"source", source}};
+            (*projected_usages)[identity].insert(path);
+            return;
         }
         const auto semantic =
             text && markup == "active-text" ? linguistic(source) : normalized_text(source);
@@ -900,6 +935,11 @@ static Json project_localization_view(const Json& request, const Json& project,
                 continue;
             const auto id = native_source_message_identity(localization, source, occurrence);
             const auto& text = occurrence.source_snapshot;
+            if (for_font_coverage) {
+                messages[id] = {{"id", id}, {"kind", "local"}, {"source", text}};
+                usages[id].insert(source.source_path);
+                continue;
+            }
             std::string fingerprint;
             if (source.family == "rml") {
                 const auto arguments = placeholder_contract(text);
@@ -909,10 +949,8 @@ static Json project_localization_view(const Json& request, const Json& project,
                         contract += '|';
                     contract += key + ":" + value.get<std::string>();
                 }
-                fingerprint =
-                    fnv1a(std::string("semantic\0", 9) +
-                          normalized_text(std::regex_replace(text, std::regex("<[^>]*>"), "")) +
-                          '\0' + contract);
+                fingerprint = fnv1a(std::string("semantic\0", 9) +
+                                    normalized_text(strip_angle_tags(text)) + '\0' + contract);
                 presentations[id] = fnv1a(std::string("presentation\0", 13) + text);
                 guidance[id] = fnv1a(std::string("guidance\0\0", 10));
             } else {
@@ -951,6 +989,18 @@ static Json project_localization_view(const Json& request, const Json& project,
         }
     }
     Json output = Json::array();
+    if (for_font_coverage) {
+        for (auto& [id, view] : messages) {
+            view["usages"] = Json::array();
+            for (const auto& path : usages[id])
+                view["usages"].push_back(path);
+            output.push_back(std::move(view));
+        }
+        return {{"ok", true},
+                {"locale", locale},
+                {"messages", std::move(output)},
+                {"usageFormats", std::move(usage_formats)}};
+    }
     for (auto& [id, view] : messages) {
         const auto target = resolved_translation(localization, locale, id);
         const auto freshness =
@@ -1058,4 +1108,324 @@ Json native_working_localization_view(const Json& project)
     return project_localization_view(
         {{"locale", project.at("localization").at("sourceLocale")}, {"allowSourceLocale", true}},
         project, records, nullptr, false);
+}
+
+Json native_working_font_localization_view(
+    const Json& project, const std::map<std::string, std::string>* fragment_identities,
+    WorkingFontLocalizationCache* cache)
+{
+    const auto& localization = project.at("localization");
+    const auto locale = localization.at("sourceLocale").get<std::string>();
+    std::map<std::string, Json> messages;
+    std::map<std::string, std::set<std::string>> usages;
+    std::map<std::string, std::string> named_keys;
+    Json usage_formats = Json::object();
+    for (const auto& [id, source] : localization.at("messages").items()) {
+        Json view{{"id", id}, {"kind", source.at("kind")}, {"source", source.at("source")}};
+        if (source.value("kind", std::string{}) == "named") {
+            view["key"] = source.at("key");
+            named_keys[source.at("key").get<std::string>()] = id;
+        }
+        messages[id] = std::move(view);
+    }
+
+    // Compute compact dependency digest for traits, archetypes, variables, named keys,
+    // and structuredMessageIds without serializing unrelated records.
+    noveltea::core::Xxh3Hasher dep_hasher;
+    const auto hash_str = [&](std::string_view value) {
+        const std::uint64_t len = value.size();
+        char bytes[8];
+        for (int i = 0; i < 8; ++i)
+            bytes[i] = static_cast<char>((len >> (i * 8)) & 0xffu);
+        dep_hasher.update(std::string_view(bytes, 8));
+        dep_hasher.update(value);
+    };
+    hash_str(Json(named_keys).dump());
+    hash_str(localization.at("structuredMessageIds").dump());
+    const auto hash_fragment_or_dump = [&](const std::string& frag_key, const Json& value) {
+        hash_str(frag_key);
+        if (fragment_identities) {
+            if (const auto found = fragment_identities->find(frag_key);
+                found != fragment_identities->end()) {
+                hash_str(found->second);
+                return;
+            }
+        }
+        hash_str(value.dump());
+    };
+    if (project.contains("traits"))
+        hash_fragment_or_dump("/project/traits", project.at("traits"));
+    for (const auto* dep_family : {"archetypes", "variables"}) {
+        if (!project.contains(dep_family) || !project.at(dep_family).is_object())
+            continue;
+        for (const auto& [id, record] : project.at(dep_family).items())
+            hash_fragment_or_dump("/project/" + std::string(dep_family) + "/" + id, record);
+    }
+    const auto dep_hash = dep_hasher.finish();
+    if (cache && cache->dependencies_hash != dep_hash) {
+        cache->records.clear();
+        cache->archetypes.clear();
+        cache->dependencies_hash = dep_hash;
+    }
+
+    const AuthoringRecordResolver resolve_record =
+        [&](std::string_view family, std::string_view id) -> std::optional<std::string> {
+        const auto fam = project.find(std::string(family));
+        if (fam == project.end() || !fam->is_object())
+            return std::nullopt;
+        const auto rec = fam->find(std::string(id));
+        if (rec == fam->end() || !rec->is_object())
+            return std::nullopt;
+        return rec->dump();
+    };
+    static const std::set<std::string> message_families{
+        "characters", "rooms",        "interactables", "dialogues", "scenes",
+        "verbs",      "interactions", "maps",          "stages",    "compositions"};
+
+    const auto add_structured_to = [&](std::map<std::string, Json>& dst_messages,
+                                       std::map<std::string, std::set<std::string>>& dst_usages,
+                                       Json& dst_formats, const std::string& path,
+                                       const std::string& source, const Json* location,
+                                       const Json* parent = nullptr) {
+        const auto identity = localization.at("structuredMessageIds")
+                                  .value(path, native_localization_structured_message_id(path));
+        const bool text = location && location->is_object() && location->contains("source") &&
+                          location->at("source").is_object();
+        if (text) {
+            Json format{{"markup", location->value("markup", std::string("plain"))}};
+            if (parent && path.ends_with("/text/content") && parent->contains("style"))
+                format["style"] = parent->at("style");
+            else if (location->contains("style"))
+                format["style"] = location->at("style");
+            dst_formats[path] = std::move(format);
+        }
+        dst_messages[identity] = {{"id", identity}, {"kind", "local"}, {"source", source}};
+        dst_usages[identity].insert(path);
+    };
+
+    const auto merge_entry = [&](const WorkingFontLocalizationCache::RecordProjection& entry) {
+        for (const auto& [id, msg] : entry.messages)
+            messages.insert_or_assign(id, msg);
+        for (const auto& [id, paths] : entry.usages)
+            usages[id].insert(paths.begin(), paths.end());
+        for (const auto& [path, format] : entry.usage_formats.items())
+            usage_formats[path] = format;
+    };
+
+    std::vector<NativeLocalizationTrackingSource> tracking_sources;
+    std::set<std::string> active_owners;
+    std::set<std::string> active_archetypes;
+
+    for (const auto& [family, collection] : project.items()) {
+        if (!collection.is_object() || family == "traits" || family == "editor" ||
+            family == "typography" || family == "localization" || family == "settings" ||
+            family == "interactableInstances" || family == "inventories" ||
+            family == "profileProperties" || family == "unlocks" ||
+            family == "project" || family == "export")
+            continue;
+        for (const auto& [id, record_ref] : collection.items()) {
+            if (!record_ref.is_object() || !record_ref.contains("data") ||
+                !record_ref.contains("id"))
+                continue;
+            const auto owner = family + "/" + id;
+            active_owners.insert(owner);
+            std::string identity;
+            if (fragment_identities) {
+                if (const auto found = fragment_identities->find("/project/" + owner);
+                    found != fragment_identities->end())
+                    identity = found->second;
+            }
+            if (cache && !identity.empty()) {
+                if (const auto cached = cache->records.find(owner);
+                    cached != cache->records.end() && cached->second.identity == identity) {
+                    merge_entry(cached->second);
+                    for (const auto& src : cached->second.inline_sources)
+                        tracking_sources.push_back(src);
+                    continue;
+                }
+            }
+            WorkingFontLocalizationCache::RecordProjection projected;
+            projected.identity = identity;
+            const Json* effective_ptr = &record_ref;
+            Json resolved_storage;
+            std::string dumped_for_structured;
+            if (message_families.contains(family)) {
+                if (family == "rooms" || family == "characters" || family == "interactables") {
+                    const auto resolved =
+                        validate_archetype_owner(family, record_ref.dump(), resolve_record);
+                    if (!resolved.accepted)
+                        return failure(
+                            "Native localization cannot resolve effective Archetype owner: " +
+                            owner);
+                    if (!resolved.effective_json.empty()) {
+                        resolved_storage = Json::parse(resolved.effective_json);
+                        effective_ptr = &resolved_storage;
+                        dumped_for_structured = resolved.effective_json;
+                    }
+                }
+                const auto& effective_record = *effective_ptr;
+                if (dumped_for_structured.empty())
+                    dumped_for_structured = effective_record.dump();
+                for (const auto& [path, source] : native_localization_effective_structured_sources(
+                         family, id, dumped_for_structured)) {
+                    const auto* location =
+                        semantic_value(effective_record, path.substr(owner.size() + 1));
+                    const Json* parent = nullptr;
+                    if (family == "dialogues" && path.ends_with("/text")) {
+                        const auto from_owner = path.substr(owner.size() + 1);
+                        parent =
+                            semantic_value(effective_record, from_owner.substr(0, from_owner.size() - 5));
+                    }
+                    if ((family == "stages" || family == "compositions") &&
+                        path.ends_with("/text/content")) {
+                        const auto from_owner = path.substr(owner.size() + 1);
+                        parent =
+                            semantic_value(effective_record, from_owner.substr(0, from_owner.size() - 8));
+                    }
+                    add_structured_to(projected.messages, projected.usages, projected.usage_formats,
+                                      path, source, location, parent);
+                }
+            }
+            const auto& effective_record = *effective_ptr;
+            named_usages(effective_record, "/" + owner, nullptr, named_keys, projected.usages);
+            for (const auto& [_, paths] : projected.usages)
+                for (const auto& path : paths)
+                    if (path.starts_with("/" + owner + "/") && path.ends_with("/source")) {
+                        const auto relative = path.substr(owner.size() + 1);
+                        const auto* location =
+                            semantic_value(effective_record, relative.substr(0, relative.size() - 7));
+                        if (location && location->is_object() && location->contains("markup")) {
+                            Json format{{"markup", location->at("markup")}};
+                            if (location->contains("style"))
+                                format["style"] = location->at("style");
+                            if ((family == "stages" || family == "compositions") &&
+                                relative.ends_with("/text/content/source")) {
+                                const auto* parent = semantic_value(
+                                    effective_record, relative.substr(0, relative.size() - 15));
+                                if (parent && parent->contains("style"))
+                                    format["style"] = parent->at("style");
+                            }
+                            projected.usage_formats[path] = std::move(format);
+                        }
+                    }
+            if (family == "stages" || family == "compositions") {
+                for (auto& [path, format] : projected.usage_formats.items()) {
+                    const std::string_view suffix = path.ends_with("/text/content/source")
+                                                        ? "/text/content/source"
+                                                        : "/text/content";
+                    if (!path.starts_with("/" + owner + "/") || !path.ends_with(suffix))
+                        continue;
+                    const auto relative = path.substr(owner.size() + 1);
+                    const auto* node = semantic_value(
+                        effective_record, relative.substr(0, relative.size() - suffix.size()));
+                    if (!node || !node->contains("text"))
+                        continue;
+                    format["staticText"] = true;
+                    if (family != "compositions" || !node->contains("bindings"))
+                        continue;
+                    const auto binding = node->at("bindings").value("text.style", std::string{});
+                    const auto inputs = effective_record.at("data").value("inputs", Json::object());
+                    if (!binding.empty() && inputs.contains(binding) &&
+                        inputs.at(binding).value("type", std::string{}) == "text-style")
+                        format["allowedStyles"] = inputs.at(binding).at("allowedStyles");
+                }
+            }
+            projected.inline_sources =
+                native_working_localization_sources_for_record(family, id, record_ref);
+            merge_entry(projected);
+            for (const auto& src : projected.inline_sources)
+                tracking_sources.push_back(src);
+            if (cache && !identity.empty())
+                cache->records.insert_or_assign(owner, std::move(projected));
+        }
+    }
+
+    const auto& settings = project.at("settings").at("titleScreen");
+    for (const auto* name : {"subtitle", "startLabel"}) {
+        const auto path = "/settings/titleScreen/" + std::string(name);
+        add_structured_to(messages, usages, usage_formats, path,
+                          settings.at(name).get<std::string>(), &settings.at(name));
+    }
+    if (!project.at("undefinedInteractionProgram").is_null()) {
+        const auto& program = project.at("undefinedInteractionProgram");
+        Json wrapper{{"data", program}};
+        for (const auto& [path, source] : native_localization_effective_structured_sources(
+                 "project", "fallback", wrapper.dump())) {
+            const auto suffix = path.substr(std::string("/project/fallback/data").size());
+            const auto semantic_path = "/undefinedInteractionProgram" + suffix;
+            add_structured_to(messages, usages, usage_formats, semantic_path, source,
+                              semantic_value(program, suffix));
+        }
+    }
+    if (project.contains("archetypes") && project.at("archetypes").is_object()) {
+        for (const auto& [archetype_id, record_ref] : project.at("archetypes").items()) {
+            active_archetypes.insert(archetype_id);
+            std::string identity;
+            if (fragment_identities) {
+                if (const auto found = fragment_identities->find("/project/archetypes/" + archetype_id);
+                    found != fragment_identities->end())
+                    identity = found->second;
+            }
+            if (cache && !identity.empty()) {
+                if (const auto cached = cache->archetypes.find(archetype_id);
+                    cached != cache->archetypes.end() && cached->second.identity == identity) {
+                    merge_entry(cached->second);
+                    continue;
+                }
+            }
+            const auto effective =
+                validate_archetype_dependencies(archetype_id, record_ref.dump(), resolve_record);
+            if (!effective.accepted || effective.effective_json.empty())
+                return failure("Native localization cannot resolve Archetype configuration: " +
+                               archetype_id);
+            WorkingFontLocalizationCache::RecordProjection projected;
+            projected.identity = identity;
+            const auto effective_record = Json::parse(effective.effective_json);
+            const auto& data = effective_record.at("data");
+            const auto source_prefix = "/archetypes/" + semantic_segment(archetype_id) + "/data";
+            const auto path_base =
+                "/archetypes/" + semantic_segment(archetype_id) + "/configuration";
+            for (const auto& [source_path, source] : native_localization_effective_structured_sources(
+                     "archetypes", archetype_id, effective.effective_json)) {
+                const auto suffix = source_path.substr(source_prefix.size());
+                add_structured_to(projected.messages, projected.usages, projected.usage_formats,
+                                  path_base + suffix, source, semantic_value(data, suffix));
+            }
+            merge_entry(projected);
+            if (cache && !identity.empty())
+                cache->archetypes.insert_or_assign(archetype_id, std::move(projected));
+        }
+    }
+    if (cache) {
+        for (auto it = cache->records.begin(); it != cache->records.end();)
+            it = active_owners.contains(it->first) ? std::next(it) : cache->records.erase(it);
+        for (auto it = cache->archetypes.begin(); it != cache->archetypes.end();)
+            it = active_archetypes.contains(it->first) ? std::next(it) : cache->archetypes.erase(it);
+    }
+
+    std::sort(tracking_sources.begin(), tracking_sources.end(),
+              [](const auto& a, const auto& b) {
+                  return std::tie(a.family, a.owner_key, a.source_path) <
+                         std::tie(b.family, b.owner_key, b.source_path);
+              });
+    for (const auto& source : tracking_sources) {
+        for (const auto& occurrence : source.occurrences) {
+            if (occurrence.kind == "named")
+                continue;
+            const auto id = native_source_message_identity(localization, source, occurrence);
+            messages[id] = {{"id", id}, {"kind", "local"}, {"source", occurrence.source_snapshot}};
+            usages[id].insert(source.source_path);
+        }
+    }
+    Json output = Json::array();
+    for (auto& [id, view] : messages) {
+        view["usages"] = Json::array();
+        for (const auto& path : usages[id])
+            view["usages"].push_back(path);
+        output.push_back(std::move(view));
+    }
+    return {{"ok", true},
+            {"locale", locale},
+            {"messages", std::move(output)},
+            {"usageFormats", std::move(usage_formats)}};
 }

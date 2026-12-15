@@ -3873,6 +3873,67 @@ int run_editor_native_operation(std::string_view operation)
         std::cout << response;
         return std::cout ? 0 : 1;
     }
+    if (operation == "compile-shaders") {
+        // Isolate protocol stdout from any embedded shaderc stdout chatter (fail closed).
+        struct IsolateProtocolStdout {
+            int saved = -1;
+            IsolateProtocolStdout()
+            {
+                std::fflush(stdout);
+#if defined(_WIN32)
+                constexpr int output_fd = 1;
+                saved = _dup(output_fd);
+                const int null_fd = _open("NUL", _O_WRONLY | _O_BINARY);
+                const int redirected = saved >= 0 && null_fd >= 0 ? _dup2(null_fd, output_fd) : -1;
+                if (null_fd >= 0)
+                    _close(null_fd);
+                if (redirected < 0) {
+                    if (saved >= 0) {
+                        _close(saved);
+                        saved = -1;
+                    }
+                    throw std::runtime_error("Could not isolate shader compiler output.");
+                }
+#else
+                saved = dup(fileno(stdout));
+                const int null_fd = open("/dev/null", O_WRONLY);
+                const int redirected =
+                    saved >= 0 && null_fd >= 0 ? dup2(null_fd, fileno(stdout)) : -1;
+                if (null_fd >= 0)
+                    close(null_fd);
+                if (redirected < 0) {
+                    if (saved >= 0) {
+                        close(saved);
+                        saved = -1;
+                    }
+                    throw std::runtime_error("Could not isolate shader compiler output.");
+                }
+#endif
+            }
+            ~IsolateProtocolStdout()
+            {
+                if (saved < 0)
+                    return;
+                std::fflush(stdout);
+#if defined(_WIN32)
+                (void)_dup2(saved, 1);
+                _close(saved);
+#else
+                (void)dup2(saved, fileno(stdout));
+                close(saved);
+#endif
+            }
+        };
+        noveltea::tooling::NativeOperationResult compiled;
+        {
+            IsolateProtocolStdout isolate;
+            compiled = noveltea::tooling::compile_shaders(request);
+        }
+        if (compiled.response_json.size() > 16 * 1024 * 1024)
+            throw std::runtime_error("Shader compilation response exceeds 16 MiB.");
+        std::cout << compiled.response_json;
+        return std::cout ? 0 : 1;
+    }
     if (operation == "prepare-focused-working") {
         const auto response = noveltea::cli::prepare_editor_focused_working(request).dump();
         if (response.size() > 16 * 1024 * 1024)

@@ -63,6 +63,10 @@ struct ShaderCompileOptions {
     bool force_rebuild = false;
     std::map<std::string, std::string> source_overlays;
     std::set<std::string> deleted_sources;
+    // Internal parallel worker manifest shard: when set, workers read the
+    // shared manifest.json read-only and write only their updates here so the
+    // coordinator merges manifest.json once atomically.
+    std::filesystem::path manifest_shard_path;
 };
 
 struct ShaderSourceProgramRequest {
@@ -155,6 +159,13 @@ public:
     [[nodiscard]] ShaderCompileResult
     compile_shader_project(const ShaderMaterialProject& project,
                            const ShaderCompileOptions& options) const;
+
+    [[nodiscard]] static bool
+    materialize_embedded_resources(const std::filesystem::path& cache_root);
+
+    [[nodiscard]] static bool
+    merge_manifest_shards(const std::filesystem::path& cache_root,
+                          const std::vector<std::filesystem::path>& shards);
 };
 
 [[nodiscard]] std::string_view to_string(ShaderCompileSeverity severity) noexcept;

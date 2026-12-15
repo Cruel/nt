@@ -149,12 +149,21 @@ with private_daemon_fixture() as root:
     cache_file = project / ".noveltea/cache/authoring/native-clean-current.json"
     saved_ledger = cache_file.read_text()
     malformed_ledger = json.loads(saved_ledger)
-    malformed_ledger["stages"]["projection"]["fontCoverageInputs"] = "invalid"
+    assert "fontCoverageKeys" in malformed_ledger["stages"]["projection"]
+    assert "fontCoverageInputs" not in malformed_ledger["stages"]["projection"]
+    malformed_ledger["stages"]["projection"]["fontCoverageKeys"] = "invalid"
     cache_file.write_text(json.dumps(malformed_ledger))
     recovered = validate(direct=True)
     assert_public_parity(initial, recovered)
     assert work(recovered, "globalStageExecutions") == 0
     assert recovered["validationWork"]["endToEnd"]["fontPreparations"] > 0
+    cache_file.write_text(saved_ledger)
+    retired_ledger = json.loads(saved_ledger)
+    retired_ledger["stages"]["projection"]["fontCoverageInputs"] = []
+    cache_file.write_text(json.dumps(retired_ledger))
+    retired_recovered = validate(direct=True)
+    assert_public_parity(initial, retired_recovered)
+    assert retired_recovered["validationWork"]["endToEnd"]["fontPreparations"] > 0
     cache_file.write_text(saved_ledger)
     malformed_fonts = json.loads(saved_ledger)
     for entry in malformed_fonts["stages"]["fonts"]:
