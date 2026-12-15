@@ -2686,8 +2686,25 @@ std::optional<core::PreparedModelStaticPose> StageControllerContext::evaluate_mo
             std::ranges::find(evaluated.value(), id, &core::EvaluatedStageNode::occurrence);
         if (target == evaluated.value().end())
             return std::nullopt;
+        const auto settled = core::evaluate_stage(stage, snapshot.desired, samples.motion_replace,
+                                                  samples.finite, samples.motion_additive, {});
+        if (!settled)
+            return std::nullopt;
+        std::optional<core::StageOccurrenceId> camera;
+        for (const auto& output : snapshot.outputs)
+            if (output.stage == stage.key &&
+                std::holds_alternative<core::ViewportOutput>(output.target) &&
+                std::get<core::ViewportOutput>(output.target).visible) {
+                camera = output.camera;
+                break;
+            }
+        auto targets = core::model_pose_target_context(stage, settled.value(), id, camera);
+        targets.visual_model_to_world = target->transform.world;
+        if (const auto pointer = samples.model_pointer_targets.find(stage.key);
+            pointer != samples.model_pointer_targets.end())
+            targets.pointer = pointer->second;
         auto pose = core::evaluate_sampled_model_pose(*model, id, samples, target->transform.world,
-                                                      channels);
+                                                      channels, true, &targets);
         return pose ? std::optional{std::move(pose).value()} : std::nullopt;
     }
     return std::nullopt;

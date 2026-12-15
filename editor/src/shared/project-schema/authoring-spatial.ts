@@ -453,6 +453,14 @@ export const modelAttachmentSchema = z
     morphWeights: z.record(modelSelector, z.number().finite().min(-4).max(4)).optional(),
     expressionWeights: z.record(modelSelector, finite.min(0).max(1)).optional(),
     gaze: modelAuthoritativeGazeSchema.optional(),
+    gazeBinding: z
+      .object({
+        head: modelSelector,
+        neck: modelSelector.optional(),
+        chest: modelSelector.optional(),
+      })
+      .strict()
+      .optional(),
     ik: z.array(modelIkIntentSchema).max(4).optional(),
     nodeVisibility: nativeOperation(
       'spatial.model-node-visibility-count',

@@ -3276,6 +3276,11 @@ const modelWireSchema = strict({
   morphWeights: z.record(z.string().min(1), finiteNumber.min(-4).max(4)).optional(),
   expressionWeights: z.record(z.string().min(1), finiteNumber.min(0).max(1)).optional(),
   gaze: modelGazeSchema.optional(),
+  gazeBinding: strict({
+    head: modelIndex.max(1023),
+    neck: modelIndex.max(1023).optional(),
+    chest: modelIndex.max(1023).optional(),
+  }).optional(),
   ik: z.array(modelIkSchema).max(4).optional(),
 }).refine(
   ({
@@ -3291,6 +3296,7 @@ const modelWireSchema = strict({
     textures = [],
     expressionWeights = {},
     gaze,
+    gazeBinding,
     ik = [],
   }) => {
     if (
@@ -3299,6 +3305,27 @@ const modelWireSchema = strict({
     )
       return false;
     const excluded = new Set(excludedClips);
+    if (gazeBinding) {
+      const parents = playbackCatalog?.nodeParents;
+      const writable = playbackCatalog?.writableNodes;
+      if (!parents || !writable) return false;
+      const isAncestor = (parent: number, child: number) => {
+        if (parent === child) return false;
+        const visited = new Set<number>();
+        let node: number | null = child;
+        while (node !== null && node < parents.length && !visited.has(node)) {
+          if (node === parent) return true;
+          visited.add(node);
+          node = parents[node]!;
+        }
+        return false;
+      };
+      const { head, neck, chest } = gazeBinding;
+      if (![head, neck, chest].every((node) => node === undefined || writable.includes(node)))
+        return false;
+      if (neck !== undefined && !isAncestor(neck, head)) return false;
+      if (chest !== undefined && !isAncestor(chest, neck ?? head)) return false;
+    }
     const ikBindings = new Set<string>();
     for (const chain of ik) {
       const binding = chain.binding;

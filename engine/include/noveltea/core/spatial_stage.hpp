@@ -162,6 +162,15 @@ struct CharacterModelPresentation {
     bool operator==(const CharacterModelPresentation&) const = default;
 };
 
+// Explicit glTF gaze rig. Absent on VRM Models, where canonical humanoid
+// bone bindings and rest orientations provide the aim chain.
+struct ModelGazeBinding {
+    std::uint32_t head;
+    std::optional<std::uint32_t> neck = std::nullopt;
+    std::optional<std::uint32_t> chest = std::nullopt;
+    bool operator==(const ModelGazeBinding&) const = default;
+};
+
 struct Model {
     AssetId asset;
     PreparedModelStaticOccurrence occurrence;
@@ -188,6 +197,7 @@ struct Model {
     std::map<std::string, double> expression_weights = {};
     std::optional<ModelGazeIntent> gaze = std::nullopt;
     std::vector<ModelIkIntent> ik = {};
+    std::optional<ModelGazeBinding> gaze_binding = std::nullopt;
 
     [[nodiscard]] ModelPlaybackCatalog effective_playback_catalog() const
     {
@@ -1124,6 +1134,12 @@ struct ModelPoseTargetContext {
     const ModelSpringSampler* springs = nullptr;
     const ModelDampingSampler* damping = nullptr;
 };
+
+// Borrowed settled node samples must outlive the returned target context.
+// The renderer and Controller queries use the same pre-4.5 resolver.
+[[nodiscard]] ModelPoseTargetContext
+model_pose_target_context(const MountedStage& stage, std::span<const EvaluatedStageNode> settled,
+                          StageOccurrenceId occurrence, std::optional<StageOccurrenceId> camera);
 
 struct StageEvaluationSamples {
     std::map<StageOccurrenceId, std::shared_ptr<const std::vector<WorldModelPrimitive>>> models =

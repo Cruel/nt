@@ -155,10 +155,11 @@ void collect_node(Entry& entry, const StageNodeType& node, const Transform& tran
                             : feature.ozz_clip_count > 0;
                     entry.edges.insert(feature.asset);
                     entry.requires_model_ozz |=
-                        !feature.ik.empty() ||
+                        !feature.ik.empty() || feature.gaze_binding.has_value() ||
                         (feature.gaze &&
                          !std::holds_alternative<ModelGazeNone>(feature.gaze->target));
                     entry.requires_model_vrm |= !feature.ik.empty() || feature.gaze.has_value() ||
+                                                feature.gaze_binding.has_value() ||
                                                 !feature.expression_weights.empty();
                     for (const auto& clip : feature.initial_clips)
                         if (clip.clip_asset) {

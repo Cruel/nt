@@ -1290,6 +1290,54 @@ TEST_CASE("Stage 4.5 gaze overrides VRMA baseline while pointer gaze is visual o
     CHECK(evaluate(true).at("lookLeft") == Approx(.5));
 }
 
+TEST_CASE("Explicit non-VRM gaze bindings use settled targets and disposable correction state",
+          "[vrm][model-ozz]")
+{
+    Model model{id<AssetId>("prop"), {.scene = 0}, {}, {}};
+    model.playback_catalog = ModelPlaybackCatalog{{}, {}, {true, true, true}};
+    model.playback_catalog->parents = std::vector<std::optional<std::uint32_t>>{std::nullopt, 0, 1};
+    model.gaze_binding = ModelGazeBinding{2, 1, 0};
+    model.gaze = ModelGazeIntent{ModelWorldPointTarget{{1, 0, 1}}, 100};
+    auto prepared = std::make_shared<PreparedModel>();
+    prepared->scenes = {{"rig", {0}}};
+    prepared->nodes.resize(3);
+    prepared->nodes[0].children = {1};
+    prepared->nodes[1].children = {2};
+    for (auto& node : prepared->nodes)
+        node.rest_trs = Transform{};
+    auto bounds = std::make_shared<std::vector<std::optional<PreparedModelBounds>>>();
+    auto input = std::make_shared<ModelPoseInputs>(ModelPoseInputs{prepared, bounds, {}, {}});
+    input->ik_evaluator.aim = [](const ModelAimInput& aim) {
+        CHECK(aim.target == Vec3{1, 0, 1});
+        for (const auto& joint : aim.joints)
+            CHECK(joint.has_value());
+        return std::optional{
+            ModelAimResult{Quaternion{}, Quaternion{}, euler_yxz_degrees({0, 45, 0})}};
+    };
+    const auto occurrence = StageOccurrenceId::from_number(1);
+    StageEvaluationSamples samples;
+    samples.model_pose_inputs[occurrence] = input;
+    ModelPoseTargetContext targets;
+    const ModelDampingSampler damp = [](auto, const auto&, auto value, auto smooth) {
+        CHECK(smooth == 100);
+        if (std::holds_alternative<Quaternion>(value))
+            return ModelDampingValue{Quaternion{}};
+        return value;
+    };
+    targets.damping = &damp;
+    const auto authoritative = evaluate_sampled_model_pose(model, occurrence, samples,
+                                                           identity_matrix, {}, false, &targets);
+    REQUIRE(authoritative);
+    CHECK(authoritative.value().nodes.back().world[0] == Approx(std::sqrt(.5f)));
+    const auto visual = evaluate_sampled_model_pose(model, occurrence, samples, identity_matrix, {},
+                                                    true, &targets);
+    REQUIRE(visual);
+    CHECK(visual.value().nodes.back().world == identity_matrix);
+    model.gaze_binding.reset();
+    CHECK_FALSE(evaluate_sampled_model_pose(model, occurrence, samples, identity_matrix, {}, false,
+                                            &targets));
+}
+
 TEST_CASE(
     "Weighted VRM constraints re-evaluate disposable sources without changing tracked picking",
     "[vrm][model-ozz]")

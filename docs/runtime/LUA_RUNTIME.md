@@ -584,6 +584,18 @@ Bindings are canonical limb names or explicit prepared node indices. Clear
 operations remove desired overrides and reveal authored defaults; explicit gaze
 `none` suppresses clip gaze. Named helpers `set_gaze`, `clear_gaze`, `set_ik`,
 `clear_ik`, and `set_expression` use the same slot/address and owner options.
+`smooth_ms` is an exponential visual damping time constant in milliseconds;
+authoritative solving and picking are immediate. For non-VRM Models,
+`gazeBinding: {head: "head", neck: "neck", chest: "chest"}` selects a writable
+ancestral chain using authored Model Node selectors (only head is required).
+Explicit glTF joints aim along local +Z with +Y up. VRM Models use their
+canonical bone bindings and prepared rest orientations.
+
+Stage and Room resolve hooks can call `draft:model_command(nodePath, options)`
+or `draft:model_command(slot, nodePath, options)` with the humanoid actions above.
+These commands derive a new Model attachment per resolution; clip and pointer
+commands are not admitted on this draft API. Gameplay desired overrides retain
+higher precedence; derived resolve writes are never saved.
 
 Background, scoped actor, prop, environment, custom Layout, and desired-audio calls all use the same
 typed owner model and `RuntimeCommandGateway`. `set_environment` additionally accepts an optional

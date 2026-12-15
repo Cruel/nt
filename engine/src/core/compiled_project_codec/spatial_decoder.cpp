@@ -322,6 +322,7 @@ std::optional<Model> decode_model(Decoder& decoder, const Json& value, const std
                          "materialOverrides",
                          "expressionWeights",
                          "gaze",
+                         "gazeBinding",
                          "ik"}))
         return std::nullopt;
     auto asset = reference_field<AssetId>(decoder, value, path, "asset", "asset", true);
@@ -928,6 +929,20 @@ std::optional<Model> decode_model(Decoder& decoder, const Json& value, const std
     }
     if (const auto* gaze = field(value, "gaze"))
         result.gaze = model_gaze(decoder, *gaze, pointer_child(path, "gaze"), true);
+    if (const auto* binding = field(value, "gazeBinding")) {
+        const auto p = pointer_child(path, "gazeBinding");
+        if (decoder.object(*binding, p, {"head", "neck", "chest"})) {
+            const auto* head = decoder.member(*binding, "head", p);
+            const auto index = [&](const Json* item,
+                                   std::string_view name) -> std::optional<std::uint32_t> {
+                return item ? decoder.unsigned_integer<std::uint32_t>(*item, pointer_child(p, name))
+                            : std::nullopt;
+            };
+            if (const auto h = index(head, "head"))
+                result.gaze_binding = ModelGazeBinding{*h, index(field(*binding, "neck"), "neck"),
+                                                       index(field(*binding, "chest"), "chest")};
+        }
+    }
     if (const auto* chains = field(value, "ik")) {
         const auto p = pointer_child(path, "ik");
         if (!chains->is_array() || chains->size() > model_ik_chain_limit)

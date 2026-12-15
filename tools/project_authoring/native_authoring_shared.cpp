@@ -2604,6 +2604,12 @@ pinned_model_attachment_lowerer(const Json& project, const std::filesystem::path
                 }
                 if (authored.contains("gaze"))
                     result["gaze"] = authored.at("gaze");
+                if (authored.contains("gazeBinding")) {
+                    auto binding = authored.at("gazeBinding");
+                    for (auto& [name, selector] : binding.items())
+                        selector = resolve_writable_node(selector.get<std::string>());
+                    result["gazeBinding"] = std::move(binding);
+                }
                 for (auto chain : array(authored, "ik")) {
                     auto& binding = chain.at("binding");
                     if (!binding.contains("limb"))

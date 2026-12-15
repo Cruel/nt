@@ -1749,6 +1749,29 @@ Result<void, Diagnostics> validate_stage_node(const StageNode& node,
                         return fail<void>("model.morph_unavailable",
                                           "Invalid Model morph override.");
             }
+            if (model->gaze_binding) {
+                if (!model->playback_catalog)
+                    return fail<void>("model.invalid_gaze_binding",
+                                      "Gaze binding requires a Model catalog.");
+                const auto& catalog = *model->playback_catalog;
+                const auto& binding = *model->gaze_binding;
+                const auto valid = [&](std::uint32_t node) {
+                    return node < catalog.writable.size() && catalog.writable[node];
+                };
+                const auto chain = model_tracking_ancestry(catalog, binding.head);
+                const auto ancestor = [&](std::uint32_t parent, std::uint32_t child) {
+                    const auto ancestry = model_tracking_ancestry(catalog, child);
+                    return parent != child && ancestry && ancestry->contains(parent);
+                };
+                if (!valid(binding.head) || !chain ||
+                    (binding.neck &&
+                     (!valid(*binding.neck) || !ancestor(*binding.neck, binding.head))) ||
+                    (binding.chest &&
+                     (!valid(*binding.chest) ||
+                      !ancestor(*binding.chest, binding.neck.value_or(binding.head)))))
+                    return fail<void>("model.invalid_gaze_binding",
+                                      "Gaze nodes must be writable and form an ancestral chain.");
+            }
             if (!model->expression_weights.empty() || model->gaze || !model->ik.empty()) {
                 if (!model->playback_catalog)
                     return fail<void>("model.selection_invalid",
@@ -3210,7 +3233,7 @@ apply_model_playback_command(const Model& model, const ModelPlayback* previous,
         accepted =
             command.gaze &&
             (disposable || !std::holds_alternative<ModelGazePointer>(command.gaze->target)) &&
-            (catalog.vrm_expression_keys ||
+            (catalog.vrm_expression_keys || model.gaze_binding ||
              std::holds_alternative<ModelGazeNone>(command.gaze->target)) &&
             next.set_gaze(command.gaze);
         break;
@@ -3601,6 +3624,58 @@ evaluate_canvas_output(const MountedStage& stage, const StageOutputSnapshot& out
     return Result<CanvasStageOutputFrame, Diagnostics>::success(std::move(frame));
 }
 
+ModelPoseTargetContext model_pose_target_context(const MountedStage& stage,
+                                                 std::span<const EvaluatedStageNode> settled,
+                                                 StageOccurrenceId occurrence,
+                                                 std::optional<StageOccurrenceId> camera)
+{
+    ModelPoseTargetContext result;
+    const auto self = std::ranges::find(settled, occurrence, &EvaluatedStageNode::occurrence);
+    if (self != settled.end())
+        result.model_to_world = self->transform.world;
+    if (camera) {
+        const auto sample = std::ranges::find(settled, *camera, &EvaluatedStageNode::occurrence);
+        if (sample != settled.end())
+            result.active_camera = transform_point(sample->transform.world, {});
+    }
+    result.resolve = [&stage, settled,
+                      occurrence](const ModelIkTarget& target) -> std::optional<Vec3> {
+        return std::visit(
+            [&](const auto& value) -> std::optional<Vec3> {
+                using T = std::decay_t<decltype(value)>;
+                if constexpr (std::is_same_v<T, ModelWorldPointTarget>)
+                    return value.position;
+                else {
+                    const MountedStageNode* match = nullptr;
+                    for (const auto& other : stage.nodes) {
+                        bool matches = false;
+                        if constexpr (std::is_same_v<T, ModelStageNodeTarget>)
+                            matches = other.key.address == value.address;
+                        else
+                            matches =
+                                other.anchor && !other.key.address.terminal.empty() &&
+                                other.key.address.terminal.back().text() == value.anchor.text();
+                        if (!matches)
+                            continue;
+                        if (match || other.occurrence == occurrence)
+                            return std::nullopt;
+                        match = &other;
+                    }
+                    if (!match)
+                        return std::nullopt;
+                    const auto found = std::ranges::find(settled, match->occurrence,
+                                                         &EvaluatedStageNode::occurrence);
+                    return found == settled.end()
+                               ? std::nullopt
+                               : std::optional{transform_point(found->transform.world,
+                                                               value.offset.value_or(Vec3{}))};
+                }
+            },
+            target);
+    };
+    return result;
+}
+
 Result<WorldStageOutputFrame, Diagnostics>
 evaluate_world_output(const MountedStage& stage, const StageOutputSnapshot& output,
                       Rect target_viewport, const StageDesiredState& desired,
@@ -3769,54 +3844,16 @@ evaluate_world_output(const MountedStage& stage, const StageOutputSnapshot& outp
                                                            "Missing Model pose inputs.");
                     const auto& source = *input->second;
                     prepared_model = source.model.get();
-                    ModelPoseTargetContext targets;
+                    auto targets = needs_targets
+                                       ? model_pose_target_context(stage, target_nodes,
+                                                                   node.occurrence, output.camera)
+                                       : ModelPoseTargetContext{.model_to_world = *world};
                     targets.visual_model_to_world = *world;
                     targets.springs = springs;
                     targets.damping = damping;
                     if (const auto pointer = samples.model_pointer_targets.find(stage.key);
                         pointer != samples.model_pointer_targets.end())
                         targets.pointer = pointer->second;
-                    targets.model_to_world =
-                        needs_targets ? target_nodes[index].transform.world : *world;
-                    if (needs_targets) {
-                        const auto camera_index =
-                            static_cast<std::size_t>(camera - stage.nodes.begin());
-                        targets.active_camera =
-                            transform_point(target_nodes[camera_index].transform.world, {});
-                        targets.resolve = [&](const ModelIkTarget& target) -> std::optional<Vec3> {
-                            return std::visit(
-                                [&](const auto& value) -> std::optional<Vec3> {
-                                    using T = std::decay_t<decltype(value)>;
-                                    if constexpr (std::is_same_v<T, ModelWorldPointTarget>)
-                                        return value.position;
-                                    else {
-                                        std::optional<std::size_t> match;
-                                        for (std::size_t j = 0; j < stage.nodes.size(); ++j) {
-                                            const auto& other = stage.nodes[j];
-                                            bool matches = false;
-                                            if constexpr (std::is_same_v<T, ModelStageNodeTarget>)
-                                                matches = other.key.address == value.address;
-                                            else
-                                                matches =
-                                                    other.anchor &&
-                                                    !other.key.address.terminal.empty() &&
-                                                    other.key.address.terminal.back().text() ==
-                                                        value.anchor.text();
-                                            if (!matches)
-                                                continue;
-                                            if (match || j == index)
-                                                return std::nullopt;
-                                            match = j;
-                                        }
-                                        return match ? std::optional{transform_point(
-                                                           target_nodes[*match].transform.world,
-                                                           value.offset.value_or(Vec3{}))}
-                                                     : std::nullopt;
-                                    }
-                                },
-                                target);
-                        };
-                    }
                     if (model->playback_catalog &&
                         !std::ranges::includes(model->playback_catalog->blocked_tracking_nodes,
                                                model_spring_tracking_nodes(*prepared_model)))
@@ -4503,8 +4540,38 @@ DiagnosticResult<PreparedModelStaticPose> evaluate_sampled_model_pose(
                         return resolve_target(ModelIkTarget{value});
                 },
                 *gaze);
-        if (target && !prepared.vrm)
-            return invalid("Gaze requires a humanoid head binding.");
+        if (target && !prepared.vrm) {
+            if (!model.gaze_binding || !source.ik_evaluator.aim)
+                return invalid("Gaze requires an explicit head binding and aim evaluator.");
+            const auto& binding = *model.gaze_binding;
+            if ((binding.neck && !ancestor(*binding.neck, binding.head)) ||
+                (binding.chest && !ancestor(*binding.chest, binding.neck.value_or(binding.head))))
+                return invalid("Explicit gaze binding is not an ancestral chain.");
+            const std::array<std::optional<std::uint32_t>, 3> joints{binding.chest, binding.neck,
+                                                                     binding.head};
+            ModelAimInput aim{.joints = {}, .target = *target};
+            for (std::size_t i = 0; i < joints.size(); ++i) {
+                if (!joints[i])
+                    continue;
+                const auto* joint = find(*joints[i]);
+                if (!joint || !writable(*joints[i]))
+                    return invalid("Invalid explicit gaze joint.");
+                aim.joints[i] = ModelAimJoint{.joint = joint->world,
+                                              .weight = i == 2 ? 1.f : .35f,
+                                              .max_yaw_deg = i == 2 ? 60.f : 25.f,
+                                              .max_pitch_deg = i == 2 ? 45.f : 15.f};
+            }
+            const auto corrections = source.ik_evaluator.aim(aim);
+            if (!corrections)
+                return invalid("Explicit gaze aim evaluation failed.");
+            for (std::size_t i = 0; i < joints.size(); ++i)
+                if ((*corrections)[i] &&
+                    (!joints[i] ||
+                     !rotate(*joints[i], *(*corrections)[i], ModelDampingPhase::Aim, gaze_smooth)))
+                    return invalid("Invalid explicit gaze correction.");
+            if (!refresh())
+                return invalid("Explicit gaze recomposition failed.");
+        }
         if (prepared.vrm && (target || (!gaze && !pointer && channels.look_at))) {
             const auto& avatar = *prepared.vrm;
             const auto* head_bone = vrm::find_bone(avatar.humanoid, "head");
