@@ -332,6 +332,7 @@ it('admits typed humanoid Model wire intents without admitting disposable pointe
       writableNodes: [0, 1, 2],
       nodeParents: [null, 0, 1],
       clips: [],
+      vrmExpressionKeys: ['happy'],
       externalClips: { motion: [{ duration: 1, channels: [{ node: 0, property: 'rotation' }] }] },
     },
     clips: [{ clip: 0, clipAsset: external }],
@@ -360,6 +361,22 @@ it('admits typed humanoid Model wire intents without admitting disposable pointe
     roomStageMounts: { start: [] },
   });
   expect(compiledProjectWireSchema.safeParse(wire({})).success).toBe(true);
+  const { vrmExpressionKeys: _, ...plainCatalog } = model.playbackCatalog;
+  const plain = { playbackCatalog: plainCatalog, expressionWeights: {}, clips: [], ik: [] };
+  expect(compiledProjectWireSchema.safeParse(wire(plain)).success).toBe(false);
+  expect(
+    compiledProjectWireSchema.safeParse(
+      wire({ ...plain, gazeBinding: { head: 2, neck: 1, chest: 0 } }),
+    ).success,
+  ).toBe(true);
+  expect(
+    compiledProjectWireSchema.safeParse(wire({ ...plain, gazeBinding: { head: 1, neck: 2 } }))
+      .success,
+  ).toBe(false);
+  expect(
+    compiledProjectWireSchema.safeParse(wire({ expressionWeights: { missing: 0.5 } })).success,
+  ).toBe(false);
+
   for (const [externalClipKeys, valid] of [
     [{ motion: { Mixed: 0 } }, true],
     [{ motion: { Mixed: 1 } }, false],

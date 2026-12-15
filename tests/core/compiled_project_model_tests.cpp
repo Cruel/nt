@@ -375,6 +375,7 @@ TEST_CASE("Raw Model durable snapshot preserves external clip identity and spati
                              {},
                              {true, true, true},
                              std::vector<std::optional<std::uint32_t>>{std::nullopt, 0, 1}};
+    model.playback_catalog->vrm_expression_keys = std::set<std::string>{"happy"};
     model.ozz_clip_count = 1;
     model.playback_catalog->external_clips[external] = {{2, {{0, ModelProperty::Rotation}}}};
     model.initial_clips = {ModelClipRequest{.clip = 0, .clip_asset = external}};

@@ -1056,15 +1056,18 @@ DiagnosticResult<void> ModelPlayback::validate(const ModelPlaybackCatalog& catal
         if (node >= catalog.writable.size() || !catalog.writable[node])
             return Result::failure(
                 {"model.locked_node", "Saved Model visibility targets a locked node."});
-    if (catalog.vrm_expression_keys)
-        for (const auto& [name, weight] : m_expression_weights)
-            if (!catalog.vrm_expression_keys->contains(name))
-                return Result::failure(
-                    {"model.invalid_expression", "Unknown saved VRM expression."});
+    for (const auto& [name, weight] : m_expression_weights)
+        if (!catalog.vrm_expression_keys || !catalog.vrm_expression_keys->contains(name))
+            return Result::failure(
+                {"model.invalid_expression", "Unknown or unavailable saved VRM expression."});
     for (const auto& intent : m_ik) {
         const auto* nodes = std::get_if<ModelIkNodes>(&intent.chain.binding);
-        if (!nodes)
+        if (!nodes) {
+            if (!catalog.vrm_expression_keys)
+                return Result::failure(
+                    {"model.invalid_ik", "Canonical IK requires a VRM humanoid."});
             continue;
+        }
         for (const auto node : {nodes->start, nodes->mid, nodes->end})
             if (node >= catalog.writable.size() || !catalog.writable[node])
                 return Result::failure({"model.locked_node", "Model IK targets a locked node."});

@@ -3326,6 +3326,14 @@ const modelWireSchema = strict({
       if (neck !== undefined && !isAncestor(neck, head)) return false;
       if (chest !== undefined && !isAncestor(chest, neck ?? head)) return false;
     }
+    if (gaze && gaze.kind !== 'none' && !gazeBinding && !playbackCatalog?.vrmExpressionKeys)
+      return false;
+    if (
+      Object.keys(expressionWeights).some(
+        (name) => !playbackCatalog?.vrmExpressionKeys?.includes(name),
+      )
+    )
+      return false;
     const ikBindings = new Set<string>();
     for (const chain of ik) {
       const binding = chain.binding;
@@ -3333,6 +3341,7 @@ const modelWireSchema = strict({
         'limb' in binding ? binding.limb : `${binding.start}:${binding.mid}:${binding.end}`;
       if (ikBindings.has(key)) return false;
       ikBindings.add(key);
+      if ('limb' in binding && !playbackCatalog?.vrmExpressionKeys) return false;
       if (!('limb' in binding)) {
         const parents = playbackCatalog?.nodeParents;
         const writable = playbackCatalog?.writableNodes;

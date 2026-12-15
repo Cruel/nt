@@ -59,6 +59,8 @@ TEST_CASE("Humanoid intents preserve only authoritative state across reconstruct
     ModelPlaybackCatalog catalog;
     catalog.writable = {true, true, true};
     catalog.parents = std::vector<std::optional<std::uint32_t>>{std::nullopt, 0, 1};
+    CHECK_FALSE(restored.value().validate(catalog));
+    catalog.vrm_expression_keys = std::set<std::string>{"happy"};
     CHECK(restored.value().validate(catalog));
     catalog.writable[1] = false;
     CHECK_FALSE(restored.value().validate(catalog));

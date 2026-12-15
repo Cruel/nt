@@ -1776,6 +1776,10 @@ Result<void, Diagnostics> validate_stage_node(const StageNode& node,
                 if (!model->playback_catalog)
                     return fail<void>("model.selection_invalid",
                                       "Model humanoid intents require a playback catalog.");
+                if (model->gaze && !std::holds_alternative<ModelGazeNone>(model->gaze->target) &&
+                    !model->gaze_binding && !model->playback_catalog->vrm_expression_keys)
+                    return fail<void>("model.invalid_gaze_binding",
+                                      "Gaze requires an explicit or VRM binding.");
                 ModelPlayback probe;
                 for (const auto& [key, weight] : model->expression_weights)
                     if (!probe.set_expression_weight(key, weight))
@@ -3633,6 +3637,20 @@ ModelPoseTargetContext model_pose_target_context(const MountedStage& stage,
     const auto self = std::ranges::find(settled, occurrence, &EvaluatedStageNode::occurrence);
     if (self != settled.end())
         result.model_to_world = self->transform.world;
+    // A Model occurrence has one authoritative pose even when rendered in
+    // multiple viewports. Choose the first visible authored viewport, not
+    // the camera of whichever output happened to evaluate the pose first.
+    for (const auto& output : stage.outputs) {
+        const auto* viewport = std::get_if<ViewportOutput>(&output.target);
+        if (!viewport || !viewport->visible)
+            continue;
+        const auto node = std::ranges::find_if(
+            stage.nodes, [&](const auto& item) { return item.key.address == output.camera; });
+        if (node != stage.nodes.end()) {
+            camera = node->occurrence;
+            break;
+        }
+    }
     if (camera) {
         const auto sample = std::ranges::find(settled, *camera, &EvaluatedStageNode::occurrence);
         if (sample != settled.end())
