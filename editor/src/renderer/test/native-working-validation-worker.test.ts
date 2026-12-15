@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vite-plus/test';
+import { existsSync } from 'node:fs';
 import { NativeWorkingValidationWorker } from '../../main/services/native-working-validation-worker';
 import type {
   AdmittedWorkingValidationOffer,
@@ -6,6 +7,9 @@ import type {
 } from '../../shared/working-validation-worker-contract';
 
 const fixture = String.raw`
+const fs = require('node:fs');
+const path = require('node:path');
+const owner = process.env.NOVELTEA_WORKING_RUNTIME_ROOT;
 let header = Buffer.alloc(4);
 let headerBytes = 0;
 let frame = null;
@@ -110,14 +114,18 @@ process.stdin.on('data', (chunk) => {
     }
     acknowledged = request.targetProjectionId;
     if (request.runtimePreparation) {
-      const leaseId = 'lease-' + (++leaseSequence);
+      const leaseId = path.basename(owner) + '-lease-' + (++leaseSequence);
+      const root = path.join(owner, 'artifact');
+      fs.mkdirSync(root, { recursive: true });
+      fs.writeFileSync(path.join(root, 'manifest.json'), '{}');
       leases.add(leaseId);
       reply(request, 'ok', acknowledged, [{
         code: 'test.request', path: '/', severity: 'info', message: JSON.stringify(request),
       }], {
         runtimeArtifact: {
-          status: 'prepared', leaseId, artifactId: 'artifact', root: '/native/artifact',
-          manifestPath: '/native/artifact/manifest.json', sourceFingerprint: 'digest',
+          status: 'prepared', leaseId, artifactId: path.basename(owner), root,
+          manifestPath: path.join(root, 'manifest.json'), sourceFingerprint: 'digest',
+          diagnosticsPath: path.join(root, 'diagnostics.json'), diagnosticCount: 0,
           diagnostics: [],
         },
       });
@@ -204,6 +212,34 @@ async function request(
 }
 
 describe('persistent working validation transport', () => {
+  it('reclaims crashed worker artifacts and rejects old leases after recovery', async () => {
+    const transport = worker();
+    const options = { shaderVariant: 'essl-300', previewLocale: null } as const;
+    const prepare = async (id: string) => {
+      const result = await transport.prepareRuntime(projection(id, 1, 'text', 'label'), options);
+      if (result.status !== 'complete' || result.ack.runtimeArtifact?.status !== 'prepared')
+        throw new Error('Expected a runtime lease.');
+      return result.ack.runtimeArtifact;
+    };
+    try {
+      const before = await prepare('before-crash');
+      expect(existsSync(before.manifestPath)).toBe(true);
+      await expect(
+        transport.prepareRuntime(projection('crash', 1, 'text', 'label'), options),
+      ).rejects.toThrow(/exited|closed|pipe/i);
+      expect(existsSync(before.root)).toBe(false);
+      const after = await prepare('after-crash');
+      expect(after.root).not.toBe(before.root);
+      expect(after.leaseId).not.toBe(before.leaseId);
+      expect(await transport.releaseRuntimeArtifact(before.leaseId)).toBe(false);
+      expect(existsSync(after.manifestPath)).toBe(true);
+      await transport.close();
+      expect(existsSync(after.root)).toBe(false);
+    } finally {
+      await transport.close();
+    }
+  });
+
   it('prioritizes explicit runtime requests and releases each independent lease', async () => {
     const transport = worker();
     const options = { shaderVariant: 'essl-300', previewLocale: null } as const;

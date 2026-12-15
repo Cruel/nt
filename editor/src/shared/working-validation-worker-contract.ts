@@ -129,6 +129,8 @@ export const workingRuntimeArtifactSchema = z.discriminatedUnion('status', [
       root: identity,
       manifestPath: identity,
       sourceFingerprint: identity,
+      diagnosticCount: z.number().int().nonnegative(),
+      diagnosticsPath: identity,
       diagnostics: z.array(runtimeArtifactDiagnosticSchema),
     })
     .strict(),

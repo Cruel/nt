@@ -113,7 +113,14 @@ installing them, and passes the existing canonical gameplay file to the native
 load ABI. The preview-only locale selection (including pseudo-localization)
 projects the retained catalog without rerunning semantic compilation.
 Releasing a Play capability or switching Projects relinquishes its native lease.
-Physical-cache reclamation and abnormal-exit cleanup remain to be certified.
+The mutable working physical cache is reclaimed as a unit when it exceeds
+1 GiB or 16,384 files, after preparation completes; immutable leases are not
+evicted by this operation. A host-owned private connection directory also
+allows Electron main to reclaim worker files after abnormal exit. Prepared
+lease descriptors contain a count and six-item Play diagnostic projection
+(plus any errors); the complete normalized diagnostic batch remains available
+to tooling via the private diagnostics file. Blocked preparations keep their
+full diagnostic batch.
 
 ### Working validation wire contract (continued)
 

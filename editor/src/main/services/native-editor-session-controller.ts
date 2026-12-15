@@ -210,6 +210,12 @@ export class NativeEditorSessionController {
     this.unsubscribeSourceObservation = bridge.subscribe?.((delta) => {
       if (delta.sessionId !== this.activeId || !this.isAdmitted(delta.sessionId)) return;
       this.validationPhysicalSequence++;
+      if (
+        delta.changedSourcePaths.length ||
+        !delta.observation.authoritative ||
+        !delta.observation.scopedAuthority
+      )
+        this.validationWorker?.supersede();
       if (!delta.observation.authoritative || !delta.observation.scopedAuthority) return;
       const owners = new Set(nativeOwnersForChangedSources(delta.changedSourcePaths));
       for (const path of delta.changedSourcePaths) {
@@ -1485,7 +1491,10 @@ export class NativeEditorSessionController {
     const staged = await this.working.stageTextSource(path, text, diskRevision);
     if (generation !== this.generation || !this.isAdmitted(projectSessionId))
       throw new Error('Native text source stage completed for a superseded Project.');
-    if (staged.accepted) await this.persistAcknowledged(projectSessionId, generation);
+    if (staged.accepted) {
+      if (this.working.workingRevision() !== expectedRevision) this.validationWorker?.supersede();
+      await this.persistAcknowledged(projectSessionId, generation);
+    }
     return staged.accepted
       ? { ...staged, dirtyOwnerPaths: this.working.dirtyOwnerPaths?.() }
       : staged;
@@ -1516,7 +1525,10 @@ export class NativeEditorSessionController {
       const result = await this.working.reconcile(owner, expectedRevision);
       if (generation !== this.generation || !this.isAdmitted(projectSessionId))
         throw new Error('Native reconciliation completed for a superseded Project.');
-      if (result.accepted) await this.persistAcknowledged(projectSessionId, generation);
+      if (result.accepted) {
+        if (this.working.workingRevision() !== expectedRevision) this.validationWorker?.supersede();
+        await this.persistAcknowledged(projectSessionId, generation);
+      }
       acknowledge(result.accepted ? undefined : result.error);
       return result.accepted
         ? { ...result, dirtyOwnerPaths: this.working.dirtyOwnerPaths?.() }

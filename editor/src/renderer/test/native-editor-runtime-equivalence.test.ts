@@ -5,7 +5,9 @@ import { parse, stringify } from 'yaml';
 import { readFile } from 'node:fs/promises';
 import { spawnSync } from 'node:child_process';
 import { resolveNovelTeaCliPath } from '../../shared/noveltea-cli-subprocess';
-import { describe, it, expect } from 'vite-plus/test';
+import { describe, it, expect, vi } from 'vite-plus/test';
+import { chromium, type Browser, type Page } from 'playwright';
+import { EnginePreviewServer } from '../../main/engine-preview-server';
 import { ActiveProjectSessionService } from '../../main/services/active-project-session-service';
 import { NativeAuthoringSessionBridge } from '../../main/services/native-authoring-session-bridge';
 import { NativeAuthoringWorkingProject } from '../../main/services/native-authoring-working-project';
@@ -18,6 +20,138 @@ import {
   exportNativeEditorPackage,
   prepareNativeEditorExportAssessment,
 } from '../../main/services/native-editor-export-service';
+
+vi.mock('electron', () => ({
+  app: { isPackaged: false, getAppPath: () => process.cwd() },
+}));
+
+// Optional V1 browser witness, with the actual native preview build.
+// Two independent iframes use the production server and the current
+// handle-only message. No compiled object or resource payload crosses IPC.
+async function browserPlayWitness(
+  root: string,
+  id: string,
+  page: Page,
+  server: EnginePreviewServer,
+) {
+  server.setProjectFilePath(path.join(root, 'project.yaml'), id);
+  const session = await server.getSession();
+  const host = session.origin + '/__runtime-witness-host';
+  page.on('pageerror', (error) => console.error('Play witness page:', error.message));
+  page.on('console', (message) => {
+    if (message.type() === 'error' || message.type() === 'warning')
+      console.error('Play witness browser:', message.text());
+  });
+  page.on('requestfailed', (request) =>
+    console.error('Play witness fetch:', request.url(), request.failure()?.errorText),
+  );
+  await page.route(host, (route) =>
+    route.fulfill({
+      contentType: 'text/html',
+      headers: {
+        'Cross-Origin-Opener-Policy': 'same-origin',
+        'Cross-Origin-Embedder-Policy': 'require-corp',
+      },
+      body: `<!doctype html><html><body><script>
+      window.ports = {};
+      window.messages = {};
+      window.addEventListener('message', event => {
+        const frame = [...document.querySelectorAll('iframe')].find(f => f.contentWindow === event.source);
+        if (!frame || event.origin !== ${JSON.stringify(session.origin)} ||
+            event.data?.type !== 'noveltea-preview-hello' ||
+            event.data.sessionToken !== ${JSON.stringify(session.sessionToken)} || window.ports[frame.id]) return;
+        const channel = new MessageChannel();
+        window.ports[frame.id] = channel.port1;
+        window.messages[frame.id] = [];
+        channel.port1.onmessage = e => window.messages[frame.id].push(e.data);
+        frame.contentWindow.postMessage({type:'noveltea-preview-connect',version:1,
+          sessionToken:${JSON.stringify(session.sessionToken)}}, event.origin, [channel.port2]);
+      });
+    </script></body></html>`,
+    }),
+  );
+  await page.goto(host);
+  const mount = async (name: string) => {
+    await page.evaluate(
+      ({ name, url }) => {
+        const iframe = document.createElement('iframe');
+        iframe.id = name;
+        iframe.width = '640';
+        iframe.height = '360';
+        iframe.allow = 'cross-origin-isolated';
+        iframe.src = url;
+        document.body.append(iframe);
+      },
+      { name, url: session.url },
+    );
+    await page.waitForFunction(
+      (name) => {
+        const host = window as unknown as { messages: Record<string, { type: string }[]> };
+        return host.messages[name]?.some((message) => message.type === 'ready');
+      },
+      name,
+      { timeout: 20_000 },
+    );
+  };
+  const command = async (name: string, message: Record<string, unknown>) => {
+    await page.evaluate(
+      ({ name, message }) => {
+        const host = window as unknown as { ports: Record<string, MessagePort> };
+        host.ports[name]!.postMessage({ version: 1, ...message });
+      },
+      { name, message },
+    );
+    const result = await page.waitForFunction(
+      ({ name, requestId }) => {
+        const host = window as unknown as { messages: Record<string, Record<string, unknown>[]> };
+        return host.messages[name]?.find(
+          (value) => value.type === 'command-result' && value.requestId === requestId,
+        );
+      },
+      { name, requestId: message.requestId },
+      { timeout: 60_000 },
+    );
+    expect(await result.jsonValue(), 'Actual WASM preview command').toMatchObject({ ok: true });
+  };
+  const verify = async (name: string, lease: { manifestPath: string }) => {
+    const manifest = JSON.parse(await readFile(lease.manifestPath, 'utf8')) as {
+      gameplaySha256: string;
+      gameplayByteSize: number;
+      files: { runtimePath: string; sha256: string; byteSize: number }[];
+    };
+    const frame =
+      page.frames().find((frame) => frame.name() === name) ??
+      (await page
+        .locator('#' + name)
+        .elementHandle()
+        .then((element) => element?.contentFrame()));
+    if (!frame) throw new Error('Preview iframe unavailable.');
+    const entries = [
+      {
+        runtimePath: 'editor-compiled-project.json',
+        sha256: manifest.gameplaySha256,
+        byteSize: manifest.gameplayByteSize,
+      },
+      ...manifest.files,
+    ];
+    const verified = await frame.evaluate(async (entries) => {
+      const module = (
+        globalThis as unknown as { Module: { FS: { readFile(path: string): Uint8Array } } }
+      ).Module;
+      const results = [];
+      for (const entry of entries) {
+        const bytes = module.FS.readFile('/assets/project/' + entry.runtimePath);
+        const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', new Uint8Array(bytes)));
+        const hash =
+          'sha256:' + Array.from(digest, (b) => b.toString(16).padStart(2, '0')).join('');
+        results.push({ runtimePath: entry.runtimePath, byteSize: bytes.byteLength, sha256: hash });
+      }
+      return results;
+    }, entries);
+    expect(verified).toEqual(entries);
+  };
+  return { mount, command, verify };
+}
 
 describe.skipIf(!process.env.NOVELTEA_AUTHORING_NODE_ADDON)(
   'production native Test and runtime package on runnable starter',
@@ -40,6 +174,8 @@ describe.skipIf(!process.env.NOVELTEA_AUTHORING_NODE_ADDON)(
           new NativeAuthoringWorkingProject(bridge),
         );
       });
+      let browser: Browser | undefined;
+      let previewServer: EnginePreviewServer | undefined;
       try {
         const created = await createNativeEditorProject({
           projectName: 'Native Run',
@@ -149,6 +285,42 @@ describe.skipIf(!process.env.NOVELTEA_AUTHORING_NODE_ADDON)(
           expect(warm.lease.leaseId).not.toBe(prepared.lease.leaseId);
           await warm.release();
         }
+        let browserWitness: Awaited<ReturnType<typeof browserPlayWitness>> | undefined;
+        let savedBrowserLease: typeof prepared.lease | undefined;
+        let savedBrowserHandle: string | undefined;
+        if (process.env.NOVELTEA_PLAY_WASM_WITNESS === '1') {
+          browser = await chromium.launch({
+            headless: true,
+            args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'],
+          });
+          previewServer = new EnginePreviewServer();
+          browserWitness = await browserPlayWitness(
+            root,
+            id,
+            await browser.newPage(),
+            previewServer,
+          );
+          const lease = await native.prepareRuntime(id, opened.nativeWorkingRevision!, 'essl-300');
+          if (lease.status !== 'prepared') throw new Error(JSON.stringify(lease));
+          savedBrowserLease = lease.lease;
+          savedBrowserHandle = await previewServer.registerRuntimeArtifact({
+            projectSessionId: id,
+            expectedGeneration: previewServer.captureFocusedGeneration(id),
+            lease: lease.lease,
+            release: lease.release,
+          });
+          await browserWitness.mount('saved');
+          await browserWitness.command('saved', {
+            type: 'runtime-load-compiled-project',
+            requestId: 'saved-load',
+            artifactHandle: savedBrowserHandle,
+          });
+          await browserWitness.command('saved', {
+            type: 'runtime-request-debug-snapshot',
+            requestId: 'saved-snapshot',
+          });
+          await browserWitness.verify('saved', savedBrowserLease);
+        }
 
         // Native editor admission must use acknowledged dirty content for
         // Preview/Tests without silently falling back to the saved manifest.
@@ -165,6 +337,38 @@ describe.skipIf(!process.env.NOVELTEA_AUTHORING_NODE_ADDON)(
           );
           expect((await readGameplay(prepared.lease)).project.name).toBe('Native Run');
           await dirtyPreview.release();
+        }
+        if (browserWitness && previewServer && savedBrowserLease && savedBrowserHandle) {
+          const lease = await native.prepareRuntime(id, dirtyRevision, 'essl-300');
+          if (lease.status !== 'prepared') throw new Error(JSON.stringify(lease));
+          const dirtyHandle = await previewServer.registerRuntimeArtifact({
+            projectSessionId: id,
+            expectedGeneration: previewServer.captureFocusedGeneration(id),
+            lease: lease.lease,
+            release: lease.release,
+          });
+          await browserWitness.mount('dirty');
+          await browserWitness.command('dirty', {
+            type: 'runtime-load-compiled-project',
+            requestId: 'dirty-load',
+            artifactHandle: dirtyHandle,
+          });
+          await browserWitness.command('dirty', {
+            type: 'runtime-request-debug-snapshot',
+            requestId: 'dirty-snapshot',
+          });
+          expect((await readGameplay(lease.lease)).project.name).toBe('Unsaved Native Preview');
+          await browserWitness.verify('dirty', lease.lease);
+          await browserWitness.verify('saved', savedBrowserLease);
+          expect(await previewServer.releaseRuntimeArtifact(savedBrowserHandle, id)).toBe(true);
+          // Once loaded, the original iframe owns its WASM resources and
+          // remains playable even after the loopback capability is revoked.
+          await browserWitness.command('saved', {
+            type: 'runtime-request-debug-snapshot',
+            requestId: 'saved-after-release',
+          });
+          await browserWitness.verify('dirty', lease.lease);
+          await previewServer.releaseRuntimeArtifact(dirtyHandle, id);
         }
         await prepared.release();
         expect(await readFile(manifestPath, 'utf8')).not.toContain('Unsaved Native Preview');
@@ -200,6 +404,8 @@ describe.skipIf(!process.env.NOVELTEA_AUTHORING_NODE_ADDON)(
           expect(externalEdit.status).toBe('blocked');
         }
       } finally {
+        await browser?.close();
+        await previewServer?.stop();
         await handoff.close();
         sessions.dispose();
         await rm(parent, { recursive: true, force: true });

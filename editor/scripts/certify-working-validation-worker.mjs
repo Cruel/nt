@@ -1,7 +1,17 @@
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
-import { cp, mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises';
+import {
+  cp,
+  mkdir,
+  mkdtemp,
+  readFile,
+  readdir,
+  rm,
+  stat,
+  truncate,
+  writeFile,
+} from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
@@ -208,6 +218,12 @@ try {
     assert.equal(result.status, 'ok', JSON.stringify(result));
     assert.equal(result.runtimeArtifact.status, 'prepared', JSON.stringify(result.runtimeArtifact));
     const lease = result.runtimeArtifact;
+    const allDiagnostics = JSON.parse(await readFile(lease.diagnosticsPath, 'utf8'));
+    assert.equal(lease.diagnosticCount, allDiagnostics.length);
+    assert.deepEqual(
+      lease.diagnostics,
+      allDiagnostics.filter((diagnostic, index) => index < 6 || diagnostic.severity === 'error'),
+    );
     const manifest = JSON.parse(await readFile(lease.manifestPath, 'utf8'));
     const bytes = await readFile(path.join(lease.root, manifest.gameplayPath));
     assert.equal(bytes.length, manifest.gameplayByteSize);
@@ -230,6 +246,11 @@ try {
       assert.equal(warmPlay.result.work.runtimeArtifactReuses, 1);
     }
   }
+  // Exercise budget rollover without consuming a GiB of physical storage.
+  const physicalRoot = path.resolve(savedPlay.lease.root, '../../physical');
+  const overBudget = path.join(physicalRoot, 'certification-sparse-cache-entry');
+  await writeFile(overBudget, '');
+  await truncate(overBudget, 1024 * 1024 * 1024 + 1);
   const pseudoPlay = await play('pseudo-play', projection(), initial, {
     ...runtimePreparation,
     previewLocale: '__noveltea_pseudo__',
@@ -242,6 +263,11 @@ try {
       .entries.some((entry) => entry.value.startsWith('⟦')),
   );
   if (pseudoPlay.result.work) assert.equal(pseudoPlay.result.work.semanticCompilations, 0);
+  assert.equal(
+    (await readdir(physicalRoot)).length,
+    0,
+    'Over-budget physical cache was not reclaimed.',
+  );
   assert.deepEqual(
     await readFile(path.join(savedPlay.lease.root, savedPlay.manifest.gameplayPath)),
     savedPlay.bytes,

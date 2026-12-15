@@ -2849,7 +2849,24 @@ export function FullGamePreviewEditor({
     return () => useAssetProfilerStore.getState().setSimulationPolicy(null);
   }, [assetMemoryDisplayName, assetMemoryTarget]);
   const controlsRef = useRef<EnginePreviewControlsContext | null>(null);
+  // A preparation effect owns one reference and each in-flight widget load
+  // owns another. Edits retire the preparation, not its active transfer.
+  const runtimeLeases = useRef(new Map<string, { sessionId: string; references: number }>());
+  const releaseRuntimeLease = useCallback((handle: string) => {
+    const lease = runtimeLeases.current.get(handle);
+    if (!lease || --lease.references > 0) return;
+    runtimeLeases.current.delete(handle);
+    void window.noveltea
+      .nativeProjectReleaseRuntime(lease.sessionId, handle)
+      .catch(() => undefined);
+  }, []);
   const bootstrappedReadyGenerationRef = useRef(0);
+  const bootstrapAttemptRef = useRef<{
+    generation: number;
+    handle: string;
+    pending: boolean;
+  } | null>(null);
+  const [bootstrapSettled, setBootstrapSettled] = useState(0);
   const staleWarningFingerprintRef = useRef<string | null>(null);
   const [exportedCompiledProject, setExportedCompiledProject] = useState<
     Awaited<ReturnType<typeof compiledProjectDiagnosticEntries>>
@@ -2861,6 +2878,8 @@ export function FullGamePreviewEditor({
     entries: [],
   });
   const [compiledProjectPreparationPending, setCompiledProjectPreparationPending] = useState(true);
+  const latestRuntimeFingerprintRef = useRef(exportedCompiledProject.sourceFingerprint);
+  latestRuntimeFingerprintRef.current = exportedCompiledProject.sourceFingerprint;
   const [preparationAttempt, setPreparationAttempt] = useState(0);
   const [runtimeLoadError, setRuntimeLoadError] = useState<string | null>(null);
   const [admissionWaitExpired, setAdmissionWaitExpired] = useState(false);
@@ -2905,6 +2924,8 @@ export function FullGamePreviewEditor({
           return;
         }
         lease = result.artifactHandle;
+        if (lease && projectSessionId)
+          runtimeLeases.current.set(lease, { sessionId: projectSessionId, references: 1 });
         setExportedCompiledProject(result);
         setCompiledProjectPreparationPending(false);
         if (!result.ok && result.entries.length > 0) {
@@ -2940,7 +2961,7 @@ export function FullGamePreviewEditor({
       });
     return () => {
       current = false;
-      if (lease) release(lease);
+      if (lease) releaseRuntimeLease(lease);
     };
   }, [
     activeShaderVariant,
@@ -2950,9 +2971,12 @@ export function FullGamePreviewEditor({
     pendingInputEntries,
     projectSessionId,
     preparationAttempt,
+    releaseRuntimeLease,
   ]);
   const canReloadLatestProject =
-    exportedCompiledProject.ok && !!exportedCompiledProject.artifactHandle;
+    !compiledProjectPreparationPending &&
+    exportedCompiledProject.ok &&
+    !!exportedCompiledProject.artifactHandle;
   const showPlayStartupWaiting =
     compiledProjectPreparationPending &&
     compiledProjectState.loadedSourceFingerprint === null &&
@@ -3082,18 +3106,32 @@ export function FullGamePreviewEditor({
         }));
         return false;
       }
+      const handle = exported.artifactHandle;
+      const lease = runtimeLeases.current.get(handle);
+      if (!lease) return false;
+      lease.references++;
       setRuntimeLoadError(null);
-      await context.controller.loadCompiledProject(exported.artifactHandle);
+      try {
+        await context.controller.loadCompiledProject(handle);
+      } finally {
+        releaseRuntimeLease(handle);
+      }
+      if (controlsRef.current?.controller !== context.controller) return false;
       usePreviewManagerStore.getState().clearPreviewDiagnosticsForTarget({
         kind: 'runtime',
         collection: 'project',
         entityId: 'project',
       });
       notifyAssetProfilerProjectReplaced();
+      const currentFingerprint = latestRuntimeFingerprintRef.current;
       setCompiledProjectState({
         loadedSourceFingerprint: exported.sourceFingerprint,
-        currentSourceFingerprint: exported.sourceFingerprint,
-        freshness: exported.sourceFingerprint ? 'fresh' : 'not-loaded',
+        currentSourceFingerprint: currentFingerprint,
+        freshness: !exported.sourceFingerprint
+          ? 'not-loaded'
+          : exported.sourceFingerprint === currentFingerprint
+            ? 'fresh'
+            : 'stale',
       });
       staleWarningFingerprintRef.current = null;
       setState((current) => ({
@@ -3109,7 +3147,12 @@ export function FullGamePreviewEditor({
       }));
       return true;
     },
-    [exportedCompiledProject, notifyAssetProfilerProjectReplaced, project?.project.name],
+    [
+      exportedCompiledProject,
+      notifyAssetProfilerProjectReplaced,
+      project?.project.name,
+      releaseRuntimeLease,
+    ],
   );
 
   const replayActions = useCallback(
@@ -3267,6 +3310,16 @@ export function FullGamePreviewEditor({
       bootstrappedReadyGenerationRef.current = previewReadyGeneration;
       return;
     }
+    const handle = exportedCompiledProject.artifactHandle;
+    if (!handle) return;
+    const previous = bootstrapAttemptRef.current;
+    if (
+      previous?.generation === previewReadyGeneration &&
+      (previous.pending || previous.handle === handle)
+    )
+      return;
+    const attempt = { generation: previewReadyGeneration, handle, pending: true };
+    bootstrapAttemptRef.current = attempt;
 
     bootstrappedReadyGenerationRef.current = previewReadyGeneration;
     let cancelled = false;
@@ -3288,6 +3341,10 @@ export function FullGamePreviewEditor({
           ...current,
           eventLog: addLogEntry(current.eventLog, { label: error.message, severity: 'error' }),
         }));
+      })
+      .finally(() => {
+        attempt.pending = false;
+        if (bootstrapAttemptRef.current === attempt) setBootstrapSettled((value) => value + 1);
       });
 
     return () => {
@@ -3301,6 +3358,8 @@ export function FullGamePreviewEditor({
     previewControls,
     previewReadyGeneration,
     requestDebugSnapshot,
+    exportedCompiledProject.artifactHandle,
+    bootstrapSettled,
   ]);
 
   useEffect(() => {

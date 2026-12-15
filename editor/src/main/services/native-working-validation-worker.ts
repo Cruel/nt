@@ -1,5 +1,8 @@
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
-import { constants, setPriority } from 'node:os';
+import { constants, setPriority, tmpdir } from 'node:os';
+import { mkdtempSync, realpathSync, rmSync } from 'node:fs';
+import { rm } from 'node:fs/promises';
+import path from 'node:path';
 import { resolveNovelTeaCliPath } from '../../shared/noveltea-cli-subprocess';
 import { WorkingValidationError } from './working-validation-error';
 import {
@@ -33,6 +36,7 @@ type Job = {
 };
 type Connection = {
   child: ChildProcessWithoutNullStreams;
+  artifactRoot: string;
   exited: Promise<void>;
   exchange?: { resolve: (ack: WorkingValidationAck) => void; reject: (error: Error) => void };
   acknowledged: string | null;
@@ -216,11 +220,22 @@ export class NativeWorkingValidationWorker {
   }
 
   private createConnection(): Connection {
-    const child = spawn(
-      this.options.executable ?? resolveNovelTeaCliPath(),
-      this.options.args ?? ['__editor-native', 'working-validation-worker'],
-      { windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] },
-    );
+    const artifactRoot = mkdtempSync(path.join(realpathSync(tmpdir()), 'noveltea-runtime-owner-'));
+    let child: ChildProcessWithoutNullStreams;
+    try {
+      child = spawn(
+        this.options.executable ?? resolveNovelTeaCliPath(),
+        this.options.args ?? ['__editor-native', 'working-validation-worker'],
+        {
+          windowsHide: true,
+          stdio: ['pipe', 'pipe', 'pipe'],
+          env: { ...process.env, NOVELTEA_WORKING_RUNTIME_ROOT: artifactRoot },
+        },
+      );
+    } catch (error) {
+      rmSync(artifactRoot, { recursive: true, force: true });
+      throw error;
+    }
     // A CPU-intensive validation pass must compete below interactive editor
     // work. Restricted hosts may reject priority changes; isolation still holds.
     if (child.pid !== undefined) {
@@ -233,6 +248,7 @@ export class NativeWorkingValidationWorker {
     let exited!: () => void;
     const connection: Connection = {
       child,
+      artifactRoot,
       exited: new Promise<void>((resolve) => {
         exited = resolve;
       }),
@@ -250,7 +266,7 @@ export class NativeWorkingValidationWorker {
     const fail = (error: Error) => {
       connection.failure ??= error;
       connection.exchange?.reject(connection.failure);
-      if (!connection.termination) void this.terminate(connection, false);
+      if (!connection.termination) void this.terminate(connection, false).catch(console.error);
     };
     child.stderr.on('data', (chunk: Buffer) => {
       stderr = (stderr + chunk.toString('utf8')).slice(-4096);
@@ -264,6 +280,7 @@ export class NativeWorkingValidationWorker {
         `Working validation worker exited (${code ?? signal}). ${stderr}`,
       );
       connection.exchange?.reject(connection.failure);
+      if (!connection.termination) void this.terminate(connection, false).catch(console.error);
     });
     child.stdout.on('data', (chunk: Buffer) => {
       if (connection.failure) return;
@@ -494,6 +511,19 @@ export class NativeWorkingValidationWorker {
         )
           throw new Error('Working runtime preparation response mismatch.');
         if (ack.runtimeArtifact?.status === 'prepared') {
+          const root = path.normalize(ack.runtimeArtifact.root);
+          const relative = path.relative(connection.artifactRoot, root);
+          if (
+            !relative ||
+            relative === '..' ||
+            relative.startsWith('..' + path.sep) ||
+            path.isAbsolute(relative) ||
+            path.normalize(ack.runtimeArtifact.manifestPath) !== path.join(root, 'manifest.json') ||
+            path.normalize(ack.runtimeArtifact.diagnosticsPath) !==
+              path.join(root, 'diagnostics.json') ||
+            ack.runtimeArtifact.diagnosticCount < ack.runtimeArtifact.diagnostics.length
+          )
+            throw new Error('Native runtime artifact escaped its worker-owned root.');
           if (connection.leases.has(ack.runtimeArtifact.leaseId))
             throw new Error('Duplicate native runtime artifact lease.');
           connection.leases.add(ack.runtimeArtifact.leaseId);
@@ -567,7 +597,14 @@ export class NativeWorkingValidationWorker {
         }
         if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
         await connection.exited;
-        if (this.connection === connection) this.connection = null;
+        // Never remove another connection's storage. Loaded widgets own
+        // their verified WASM bytes; pending fetches fail rather than alias
+        // a new worker generation.
+        try {
+          await rm(connection.artifactRoot, { recursive: true, force: true, maxRetries: 3 });
+        } finally {
+          if (this.connection === connection) this.connection = null;
+        }
       })();
     }
     return connection.termination;

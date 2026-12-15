@@ -599,7 +599,12 @@ function serveFileFromRoot(root: string, relativePath: string, response: ServerR
     'Cache-Control': 'no-store',
     'Content-Length': stat.size,
   });
-  createReadStream(filePath).pipe(response);
+  // A Project switch or worker failure can revoke storage between stat and
+  // open (or during a transfer). Terminate the HTTP response, not Electron.
+  const stream = createReadStream(filePath);
+  stream.on('error', (error) => response.destroy(error));
+  response.on('close', () => stream.destroy());
+  stream.pipe(response);
 }
 
 function resolvePreviewRoot(): string {

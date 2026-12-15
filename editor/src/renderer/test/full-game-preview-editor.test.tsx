@@ -1,5 +1,5 @@
 import { admitNativeRendererCommandFixture } from '../test-support/native-acknowledged-command-fixture';
-import { createHash } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test';
 import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -147,7 +147,7 @@ beforeEach(() => {
       }
       return {
         status: 'prepared' as const,
-        artifactHandle: createHash('md5').update(fingerprint).digest('hex'),
+        artifactHandle: randomBytes(16).toString('hex'),
         sourceFingerprint: fingerprint,
         diagnostics: [],
       };
@@ -752,6 +752,46 @@ describe('FullGamePreviewEditor', () => {
     expect(
       screen.queryByText('Project changed since this Play session was loaded.'),
     ).not.toBeInTheDocument();
+  });
+
+  it('does not revoke a superseded artifact until its in-flight widget load settles', async () => {
+    const project = projectWithEntrypoint();
+    admitNativeRendererCommandFixture(project);
+    const { editorPort, previewPort } = await renderConnectedPreview();
+    await waitFor(() =>
+      expect(latestRequest(editorPort, 'runtime-load-compiled-project')).toBeDefined(),
+    );
+    const first = latestRequest(editorPort, 'runtime-load-compiled-project') as {
+      requestId: string;
+      artifactHandle: string;
+    };
+    const edited = cloneProject(project);
+    edited.project = { ...edited.project, name: 'Edit during transfer' };
+    await act(async () => {
+      admitNativeRendererCommandFixture(edited);
+      useProjectStore.setState({ projectSessionId: '11111111-1111-4111-8111-111111111111' });
+    });
+    await waitFor(() =>
+      expect(window.noveltea.nativeProjectPrepareRuntime).toHaveBeenCalledTimes(2),
+    );
+    expect(window.noveltea.nativeProjectReleaseRuntime).not.toHaveBeenCalledWith(
+      '11111111-1111-4111-8111-111111111111',
+      first.artifactHandle,
+    );
+    await act(async () => {
+      previewPort.postMessage({
+        version: 1,
+        type: 'command-result',
+        requestId: first.requestId,
+        ok: true,
+      });
+    });
+    await waitFor(() =>
+      expect(window.noveltea.nativeProjectReleaseRuntime).toHaveBeenCalledWith(
+        '11111111-1111-4111-8111-111111111111',
+        first.artifactHandle,
+      ),
+    );
   });
 
   it('explicitly reloads the latest runtime project and clears stale state', async () => {

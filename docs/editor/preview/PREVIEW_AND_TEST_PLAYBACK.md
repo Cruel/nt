@@ -86,6 +86,9 @@ manifests use the same delivery path. A subsequent load removes obsolete files
 from the previous runtime generation. Independent preview leases remain available
 until release or Project rotation; neither eviction of an unleased generation
 nor a newer edit substitutes bytes for an older lease.
+An in-flight widget load holds a separate reference until its response settles;
+retiring a preparation after an edit cannot revoke that transfer. After
+installation, the iframe owns its verified bytes even if its worker exits.
 
 The transport message name is an external protocol operation, not a schema name. Its `project`
 payload must be `noveltea.compiled.project` format version 1.

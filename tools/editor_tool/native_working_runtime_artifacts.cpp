@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <cstdlib>
 #include <fstream>
 #include <random>
 #include <span>
@@ -70,6 +71,39 @@ void remove_tree(const fs::path& path) noexcept
     fs::remove_all(path, ignored);
 }
 
+// The mutable physical cache is only an optimization. Published artifacts
+// contain independent pinned bytes, so a budget rollover cannot invalidate
+// any lease or change a loaded preview. Keep complete cache entries together
+// (shader/media manifests must never survive removal of their payloads).
+void trim_physical_cache(const fs::path& root) noexcept
+{
+    try {
+        constexpr std::uintmax_t byte_budget = 1024ull * 1024 * 1024;
+        constexpr std::size_t file_budget = 16384;
+        std::uintmax_t bytes = 0;
+        std::size_t files = 0;
+        for (const auto& item : fs::recursive_directory_iterator(root)) {
+            if (!item.is_regular_file())
+                continue;
+            const auto size = item.file_size();
+            if (++files > file_budget || size > byte_budget - bytes) {
+                fs::remove_all(root);
+                fs::create_directory(root);
+                return;
+            }
+            bytes += size;
+        }
+    } catch (...) {
+        // Cache reclamation is opportunistic and must not mask the original
+        // preparation result. A subsequent operation or owner exit reclaims it.
+    }
+}
+
+struct PhysicalCacheBudget {
+    fs::path root;
+    ~PhysicalCacheBudget() { trim_physical_cache(root); }
+};
+
 Json cancelled_result() { return {{"status", "cancelled"}, {"diagnostics", Json::array()}}; }
 } // namespace
 
@@ -85,6 +119,7 @@ struct WorkingRuntimeArtifacts::Entry {
     std::uint64_t epoch;
     std::string fingerprint;
     Json diagnostics;
+    std::size_t diagnostic_count = 0;
     std::vector<std::shared_ptr<Content>> pins;
     ~Entry() { remove_tree(path); }
 };
@@ -102,7 +137,16 @@ void WorkingRuntimeArtifacts::ensure_root()
 {
     if (!root_.empty())
         return;
-    const auto temp = fs::canonical(fs::temp_directory_path());
+        // The editor owns a connection-private parent so it can reclaim every
+        // child artifact after an abnormal exit, even before the first lease
+        // has been acknowledged. Standalone certification can use system temp.
+#if defined(_WIN32)
+    const auto* parent = _wgetenv(L"NOVELTEA_WORKING_RUNTIME_ROOT");
+#else
+    const auto* parent = std::getenv("NOVELTEA_WORKING_RUNTIME_ROOT");
+#endif
+    const auto temp =
+        fs::canonical(parent && *parent ? fs::path(parent) : fs::temp_directory_path());
     std::random_device random;
     for (unsigned attempt = 0; attempt < 32; ++attempt) {
         auto candidate = temp / ("noveltea-working-runtime-" + std::to_string(random()) + "-" +
@@ -166,6 +210,8 @@ Json WorkingRuntimeArtifacts::acquire(const std::shared_ptr<Entry>& entry)
             {"root", entry->path.generic_string()},
             {"manifestPath", (entry->path / "manifest.json").generic_string()},
             {"sourceFingerprint", entry->fingerprint},
+            {"diagnosticCount", entry->diagnostic_count},
+            {"diagnosticsPath", (entry->path / "diagnostics.json").generic_string()},
             {"diagnostics", entry->diagnostics}};
 }
 
@@ -204,9 +250,14 @@ Json WorkingRuntimeArtifacts::prepare(const Inputs& inputs, const std::function<
                  {"previewLocale", inputs.preview_locale}};
         if (inputs.watch_epoch != 0) {
             for (auto it = entries_.begin(); it != entries_.end(); ++it) {
-                if ((*it)->epoch != inputs.watch_epoch || (*it)->key != key)
+                // Each offer has a freshly admitted source-generation
+                // fence. Identical effective byte proofs can survive an
+                // epoch change (notably a Save of already staged content).
+                // An unproved epoch is never eligible for cache reuse.
+                if ((*it)->epoch == 0 || (*it)->key != key)
                     continue;
                 auto entry = *it;
+                entry->epoch = inputs.watch_epoch;
                 entries_.splice(entries_.begin(), entries_, it);
                 if (stopped())
                     return cancelled_result();
@@ -286,7 +337,9 @@ Json WorkingRuntimeArtifacts::prepare(const Inputs& inputs, const std::function<
         const Json admitted{{"project", inputs.project},
                             {"sourceRevisions", inputs.revisions},
                             {"materialEffectiveInputs", inputs.effective_materials}};
-        const cli::WorkingRuntimePhysicalInputs physical{root_ / "physical", inputs.overlays,
+        const PhysicalCacheBudget budget{root_ / "physical"};
+        fs::create_directories(budget.root);
+        const cli::WorkingRuntimePhysicalInputs physical{budget.root, inputs.overlays,
                                                          inputs.deletions};
         auto prepared = cli::prepare_native_runtime_physical(assembled.at("artifact"), admitted,
                                                              inputs.project_root.generic_string(),
@@ -301,9 +354,18 @@ Json WorkingRuntimeArtifacts::prepare(const Inputs& inputs, const std::function<
         entry->epoch = inputs.watch_epoch;
         entry->fingerprint = fingerprint;
         const auto& artifact = prepared.at("artifact");
-        entry->diagnostics = artifact.at("diagnostics");
+        const auto& diagnostics = artifact.at("diagnostics");
+        entry->diagnostic_count = diagnostics.size();
+        // Play displays six normalized findings. Retain the complete native
+        // batch for tooling consumers without retransmitting thousands of
+        // localization warnings with each independent lease.
+        entry->diagnostics = Json::array();
+        for (const auto& diagnostic : diagnostics)
+            if (entry->diagnostics.size() < 6 || diagnostic.value("severity", "") == "error")
+                entry->diagnostics.push_back(diagnostic);
         if (!fs::create_directory(entry->path))
             throw std::runtime_error("Cannot reserve immutable runtime artifact.");
+        write_bytes(entry->path / "diagnostics.json", diagnostics.dump());
         fs::create_directory(entry->path / "resources");
         Json files = Json::array();
         std::set<std::string> paths;

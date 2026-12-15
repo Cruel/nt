@@ -21,10 +21,12 @@ const [cliArg, addonArg, fixtureArg, selected = 'all', mode = 'transport', repea
   process.argv.slice(2);
 assert.ok(
   cliArg && addonArg && fixtureArg,
-  'Expected <cli> <addon> <Feature Lab> [workload] [transport|delta|admission|prediction|startup|startup-cold] [paragraph repeats]',
+  'Expected <cli> <addon> <Feature Lab> [workload] [transport|delta|admission|prediction|startup|startup-cold|play] [paragraph repeats]',
 );
 assert.ok(
-  ['transport', 'delta', 'admission', 'prediction', 'startup', 'startup-cold'].includes(mode),
+  ['transport', 'delta', 'admission', 'prediction', 'startup', 'startup-cold', 'play'].includes(
+    mode,
+  ),
   'Unknown measurement mode',
 );
 const paragraphRepeats = Number(repeatArg);
@@ -263,7 +265,7 @@ async function measure(workload) {
       'ok',
     );
     log({ state: 'worker-init', ms: ms(initStarted) });
-    const observe = async (state, includePrediction = false) => {
+    const observe = async (state, includePrediction = false, runtimePreparation) => {
       const start = performance.now();
       const validated = JSON.parse(native.validateWorking(handle, revision));
       const stage1Ms = ms(start);
@@ -293,6 +295,7 @@ async function measure(workload) {
         true,
         knownDiagnosticsId,
         includePrediction,
+        runtimePreparation,
       );
       const exchangeStart = performance.now();
       const ack = await send(request, state);
@@ -336,11 +339,42 @@ async function measure(workload) {
         diagnosticCount: ack.diagnostics?.length,
         diagnosticReuse: ack.diagnosticsUnchanged,
         predictionSlices: ack.prediction?.slices?.length,
+        artifactStatus: ack.runtimeArtifact?.status,
+        artifactId: ack.runtimeArtifact?.artifactId,
+        artifactDiagnosticCount: ack.runtimeArtifact?.diagnosticCount,
+        artifactDiagnostics:
+          ack.runtimeArtifact?.status === 'blocked'
+            ? ack.runtimeArtifact.diagnostics.slice(0, 8)
+            : undefined,
         stage1Work: validated.work,
         downstreamWork: ack.work,
         addonPeakRss: memory(process.pid),
         workerPeakRss: memory(child.pid),
       });
+      if (runtimePreparation) {
+        assert.equal(
+          ack.runtimeArtifact?.status,
+          'prepared',
+          JSON.stringify(ack.runtimeArtifact?.diagnostics),
+        );
+        assert.equal(target.baseProjectionId !== null, state !== 'cold-play');
+        if (
+          state === 'warm-play' ||
+          state === 'warm-pseudo-play' ||
+          state === 'equivalent-save-play'
+        ) {
+          assert.equal(ack.work?.semanticCompilations, 0);
+          assert.equal(ack.work?.runtimeArtifactPreparations, 0);
+          assert.ok(ack.receivedBytes < 64 * 1024, 'Warm Play returned an oversized descriptor');
+        }
+        const released = await send({
+          protocolVersion: 1,
+          type: 'releaseRuntimeArtifact',
+          requestId: state + '-release',
+          leaseId: ack.runtimeArtifact.leaseId,
+        });
+        assert.equal(released.releasedRuntimeArtifact, true);
+      }
       return ack.status;
     };
     const patch = (operation, pointer, value) => {
@@ -352,6 +386,21 @@ async function measure(workload) {
       revision = result.workingRevision;
       log({ state: 'patch', pointer, ms: ms(start), addonPeakRss: memory(process.pid) });
     };
+    if (mode === 'play') {
+      const options = { shaderVariant: 'essl-300', previewLocale: null };
+      assert.equal(await observe('cold-play', false, options), 'ok');
+      assert.equal(await observe('warm-play', false, options), 'ok');
+      const pseudo = { ...options, previewLocale: '__noveltea_pseudo__' };
+      assert.equal(await observe('pseudo-play', false, pseudo), 'ok');
+      assert.equal(await observe('warm-pseudo-play', false, pseudo), 'ok');
+      patch('replace', '/project/name', 'Feature Lab unsaved Play');
+      assert.equal(await observe('dirty-play', false, options), 'ok');
+      const saved = JSON.parse(native.saveOwners(handle, revision, '["project"]', false, 'keep'));
+      assert.equal(saved.accepted, true, JSON.stringify(saved).slice(0, 1500));
+      revision = saved.snapshot.workingRevision;
+      assert.equal(await observe('equivalent-save-play', false, options), 'ok');
+      return;
+    }
     const first = await observe('cold-saved');
     assert.equal(first, 'ok', 'Initial generation was not acknowledged');
     if (mode !== 'delta') assert.equal(await observe('warm-saved'), 'ok');
