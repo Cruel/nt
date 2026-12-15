@@ -552,6 +552,10 @@ std::optional<PresentationActorModel> resolve_actor_model(
         return fail("Model Character playback catalog is missing.");
     model.cast_shadows = header.cast_shadows;
     model.receive_shadows = header.receive_shadows;
+    if (auto humanoid = apply_character_model_humanoid_profile(model, header); !humanoid) {
+        diagnostics.push_back(humanoid.error());
+        return std::nullopt;
+    }
     model.initial_clips.clear();
     auto& semantic = model.character.emplace(
         CharacterModelPresentation{.character = character.identity.id,
@@ -566,7 +570,7 @@ std::optional<PresentationActorModel> resolve_actor_model(
     for (const auto& [mask, nodes] : header.layer_masks) {
         auto& indices = semantic.masks[mask];
         for (const auto& node : nodes) {
-            const auto index = model.resolve_node(node);
+            const auto index = model.resolve_character_mask_node(node);
             if (!index)
                 return fail("Model Character layer mask contains an unknown node.");
             indices.insert(*index);
@@ -574,8 +578,9 @@ std::optional<PresentationActorModel> resolve_actor_model(
     }
     const auto clip = [&](const std::string& key, std::uint8_t layer, MotionTrackLoop loop,
                           double rate, const std::optional<std::string>& mask = std::nullopt,
-                          bool additive = false, double weight = 1.0) {
-        const auto index = model.resolve_clip(key);
+                          bool additive = false, double weight = 1.0,
+                          const std::optional<AssetId>& library = std::nullopt) {
+        const auto index = model.resolve_clip(key, library);
         if (!index)
             return false;
         ModelLayerSettings settings{
@@ -587,7 +592,7 @@ std::optional<PresentationActorModel> resolve_actor_model(
             settings.mask = found->second;
         }
         semantic.clips.push_back(
-            {*index, loop, ModelClock::Gameplay, rate, false, layer, settings});
+            {*index, loop, ModelClock::Gameplay, rate, false, layer, settings, library});
         return true;
     };
     const auto morphs = [&](const compiled::CharacterModelMorphWeights& weights,
@@ -601,8 +606,8 @@ std::optional<PresentationActorModel> resolve_actor_model(
         }
         return true;
     };
-    if (pose->model->clip &&
-        !clip(*pose->model->clip, 1, pose->model->loop_mode, pose->model->rate))
+    if (pose->model->clip && !clip(*pose->model->clip, 1, pose->model->loop_mode, pose->model->rate,
+                                   std::nullopt, false, 1, pose->model->clip_asset))
         return fail("Model Character Pose clip is unresolved.");
     for (const auto& [key, patch] : pose->model->node_overrides) {
         const auto node = model.resolve_writable_node(key);
@@ -618,14 +623,22 @@ std::optional<PresentationActorModel> resolve_actor_model(
                                                &compiled::CharacterIdleProfile::profile_id);
         if (mapping != idle->profiles.end() &&
             !clip(mapping->clip.clip, 2, MotionTrackLoop::Loop, 1, mapping->clip.layer_mask,
-                  mapping->additive, mapping->weight))
+                  mapping->additive, mapping->weight, mapping->clip.clip_asset))
             return fail("Model Character Idle clip is unresolved.");
     }
     if (expr && expr->model) {
         const auto& patch = *expr->model;
         semantic.expression_fade_ms = patch.fade_ms;
+        for (const auto& [name, weight] : patch.expression_weights) {
+            const auto& keys = model.playback_catalog->vrm_expression_keys;
+            if (!keys || !keys->contains(name) || !std::isfinite(weight) || weight < 0 ||
+                weight > 1)
+                return fail("Model Character VRM expression is unresolved or invalid.");
+            model.expression_weights.emplace(name, weight);
+        }
         if (!morphs(patch.morph_weights, semantic.expression) ||
-            (patch.clip && !clip(*patch.clip, 3, MotionTrackLoop::Loop, 1, patch.layer_mask)))
+            (patch.clip && !clip(*patch.clip, 3, MotionTrackLoop::Loop, 1, patch.layer_mask, false,
+                                 1, patch.clip_asset)))
             return fail("Model Character Expression clip or morph is unresolved.");
     }
     if (appearance && appearance->model) {
@@ -640,27 +653,31 @@ std::optional<PresentationActorModel> resolve_actor_model(
     }
     // A tracked region cannot depend on a Character clip whose phase is not saved.
     // Include alternate semantic selections so changing a Pose/Idle cannot change admission.
-    const auto block_clip = [&](const std::string& key) {
-        const auto index = model.resolve_clip(key);
-        if (index && *index < model.playback_catalog->clips.size())
-            for (const auto channel : model.playback_catalog->clips[*index].channels)
+    const auto block_clip = [&](const std::string& key, const std::optional<AssetId>& library) {
+        const auto index = model.resolve_clip(key, library);
+        const auto* definition = index ? model.clip_definition(*index, library) : nullptr;
+        if (definition)
+            for (const auto channel : definition->channels)
                 model.playback_catalog->blocked_tracking_nodes.insert(channel.node);
     };
     for (const auto& candidate : profile.poses)
         if (candidate.model && candidate.model->clip)
-            block_clip(*candidate.model->clip);
+            block_clip(*candidate.model->clip, candidate.model->clip_asset);
     for (const auto& candidate : character.idles)
         for (const auto& mapping : candidate.profiles)
             if (mapping.profile_id == profile.id)
-                block_clip(mapping.clip.clip);
+                block_clip(mapping.clip.clip, mapping.clip.clip_asset);
     for (const auto& candidate : character.expressions)
         if (const auto* axis = profile_overrides(&candidate, profile.id);
             axis && axis->model && axis->model->clip)
-            block_clip(*axis->model->clip);
+            block_clip(*axis->model->clip, axis->model->clip_asset);
     for (const auto& gesture : character.gestures)
         for (const auto& mapping : gesture.profiles)
-            if (mapping.profile_id == profile.id && mapping.model_clip)
-                block_clip(mapping.model_clip->clip);
+            if (mapping.profile_id == profile.id && mapping.model_clip) {
+                block_clip(mapping.model_clip->clip, mapping.model_clip->clip_asset);
+                if (mapping.model_clip->clip_asset)
+                    semantic.gesture_libraries.insert(*mapping.model_clip->clip_asset);
+            }
     ModelPlayback probe;
     for (const auto& request : semantic.clips) {
         const auto admitted = probe.play(model.effective_playback_catalog(), request);
@@ -896,33 +913,10 @@ build_stage_cast_visuals(const CompiledProject& project, const runtime::RuntimeW
                     &compiled::CharacterPresentationProfile::id);
                 if (profile == character->profiles.end())
                     continue;
-                // Inline Stage identities contain colons, which are intentionally
-                // excluded from ordinary StageNode and actor instance IDs. Use a
-                // separate, reversible encoding for qualified Stage identities.
-                const auto& stage_id = mount.stage.text();
-                std::string encoded;
-                if (stage_id.find(':') != std::string::npos) {
-                    constexpr std::string_view digits = "0123456789abcdef";
-                    encoded.reserve(stage_id.size() * 2);
-                    for (const unsigned char byte : stage_id) {
-                        encoded.push_back(digits[byte >> 4]);
-                        encoded.push_back(digits[byte & 15]);
-                    }
-                }
-                const std::array<std::string_view, 2> components{
-                    encoded.empty() ? std::string_view(stage_id) : std::string_view(encoded),
-                    cast.id.text()};
-                auto identity = StrongId<ScopedActorInstanceTag>::create(
-                    stage_qualified_node_id(encoded.empty() ? "stage-cast" : "stage-cast-qualified",
-                                            components)
-                        .text());
-                if (!identity)
-                    return Result<std::vector<StageCastVisual>, Diagnostics>::failure({invalid(
-                        "presentation.invalid_stage_cast", "Invalid Stage cast identity")});
                 PresentationLoweringDraft cast_draft;
                 append_actor(
                     project, world,
-                    ActorSource{ScopedActorKey{std::move(*identity.value_if())},
+                    ActorSource{stage_cast_actor_key(mount.stage, cast.id),
                                 cast.character,
                                 profile->id,
                                 cast.pose_id.value_or(profile->default_pose_id),

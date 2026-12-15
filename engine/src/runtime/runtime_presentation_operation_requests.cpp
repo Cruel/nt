@@ -77,14 +77,18 @@ Result<CharacterGestureOperation, Diagnostics> make_character_gesture_operation(
     if (profile->model && gesture_profile->model_clip && actor_model && actor_model->character &&
         actor_model->playback_catalog) {
         const auto& mapping = *gesture_profile->model_clip;
-        const auto index = actor_model->resolve_clip(mapping.clip);
-        const auto& catalog = *actor_model->playback_catalog;
-        if (!index || *index >= catalog.clips.size())
+        const auto index = actor_model->resolve_clip(mapping.clip, mapping.clip_asset);
+        const auto* definition =
+            index ? actor_model->clip_definition(*index, mapping.clip_asset) : nullptr;
+        if (!definition)
             return Result<CharacterGestureOperation, Diagnostics>::failure(
                 {diagnostic("presentation.character_gesture_clip_missing",
                             "Model Gesture clip is unresolved")});
-        ModelGesturePlayback model{
-            *index, {}, gesture_profile->fade_in_ms, gesture_profile->fade_out_ms};
+        ModelGesturePlayback model{*index,
+                                   {},
+                                   gesture_profile->fade_in_ms,
+                                   gesture_profile->fade_out_ms,
+                                   mapping.clip_asset};
         if (mapping.layer_mask) {
             const auto mask = actor_model->character->masks.find(*mapping.layer_mask);
             if (mask == actor_model->character->masks.end())
@@ -98,10 +102,11 @@ Result<CharacterGestureOperation, Diagnostics> make_character_gesture_operation(
             actor_model->effective_playback_catalog(),
             {.clip = *index,
              .layer = 4,
-             .layer_settings = ModelLayerSettings{ModelLayerMode::Override, 1, model.mask}});
+             .layer_settings = ModelLayerSettings{ModelLayerMode::Override, 1, model.mask},
+             .clip_asset = mapping.clip_asset});
         if (!admitted)
             return Result<CharacterGestureOperation, Diagnostics>::failure({admitted.error()});
-        const auto duration = std::ceil(catalog.clips[*index].duration * 1000);
+        const auto duration = std::ceil(definition->duration * 1000);
         if (!std::isfinite(duration) || duration <= 0 ||
             duration >= static_cast<double>(std::numeric_limits<std::int64_t>::max()))
             return Result<CharacterGestureOperation, Diagnostics>::failure(

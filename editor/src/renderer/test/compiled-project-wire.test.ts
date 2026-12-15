@@ -853,6 +853,7 @@ nativeIt('normalizes default Model Character semantic-axis policies in sc2', () 
                 kind: 'model-3d',
                 asset: { kind: 'asset', id: 'hero-model' },
                 defaultPoseId: 'idle',
+                ...(explicit ? { ik: [], springWind: [0, 0, 0] } : {}),
                 poses: [
                   {
                     id: 'idle',
@@ -871,6 +872,7 @@ nativeIt('normalizes default Model Character semantic-axis policies in sc2', () 
                   {
                     profileId: 'world',
                     clip: 'Smile',
+                    ...(explicit ? { expressionWeights: {} } : {}),
                     ...(explicit ? { fadeMs: nondefault ? 100 : 0 } : {}),
                   },
                 ],

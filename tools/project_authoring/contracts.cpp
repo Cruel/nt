@@ -1168,9 +1168,11 @@ class Validator {
                 report("visible", "Only set-node-visibility requires a visibility value.");
         } else if (id == "character.blink-target") {
             if (value && value->is_object() &&
-                value->contains("morphWeights") == value->contains("clip"))
+                int(value->contains("morphWeights")) + int(value->contains("clip")) +
+                        int(value->contains("vrm")) !=
+                    1)
                 issue(errors, path, "semantic." + id,
-                      "Blink requires exactly one morph or clip target.");
+                      "Blink requires exactly one morph, clip, or VRM target.");
         } else if (id == "character.blink-range") {
             if (value && value->is_object() && value->contains("minIntervalMs") &&
                 value->contains("maxIntervalMs") &&

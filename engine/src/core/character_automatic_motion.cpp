@@ -130,6 +130,18 @@ double step_character_speech_morph(CharacterSpeechMorphState& state,
     return state.envelope;
 }
 
+double sample_character_vrm_speech(CharacterSpeechMorphState& state, SpeechSyncMode mode,
+                                   SpeechSignalSample signal, bool actor_speaking,
+                                   bool gameplay_paused, bool reset)
+{
+    if (reset || signal.hard_reset)
+        state = {};
+    else if (!gameplay_paused)
+        state.envelope = mode == SpeechSyncMode::Always ? (actor_speaking ? 1.0 : 0.0)
+                                                        : resolve_speech_activity(mode, signal);
+    return state.envelope;
+}
+
 void apply_character_speech_morphs(std::map<std::string, double>& weights,
                                    const std::map<std::string, double>& amplitudes, double envelope)
 {

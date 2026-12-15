@@ -1500,6 +1500,112 @@ TEST_CASE(
     CHECK(loaded.value().snapshot().stages[1].key.slot == before.stages[1].key.slot);
 }
 
+TEST_CASE("Stage cast Character humanoid intents round-trip without playback phase",
+          "[model][character][save-contract]")
+{
+    const auto project = load_fixture("comprehensive.json", [](nlohmann::json& document) {
+        document["resources"]["assets"].push_back(nlohmann::json::parse(R"({
+          "id":"hero-model","kind":"model","path":"assets/.prepared-models/hero-model/model.ntpm",
+          "aliases":[],"modelSpawn":{
+            "sourceRevision":"sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "defaultScene":0,"scenes":[{
+              "name":"Scene","roots":[0],"nodeMaterials":[{"node":0,"slots":[],"mesh":0},{"node":1,"slots":[]},{"node":2,"slots":[]}],
+              "rootKeys":{"Root":0},"textureKeys":{},"unlitMaterials":[],
+              "model":{"asset":{"kind":"asset","id":"hero-model"},"scene":0,"activeNodeCount":3,
+                "ozzClipCount":1,"structureHash":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                "clipKeys":{"Idle":0},"nodeKeys":{"Root":0,"Mid":1,"End":2},
+                "playbackCatalog":{"nodeCount":3,"writableNodes":[0,1,2],"nodeParents":[null,0,1],
+                  "morphChannels":[{"node":0,"target":0}],"morphKeys":{"Smile":[{"node":0,"target":0}]},
+                  "clips":[{"duration":1,"channels":[],"morphChannels":[{"node":0,"target":0}]}]}}}]
+          }
+        })"));
+        auto& hero = document["definitions"]["characters"][0];
+        hero["profiles"].push_back(nlohmann::json::parse(R"({
+          "id":"world","kind":"model-3d","asset":{"kind":"asset","id":"hero-model"},
+          "scene":"Scene","defaultPoseId":"idle","poses":[{"id":"idle","clip":"Idle"}],
+          "gazeBinding":{"head":"End","neck":"Mid","chest":"Root"},
+          "gaze":{"kind":"activeCamera"}
+        })"));
+        document["stages"].push_back(nlohmann::json::parse(R"({
+          "id":"humanoid-world","space":"world-3d","nodes":[
+            {"id":"camera","camera":{"projection":"perspective-3d","fovDeg":50}},
+            {"id":"hero-anchor"}],"cast":[{"id":"hero-cast","node":["hero-anchor"],
+              "character":{"kind":"character","id":"hero"},"profileId":"world","condition":{"kind":"always"}}]
+        })"));
+        document["roomStageMounts"]["start"].push_back(nlohmann::json::parse(R"({
+          "slotId":"humanoid","stage":{"kind":"stage","id":"humanoid-world"}
+        })"));
+    });
+    auto state = make_state(project);
+    FlowExecutor flow(project, state);
+    finish_initial_room_transition(flow);
+    REQUIRE(state.commit_room_entry(project, id<RoomId>("start"), std::nullopt));
+    const auto owner = state.current_room_presentation_owner();
+    REQUIRE(owner);
+    const auto stage_id = id<StageId>("humanoid-world");
+    const auto& cast = project.spatial()->stages.at(stage_id).cast.front();
+    const auto address = stage_cast_model_address(stage_id, cast);
+    const auto slot = id<StageMountSlotId>("humanoid");
+    const StageNodeKey key{{*owner, slot}, address};
+    const auto model =
+        select_stage_cast_model(project, *project.find_character(cast.character), cast);
+    REQUIRE(model);
+    const auto gaze = apply_model_playback_command(
+        *model, nullptr,
+        {.target = {slot, address},
+         .action = compiled::ModelPlaybackAction::SetGaze,
+         .gaze = ModelGazeIntent{ModelWorldPointTarget{{1, 2, 3}}, 200}});
+    REQUIRE(gaze);
+    const auto intents = apply_model_playback_command(
+        *model, &gaze.value(),
+        {.target = {slot, address},
+         .action = compiled::ModelPlaybackAction::SetIk,
+         .ik = std::vector<ModelIkIntent>{
+             {ModelIkChain{ModelIkNodes{0, 1, 2}, ModelWorldPointTarget{{2, 1, 0}}}, 300}}});
+    REQUIRE(intents);
+    REQUIRE(state.set_model_playback(project, key, intents.value()));
+    auto saved = make_save_state(project, state);
+    REQUIRE(saved);
+    REQUIRE(saved.value().model_playback.size() == 1);
+    CHECK(saved.value().model_playback.begin()->second.entries.empty());
+    CHECK(state.model_playback_state().at(key).gaze_smooth_ms() == 200);
+    CHECK(state.model_playback_state().at(key).ik().front().smooth_ms == 300);
+    auto encoded = encode_save_state(project, saved.value());
+    REQUIRE(encoded);
+    auto decoded = decode_save_state(project, encoded.value(), "character-humanoid-save.json");
+    REQUIRE(decoded);
+    auto restored = test_support::restore_session(project, decoded.value());
+    REQUIRE(restored);
+    REQUIRE(restored.value().model_playback_state().size() == 1);
+    const auto& playback = restored.value().model_playback_state().begin()->second;
+    CHECK(playback.save_snapshot() == intents.value().save_snapshot());
+    CHECK_FALSE(playback.gaze_smooth_ms());
+    CHECK_FALSE(playback.ik().front().smooth_ms);
+    CHECK(playback.entries().empty());
+    auto initial = initial_character_model_playback(*model);
+    REQUIRE(initial);
+    CHECK(initial.value().entries().empty()); // cast validator constructs intent-only attachment
+    const auto room = resolve_room(project, restored.value());
+    RuntimeWorld world(project, restored.value());
+    StageOccurrences previous;
+    StageProjectionTransaction transaction{previous};
+    auto publication = PresentationProjector::prepare(project, world, restored.value(), &room,
+                                                      nullptr, &transaction);
+    REQUIRE(publication);
+    REQUIRE(transaction.candidate);
+    const auto& snapshot = transaction.candidate->snapshot();
+    REQUIRE(snapshot.model_playback.size() == 1);
+    const auto* mounted = transaction.candidate->resolve(snapshot.model_playback.begin()->first);
+    REQUIRE(mounted);
+    const auto attachment = std::ranges::find_if(
+        mounted->attachments, [](const auto& item) { return std::holds_alternative<Model>(item); });
+    REQUIRE(attachment != mounted->attachments.end());
+    const auto character = initial_character_model_playback(std::get<Model>(*attachment));
+    REQUIRE(character);
+    REQUIRE(character.value().entries().size() == 1);
+    CHECK(character.value().entries().begin()->second.elapsed == 0);
+}
+
 TEST_CASE("immutable Room loops and Character idles reconstruct after load without save records")
 {
     const auto project = load_fixture("comprehensive.json", [](nlohmann::json& document) {

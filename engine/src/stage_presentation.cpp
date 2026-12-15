@@ -329,7 +329,7 @@ private:
         const double elapsed = m_advance && now && state.sampled_at
                                    ? std::chrono::duration<double>(*now - *state.sampled_at).count()
                                    : 0.;
-        Vec3 wind{};
+        Vec3 wind = input->second->spring_wind.value_or(Vec3{});
         if (const auto sample = m_frame.ambient_samples.eval.controllers.find(occurrence);
             sample != m_frame.ambient_samples.eval.controllers.end() && sample->second.model_wind)
             wind = *sample->second.model_wind;
@@ -409,7 +409,7 @@ evaluate_frame_ambient_samples(RealizedStageFrame& frame,
         auto sampled = std::make_shared<core::ModelPoseInputs>(*input->second);
         if (character.preview_gesture) {
             const auto& gesture = *character.preview_gesture;
-            const auto id = character.playback.find_clip(gesture.clip, 4);
+            const auto id = character.playback.find_clip(gesture.clip, 4, gesture.clip_asset);
             if (!id)
                 return Result::failure(
                     {{"model.character_gesture_invalid", "Missing preview Gesture."}});
@@ -444,6 +444,7 @@ evaluate_frame_ambient_samples(RealizedStageFrame& frame,
         sampled->automatic_nodes.clear();
         sampled->blink_morphs.clear();
         sampled->automatic_morphs.clear();
+        sampled->automatic_expressions.clear();
         if (!sample_realized_character_model_pose(*sampled, character, character.playback,
                                                   !focused))
             return Result::failure(
@@ -753,6 +754,9 @@ StagePresentationBackend::prepare(std::shared_ptr<const core::StageSnapshot> sna
     candidate->workspace_viewport = workspace_viewport;
     candidate->focused_model_sample_clips =
         m_focused_model_live || m_fixed_sample || m_character_audition || m_model_preview_fades;
+    const auto* admitted_metadata = this->snapshot(revision);
+    const bool snap_springs = metadata && metadata->snap_audio_filters &&
+                              (!admitted_metadata || !admitted_metadata->snap_audio_filters);
     const Rect full_viewport{0, 0, viewport.width, viewport.height};
     // A structural transient edit must not reset the admitted pose of retained
     // occurrences while rebuilding the render and picking data.
@@ -819,6 +823,16 @@ StagePresentationBackend::prepare(std::shared_ptr<const core::StageSnapshot> sna
                                 "model.catalog_mismatch",
                                 "VRM expression catalogue does not match the prepared Model.");
                     }
+                    for (const auto& [name, index] : model->humanoid_bone_keys) {
+                        if (!asset.model.vrm)
+                            return failure<std::shared_ptr<RealizedStageFrame>>(
+                                "model.catalog_mismatch", "Missing prepared humanoid rig.");
+                        const auto bone = asset.model.vrm->humanoid.bones.find(name);
+                        if (bone == asset.model.vrm->humanoid.bones.end() ||
+                            bone->second.node != index)
+                            return failure<std::shared_ptr<RealizedStageFrame>>(
+                                "model.catalog_mismatch", "Humanoid bone binding changed.");
+                    }
                     auto pin = std::make_shared<assets::AssetLease<assets::ModelAsset>>(
                         resource.value().geometry);
                     auto inputs = std::make_shared<core::ModelPoseInputs>(core::ModelPoseInputs{
@@ -830,6 +844,7 @@ StagePresentationBackend::prepare(std::shared_ptr<const core::StageSnapshot> sna
                         {},
                         core::default_model_clip_evaluator()});
                     inputs->ik_evaluator = core::default_model_ik_evaluator();
+                    inputs->spring_wind = model->spring_wind;
                     inputs->morph_tracks =
                         std::shared_ptr<const std::vector<std::vector<core::ModelMorphTrack>>>(
                             pin, &asset.morph_tracks);
@@ -850,9 +865,12 @@ StagePresentationBackend::prepare(std::shared_ptr<const core::StageSnapshot> sna
                     };
                     for (const auto& request : model->initial_clips)
                         collect_clip(request);
-                    if (model->character)
+                    if (model->character) {
                         for (const auto& request : model->character->clips)
                             collect_clip(request);
+                        animation_assets.insert(model->character->gesture_libraries.begin(),
+                                                model->character->gesture_libraries.end());
+                    }
                     if (const auto playback = candidate->snapshot->model_playback.find(node.key);
                         playback != candidate->snapshot->model_playback.end()) {
                         for (const auto& [id, entry] : playback->second.entries())
@@ -902,8 +920,10 @@ StagePresentationBackend::prepare(std::shared_ptr<const core::StageSnapshot> sna
                                 model->effective_playback_catalog(),
                                 {.clip = gesture.clip,
                                  .layer = 4,
-                                 .layer_settings = core::ModelLayerSettings{
-                                     core::ModelLayerMode::Override, 1, gesture.mask}});
+                                 .layer_settings =
+                                     core::ModelLayerSettings{core::ModelLayerMode::Override, 1,
+                                                              gesture.mask},
+                                 .clip_asset = gesture.clip_asset});
                             if (!started)
                                 return Result::failure({started.error()});
                             character.playback = character.initial;
@@ -984,7 +1004,7 @@ StagePresentationBackend::prepare(std::shared_ptr<const core::StageSnapshot> sna
                                     if (after == character.semantic.clips.end()) {
                                         if (before != old->second.semantic.clips.end())
                                             if (const auto entry = character.playback.find_clip(
-                                                    before->clip, layer);
+                                                    before->clip, layer, before->clip_asset);
                                                 entry &&
                                                 !character.playback.fade_out(*entry, fade, &source))
                                                 return failure<std::shared_ptr<RealizedStageFrame>>(
@@ -1009,11 +1029,44 @@ StagePresentationBackend::prepare(std::shared_ptr<const core::StageSnapshot> sna
                                 }
                             }
                         }
+                        if (snap_springs) {
+                            character.playback.snap_crossfades();
+                            character.playback.snap_humanoid_disposable();
+                            character.expression_from.reset();
+                            character.expression_fade_elapsed = 0;
+                        }
+                        // A newly selected semantic clip need not reference the
+                        // outgoing VRMA. Its disposable fade still samples that
+                        // exact previously admitted library until completion.
+                        if (previous && !character.playback.crossfades().empty()) {
+                            const auto old_input =
+                                previous->ambient_samples.eval.model_pose_inputs.find(
+                                    node.occurrence);
+                            if (old_input !=
+                                    previous->ambient_samples.eval.model_pose_inputs.end() &&
+                                old_input->second && old_input->second->model.get() == &asset.model)
+                                for (const auto& [_, fade] : character.playback.crossfades())
+                                    for (const auto& outgoing : fade.outgoing)
+                                        if (const auto& id = outgoing.request.clip_asset) {
+                                            const auto library =
+                                                old_input->second->animation_libraries.find(*id);
+                                            if (library !=
+                                                old_input->second->animation_libraries.end())
+                                                inputs->animation_libraries.try_emplace(
+                                                    *id, library->second);
+                                        }
+                        }
                         if (!sample_realized_character_model_pose(
                                 *inputs, character, character.playback, !m_focused_replacement))
                             return failure<std::shared_ptr<RealizedStageFrame>>(
                                 "model.character_pose_invalid",
                                 "Initial Character Model pose is unavailable.");
+                        if (const auto intent = candidate->snapshot->model_playback.find(node.key);
+                            intent != candidate->snapshot->model_playback.end()) {
+                            inputs->gaze = intent->second.gaze();
+                            inputs->gaze_smooth_ms = intent->second.gaze_smooth_ms();
+                            inputs->ik = intent->second.ik();
+                        }
                         candidate->character_model_playbacks.emplace(node.occurrence,
                                                                      std::move(character));
                     } else if (const auto playback =
@@ -1282,9 +1335,6 @@ StagePresentationBackend::prepare(std::shared_ptr<const core::StageSnapshot> sna
             return Result::failure(std::move(sampled).error());
     }
     candidate->ambient_samples.eval.controllers = std::move(retained_controllers);
-    const auto* admitted_metadata = this->snapshot(revision);
-    const bool snap_springs = metadata && metadata->snap_audio_filters &&
-                              (!admitted_metadata || !admitted_metadata->snap_audio_filters);
     if (previous && !m_fixed_sample && !snap_springs)
         for (const auto& [occurrence, state] : previous->model_springs) {
             const auto input = candidate->ambient_samples.eval.model_pose_inputs.find(occurrence);
@@ -2993,6 +3043,12 @@ void StagePresentationBackend::reset_model_springs() noexcept
         frame->model_damping.clear();
         frame->ambient_samples.eval.model_damping.clear();
         frame->ambient_samples.eval.model_pointer_targets.clear();
+        for (auto& [_, character] : frame->character_model_playbacks) {
+            character.playback.snap_crossfades();
+            character.playback.snap_humanoid_disposable();
+            character.expression_from.reset();
+            character.expression_fade_elapsed = 0;
+        }
     }
 }
 

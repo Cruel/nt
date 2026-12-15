@@ -1404,6 +1404,122 @@ TEST_CASE("Model Character automatic morphs and clips remain sparse and visual-o
     CHECK(morphs(true) == morphs(false));
 }
 
+TEST_CASE("Character VRMA and automatic VRM expressions arbitrate once after picking",
+          "[character][vrm][stage-backend]")
+{
+    using namespace std::chrono_literals;
+    const auto hero = id<CharacterId>("hero");
+    const auto library_id = id<AssetId>("face-motion");
+    Model model{id<AssetId>("avatar"), {0, std::nullopt, false, {}}, {}, {}};
+    model.playback_catalog = ModelPlaybackCatalog{{}, {}, {true}};
+    auto& catalog = *model.playback_catalog;
+    catalog.vrm_expression_keys =
+        std::set<std::string>{"happy", "custom", "blink", "aa", "lookRight"};
+    catalog.external_clips[library_id] = {{.duration = 1, .expression_channels = {"custom"}}};
+    auto& semantic = model.character.emplace(
+        CharacterModelPresentation{hero, id<CharacterPresentationProfileId>("world")});
+    semantic.clips.push_back({.clip = 0, .layer = 3, .clip_asset = library_id});
+    semantic.blink = compiled::CharacterModelBlink{
+        {.interval_ms = 100}, 10, 20, 20, compiled::CharacterModelBlink::VrmDefault::Blink};
+    const auto mode = GENERATE(SpeechSyncMode::Auto, SpeechSyncMode::Voice, SpeechSyncMode::Text,
+                               SpeechSyncMode::Always);
+    semantic.speaking = compiled::CharacterModelSpeaking{
+        .sync_mode = mode, .target = compiled::CharacterModelSpeaking::VrmDefault::Aa};
+    semantic.actor_speaking = true;
+    model.expression_weights["happy"] = .25;
+    model.expression_weights["custom"] = .9; // The facial clip must take precedence.
+    model.gaze = ModelGazeIntent{ModelGazeActiveCamera{}};
+    auto prepared = std::make_shared<PreparedModel>();
+    prepared->scenes = {{"avatar", {0}}};
+    prepared->nodes.resize(1);
+    prepared->nodes[0].rest_trs = Transform{};
+    auto& avatar = prepared->vrm.emplace();
+    avatar.humanoid.bones.emplace("head", PreparedHumanoidBone{0, {}, {}});
+    auto& look_at = avatar.look_at.emplace();
+    look_at.type = ModelLookAtType::Expression;
+    look_at.horizontal_outer = {90, 1};
+    auto& expressions = avatar.expressions;
+    expressions["custom"].override_blink = ModelExpressionOverride::Blend;
+    expressions["custom"].morph_binds.push_back({0, 0, 1});
+    expressions["happy"].override_blink = ModelExpressionOverride::Block;
+    expressions["happy"].override_mouth = ModelExpressionOverride::Blend;
+    expressions["happy"].morph_binds.push_back({0, 1, 1});
+    prepared->materials.resize(1);
+    prepared->materials[0].base_color = {1, 1, 1, 1};
+    expressions["happy"].color_binds.push_back({0, ModelExpressionColor::Color, {0, 1, 1, 1}});
+    expressions["happy"].texture_binds.push_back({0, {2, 2}, {.4f, .8f}});
+    expressions["blink"].morph_binds.push_back({0, 2, 1});
+    expressions["aa"].is_binary = true;
+    expressions["aa"].morph_binds.push_back({0, 3, 1});
+    expressions["lookRight"].morph_binds.push_back({0, 4, 1});
+    auto library = std::make_shared<PreparedModel>();
+    library->animation_only = true;
+    library->vrma.emplace().clips.push_back(
+        {.name = "face",
+         .duration = 1,
+         .expressions = {{"custom", ModelMorphInterpolation::Linear, {{0, .4f}, {1, .4f}}}}});
+    ModelPoseInputs inputs{
+        prepared, std::make_shared<std::vector<std::optional<PreparedModelBounds>>>(), {}, {}, {}};
+    inputs.ik_evaluator.aim = [](const ModelAimInput&) {
+        return std::optional{ModelAimResult{std::nullopt, std::nullopt, Quaternion{}}};
+    };
+    inputs.animation_libraries.emplace(library_id, library);
+    inputs.morph_defaults = {{{0, 0}, 0}, {{0, 1}, 0}, {{0, 2}, 0}, {{0, 3}, 0}, {{0, 4}, 0}};
+    auto initial = initial_character_model_playback(model);
+    REQUIRE(initial);
+    REQUIRE(sample_character_model_playback_inputs(inputs, semantic, initial.value()));
+    CHECK(inputs.humanoid.expressions.at("custom") == Catch::Approx(.4));
+    RealizedStageFrame::CharacterModelPlayback state{semantic, initial.value(), initial.value()};
+    const StageNodeKey key{{SessionPresentationOwner{PresentationSessionId::from_number(1)},
+                            id<StageMountSlotId>("main")},
+                           {{}, {id<StageNodeId>("hero")}}};
+    SpeechSignalFrame speech;
+    speech.include_voice(hero, .6);
+    speech.include_text(hero, .9);
+    RuntimeClockUpdate clock;
+    REQUIRE(stage_detail::sample_character_model_automatic(state, model, key, inputs, clock, speech,
+                                                           false));
+    clock.gameplay_time = 120ms;
+    REQUIRE(stage_detail::sample_character_model_automatic(state, model, key, inputs, clock, speech,
+                                                           false));
+    CHECK(inputs.automatic_expressions.at("blink") == Catch::Approx(1));
+    const float expected = mode == SpeechSyncMode::Always ? 1.f
+                           : mode == SpeechSyncMode::Text ? .9f
+                                                          : .6f;
+    CHECK(inputs.automatic_expressions.at("aa") == Catch::Approx(expected));
+    const auto occurrence = StageOccurrenceId::from_number(1);
+    StageEvaluationSamples samples;
+    samples.model_pose_inputs.emplace(occurrence, std::make_shared<const ModelPoseInputs>(inputs));
+    ModelHumanoidChannels gaze;
+    ModelPoseTargetContext targets;
+    targets.active_camera = Vec3{-1, 0, 1};
+    REQUIRE(evaluate_sampled_model_pose(model, occurrence, samples, identity_matrix, {}, false,
+                                        &targets, &gaze));
+    CHECK(gaze.expressions.at("lookRight") == Catch::Approx(.5));
+    std::map<std::uint32_t, ModelMaterialExpressionSample> materials;
+    const auto visual =
+        evaluate_sampled_model_morphs(model, occurrence, samples, true, &gaze, &materials);
+    REQUIRE(visual);
+    CHECK(visual.value().at({0, 0}) == Catch::Approx(.4));
+    CHECK(visual.value().at({0, 1}) == Catch::Approx(.25));
+    CHECK(visual.value().at({0, 2}) == 0);
+    CHECK(visual.value().at({0, 3}) == (expected * .75f >= .5f ? 1 : 0));
+    CHECK(visual.value().at({0, 4}) == Catch::Approx(.5));
+    REQUIRE(materials.size() == 1);
+    REQUIRE(materials.at(0).colors[0]);
+    CHECK((*materials.at(0).colors[0])[0] == Catch::Approx(.75));
+    REQUIRE(materials.at(0).uv_transform);
+    CHECK((*materials.at(0).uv_transform)[0] == Catch::Approx(.1));
+    CHECK((*materials.at(0).uv_transform)[1] == Catch::Approx(.2));
+    CHECK((*materials.at(0).uv_transform)[2] == Catch::Approx(1.25));
+    const auto authoritative = evaluate_sampled_model_morphs(model, occurrence, samples, false);
+    REQUIRE(authoritative);
+    CHECK(authoritative.value() == inputs.morph_defaults);
+    REQUIRE(stage_detail::sample_character_model_automatic(state, model, key, inputs, clock, speech,
+                                                           true));
+    CHECK(inputs.automatic_expressions.empty());
+}
+
 TEST_CASE("Dynamic zero-mesh VRMA failure preserves committed Model pixels picking and leases",
           "[vrm][stage-backend]")
 {
@@ -1525,6 +1641,42 @@ TEST_CASE("Dynamic zero-mesh VRMA failure preserves committed Model pixels picki
     CHECK(lease->pins() == pins);
     CHECK(incompatible->pins() == 0);
     CHECK(resources.shared_model->pins() == geometry_pins);
+
+    // Unlike raw Model playback, a Character's next semantic selection does
+    // not contain the outgoing clip. It must still retain its VRMA during
+    // the transition, even if the resource provider no longer offers it.
+    using namespace std::chrono_literals;
+    REQUIRE(occurrences.bind_model_playback({}));
+    animation.model.vrma->clips.front().duration = 1;
+    animation.model.vrma->clips.front().expressions.front().keys = {{0, 1}, {1, 1}};
+    auto character_library = std::make_shared<TestLeaseControl<assets::ModelAsset>>(animation);
+    resources.animation_libraries.insert_or_assign(motion, character_library);
+    model.character = CharacterModelPresentation{id<CharacterId>("hero"),
+                                                 id<CharacterPresentationProfileId>("world")};
+    model.character->expression_fade_ms = 200;
+    model.character->clips.push_back({.clip = 0, .layer = 3, .clip_asset = motion});
+    const auto recompose_character = [&] {
+        prop.attachments = {model, region};
+        spatial.stages.at(stage).nodes = {camera, prop};
+        REQUIRE(occurrences.recompose(spatial, {mount}));
+    };
+    recompose_character();
+    REQUIRE(publish(5));
+    backend.realize(RuntimeClockUpdate{.gameplay_time = 100ms});
+    CHECK(color() == Color{1, 0, 0, 1});
+    REQUIRE(character_library->pins() > 0);
+    resources.animation_libraries.erase(motion);
+    model.character->clips.clear();
+    recompose_character();
+    REQUIRE(publish(6));
+    CHECK(color() == Color{1, 0, 0, 1});
+    backend.realize(RuntimeClockUpdate{.gameplay_time = 200ms});
+    CHECK(color() == Color{1, .5f, .5f, 1});
+    backend.realize(RuntimeClockUpdate{.gameplay_time = 300ms});
+    CHECK(color() == Color{1, 1, 1, 1});
+    REQUIRE(publish(7));
+    backend.retain_only({});
+    CHECK(character_library->pins() == 0);
 }
 
 TEST_CASE("Retained humanoid damping precedes weighted constraints and never changes picking",

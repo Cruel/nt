@@ -307,6 +307,66 @@ TEST_CASE("Model Character profiles validate prepared selectors and declare Mode
     REQUIRE(valid.value().feature_contract());
     CHECK(valid.value().feature_contract()->required_features().contains("model-3d"));
     CHECK(valid.value().feature_contract()->package_inclusion().resources.contains(asset_id));
+    SECTION("Character cast saves only authoritative humanoid intents")
+    {
+        auto& profile = *input.characters.front().profiles.front().model;
+        profile.gaze_binding = compiled::CharacterModelGazeBinding{"Root", {}, {}};
+        profile.gaze = ModelGazeIntent{ModelGazeActiveCamera{}, 100};
+        const auto unmounted = CompiledProject::create(input);
+        REQUIRE(unmounted);
+        CHECK(unmounted.value().required_features().contains("model-3d-vrm"));
+        CHECK(unmounted.value().required_features().contains("model-3d-ozz"));
+        const auto stage_id = id<StageId>("world");
+        const auto anchor = id<StageNodeId>("anchor");
+        const auto slot = id<StageMountSlotId>("main");
+        const auto room = id<RoomId>("atrium");
+        auto spatial = std::make_shared<SpatialDefinitions>();
+        Stage stage{stage_id, StageSpace::World3D, {{.id = anchor}}, {}};
+        stage.cast.push_back({id<StageCastEntryId>("hero-slot"), {anchor}, character_id, {}});
+        const auto address = stage_cast_model_address(stage_id, stage.cast.front());
+        spatial->stages.emplace(stage_id, stage);
+        spatial->room_mounts.emplace(room, std::vector<RoomStageMount>{{slot, stage_id}});
+        input.spatial = spatial;
+        const auto project = CompiledProject::create(input);
+        REQUIRE(project);
+        REQUIRE(find_stage_cast_model_target(*spatial, stage_id, {{}, {anchor}}));
+        const auto selected =
+            select_stage_cast_model(project.value(), input.characters.front(), stage.cast.front());
+        REQUIRE(selected);
+        REQUIRE(selected->gaze_binding);
+        CHECK(selected->gaze_binding->head == 0);
+        const compiled::ModelPlaybackCommand gaze{
+            .target = {slot, address},
+            .action = compiled::ModelPlaybackAction::SetGaze,
+            .gaze = ModelGazeIntent{ModelWorldPointTarget{{1, 2, 3}}, 200}};
+        const auto intents = apply_model_playback_command(*selected, nullptr, gaze);
+        REQUIRE(intents);
+        CHECK(character_model_intent_only(intents.value()));
+        CHECK(intents.value().entries().empty());
+        auto invalid = gaze;
+        invalid.action = compiled::ModelPlaybackAction::Play;
+        invalid.gaze.reset();
+        invalid.clip = std::uint32_t{0};
+        CHECK_FALSE(apply_model_playback_command(*selected, &intents.value(), invalid));
+        auto state = SessionState::create(project.value());
+        REQUIRE(state);
+        REQUIRE(state.value().commit_room_entry(project.value(), room));
+        const auto owner = state.value().current_room_presentation_owner();
+        REQUIRE(owner);
+        const StageNodeKey key{{*owner, slot}, address};
+        REQUIRE(state.value().set_model_playback(project.value(), key, intents.value()));
+        auto snapshot = make_save_state(project.value(), state.value());
+        REQUIRE(snapshot);
+        REQUIRE(snapshot.value().model_playback.size() == 1);
+        CHECK(snapshot.value().model_playback.begin()->second.entries.empty());
+        const auto restored =
+            ModelPlayback::restore(snapshot.value().model_playback.begin()->second);
+        REQUIRE(restored);
+        CHECK(restored.value().gaze() == intents.value().gaze());
+        CHECK_FALSE(restored.value().gaze_smooth_ms());
+        CHECK(state.value().model_playback_state().at(key).gaze_smooth_ms() == 200);
+        return;
+    }
     SECTION("Unknown morph selectors are rejected")
     {
         input.characters.front().profiles.front().poses.front().model->morph_weights.emplace(

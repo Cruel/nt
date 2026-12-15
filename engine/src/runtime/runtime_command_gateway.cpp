@@ -2063,7 +2063,7 @@ RuntimeCommandGateway::apply_model_playback(core::PresentationOwner owner,
                     gateway_error("model.invalid_target",
                                   "An isolated Scene cannot mutate a continuous Room Stage."));
         }
-    const core::StageNodeKey key{mount, command.target.address};
+    core::StageNodeKey key{mount, command.target.address};
     const auto& snapshot = m_services->controller_stage_snapshot();
     const core::MountedStageNode* target = nullptr;
     for (const auto& stage : snapshot.stages)
@@ -2072,6 +2072,15 @@ RuntimeCommandGateway::apply_model_playback(core::PresentationOwner owner,
             if (node != stage.nodes.end())
                 target = &*node;
             break;
+        }
+    if (core::character_model_intent_command(command.action) &&
+        (!target || std::ranges::none_of(target->attachments, [](const auto& attachment) {
+            return std::holds_alternative<core::Model>(attachment);
+        })))
+        if (const auto* cast =
+                core::find_stage_cast_model_target(*spatial, resolved_mount->stage, key.address)) {
+            key.address = core::stage_cast_model_address(resolved_mount->stage, *cast);
+            target = core::mounted_stage_node(snapshot, key);
         }
     if (!target || target->transient || (snapshot.activity && snapshot.activity->mount == mount))
         return Result::failure(gateway_error("model.invalid_target",

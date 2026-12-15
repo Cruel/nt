@@ -3182,10 +3182,26 @@ core::FlowRunOutcome RuntimeExecutor::run_until_blocked(std::size_t instruction_
                                                                  "Model target is ambiguous."));
                                 model = candidate;
                             }
+                    std::optional<core::Model> cast_model;
+                    auto address = command.target.address;
+                    if (!model && core::character_model_intent_command(command.action)) {
+                        const auto* cast =
+                            core::find_stage_cast_model_target(*spatial, mount->stage, address);
+                        if (cast)
+                            if (const auto* character =
+                                    m_world.resolved_configuration(cast->character)) {
+                                cast_model =
+                                    core::select_stage_cast_model(m_project, *character, *cast);
+                                if (cast_model) {
+                                    model = &*cast_model;
+                                    address = core::stage_cast_model_address(mount->stage, *cast);
+                                }
+                            }
+                    }
                     if (!model)
                         return fault(
                             execution_error("model.invalid_target", "Target has no Model."));
-                    const core::StageNodeKey key{mount->key, command.target.address};
+                    const core::StageNodeKey key{mount->key, address};
                     const auto& previous = m_state.model_playback_state();
                     const auto it = previous.find(key);
                     const auto source = command.fade_ms && !fast_forward && m_model_playback_source

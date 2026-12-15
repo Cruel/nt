@@ -646,6 +646,9 @@ if(BUILD_TESTING)
             if(NOT NOVELTEA_ENABLE_OZZ_ANIMATION)
                 list(APPEND _model_render_boot_options --no-ozz)
             endif()
+            if(NOT NOVELTEA_ENABLE_MODEL_VRM)
+                list(APPEND _model_render_boot_options --no-vrm)
+            endif()
             add_test(NAME native_cli_model_render_boot
                 COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tests/native_cli/model_staging.py"
                     "$<TARGET_FILE:noveltea-native-cli>" "$<TARGET_FILE:noveltea-focused-preparation-certify>"

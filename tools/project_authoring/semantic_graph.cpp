@@ -3098,7 +3098,8 @@ ProjectSession::prepare_focused_working(std::uint64_t expected_revision, std::st
                                        : subject == "room"        ? "rooms"
                                                                   : "";
         if (collection.empty() || id.empty() ||
-            (subject != "composition" && subject != "stage" && !input_owners.empty()))
+            (subject != "composition" && subject != "stage" && subject != "model" &&
+             subject != "character" && !input_owners.empty()))
             return reject("Unsupported focused Project subject or empty ID.");
         const auto proof = semantic_graph_proof(expected_revision);
         if (!proof.generation)

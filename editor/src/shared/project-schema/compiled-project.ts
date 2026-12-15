@@ -1285,7 +1285,11 @@ const model3dCharacterProfileSchema = model3dProfileSchema
   })
   .extend({
     asset: assetReferenceSchema,
-    poses: z.array(model3dPoseSchema.omit({ label: true })),
+    poses: z.array(
+      model3dPoseSchema.omit({ label: true, clipAsset: true }).extend({
+        clipAsset: assetReferenceSchema.optional(),
+      }),
+    ),
     materialOverrides: characterModelMaterialOverridesSchema.optional(),
     automaticAnimations: strict({
       blink: model3dBlinkSchema.nullable(),
@@ -1316,6 +1320,7 @@ const characterExpressionSchema = strict({
       characterProfileLayerOverridesSchema,
       model3dExpressionOverrideSchema.extend({
         materialOverrides: characterModelMaterialOverridesSchema.optional(),
+        clipAsset: assetReferenceSchema.optional(),
       }),
     ]),
   ),
@@ -1337,7 +1342,13 @@ const characterIdleSchema = strict({
   amplitude: finiteNumber.nonnegative(),
   periodMs: z.number().int().positive(),
   clock: z.enum(['gameplay', 'unscaled-presentation']),
-  profiles: characterIdleDataSchema.shape.profiles,
+  profiles: characterIdleDataSchema.shape.profiles
+    .unwrap()
+    .element.extend({
+      clipAsset: assetReferenceSchema.optional(),
+    })
+    .array()
+    .optional(),
 });
 const characterGestureCueSchema = z.discriminatedUnion('kind', [
   strict({
@@ -1367,6 +1378,7 @@ const characterGestureSchema = strict({
       strict({
         profileId: id,
         clip: z.string().min(1),
+        clipAsset: assetReferenceSchema.optional(),
         layerMask: z.string().min(1).optional(),
         fadeInMs: z.number().int().min(0).max(10000).optional(),
         fadeOutMs: z.number().int().min(0).max(10000).optional(),
@@ -3269,6 +3281,7 @@ const modelWireSchema = strict({
   clips: z.array(modelInitialClipWireSchema).max(128).optional(),
   clipKeys: z.record(z.string().min(1), modelIndex.max(127)).optional(),
   nodeKeys: z.record(z.string().min(1), modelIndex.max(1023)).optional(),
+  humanoidBoneKeys: z.record(z.string().min(1), modelIndex.max(1023)).optional(),
   nodeVisibility: z
     .array(strict({ node: modelIndex.max(1023), visible: z.boolean() }))
     .max(512)

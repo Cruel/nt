@@ -78,6 +78,10 @@ Commands:
   render model <asset-id> --output <path.png> [same common options as render stage]
   render character <id> --output <path.png> [--profile <id>] [--pose <id>]
                [--expression <id>] [--appearance <id>] [same common options as render stage]
+  Humanoid overrides (render model, character, stage):
+               [--vrma <asset-id>[:<clip-name>]]
+               [--gaze-target <none|camera|world:x,y,z|node:path|anchor:id>]
+               [--target-node <stage-node-path>] (stage only; required for ambiguous targets)
   render stage <id> --output <path.png> [--camera <node-path>]
                [--backend <auto|hardware|software>] [--time-ms <N>]
                [--width <N>] [--height <N>] [--locale <id>] [--timeout-ms <N>]

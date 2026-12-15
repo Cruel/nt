@@ -1912,7 +1912,7 @@ export const EXPECTED_AUTHORING_GRAPH_FIELD_FINGERPRINTS: Readonly<Record<string
     archetypes: '20458452',
     assets: '244afd1e',
     bootstrapModule: 'd01eb484',
-    characters: 'fd890db5',
+    characters: 'f9d27ba7',
     compositions: '255deeba',
     dialogues: '74a49b01',
     entrypoint: 'a61673d4',

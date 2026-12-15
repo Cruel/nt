@@ -11,6 +11,7 @@ import tempfile
 from zipfile import ZipFile
 
 from focused_render import decode_png
+from procedural_vrm_fixtures import generate
 
 
 cli, focused, repo = map(lambda path: Path(path).resolve(), sys.argv[1:4])
@@ -39,11 +40,120 @@ def verify_triangle(path, both_slots=False, colors=None):
         assert count > 100, (path, rgb, count)
 
 
+def verify_humanoid_render(root, project, base):
+    character_dir = project / "records/characters"
+    character_dir.mkdir(exist_ok=True)
+    # Humanoid CLI overrides must pin external libraries and affect only the
+    # selected private occurrence, including semantic Stage cast.
+    vrm_fixtures = root / "vrm-fixtures"
+    generate(vrm_fixtures)
+    avatar_id = invoke([*base, "asset", "import", vrm_fixtures / "avatar.vrm"])["assets"][0]["assetId"]
+    motion_id = invoke([*base, "asset", "import", vrm_fixtures / "animation.vrma"])["assets"][0]["assetId"]
+    humanoid_record = character_dir / "humanoid-hero.yaml"
+    humanoid_record.write_text(f"""id: humanoid-hero
+label: Humanoid Hero
+data:
+  displayName: Humanoid Hero
+  defaults: {{profileId: world, expressionId: neutral}}
+  profiles:
+    - id: world
+      label: World
+      kind: model-3d
+      asset: {avatar_id}
+      defaultPoseId: rest
+      poses:
+        - {{id: rest, label: Rest}}
+      layerMasks: {{face: [head]}}
+  expressions:
+    - {{id: neutral, label: Neutral, profiles: []}}
+    - id: happy
+      label: Happy
+      profiles:
+        - {{profileId: world, expressionWeights: {{happy: 0.25}}}}
+  inventories: []
+""", encoding="utf-8")
+    humanoid_stage = project / "records/stages/humanoid-world.yaml"
+    humanoid_stage.write_text(f"""id: humanoid-world
+label: Humanoid World
+data:
+  space: world-3d
+  nodes:
+    - id: camera
+      transform: {{position: [0, 1.5, 6]}}
+      camera: {{projection: perspective-3d, fovDeg: 50, near: 0.1, far: 100}}
+    - id: actors
+      children:
+        - id: hero
+        - id: other
+          transform: {{position: [-1.5, 0, 0]}}
+          model: {{asset: {avatar_id}}}
+  cast:
+    - {{id: hero-slot, node: [actors, hero], character: humanoid-hero, condition: {{kind: always}}}}
+""", encoding="utf-8")
+    composition = project / "records/compositions/humanoid-instance.yaml"
+    composition.write_text(f"""id: humanoid-instance
+label: Humanoid instance
+data:
+  nodes:
+    - id: avatar
+      model: {{asset: {avatar_id}}}
+""", encoding="utf-8")
+    nested_stage = project / "records/stages/humanoid-nested.yaml"
+    nested_stage.write_text("""id: humanoid-nested
+label: Humanoid nested
+data:
+  space: world-3d
+  nodes:
+    - id: camera
+      transform: {position: [0, 1.5, 6]}
+      camera: {projection: perspective-3d, fovDeg: 50, near: 0.1, far: 100}
+    - id: left
+      transform: {position: [-1.5, 0, 0]}
+      composition: humanoid-instance
+    - id: right
+      composition: humanoid-instance
+""", encoding="utf-8")
+    records = (humanoid_record, humanoid_stage, composition, nested_stage)
+    authored = tuple(record.read_bytes() for record in records)
+
+    def render_humanoid(subject, identity, name, *args):
+        output = root / f"{name}.png"
+        result = invoke([*base, "render", subject, identity, "--width", "320", "--backend", "software",
+                         "--time-ms", "500", "--output", output, *args])
+        assert result["render"]["subject"] == subject, result
+        return decode_png(output)
+
+    for subject, identity, extra in [("model", avatar_id, []),
+                                     ("character", "humanoid-hero", ["--profile", "world", "--expression", "happy"]),
+                                     ("stage", "humanoid-world", ["--target-node", "actors/hero", "--camera", "camera"])]:
+        args = ["--vrma", f"{motion_id}:Mixed", "--gaze-target", "camera", *extra]
+        first = render_humanoid(subject, identity, f"humanoid-{subject}-a", *args)
+        second = render_humanoid(subject, identity, f"humanoid-{subject}-b", *args)
+        assert first == second, f"Non-deterministic humanoid {subject} render"
+        _, _, pixels = first
+        assert any(pixels[i:i+4] != pixels[:4] for i in range(0, len(pixels), 4)), subject
+    render_humanoid("stage", "humanoid-nested", "humanoid-nested-left", "--target-node", "left::avatar",
+                    "--vrma", motion_id, "--gaze-target", "node:right::avatar")
+    for subject, identity, extra in [("model", avatar_id, ["--vrma", f"{motion_id}:absent"]),
+                                     ("stage", "humanoid-world", ["--gaze-target", "camera"]),
+                                     ("stage", "humanoid-world", ["--camera", "missing"]),
+                                     ("stage", "humanoid-world", ["--target-node", "actors/missing", "--vrma", motion_id])]:
+        rejected = root / "humanoid-rejected.png"
+        result = subprocess.run(list(map(str, [*base, "render", subject, identity, "--output", rejected, *extra])),
+                                capture_output=True, text=True, env=env, timeout=120)
+        assert result.returncode != 0 and not rejected.exists(), result.stdout
+    assert tuple(record.read_bytes() for record in records) == authored
+    print("Humanoid CLI override determinism and source isolation passed.")
+
+
 with tempfile.TemporaryDirectory(prefix="noveltea-model-staging-") as folder:
     root = Path(folder)
     project = root / "project"
     shutil.copytree(repo / "tests/projects/spatial-reference-a", project,
                     ignore=shutil.ignore_patterns(".noveltea"))
+    if "--humanoid-only" in sys.argv:
+        verify_humanoid_render(root, project, [cli, "--json", "--project", project])
+        sys.exit(0)
     image = (repo / "tests/projects/feature-lab/assets/images/ui-pattern.png").read_bytes()
     positions = struct.pack("<9f", 0, 0, 0, 1, 0, 0, 0, 1, 0)
     (root / "mesh.bin").write_bytes(positions)
@@ -567,6 +677,9 @@ data:
         print("Character profile, Appearance and source isolation passed.")
         if animated_enabled:
             print("Character Pose scrub and deterministic replay passed.")
+
+        if animated_enabled and "--no-vrm" not in sys.argv:
+            verify_humanoid_render(root, project, base)
 
         # Preserve compatibility with sparse layered-2D Profile records whose
         # optional kind discriminator is omitted. Voice-driven animation must

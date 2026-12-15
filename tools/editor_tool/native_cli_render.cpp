@@ -112,6 +112,22 @@ Options parse_options(const std::vector<std::string>& args, const std::string& p
             result.stage.character_expression = value;
         else if (flag == "--appearance" && result.stage.subject == "character")
             result.stage.character_appearance = value;
+        else if (flag == "--gaze-target" &&
+                 (result.stage.subject == "model" || result.stage.subject == "character" ||
+                  result.stage.subject == "stage"))
+            result.stage.gaze_target = value;
+        else if (flag == "--vrma" &&
+                 (result.stage.subject == "model" || result.stage.subject == "character" ||
+                  result.stage.subject == "stage")) {
+            const auto separator = value.find(':');
+            const auto asset = value.substr(0, separator);
+            if (!core::AssetId::create(asset) ||
+                (separator != std::string::npos && separator + 1 == value.size()))
+                usage("Expected --vrma <asset-id>[:<clip-name>].");
+            result.stage.vrma = value;
+            result.input_owners.insert("assets/" + asset);
+        } else if (flag == "--target-node" && result.stage.subject == "stage")
+            result.stage.target_node = value;
         else if (flag == "--sample" && result.stage.subject == "text-style")
             result.stage.sample_text = value;
         else if (flag == "--shape" && result.stage.subject == "material") {
@@ -133,6 +149,8 @@ Options parse_options(const std::vector<std::string>& args, const std::string& p
     }
     if (!result.status && (result.output.empty() || result.output.extension() != ".png"))
         usage("render requires --output with a .png extension.");
+    if (result.stage.target_node && !result.stage.gaze_target && !result.stage.vrma)
+        usage("--target-node requires --gaze-target or --vrma.");
     return result;
 }
 
@@ -361,10 +379,9 @@ Json file_stat_fingerprint(const struct stat& info)
 {
     const auto [mtime_sec, mtime_nsec] = stat_mtime(info);
     const auto [ctime_sec, ctime_nsec] = stat_ctime(info);
-    return Json::array({static_cast<std::uint64_t>(info.st_dev),
-                        static_cast<std::uint64_t>(info.st_ino),
-                        static_cast<std::int64_t>(info.st_size), mtime_sec, mtime_nsec, ctime_sec,
-                        ctime_nsec});
+    return Json::array(
+        {static_cast<std::uint64_t>(info.st_dev), static_cast<std::uint64_t>(info.st_ino),
+         static_cast<std::int64_t>(info.st_size), mtime_sec, mtime_nsec, ctime_sec, ctime_nsec});
 }
 
 // Verify .noveltea/ contains no symlinks or special files (matching
@@ -441,8 +458,8 @@ Json capture_reproof_fence(const fs::path& root,
                {"ambientFiles", Json::object()}};
 #if defined(__linux__) || defined(__APPLE__)
     static constexpr const char* required_paths[] = {
-        "project.yaml",    "traits.yaml",          "editor.yaml",
-        "typography.yaml", "i18n/project.yaml",    "i18n/messages.yaml",
+        "project.yaml",          "traits.yaml",        "editor.yaml",
+        "typography.yaml",       "i18n/project.yaml",  "i18n/messages.yaml",
         "i18n/usage-notes.yaml", "i18n/tracking.yaml", "i18n/orphans.yaml"};
     constexpr std::int64_t racy_window_ns = 50'000'000LL;
     const auto captured_at_ns = wall_clock_ns();
@@ -500,8 +517,7 @@ Json capture_reproof_fence(const fs::path& root,
     return fence;
 }
 
-bool verify_fast_reproof_fence(const fs::path& root, const Json& fence,
-                               const Deadline* deadline)
+bool verify_fast_reproof_fence(const fs::path& root, const Json& fence, const Deadline* deadline)
 {
 #if defined(__linux__) || defined(__APPLE__)
     const auto check_deadline = [&] {
@@ -632,8 +648,8 @@ bool try_load_focused_admission_cache(
         if (ec || fs::is_symlink(st) || !fs::is_regular_file(st))
             return false;
         const auto doc = parse_unique_object(read_bounded(path, wire_limit, 70), 70);
-        if (!exact_keys(doc, {"schema", "compilerIdentity", "key", "payloadDigest", "snapshot",
-                              "fence"}) ||
+        if (!exact_keys(
+                doc, {"schema", "compilerIdentity", "key", "payloadDigest", "snapshot", "fence"}) ||
             doc["schema"] != "noveltea.focused-render-admission-cache" ||
             doc["compilerIdentity"] != identity || doc["key"] != key ||
             !doc["payloadDigest"].is_string() || !doc["snapshot"].is_object() ||
@@ -687,10 +703,9 @@ bool try_load_focused_admission_cache(
                 !item["message"].is_string() || !item["severity"].is_string() ||
                 item["severity"] == "error")
                 return false;
-            candidate.diagnostics.push_back({item["path"].get<std::string>(),
-                                             item["code"].get<std::string>(),
-                                             item["message"].get<std::string>(),
-                                             item["severity"].get<std::string>()});
+            candidate.diagnostics.push_back(
+                {item["path"].get<std::string>(), item["code"].get<std::string>(),
+                 item["message"].get<std::string>(), item["severity"].get<std::string>()});
         }
         if (!verify_focused_source_revision_map(candidate.source_revisions, root))
             return false;
@@ -741,11 +756,10 @@ void save_focused_admission_cache(
                   {"owners", snapshot.owners},
                   {"sourceRevisions", snapshot.source_revisions},
                   {"localizedAssets", snapshot.localized_assets},
-                  {"inlineStageOrigin",
-                   snapshot.inline_stage_origin
-                       ? Json{{"room", snapshot.inline_stage_origin->room},
-                              {"local", snapshot.inline_stage_origin->local}}
-                       : Json(nullptr)},
+                  {"inlineStageOrigin", snapshot.inline_stage_origin
+                                            ? Json{{"room", snapshot.inline_stage_origin->room},
+                                                   {"local", snapshot.inline_stage_origin->local}}
+                                            : Json(nullptr)},
                   {"diagnostics", std::move(diagnostics)}};
         const Json payload{{"snapshot", snap}, {"fence", fence}};
         Json doc{{"schema", "noveltea.focused-render-admission-cache"},
@@ -759,8 +773,7 @@ void save_focused_admission_cache(
             return;
         const auto tmp =
             dir / (".focused-admission-" + std::to_string(static_cast<long long>(getpid())) + "-" +
-                   std::to_string(
-                       static_cast<long long>(Clock::now().time_since_epoch().count())) +
+                   std::to_string(static_cast<long long>(Clock::now().time_since_epoch().count())) +
                    ".tmp");
         Fd fd(open(tmp.c_str(), O_CREAT | O_EXCL | O_WRONLY | O_NOFOLLOW | O_CLOEXEC, 0600));
         if (fd.value < 0)
@@ -848,8 +861,12 @@ int prepare_body(const Options& options, const fs::path& root, const fs::path& s
                     {"backend", options.backend},
                     {"timeoutMs", options.timeout_ms},
                     {"sourceRevision", value.source_revision},
-                    {"subject", options.stage.subject == "model" ? "stage" : options.stage.subject},
-                    {"id", options.stage.id},
+                    {"subject", options.stage.subject == "stage" &&
+                                        value.request_wire.at("kind") == "room-preview"
+                                    ? "room"
+                                : options.stage.subject == "model" ? "stage"
+                                                                   : options.stage.subject},
+                    {"id", value.request_wire.at("recordId")},
                     {"locale", value.locale},
                     {"timeMs", options.stage.time_ms},
                     {"width", value.width},
@@ -915,6 +932,12 @@ ProcessResult run_preparation(const Options& options, const fs::path& root, cons
         add("--expression", *options.stage.character_expression);
     if (options.stage.character_appearance)
         add("--appearance", *options.stage.character_appearance);
+    if (options.stage.gaze_target)
+        add("--gaze-target", *options.stage.gaze_target);
+    if (options.stage.vrma)
+        add("--vrma", *options.stage.vrma);
+    if (options.stage.target_node)
+        add("--target-node", *options.stage.target_node);
     if (options.stage.sample_text)
         add("--sample", *options.stage.sample_text);
     if (options.stage.subject == "material")
