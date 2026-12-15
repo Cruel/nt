@@ -33,7 +33,6 @@ import { authoringCollectionKeys } from '../shared/project-schema/authoring-coll
 import { entityIdSchema } from '../shared/project-schema/authoring-common';
 import { nativeTextReconciliationOwner } from '../shared/native-external-source-owners';
 import { editorProjectStateSchema } from '../shared/project-schema/editor-project-state';
-import { compiledProjectWireSchema } from '../shared/project-schema/compiled-project';
 import {
   templateCompatibilityRequirementsSchema,
   templateDownloadRequestSchema,

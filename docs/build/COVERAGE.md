@@ -11,7 +11,7 @@ Test failures and broken report generation still fail CI.
 
 The independent `Coverage` workflow runs on every pull request and every master push, in parallel
 with required `Build`, without being a dependency or a required merge check. A single producer
-instruments first-party targets using GCC/gcov (`-Og -g`) and publishes the exact test build
+instruments first-party targets using GCC/gcov (`-Og -g0`) and publishes the exact test build
 and CLI as run-scoped artifacts. Native CTest, native CLI CTest, Feature Lab, and Editor coverage
 then execute concurrently on independent runners. The native consumers restore the exact producer
 artifact by ID, verifying its checksum, source SHA, workflow run and absolute checkout path.
@@ -70,9 +70,13 @@ exercise and what additional paths they cover beyond CTest.
 Profile updates are atomic because runtime workers execute concurrently; ordinary shared-counter
 increments can corrupt gcov branch counts. Dependency targets (including prebuilt upstream host-tool
 closures) stay uninstrumented. First-party native coverage builds
-use GCC `-Og -g` rather than `-O0`: generated authoring schema
+use GCC `-Og -g0` rather than `-O0`: generated authoring schema
 projection and semantic validation become excessively slow without optimization, while `-Og`
-retains debuggability and gcov counters. As with other compiler-optimized coverage builds,
+retains gcov counters. DWARF debug symbols are disabled explicitly because gcov uses its own
+line mappings; this reduces compiler memory and artifact size at the expense of debugger detail.
+The CI native producer limits CMake build concurrency to two jobs and logs host memory, swap,
+cgroup memory counters and free disk space every 30 seconds during both native builds.
+As with other compiler-optimized coverage builds,
 individual line/branch placement can differ from `-O0`; compare reports only under the same flags.
 Reports admit maintained engine headers/implementation, apps, and native editor tooling; tests, support,
 dependencies, build-generated code and inactive stub implementations do not count. The exact filter

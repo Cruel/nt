@@ -880,7 +880,7 @@ if (spatialFixture) {
     assert.equal(bad.semanticValid, true, 'Invalid ActiveText must reach the downstream compiler');
     edit([{ operation: 'replace', path: '/rooms/hall/label', value: 'Later label' }]);
     // Skip the intervening bad projection, as the main-process coalescer will.
-    const later = project('later', 'same-error');
+    project('later', 'same-error');
     edit([{ operation: 'remove', path: '/stages/layered/data/nodes/2' }]);
     project('repaired');
     const shaderPath = 'shaders/tint.fs.sc';

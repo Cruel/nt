@@ -9,11 +9,14 @@
 #include <jsoncons_ext/jsonschema/jsonschema.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <cmath>
 #include <cstdint>
 #include <limits>
 #include <map>
+#include <memory>
+#include <mutex>
 #include <optional>
 #include <regex>
 #include <set>
@@ -258,11 +261,143 @@ namespace {
 
 Json embedded_document()
 {
+    std::size_t total = 0;
+    for (const auto chunk : contract_chunks)
+        total += chunk.size();
     std::string bytes;
+    bytes.reserve(total);
     for (const auto chunk : contract_chunks)
         bytes.append(chunk);
     return Json::parse(bytes);
 }
+
+constexpr std::size_t invalid_node_index = std::numeric_limits<std::size_t>::max();
+constexpr std::array<std::string_view, 6> union_discriminator_tags{
+    "kind", "mode", "type", "waitKind", "ownerKind", "projection"};
+
+enum class NodeKind : std::uint8_t {
+    Default,
+    Optional,
+    Nullable,
+    Lazy,
+    Pipe,
+    Transform,
+    Union,
+    Object,
+    Array,
+    Tuple,
+    Record,
+    Literal,
+    Other
+};
+
+NodeKind classify_node_kind(std::string_view type) noexcept
+{
+    if (type == "default")
+        return NodeKind::Default;
+    if (type == "optional")
+        return NodeKind::Optional;
+    if (type == "nullable")
+        return NodeKind::Nullable;
+    if (type == "lazy")
+        return NodeKind::Lazy;
+    if (type == "pipe")
+        return NodeKind::Pipe;
+    if (type == "transform")
+        return NodeKind::Transform;
+    if (type == "union")
+        return NodeKind::Union;
+    if (type == "object")
+        return NodeKind::Object;
+    if (type == "array")
+        return NodeKind::Array;
+    if (type == "tuple")
+        return NodeKind::Tuple;
+    if (type == "record")
+        return NodeKind::Record;
+    if (type == "literal")
+        return NodeKind::Literal;
+    return NodeKind::Other;
+}
+
+struct LazySchema {
+    const Json* schema_json = nullptr;
+    mutable std::unique_ptr<std::once_flag> once;
+    mutable std::optional<CompiledSchema> compiled;
+
+    LazySchema() = default;
+    explicit LazySchema(const Json* json)
+        : schema_json(json), once(json ? std::make_unique<std::once_flag>() : nullptr)
+    {
+    }
+
+    const CompiledSchema* get() const
+    {
+        if (!schema_json)
+            return nullptr;
+        std::call_once(*once, [&] {
+            auto options =
+                jsoncons::jsonschema::evaluation_options{}.require_format_validation(true);
+            compiled.emplace(jsoncons::jsonschema::make_json_schema(*schema_json, options));
+        });
+        return &*compiled;
+    }
+};
+
+struct ObjectChild {
+    std::string_view key;
+    std::size_t node_index = invalid_node_index;
+};
+
+struct StepEntry {
+    const Json* operation = nullptr;
+    LazySchema validation;
+};
+
+struct UnionTagInfo {
+    bool is_literal = false;
+    bool allows_absent = false;
+    const Json* values = nullptr;
+};
+
+struct FlattenedUnionBranch {
+    std::size_t branch_index = invalid_node_index;
+    std::array<UnionTagInfo, union_discriminator_tags.size()> tags{};
+    bool has_inline = false;
+    bool has_stage = false;
+};
+
+struct UnionMeta {
+    std::vector<FlattenedUnionBranch> flattened;
+    std::array<bool, union_discriminator_tags.size()> all_flattened_have_tag{};
+};
+
+struct NodeEntry {
+    std::string id;
+    const Json* json = nullptr;
+    const Json* children_json = nullptr;
+    const Json* operations_json = nullptr;
+    NodeKind kind = NodeKind::Other;
+    std::size_t unwrapped_index = invalid_node_index;
+    std::size_t inner_index = invalid_node_index;
+    std::size_t in_index = invalid_node_index;
+    std::size_t out_index = invalid_node_index;
+    std::size_t element_index = invalid_node_index;
+    std::size_t key_index = invalid_node_index;
+    std::size_t value_index = invalid_node_index;
+    std::size_t catchall_index = invalid_node_index;
+    std::size_t rest_index = invalid_node_index;
+    std::string_view ref_key;
+    std::string_view ref_target;
+    bool in_text_content_nodes = false;
+    std::vector<std::size_t> child_indices;
+    std::vector<ObjectChild> object_children;
+    std::vector<std::size_t> tuple_elements;
+    LazySchema validation;
+    std::vector<StepEntry> steps;
+    mutable std::unique_ptr<std::once_flag> union_meta_once;
+    mutable std::unique_ptr<UnionMeta> union_meta_cache;
+};
 
 struct Contracts {
     struct StringHash {
@@ -274,55 +409,225 @@ struct Contracts {
     };
 
     Json document = embedded_document();
-    std::map<std::string, CompiledSchema> validators;
-    // These pointers remain stable: the embedded document is never mutated after construction.
-    std::unordered_map<std::string, const Json*, StringHash, std::equal_to<>> nodes;
-    std::map<std::string, std::vector<Diagnostic>> root_support_diagnostics;
+    // Pointers and string_views into document remain stable: document is never mutated.
+    std::vector<NodeEntry> entries;
+    std::unordered_map<std::string, std::size_t, StringHash, std::equal_to<>> node_index;
+    std::unordered_map<std::string, std::size_t, StringHash, std::equal_to<>> roots;
+    std::unordered_map<std::size_t, std::vector<Diagnostic>> root_support_diagnostics;
 
-    const Json& node(std::string_view id) const
+    std::size_t node_index_of(std::string_view id) const
     {
-        const auto found = nodes.find(id);
-        if (found == nodes.end())
+        const auto found = node_index.find(id);
+        if (found == node_index.end())
             throw std::runtime_error("Unknown native schema node: " + std::string(id));
-        return *found->second;
+        return found->second;
     }
 
-    void check_support(const std::string& id, std::set<std::string>& seen,
-                       std::vector<Diagnostic>& errors) const
+    std::size_t root_index(std::string_view name) const
     {
-        if (!seen.insert(id).second)
+        const auto found = roots.find(name);
+        if (found == roots.end())
+            throw std::runtime_error("Unknown generated contract: " + std::string(name));
+        return found->second;
+    }
+
+    std::size_t unwrapped_index_of(std::size_t idx) const
+    {
+        const auto result = entries[idx].unwrapped_index;
+        if (result == invalid_node_index)
+            throw std::runtime_error("Union branch wrapper depth exceeded.");
+        return result;
+    }
+
+    const UnionMeta& union_meta(std::size_t union_idx) const
+    {
+        const auto& entry = entries[union_idx];
+        std::call_once(*entry.union_meta_once, [&] {
+            auto meta = std::make_unique<UnionMeta>();
+            const auto append = [&](auto&& self, std::size_t idx, unsigned depth) -> void {
+                if (depth > 64 || meta->flattened.size() > 256)
+                    throw std::runtime_error("Nested tagged union exceeds native branch limit.");
+                const auto unwrapped_idx = unwrapped_index_of(idx);
+                const auto& option = entries[unwrapped_idx];
+                if (option.kind == NodeKind::Union) {
+                    for (const auto child_idx : option.child_indices)
+                        self(self, child_idx, depth + 1);
+                } else {
+                    FlattenedUnionBranch fb;
+                    fb.branch_index = idx;
+                    if (option.kind == NodeKind::Object) {
+                        for (std::size_t t = 0; t < union_discriminator_tags.size(); ++t) {
+                            const auto tag = union_discriminator_tags[t];
+                            const auto found = option.children_json->find(tag);
+                            if (found != option.children_json->object_range().end()) {
+                                const auto tag_idx = node_index_of(found->value().as_string_view());
+                                const auto& field = entries[tag_idx];
+                                const auto lit_idx = unwrapped_index_of(tag_idx);
+                                const auto& lit = entries[lit_idx];
+                                if (lit.kind == NodeKind::Literal) {
+                                    fb.tags[t].is_literal = true;
+                                    fb.tags[t].allows_absent = (field.kind == NodeKind::Optional ||
+                                                                field.kind == NodeKind::Default);
+                                    fb.tags[t].values = &lit.json->at("values");
+                                }
+                            }
+                        }
+                        fb.has_inline = option.children_json->contains("inline");
+                        fb.has_stage = option.children_json->contains("stage");
+                    }
+                    meta->flattened.push_back(fb);
+                }
+            };
+            for (const auto child_idx : entry.child_indices)
+                append(append, child_idx, 0);
+            for (std::size_t t = 0; t < union_discriminator_tags.size(); ++t) {
+                bool all_tagged = true;
+                for (const auto& fb : meta->flattened) {
+                    if (!fb.tags[t].is_literal) {
+                        all_tagged = false;
+                        break;
+                    }
+                }
+                meta->all_flattened_have_tag[t] = all_tagged;
+            }
+            entry.union_meta_cache = std::move(meta);
+        });
+        return *entry.union_meta_cache;
+    }
+
+    void check_support_node(std::size_t idx, std::vector<bool>& seen,
+                            std::vector<Diagnostic>& errors) const
+    {
+        if (seen[idx])
             return;
-        const auto& current = node(id);
-        for (const auto& op : current.at("operations").array_range()) {
+        seen[idx] = true;
+        const auto& current = entries[idx];
+        for (const auto& op : current.operations_json->array_range()) {
             const auto name = op.at("id").as<std::string>();
             if (!implemented_operations.contains(name))
                 errors.push_back({"", "contract.unsupported_operation",
                                   "Native operation is registered but not implemented: " + name});
         }
-        for (const auto& child : current.at("children").object_range())
-            check_support(child.value().as<std::string>(), seen, errors);
+        for (const auto child_idx : current.child_indices)
+            check_support_node(child_idx, seen, errors);
     }
 
     Contracts()
     {
         if (document.at("schema") != "noveltea.native-authoring-contracts")
             throw std::runtime_error("Invalid embedded contract identity");
-        auto options = jsoncons::jsonschema::evaluation_options{}.require_format_validation(true);
-        nodes.reserve(document.at("nodes").size());
-        for (const auto& item : document.at("nodes").object_range()) {
-            const auto id = std::string(item.key());
-            const auto& node = item.value();
-            nodes.emplace(id, &node);
-            if (node.contains("validation"))
-                validators.emplace(
-                    id, jsoncons::jsonschema::make_json_schema(node.at("validation"), options));
-            std::size_t index = 0;
-            for (const auto& step : node.at("steps").array_range()) {
-                if (step.contains("validation"))
-                    validators.emplace(
-                        id + ":" + std::to_string(index),
-                        jsoncons::jsonschema::make_json_schema(step.at("validation"), options));
-                ++index;
+        const auto& nodes_obj = document.at("nodes");
+        entries.reserve(nodes_obj.size());
+        node_index.reserve(nodes_obj.size());
+        for (const auto& item : nodes_obj.object_range()) {
+            const std::size_t idx = entries.size();
+            const auto& node_val = item.value();
+            NodeEntry entry;
+            entry.id = std::string(item.key());
+            entry.json = &node_val;
+            entry.children_json = &node_val.at("children");
+            entry.operations_json = &node_val.at("operations");
+            entry.kind = classify_node_kind(node_val.at("type").as_string_view());
+            if (node_val.contains("validation"))
+                entry.validation = LazySchema(&node_val.at("validation"));
+            const auto& steps_arr = node_val.at("steps");
+            entry.steps.reserve(steps_arr.size());
+            for (const auto& step : steps_arr.array_range()) {
+                StepEntry se;
+                if (step.contains("operation"))
+                    se.operation = &step.at("operation");
+                else if (step.contains("validation"))
+                    se.validation = LazySchema(&step.at("validation"));
+                entry.steps.push_back(std::move(se));
+            }
+            if (entry.kind == NodeKind::Union)
+                entry.union_meta_once = std::make_unique<std::once_flag>();
+            node_index.emplace(entry.id, idx);
+            entries.push_back(std::move(entry));
+        }
+        for (auto& entry : entries) {
+            const auto& children = *entry.children_json;
+            entry.child_indices.reserve(children.size());
+            if (entry.kind == NodeKind::Object)
+                entry.object_children.reserve(children.size());
+            for (const auto& child : children.object_range()) {
+                const auto child_idx = node_index_of(child.value().as_string_view());
+                entry.child_indices.push_back(child_idx);
+                const auto& key = child.key();
+                if (entry.kind == NodeKind::Lazy || entry.kind == NodeKind::Optional ||
+                    entry.kind == NodeKind::Nullable || entry.kind == NodeKind::Default) {
+                    if (key == "inner")
+                        entry.inner_index = child_idx;
+                } else if (entry.kind == NodeKind::Pipe) {
+                    if (key == "in")
+                        entry.in_index = child_idx;
+                    else if (key == "out")
+                        entry.out_index = child_idx;
+                } else if (entry.kind == NodeKind::Object) {
+                    if (key == "$catchall")
+                        entry.catchall_index = child_idx;
+                    else
+                        entry.object_children.push_back({key, child_idx});
+                } else if (entry.kind == NodeKind::Array) {
+                    if (key == "element")
+                        entry.element_index = child_idx;
+                } else if (entry.kind == NodeKind::Record) {
+                    if (key == "key")
+                        entry.key_index = child_idx;
+                    else if (key == "value")
+                        entry.value_index = child_idx;
+                } else if (entry.kind == NodeKind::Tuple) {
+                    if (key == "rest")
+                        entry.rest_index = child_idx;
+                }
+            }
+            if (entry.kind == NodeKind::Tuple) {
+                const std::size_t fixed =
+                    children.size() - (entry.rest_index != invalid_node_index ? 1 : 0);
+                entry.tuple_elements.resize(fixed, invalid_node_index);
+                for (std::size_t i = 0; i < fixed; ++i) {
+                    const auto key = std::to_string(i);
+                    const auto found = children.find(key);
+                    if (found != children.object_range().end())
+                        entry.tuple_elements[i] = node_index_of(found->value().as_string_view());
+                }
+            }
+        }
+        for (std::size_t i = 0; i < entries.size(); ++i) {
+            std::size_t cur = i;
+            std::size_t resolved = invalid_node_index;
+            for (unsigned int depth = 0; depth < 64; ++depth) {
+                const auto& e = entries[cur];
+                if (e.kind == NodeKind::Lazy || e.kind == NodeKind::Optional ||
+                    e.kind == NodeKind::Nullable || e.kind == NodeKind::Default) {
+                    if (e.inner_index == invalid_node_index)
+                        break;
+                    cur = e.inner_index;
+                } else if (e.kind == NodeKind::Pipe) {
+                    if (e.in_index == invalid_node_index)
+                        break;
+                    cur = e.in_index;
+                } else {
+                    resolved = cur;
+                    break;
+                }
+            }
+            entries[i].unwrapped_index = resolved;
+        }
+        if (document.contains("singleTargetReferences")) {
+            for (const auto& item : document.at("singleTargetReferences").object_range()) {
+                const auto found = node_index.find(item.key());
+                if (found != node_index.end()) {
+                    entries[found->second].ref_key = item.value().at("key").as_string_view();
+                    entries[found->second].ref_target = item.value().at("target").as_string_view();
+                }
+            }
+        }
+        if (document.contains("textContentNodes")) {
+            for (const auto& item : document.at("textContentNodes").object_range()) {
+                const auto found = node_index.find(item.key());
+                if (found != node_index.end())
+                    entries[found->second].in_text_content_nodes = true;
             }
         }
         for (const auto& id : implemented_operations) {
@@ -331,13 +636,16 @@ struct Contracts {
                 throw std::runtime_error("Native implementation has no generated registration: " +
                                          id);
         }
-        for (const auto& root : document.at("roots").object_range()) {
-            const auto id = root.value().as<std::string>();
-            if (root_support_diagnostics.contains(id))
+        const auto& roots_obj = document.at("roots");
+        roots.reserve(roots_obj.size());
+        for (const auto& root : roots_obj.object_range()) {
+            const auto idx = node_index_of(root.value().as_string_view());
+            roots.emplace(std::string(root.key()), idx);
+            if (root_support_diagnostics.contains(idx))
                 continue;
-            std::set<std::string> seen;
-            auto& errors = root_support_diagnostics[id];
-            check_support(id, seen, errors);
+            std::vector<bool> seen(entries.size(), false);
+            auto& errors = root_support_diagnostics[idx];
+            check_support_node(idx, seen, errors);
         }
     }
 };
@@ -353,117 +661,98 @@ const Contracts& shared_contracts()
 // use z.union (rather than z.discriminatedUnion), and transfer/consume have an
 // additional `mode` literal. Selecting by both tags is necessary to report an
 // error at the offending nested field instead of at an unrelated alternative.
-const Json& unwrapped_node(const Contracts& contracts, std::string id)
-{
-    for (unsigned int depth = 0; depth < 64; ++depth) {
-        const auto& current = contracts.node(id);
-        const auto type = current.at("type").as<std::string>();
-        if (type == "lazy" || type == "optional" || type == "nullable" || type == "default")
-            id = current.at("children").at("inner").as<std::string>();
-        else if (type == "pipe")
-            id = current.at("children").at("in").as<std::string>();
-        else
-            return current;
-    }
-    throw std::runtime_error("Union branch wrapper depth exceeded.");
-}
-
 struct UnionBranches {
-    std::vector<std::string> ids;
+    std::vector<std::size_t> indices;
     std::string invalid_tag;
 };
 
-UnionBranches tagged_union_branches(const Contracts& contracts, const Json& union_node,
-                                    const Json& value)
+UnionBranches tagged_union_branches(const Contracts& contracts, std::size_t union_idx,
+                                    const Json* value)
 {
-    UnionBranches result;
-    for (const auto& item : union_node.at("children").object_range())
-        result.ids.push_back(item.value().as<std::string>());
-    if (!value.is_object())
-        return result;
-    const auto original = result.ids;
-    result.ids.clear();
-    const auto append = [&](auto&& self, const std::string& id, unsigned depth) -> void {
-        if (depth > 64 || result.ids.size() > 256)
-            throw std::runtime_error("Nested tagged union exceeds native branch limit.");
-        const auto& option = unwrapped_node(contracts, id);
-        if (option.at("type") == "union") {
-            for (const auto& child : option.at("children").object_range())
-                self(self, child.value().as<std::string>(), depth + 1);
-        } else {
-            result.ids.push_back(id);
-        }
-    };
-    for (const auto& id : original)
-        append(append, id, 0);
+    const auto& entry = contracts.entries[union_idx];
+    if (!value || !value->is_object())
+        return {entry.child_indices, {}};
+    const auto& meta = contracts.union_meta(union_idx);
+    std::vector<std::size_t> active;
+    active.reserve(meta.flattened.size());
+    for (std::size_t i = 0; i < meta.flattened.size(); ++i)
+        active.push_back(i);
     bool discriminated = false;
-    for (const auto* tag : {"kind", "mode", "type", "waitKind", "ownerKind", "projection"}) {
+    for (std::size_t t = 0; t < union_discriminator_tags.size(); ++t) {
         // Discriminators vary by authored union: Flow nodes use `type`, while
         // Gameplay Commands and Locations generally use `kind`. A tag only
         // selects a branch when every remaining alternative declares it.
-        if (result.ids.empty())
-            return result;
-        bool all_tagged = true;
-        for (const auto& id : result.ids) {
-            const auto& branch = unwrapped_node(contracts, id);
-            if (branch.at("type") != "object" || !branch.at("children").contains(tag) ||
-                unwrapped_node(contracts, branch.at("children").at(tag).as<std::string>())
-                        .at("type") != "literal") {
-                all_tagged = false;
-                break;
+        if (active.empty())
+            return {{}, {}};
+        if (!discriminated) {
+            if (!meta.all_flattened_have_tag[t])
+                continue;
+        } else {
+            bool all_tagged = true;
+            for (const auto idx : active) {
+                if (!meta.flattened[idx].tags[t].is_literal) {
+                    all_tagged = false;
+                    break;
+                }
             }
+            if (!all_tagged)
+                continue;
         }
-        if (!all_tagged)
-            continue;
         discriminated = true;
-        std::vector<std::string> matched;
-        for (const auto& id : result.ids) {
-            const auto& branch = unwrapped_node(contracts, id);
-            const auto tag_id = branch.at("children").at(tag).as<std::string>();
-            const auto& field = contracts.node(tag_id);
-            const auto& literal = unwrapped_node(contracts, tag_id);
+        const auto tag = union_discriminator_tags[t];
+        const auto found = value->find(tag);
+        const bool has_tag = (found != value->object_range().end());
+        std::vector<std::size_t> matched;
+        for (const auto idx : active) {
+            const auto& ti = meta.flattened[idx].tags[t];
             // A sparse tagged union can deliberately omit its default
             // discriminator (e.g. layered-2d Profile or interval blink).
             // Only branches whose tag schema admits absence are candidates;
             // an explicit unknown tag must still fail closed.
-            if (!value.contains(tag) &&
-                (field.at("type") == "optional" || field.at("type") == "default")) {
-                matched.push_back(id);
+            if (!has_tag && ti.allows_absent) {
+                matched.push_back(idx);
                 continue;
             }
-            for (const auto& option : literal.at("values").array_range())
-                if (value.contains(tag) && option == value.at(tag)) {
-                    matched.push_back(id);
-                    break;
+            if (has_tag) {
+                const auto& field_val = found->value();
+                for (const auto& option : ti.values->array_range()) {
+                    if (option == field_val) {
+                        matched.push_back(idx);
+                        break;
+                    }
                 }
+            }
         }
-        if (matched.empty()) {
-            result.ids.clear();
-            result.invalid_tag = tag;
-            return result;
-        }
-        result.ids = std::move(matched);
+        if (matched.empty())
+            return {{}, std::string(tag)};
+        active = std::move(matched);
     }
     // Do not drop a nested union's wrapper (and its possible transforms) for
     // a non-discriminated union. Flatten only to select actual tagged variants.
     // Room mounts use mutually exclusive structural discriminants instead
     // of a literal kind. Select the declared owner branch even when its
     // nested camera or node has an invalid field.
-    if (!discriminated && result.ids.size() == 2 &&
-        value.contains("inline") != value.contains("stage")) {
-        const char* key = value.contains("inline") ? "inline" : "stage";
-        std::vector<std::string> matching;
-        for (const auto& id : result.ids) {
-            const auto& branch = unwrapped_node(contracts, id);
-            if (branch.at("type") == "object" && branch.at("children").contains(key))
-                matching.push_back(id);
+    if (!discriminated && active.size() == 2) {
+        const bool has_inline = value->contains("inline");
+        const bool has_stage = value->contains("stage");
+        if (has_inline != has_stage) {
+            std::vector<std::size_t> matching;
+            for (const auto idx : active) {
+                const auto& fb = meta.flattened[idx];
+                if (has_inline ? fb.has_inline : fb.has_stage)
+                    matching.push_back(fb.branch_index);
+            }
+            if (matching.size() == 1)
+                return {std::move(matching), {}};
         }
-        if (matching.size() == 1)
-            return {std::move(matching), {}};
     }
     if (!discriminated)
-        result.ids = original;
-    return result;
+        return {entry.child_indices, {}};
+    std::vector<std::size_t> selected;
+    selected.reserve(active.size());
+    for (const auto idx : active)
+        selected.push_back(meta.flattened[idx].branch_index);
+    return {std::move(selected), {}};
 }
 
 bool layout_scalar_matches(std::string_view type, const Json& value)
@@ -549,21 +838,19 @@ class Validator {
     const Contracts& contracts_;
     std::size_t visits_ = 0;
 
-    const Json& node(const std::string& id) const { return contracts_.node(id); }
-
     void issue(std::vector<Diagnostic>& errors, const std::string& path, std::string code,
                std::string message) const
     {
         errors.push_back({path, std::move(code), std::move(message)});
     }
 
-    void structural(const std::string& key, const Json& value, const std::string& path,
+    void structural(const LazySchema& schema, const Json& value, const std::string& path,
                     std::vector<Diagnostic>& errors) const
     {
-        auto found = contracts_.validators.find(key);
-        if (found == contracts_.validators.end())
+        const auto* compiled = schema.get();
+        if (!compiled)
             return;
-        found->second.validate(value, [&](const jsoncons::jsonschema::validation_message& message) {
+        compiled->validate(value, [&](const jsoncons::jsonschema::validation_message& message) {
             issue(errors, path + message.instance_location().string(),
                   "schema." + message.keyword(), message.message());
             return jsoncons::jsonschema::walk_result::advance;
@@ -1160,58 +1447,53 @@ class Validator {
 public:
     explicit Validator(const Contracts& contracts) : contracts_(contracts) {}
 
-    void parse(const std::string& id, Value& value, const std::string& path,
+    void parse(std::size_t idx, Value& value, const std::string& path,
                std::vector<Diagnostic>& errors, std::size_t depth = 0)
     {
         if (++visits_ > 200000 || depth > 256) {
             issue(errors, path, "contract.limit", "Native certification traversal limit exceeded.");
             return;
         }
-        const auto& current = node(id);
-        const auto type = current.at("type").as<std::string>();
-        const auto& children = current.at("children");
-        auto descend = [&](const std::string& key, Value& nested, const std::string& nested_path) {
-            parse(children.at(key).as<std::string>(), nested, nested_path, errors, depth + 1);
-        };
+        const auto& entry = contracts_.entries[idx];
+        const auto kind = entry.kind;
         const auto before = errors.size();
-        if (type == "default" && !value) {
-            value = current.at("operations").at(0).at("value");
-        } else if (type == "optional" && !value) {
+        if (kind == NodeKind::Default && !value) {
+            value = entry.operations_json->at(0).at("value");
+        } else if (kind == NodeKind::Optional && !value) {
             // Inner defaults/overwrites may materialize an omitted optional value.
             Value candidate;
             std::vector<Diagnostic> inner_errors;
-            parse(children.at("inner").as<std::string>(), candidate, path, inner_errors, depth + 1);
+            parse(entry.inner_index, candidate, path, inner_errors, depth + 1);
             if (inner_errors.empty())
                 value = std::move(candidate);
             for (const auto& error : inner_errors)
                 if (error.code.starts_with("contract."))
                     errors.push_back(error);
-        } else if (type == "nullable" && value && value->is_null()) {
-        } else if (type == "lazy" || type == "default" || type == "optional" ||
-                   type == "nullable") {
-            descend("inner", value, path);
-        } else if (type == "pipe") {
-            descend("in", value, path);
+        } else if (kind == NodeKind::Nullable && value && value->is_null()) {
+        } else if (kind == NodeKind::Lazy || kind == NodeKind::Default ||
+                   kind == NodeKind::Optional || kind == NodeKind::Nullable) {
+            parse(entry.inner_index, value, path, errors, depth + 1);
+        } else if (kind == NodeKind::Pipe) {
+            parse(entry.in_index, value, path, errors, depth + 1);
             if (errors.size() == before)
-                descend("out", value, path);
-        } else if (type == "transform") {
-            for (const auto& op : current.at("operations").array_range())
+                parse(entry.out_index, value, path, errors, depth + 1);
+        } else if (kind == NodeKind::Transform) {
+            for (const auto& op : entry.operations_json->array_range())
                 operation(op, value, path, errors);
-        } else if (type == "union") {
-            const auto branches =
-                tagged_union_branches(contracts_, current, value ? *value : Json::null());
+        } else if (kind == NodeKind::Union) {
+            const auto branches = tagged_union_branches(contracts_, idx, value ? &*value : nullptr);
             if (!branches.invalid_tag.empty()) {
                 issue(errors, path + "/" + pointer_token(branches.invalid_tag),
                       "schema.discriminator", "Unknown or missing union discriminator.");
-            } else if (value && branches.ids.size() == 1) {
-                parse(branches.ids.front(), value, path, errors, depth + 1);
+            } else if (value && branches.indices.size() == 1) {
+                parse(branches.indices.front(), value, path, errors, depth + 1);
             } else {
                 std::vector<Diagnostic> best;
                 bool accepted = false;
-                for (const auto& branch_id : branches.ids) {
+                for (const auto branch_idx : branches.indices) {
                     auto candidate = value;
                     std::vector<Diagnostic> branch_errors;
-                    parse(branch_id, candidate, path, branch_errors, depth + 1);
+                    parse(branch_idx, candidate, path, branch_errors, depth + 1);
                     if (branch_errors.empty()) {
                         value = std::move(candidate);
                         accepted = true;
@@ -1229,108 +1511,150 @@ public:
             // Record key and value nodes are validated below, with their own
             // source pointers. jsoncons reports patternProperties failures
             // against the parent mapping instead of the offending key.
-            if (type != "record")
-                structural(id, *value, path, errors);
+            if (kind != NodeKind::Record)
+                structural(entry.validation, *value, path, errors);
             // A strict object's unknown-key issue must not hide a missing or
             // invalid *known* field. Zod reports both in one parse, and the
             // actionable nested field is important for Gameplay Commands.
-            if (errors.size() != before && type != "object")
+            if (errors.size() != before && kind != NodeKind::Object)
                 return;
             // A wrong-type object has no children to traverse. `contains()` on
             // a scalar throws in jsoncons and obscures the offending pointer.
-            if (type == "object" && !value->is_object())
+            if (kind == NodeKind::Object && !value->is_object())
                 return;
-            if (type == "object") {
-                for (const auto& child : children.object_range()) {
-                    const std::string key(child.key());
-                    if (key == "$catchall")
-                        continue;
+            if (kind == NodeKind::Object) {
+                for (const auto& child : entry.object_children) {
                     Value nested;
-                    if (value->contains(key))
-                        nested = value->at(key);
-                    descend(key, nested, path + "/" + pointer_token(key));
-                    if (nested)
-                        value->insert_or_assign(key, std::move(*nested));
+                    auto found = value->find(child.key);
+                    const bool existed = (found != value->object_range().end());
+                    if (existed)
+                        nested = std::move(found->value());
+                    parse(child.node_index, nested, path + "/" + pointer_token(child.key), errors,
+                          depth + 1);
+                    if (nested) {
+                        if (existed)
+                            found->value() = std::move(*nested);
+                        else
+                            value->insert_or_assign(child.key, std::move(*nested));
+                    }
                 }
-                std::vector<std::string> unknown;
-                for (const auto& entry : value->object_range())
-                    if (!children.contains(entry.key()))
-                        unknown.emplace_back(entry.key());
-                for (const auto& key : unknown) {
-                    if (children.contains("$catchall")) {
-                        Value nested = value->at(key);
-                        descend("$catchall", nested, path + "/" + pointer_token(key));
+                const auto& children = *entry.children_json;
+                if (entry.catchall_index != invalid_node_index) {
+                    for (auto& item : value->object_range()) {
+                        if (children.contains(item.key()))
+                            continue;
+                        Value nested = std::move(item.value());
+                        parse(entry.catchall_index, nested, path + "/" + pointer_token(item.key()),
+                              errors, depth + 1);
                         if (nested)
-                            value->insert_or_assign(key, std::move(*nested));
-                    } else
+                            item.value() = std::move(*nested);
+                    }
+                } else {
+                    std::vector<std::string> unknown;
+                    for (const auto& item : value->object_range())
+                        if (!children.contains(item.key()))
+                            unknown.emplace_back(item.key());
+                    for (const auto& key : unknown)
                         value->erase(key);
                 }
-            } else if (type == "array" || type == "tuple") {
+            } else if (kind == NodeKind::Array) {
                 if (!value->is_array()) {
                     issue(errors, path, "schema.type", "Expected array.");
                     return;
                 }
-                std::size_t fixed = children.size() - (children.contains("rest") ? 1 : 0);
-                if (type == "tuple" && !children.contains("rest") && value->size() > fixed)
+                if (entry.element_index != invalid_node_index) {
+                    const auto count = value->size();
+                    for (std::size_t index = 0; index < count; ++index) {
+                        Value nested = std::move(value->at(index));
+                        parse(entry.element_index, nested, path + "/" + std::to_string(index),
+                              errors, depth + 1);
+                        if (nested)
+                            value->at(index) = std::move(*nested);
+                    }
+                }
+            } else if (kind == NodeKind::Tuple) {
+                if (!value->is_array()) {
+                    issue(errors, path, "schema.type", "Expected array.");
+                    return;
+                }
+                const std::size_t fixed = entry.tuple_elements.size();
+                if (entry.rest_index == invalid_node_index && value->size() > fixed)
                     issue(errors, path, "schema.maxItems", "Too many tuple elements.");
-                const auto count = type == "tuple" ? std::max(fixed, value->size()) : value->size();
+                const auto count = std::max(fixed, value->size());
                 for (std::size_t index = 0; index < count; ++index) {
-                    const auto key = type == "array" ? "element"
-                                     : index < fixed ? std::to_string(index)
-                                                     : "rest";
-                    if (!children.contains(key))
+                    const std::size_t child_idx =
+                        index < fixed ? entry.tuple_elements[index] : entry.rest_index;
+                    if (child_idx == invalid_node_index)
                         continue;
                     Value nested;
-                    if (index < value->size())
-                        nested = value->at(index);
-                    descend(key, nested, path + "/" + std::to_string(index));
-                    if (nested && index < value->size())
+                    const bool in_bounds = index < value->size();
+                    if (in_bounds)
+                        nested = std::move(value->at(index));
+                    parse(child_idx, nested, path + "/" + std::to_string(index), errors, depth + 1);
+                    if (nested && in_bounds)
                         value->at(index) = std::move(*nested);
                     else if (nested)
                         value->push_back(std::move(*nested));
                 }
-            } else if (type == "record") {
+            } else if (kind == NodeKind::Record) {
                 if (!value->is_object()) {
                     issue(errors, path, "schema.type", "Expected object.");
                     return;
                 }
-                Json normalized = Json::object();
-                std::vector<std::string> keys;
-                keys.reserve(value->size());
-                for (const auto& entry : value->object_range())
-                    keys.emplace_back(entry.key());
-                std::stable_sort(keys.begin(), keys.end(), [](const auto& a, const auto& b) {
-                    const auto left = javascript_array_index(a);
-                    const auto right = javascript_array_index(b);
-                    return left ? (!right || *left < *right) : false;
-                });
-                for (const auto& key : keys) {
-                    Value parsed_key = key;
-                    descend("key", parsed_key, path + "/" + pointer_token(key));
-                    Value nested = value->at(key);
-                    descend("value", nested, path + "/" + pointer_token(key));
+                struct RecordItem {
+                    std::string key;
+                    std::string normalized_key;
+                    Json* value;
+                    bool has_value = false;
+                };
+                std::vector<RecordItem> items;
+                items.reserve(value->size());
+                for (auto& member : value->object_range())
+                    items.push_back({std::string(member.key()), {}, &member.value(), false});
+                if (items.size() > 1) {
+                    std::stable_sort(items.begin(), items.end(), [](const auto& a, const auto& b) {
+                        const auto left = javascript_array_index(a.key);
+                        const auto right = javascript_array_index(b.key);
+                        return left ? (!right || *left < *right) : false;
+                    });
+                }
+                for (auto& item : items) {
+                    const auto item_path = path + "/" + pointer_token(item.key);
+                    Value parsed_key = item.key;
+                    parse(entry.key_index, parsed_key, item_path, errors, depth + 1);
+                    Value nested = std::move(*item.value);
+                    parse(entry.value_index, nested, item_path, errors, depth + 1);
+                    if (nested) {
+                        *item.value = std::move(*nested);
+                        item.has_value = true;
+                    }
                     if (!parsed_key || !parsed_key->is_string()) {
-                        issue(errors, path + "/" + pointer_token(key), "schema.key",
+                        issue(errors, item_path, "schema.key",
                               "Record key must normalize to a string.");
-                    } else if (nested) {
-                        // Like Zod, the last input key to normalize to a name wins.
-                        normalized.insert_or_assign(parsed_key->as<std::string>(),
-                                                    std::move(*nested));
+                    } else if (item.has_value) {
+                        item.normalized_key = parsed_key->as<std::string>();
                     }
                 }
-                if (errors.size() == before)
+                if (errors.size() == before) {
+                    Json normalized = Json::object();
+                    for (auto& item : items) {
+                        if (item.has_value) {
+                            // Like Zod, the last input key to normalize to a name wins.
+                            normalized.insert_or_assign(item.normalized_key,
+                                                        std::move(*item.value));
+                        }
+                    }
                     value = std::move(normalized);
+                }
             }
         }
         if (errors.size() != before)
             return;
-        std::size_t index = 0;
-        for (const auto& step : current.at("steps").array_range()) {
-            if (step.contains("operation"))
-                operation(step.at("operation"), value, path, errors);
+        for (const auto& step : entry.steps) {
+            if (step.operation)
+                operation(*step.operation, value, path, errors);
             else if (value)
-                structural(id + ":" + std::to_string(index), *value, path, errors);
-            ++index;
+                structural(step.validation, *value, path, errors);
         }
     }
 };
@@ -1431,11 +1755,11 @@ void compact_text(Json& value)
 class SparseSourceProjection {
     const Contracts& contracts_;
     const Json& defaults_;
-    const std::string root_id_;
+    const std::size_t root_idx_;
     const std::string family_kind_;
-    const std::string condition_id_;
-    const std::string text_id_;
-    const std::string stage_text_id_;
+    const std::size_t condition_idx_;
+    const std::size_t text_idx_;
+    const std::size_t stage_text_idx_;
     const bool accept_normalized_;
 
     static const Json& source_defaults(const Contracts& contracts, std::string_view family)
@@ -1444,8 +1768,6 @@ class SparseSourceProjection {
         const auto& defaults = contracts.document.at("sourceDefaults");
         return defaults.contains(family) ? defaults.at(family) : empty;
     }
-
-    const Json& node(std::string_view id) const { return contracts_.node(id); }
 
     Value fallback(const std::vector<std::string>& path) const
     {
@@ -1456,15 +1778,21 @@ class SparseSourceProjection {
                     key += '.';
                 key += path[i];
             }
-            if (!defaults_.contains(key))
+            const auto found_default = defaults_.find(key);
+            if (found_default == defaults_.object_range().end())
                 continue;
-            const Json* current = &defaults_.at(key);
+            const Json* current = &found_default->value();
             for (std::size_t i = prefix; i < path.size(); ++i) {
-                if (!current->is_object() || !current->contains(path[i])) {
+                if (!current->is_object()) {
                     current = nullptr;
                     break;
                 }
-                current = &current->at(path[i]);
+                const auto nested = current->find(path[i]);
+                if (nested == current->object_range().end()) {
+                    current = nullptr;
+                    break;
+                }
+                current = &nested->value();
             }
             if (current)
                 return *current;
@@ -1472,35 +1800,25 @@ class SparseSourceProjection {
         return std::nullopt;
     }
 
-    std::optional<std::pair<std::string, std::string>> reference_target(std::string_view id) const
-    {
-        const auto& references = contracts_.document.at("singleTargetReferences");
-        if (!references.contains(id))
-            return std::nullopt;
-        const auto& reference = references.at(id);
-        return std::pair{reference.at("key").as<std::string>(),
-                         reference.at("target").as<std::string>()};
-    }
-
-    std::optional<std::string> union_choice(const Json& definition, const Json& value,
+    std::optional<std::size_t> union_choice(std::size_t union_idx, const Json& value,
                                             const std::vector<std::string>& path,
                                             unsigned int depth, const std::string& location) const
     {
-        const auto branches = tagged_union_branches(contracts_, definition, value);
+        const auto branches = tagged_union_branches(contracts_, union_idx, &value);
         if (!branches.invalid_tag.empty())
             return std::nullopt;
-        if (branches.ids.size() == 1)
-            return branches.ids.front();
+        if (branches.indices.size() == 1)
+            return branches.indices.front();
         // Sparse source unions can contain a bare reference where the effective
         // branch expects a $ref object. Validate the *projected* candidates,
         // not the bare source, just as the workspace's sparse YAML reader does.
-        std::optional<std::string> selected;
+        std::optional<std::size_t> selected;
         std::optional<SourceProjectionError> projection_error;
-        for (const auto& id : branches.ids) {
+        for (const auto branch_idx : branches.indices) {
             Value candidate = value;
             auto candidate_path = path;
             try {
-                project(candidate, id, candidate_path, depth + 1, location);
+                project(candidate, branch_idx, candidate_path, depth + 1, location);
             } catch (const SourceProjectionError& error) {
                 if (!projection_error)
                     projection_error = error;
@@ -1508,28 +1826,29 @@ class SparseSourceProjection {
             }
             Validator validator(contracts_);
             std::vector<Diagnostic> errors;
-            validator.parse(id, candidate, "", errors);
+            validator.parse(branch_idx, candidate, "", errors);
             if (!errors.empty())
                 continue;
             if (selected)
                 throw std::runtime_error("Ambiguous sparse YAML union variant.");
-            selected = id;
+            selected = branch_idx;
         }
         if (!selected && projection_error)
             throw *projection_error;
         return selected;
     }
 
-    void project(Value& value, const std::string& id, std::vector<std::string>& path,
-                 unsigned int depth, const std::string& location) const
+    void project(Value& value, std::size_t idx, std::vector<std::string>& path, unsigned int depth,
+                 const std::string& location) const
     {
         if (depth > 128)
             throw std::runtime_error("Sparse source projection depth exceeded.");
+        const auto& entry = contracts_.entries[idx];
         if (!value) {
             // An explicitly authored parent must not supply its optional
             // children's values from the parent's whole-object default.
             // Exact source overrides still apply to optional fields.
-            if (node(id).at("type") == "optional") {
+            if (entry.kind == NodeKind::Optional) {
                 std::string key;
                 for (const auto& segment : path) {
                     if (!key.empty())
@@ -1547,103 +1866,112 @@ class SparseSourceProjection {
         }
         if (!value || value->is_null())
             return;
-        if (id == text_id_ || id == stage_text_id_) {
+        if (idx == text_idx_ || idx == stage_text_idx_) {
             if (!accept_normalized_ || !value->is_object() || !value->contains("source"))
-                value = expand_text(*value, id == stage_text_id_, location);
+                value = expand_text(*value, idx == stage_text_idx_, location);
             return;
         }
-        if (id == condition_id_ && value->is_string() && *value == "always") {
+        if (idx == condition_idx_ && value->is_string() && *value == "always") {
             value = Json::parse(R"({"kind":"always"})");
             return;
         }
-        const auto& current = node(id);
-        const auto kind = current.at("type").as<std::string>();
-        const auto& children = current.at("children");
-        if (kind == "lazy" || kind == "optional" || kind == "nullable" || kind == "default") {
+        const auto kind = entry.kind;
+        if (kind == NodeKind::Lazy || kind == NodeKind::Optional || kind == NodeKind::Nullable ||
+            kind == NodeKind::Default) {
             if (!value->is_null())
-                project(value, children.at("inner").as<std::string>(), path, depth + 1, location);
+                project(value, entry.inner_index, path, depth + 1, location);
             return;
         }
-        if (kind == "pipe") {
-            project(value, children.at("in").as<std::string>(), path, depth + 1, location);
+        if (kind == NodeKind::Pipe) {
+            project(value, entry.in_index, path, depth + 1, location);
             return;
         }
-        if (const auto target = reference_target(id)) {
+        if (!entry.ref_key.empty()) {
             if (!value->is_string()) {
                 if (accept_normalized_)
                     return;
                 throw SourceProjectionError(location, "authoring.yaml.single_target_ref_wrapper",
-                                            "Expected a bare " + target->second + " reference");
+                                            "Expected a bare " + std::string(entry.ref_target) +
+                                                " reference");
             }
             Json reference = Json::object();
-            reference[target->first] = target->second;
-            reference["id"] = *value;
+            reference[entry.ref_key] = entry.ref_target;
+            reference["id"] = std::move(*value);
             Json expanded = Json::object();
             expanded["$ref"] = std::move(reference);
             value = std::move(expanded);
             return;
         }
-        if (kind == "union") {
-            if (const auto branch = union_choice(current, *value, path, depth, location))
+        if (kind == NodeKind::Union) {
+            if (const auto branch = union_choice(idx, *value, path, depth, location))
                 project(value, *branch, path, depth + 1, location);
             return;
         }
-        if (kind == "object" && value->is_object()) {
-            for (const auto& child : children.object_range()) {
-                if (child.key() == "$catchall")
-                    continue;
+        if (kind == NodeKind::Object && value->is_object()) {
+            for (const auto& child : entry.object_children) {
                 Value member;
-                if (value->contains(child.key()))
-                    member = value->at(child.key());
-                path.emplace_back(child.key());
+                auto found = value->find(child.key);
+                const bool existed = (found != value->object_range().end());
+                if (existed)
+                    member = std::move(found->value());
+                path.emplace_back(child.key);
                 if (!member) {
                     const auto declared = fallback(path);
                     if (declared && declared->is_object()) {
                         if (declared->contains("$sibling")) {
-                            const auto sibling = declared->at("$sibling").as<std::string>();
-                            if (value->contains(sibling))
-                                value->insert_or_assign(child.key(), value->at(sibling));
+                            const auto sibling = declared->at("$sibling").as_string_view();
+                            if (const auto sib = value->find(sibling);
+                                sib != value->object_range().end()) {
+                                auto copy = sib->value();
+                                value->insert_or_assign(child.key, std::move(copy));
+                            }
                             path.pop_back();
                             continue;
                         }
                         if (declared->contains("$variant")) {
-                            const auto tag = declared->at("$variant").as<std::string>();
+                            const auto tag = declared->at("$variant").as_string_view();
                             const auto& cases = declared->at("values");
-                            if (value->contains(tag) && value->at(tag).is_string()) {
-                                const auto selected = value->at(tag).as<std::string>();
+                            if (const auto tag_it = value->find(tag);
+                                tag_it != value->object_range().end() &&
+                                tag_it->value().is_string()) {
+                                const auto selected = tag_it->value().as_string_view();
                                 if (cases.contains(selected))
-                                    value->insert_or_assign(child.key(), cases.at(selected));
+                                    value->insert_or_assign(child.key, cases.at(selected));
                             }
                             path.pop_back();
                             continue;
                         }
                     }
                 }
-                project(member, child.value().as<std::string>(), path, depth + 1,
-                        location + "/" + pointer_token(child.key()));
+                project(member, child.node_index, path, depth + 1,
+                        location + "/" + pointer_token(child.key));
                 path.pop_back();
-                if (member)
-                    value->insert_or_assign(child.key(), *member);
+                if (member) {
+                    if (existed)
+                        found->value() = std::move(*member);
+                    else
+                        value->insert_or_assign(child.key, std::move(*member));
+                }
             }
-        } else if (kind == "array" && value->is_array()) {
+        } else if (kind == NodeKind::Array && value->is_array()) {
             path.emplace_back("*");
             std::size_t index = 0;
-            for (auto& entry : value->array_range()) {
-                Value member = entry;
-                project(member, children.at("element").as<std::string>(), path, depth + 1,
+            for (auto& entry_item : value->array_range()) {
+                Value member = std::move(entry_item);
+                project(member, entry.element_index, path, depth + 1,
                         location + "/" + std::to_string(index++));
                 if (member)
-                    entry = *member;
+                    entry_item = std::move(*member);
             }
             path.pop_back();
-        } else if (kind == "record" && value->is_object()) {
+        } else if (kind == NodeKind::Record && value->is_object()) {
             path.emplace_back("*");
-            for (auto& entry : value->object_range()) {
-                Value member = entry.value();
-                project(member, children.at("value").as<std::string>(), path, depth + 1,
-                        location + "/" + pointer_token(entry.key()));
+            for (auto& entry_item : value->object_range()) {
+                Value member = std::move(entry_item.value());
+                project(member, entry.value_index, path, depth + 1,
+                        location + "/" + pointer_token(entry_item.key()));
                 if (member)
-                    entry.value() = *member;
+                    entry_item.value() = std::move(*member);
             }
             path.pop_back();
         }
@@ -1651,18 +1979,18 @@ class SparseSourceProjection {
 
     // Patch candidates mix sparse fields and normalized subtrees. Text-only
     // expansion also serves indexing without filling defaults on other fields.
-    void rewrite(Json& value, const std::string& id, std::vector<std::string>& path,
-                 unsigned int depth, bool expand_text_only) const
+    void rewrite(Json& value, std::size_t idx, std::vector<std::string>& path, unsigned int depth,
+                 bool expand_text_only) const
     {
         if (depth > 128)
             throw std::runtime_error("Sparse source compaction depth exceeded.");
-        if (value.is_null() ||
-            (expand_text_only && !contracts_.document.at("textContentNodes").contains(id)))
+        const auto& entry = contracts_.entries[idx];
+        if (value.is_null() || (expand_text_only && !entry.in_text_content_nodes))
             return;
-        if (id == text_id_ || id == stage_text_id_) {
+        if (idx == text_idx_ || idx == stage_text_idx_) {
             if (expand_text_only) {
                 try {
-                    value = expand_text(value, id == stage_text_id_, "");
+                    value = expand_text(value, idx == stage_text_idx_, "");
                 } catch (const SourceProjectionError&) {
                     // Invalid working sources remain available for structural diagnostics.
                 }
@@ -1671,47 +1999,43 @@ class SparseSourceProjection {
             }
             return;
         }
-        const auto& current = node(id);
-        const auto kind = current.at("type").as<std::string>();
-        const auto& children = current.at("children");
-        if (kind == "lazy" || kind == "optional" || kind == "nullable" || kind == "default") {
-            rewrite(value, children.at("inner").as<std::string>(), path, depth + 1,
-                    expand_text_only);
-        } else if (kind == "pipe") {
-            rewrite(value, children.at("in").as<std::string>(), path, depth + 1, expand_text_only);
-        } else if (const auto target = reference_target(id)) {
+        const auto kind = entry.kind;
+        if (kind == NodeKind::Lazy || kind == NodeKind::Optional || kind == NodeKind::Nullable ||
+            kind == NodeKind::Default) {
+            rewrite(value, entry.inner_index, path, depth + 1, expand_text_only);
+        } else if (kind == NodeKind::Pipe) {
+            rewrite(value, entry.in_index, path, depth + 1, expand_text_only);
+        } else if (!entry.ref_key.empty()) {
             if (value.is_object() && value.size() == 1 && value.contains("$ref")) {
                 const auto& ref = value.at("$ref");
-                if (ref.is_object() && ref.size() == 2 && ref.contains(target->first) &&
-                    ref.at(target->first) == target->second && ref.contains("id") &&
+                if (ref.is_object() && ref.size() == 2 && ref.contains(entry.ref_key) &&
+                    ref.at(entry.ref_key) == entry.ref_target && ref.contains("id") &&
                     ref.at("id").is_string()) {
                     const auto identity = ref.at("id").as<std::string>();
                     value = identity;
                 }
             }
-        } else if (kind == "union") {
-            if (const auto branch = union_choice(current, value, path, depth, ""))
+        } else if (kind == NodeKind::Union) {
+            if (const auto branch = union_choice(idx, value, path, depth, ""))
                 rewrite(value, *branch, path, depth + 1, expand_text_only);
-        } else if (kind == "object" && value.is_object()) {
-            for (const auto& child : children.object_range()) {
-                if (child.key() == "$catchall" || !value.contains(child.key()))
+        } else if (kind == NodeKind::Object && value.is_object()) {
+            for (const auto& child : entry.object_children) {
+                auto found = value.find(child.key);
+                if (found == value.object_range().end())
                     continue;
-                path.emplace_back(child.key());
-                rewrite(value.at(child.key()), child.value().as<std::string>(), path, depth + 1,
-                        expand_text_only);
+                path.emplace_back(child.key);
+                rewrite(found->value(), child.node_index, path, depth + 1, expand_text_only);
                 path.pop_back();
             }
-        } else if (kind == "array" && value.is_array()) {
+        } else if (kind == NodeKind::Array && value.is_array()) {
             path.emplace_back("*");
             for (auto& member : value.array_range())
-                rewrite(member, children.at("element").as<std::string>(), path, depth + 1,
-                        expand_text_only);
+                rewrite(member, entry.element_index, path, depth + 1, expand_text_only);
             path.pop_back();
-        } else if (kind == "record" && value.is_object()) {
+        } else if (kind == NodeKind::Record && value.is_object()) {
             path.emplace_back("*");
             for (auto& member : value.object_range())
-                rewrite(member.value(), children.at("value").as<std::string>(), path, depth + 1,
-                        expand_text_only);
+                rewrite(member.value(), entry.value_index, path, depth + 1, expand_text_only);
             path.pop_back();
         }
     }
@@ -1721,11 +2045,10 @@ public:
                            std::string_view contract, std::string_view kind,
                            bool accept_normalized = false)
         : contracts_(contracts), defaults_(source_defaults(contracts, family)),
-          root_id_(contracts.document.at("roots").at(contract).as<std::string>()),
-          family_kind_(kind),
-          condition_id_(contracts.document.at("roots").at("Condition").as<std::string>()),
-          text_id_(contracts.document.at("roots").at("TextContent").as<std::string>()),
-          stage_text_id_(contracts.document.at("roots").at("StageTextContent").as<std::string>()),
+          root_idx_(contracts.root_index(contract)), family_kind_(kind),
+          condition_idx_(contracts.root_index("Condition")),
+          text_idx_(contracts.root_index("TextContent")),
+          stage_text_idx_(contracts.root_index("StageTextContent")),
           accept_normalized_(accept_normalized)
     {
     }
@@ -1737,89 +2060,93 @@ public:
             source["data"].insert_or_assign("kind", family_kind_);
         Value value = std::move(source);
         std::vector<std::string> path;
-        project(value, root_id_, path, 0, "");
+        project(value, root_idx_, path, 0, "");
         return std::move(*value);
     }
 
     void expand_text_fields(Json& source) const
     {
         std::vector<std::string> path;
-        rewrite(source, root_id_, path, 0, true);
+        rewrite(source, root_idx_, path, 0, true);
     }
 
     Json compact(Json source) const
     {
         std::vector<std::string> path;
-        rewrite(source, root_id_, path, 0, false);
+        rewrite(source, root_idx_, path, 0, false);
         return source;
     }
 
     // Only new physical mapping members are eligible. An already authored
     // member may carry a comment or deliberately spell out its default.
-    void omit_new_defaults(Json& value, const Json* previous, const std::string& id,
+    void omit_new_defaults(Json& value, const Json* previous, std::size_t idx,
                            std::vector<std::string>& path, unsigned int depth) const
     {
         if (depth > 128 || value.is_null())
             return;
-        const auto& current = node(id);
-        const auto kind = current.at("type").as<std::string>();
-        const auto& children = current.at("children");
-        if (kind == "lazy" || kind == "optional" || kind == "nullable" || kind == "default") {
-            omit_new_defaults(value, previous, children.at("inner").as<std::string>(), path,
-                              depth + 1);
-        } else if (kind == "pipe") {
-            omit_new_defaults(value, previous, children.at("in").as<std::string>(), path,
-                              depth + 1);
-        } else if (kind == "union") {
-            if (const auto branch = union_choice(current, value, path, depth, ""))
+        const auto& entry = contracts_.entries[idx];
+        const auto kind = entry.kind;
+        if (kind == NodeKind::Lazy || kind == NodeKind::Optional || kind == NodeKind::Nullable ||
+            kind == NodeKind::Default) {
+            omit_new_defaults(value, previous, entry.inner_index, path, depth + 1);
+        } else if (kind == NodeKind::Pipe) {
+            omit_new_defaults(value, previous, entry.in_index, path, depth + 1);
+        } else if (kind == NodeKind::Union) {
+            if (const auto branch = union_choice(idx, value, path, depth, ""))
                 omit_new_defaults(value, previous, *branch, path, depth + 1);
-        } else if (kind == "object" && value.is_object() && id != text_id_ &&
-                   id != stage_text_id_ && !reference_target(id)) {
-            for (const auto& child : children.object_range()) {
-                if (child.key() == "$catchall" || !value.contains(child.key()))
+        } else if (kind == NodeKind::Object && value.is_object() && idx != text_idx_ &&
+                   idx != stage_text_idx_ && entry.ref_key.empty()) {
+            for (const auto& child : entry.object_children) {
+                auto found = value.find(child.key);
+                if (found == value.object_range().end())
                     continue;
                 const auto* prior =
-                    previous && previous->is_object() && previous->contains(child.key())
-                        ? &previous->at(child.key())
+                    previous && previous->is_object() && previous->contains(child.key)
+                        ? &previous->at(child.key)
                         : nullptr;
-                const auto child_id = child.value().as<std::string>();
-                path.emplace_back(child.key());
+                const auto child_idx = child.node_index;
+                path.emplace_back(child.key);
                 auto declared = fallback(path);
                 if (declared && declared->is_object() && declared->contains("$sibling")) {
-                    const auto sibling = declared->at("$sibling").as<std::string>();
-                    declared = value.contains(sibling) ? Value{value.at(sibling)} : std::nullopt;
+                    const auto sibling = declared->at("$sibling").as_string_view();
+                    Value resolved =
+                        value.contains(sibling) ? Value{value.at(sibling)} : std::nullopt;
+                    declared = std::move(resolved);
                 } else if (declared && declared->is_object() && declared->contains("$variant")) {
-                    const auto tag = declared->at("$variant").as<std::string>();
-                    const auto cases = declared->at("values");
-                    declared = value.contains(tag) && value.at(tag).is_string() &&
-                                       cases.contains(value.at(tag).as<std::string>())
-                                   ? Value{cases.at(value.at(tag).as<std::string>())}
-                                   : std::nullopt;
+                    const auto tag = declared->at("$variant").as_string_view();
+                    const auto& cases = declared->at("values");
+                    Value resolved;
+                    if (value.contains(tag) && value.at(tag).is_string()) {
+                        const auto selected = value.at(tag).as_string_view();
+                        if (cases.contains(selected))
+                            resolved = cases.at(selected);
+                    }
+                    declared = std::move(resolved);
                 }
-                if (!prior && declared && child.key() != "id" && child.key() != "type" &&
-                    child.key() != "kind") {
-                    rewrite(*declared, child_id, path, depth + 1, false);
+                if (!prior && declared && child.key != "id" && child.key != "type" &&
+                    child.key != "kind") {
+                    rewrite(*declared, child_idx, path, depth + 1, false);
                     if (jsoncons::json::parse(declared->to_string()) ==
-                        jsoncons::json::parse(value.at(child.key()).to_string())) {
-                        value.erase(child.key());
+                        jsoncons::json::parse(found->value().to_string())) {
+                        value.erase(child.key);
                         path.pop_back();
                         continue;
                     }
                 }
-                omit_new_defaults(value.at(child.key()), prior, child_id, path, depth + 1);
+                omit_new_defaults(found->value(), prior, child_idx, path, depth + 1);
                 path.pop_back();
             }
-        } else if (kind == "array" && value.is_array()) {
+        } else if (kind == NodeKind::Array && value.is_array()) {
             path.emplace_back("*");
             std::size_t index = 0;
             for (auto& member : value.array_range()) {
                 const Json* prior = nullptr;
                 if (previous && previous->is_array()) {
                     if (member.is_object() && member.contains("id")) {
-                        for (const auto& entry : previous->array_range()) {
-                            if (entry.is_object() && entry.contains("id") &&
-                                entry.at("id") == member.at("id")) {
-                                prior = &entry;
+                        for (const auto& prev_entry : previous->array_range()) {
+                            if (prev_entry.is_object() && prev_entry.contains("id") &&
+                                prev_entry.at("id") == member.at("id")) {
+                                prior = &prev_entry;
                                 break;
                             }
                         }
@@ -1832,20 +2159,18 @@ public:
                         prior = &previous->at(index);
                     }
                 }
-                omit_new_defaults(member, prior, children.at("element").as<std::string>(), path,
-                                  depth + 1);
+                omit_new_defaults(member, prior, entry.element_index, path, depth + 1);
                 ++index;
             }
             path.pop_back();
-        } else if (kind == "record" && value.is_object()) {
+        } else if (kind == NodeKind::Record && value.is_object()) {
             path.emplace_back("*");
             for (auto& member : value.object_range()) {
                 const auto* prior =
                     previous && previous->is_object() && previous->contains(member.key())
                         ? &previous->at(member.key())
                         : nullptr;
-                omit_new_defaults(member.value(), prior, children.at("value").as<std::string>(),
-                                  path, depth + 1);
+                omit_new_defaults(member.value(), prior, entry.value_index, path, depth + 1);
             }
             path.pop_back();
         }
@@ -1854,10 +2179,59 @@ public:
     Json compact_defaults(Json source, const Json* previous) const
     {
         std::vector<std::string> path;
-        omit_new_defaults(source, previous, root_id_, path, 0);
+        omit_new_defaults(source, previous, root_idx_, path, 0);
         return source;
     }
 };
+
+ValidationResult validate_record_value(std::string_view contract, Value&& value)
+{
+    ValidationResult result;
+    try {
+        const auto& contracts = shared_contracts();
+        const auto root_it = contracts.roots.find(contract);
+        if (root_it == contracts.roots.end()) {
+            result.diagnostics.push_back({"", "contract.unknown", "Unknown generated contract."});
+            return result;
+        }
+        const auto root_idx = root_it->second;
+        result.diagnostics = contracts.root_support_diagnostics.at(root_idx);
+        if (!result.diagnostics.empty())
+            return result;
+        Validator validator(contracts);
+        validator.parse(root_idx, value, "", result.diagnostics);
+        if (contract == "WorkspaceManifest" && result.diagnostics.empty() && value &&
+            value->contains("settings") &&
+            value->at("settings").contains("dialogueLineMetaShape")) {
+            const auto& shape = value->at("settings").at("dialogueLineMetaShape");
+            if (shape.at("type") != "object" || shape.at("nullable") == true)
+                result.diagnostics.push_back(
+                    {"/settings/dialogueLineMetaShape", "dialogue.meta.shape",
+                     "Dialogue Line Meta Shape must be a non-nullable object shape."});
+        }
+        if (contract == "WorkspaceTrackedEditor" && value && value->is_object() &&
+            value->contains("recordMetadata") && value->at("recordMetadata").is_object()) {
+            for (const auto& collection : value->at("recordMetadata").object_range()) {
+                const auto prefix = "/recordMetadata/" + pointer_token(collection.key());
+                if (collection.key() == "__proto__")
+                    result.diagnostics.push_back(
+                        {prefix, "schema.record_key", "Prototype record metadata key is invalid."});
+                if (collection.value().is_object())
+                    for (const auto& record : collection.value().object_range())
+                        if (record.key() == "__proto__")
+                            result.diagnostics.push_back(
+                                {prefix + "/__proto__", "schema.record_key",
+                                 "Prototype record metadata key is invalid."});
+            }
+        }
+        result.accepted = result.diagnostics.empty();
+        if (result.accepted && value)
+            result.effective_json = value->to_string();
+    } catch (const std::exception& error) {
+        result.diagnostics.push_back({"", "contract.failure", error.what()});
+    }
+    return result;
+}
 } // namespace
 
 const std::map<std::string, std::string>& record_contracts()
@@ -1936,9 +2310,9 @@ ValidationResult validate_yaml_source(std::string_view contract, std::string_vie
         if (family.empty() && contract == "WorkspaceManifest")
             family = "project.yaml";
         const auto& contracts = shared_contracts();
-        return validate_record(contract, SparseSourceProjection(contracts, family, contract, "")
-                                             .project(Json::parse(source_json))
-                                             .to_string());
+        return validate_record_value(contract,
+                                     Value(SparseSourceProjection(contracts, family, contract, "")
+                                               .project(Json::parse(source_json))));
     } catch (const SourceProjectionError& error) {
         return {false, {}, {error.diagnostic}};
     } catch (const std::exception& error) {
@@ -1983,51 +2357,14 @@ std::string compact_new_yaml_defaults(std::string_view contract, std::string_vie
 
 ValidationResult validate_record(std::string_view contract, std::string_view source_json)
 {
-    ValidationResult result;
     try {
         const auto& contracts = shared_contracts();
-        if (!contracts.document.at("roots").contains(contract)) {
-            result.diagnostics.push_back({"", "contract.unknown", "Unknown generated contract."});
-            return result;
-        }
-        Validator validator(contracts);
-        const auto id = contracts.document.at("roots").at(contract).as<std::string>();
-        result.diagnostics = contracts.root_support_diagnostics.at(id);
-        if (!result.diagnostics.empty())
-            return result;
-        Value value = Json::parse(source_json);
-        validator.parse(id, value, "", result.diagnostics);
-        if (contract == "WorkspaceManifest" && result.diagnostics.empty() && value &&
-            value->contains("settings") &&
-            value->at("settings").contains("dialogueLineMetaShape")) {
-            const auto& shape = value->at("settings").at("dialogueLineMetaShape");
-            if (shape.at("type") != "object" || shape.at("nullable") == true)
-                result.diagnostics.push_back(
-                    {"/settings/dialogueLineMetaShape", "dialogue.meta.shape",
-                     "Dialogue Line Meta Shape must be a non-nullable object shape."});
-        }
-        if (contract == "WorkspaceTrackedEditor" && value && value->is_object() &&
-            value->contains("recordMetadata") && value->at("recordMetadata").is_object()) {
-            for (const auto& collection : value->at("recordMetadata").object_range()) {
-                const auto prefix = "/recordMetadata/" + pointer_token(collection.key());
-                if (collection.key() == "__proto__")
-                    result.diagnostics.push_back(
-                        {prefix, "schema.record_key", "Prototype record metadata key is invalid."});
-                if (collection.value().is_object())
-                    for (const auto& record : collection.value().object_range())
-                        if (record.key() == "__proto__")
-                            result.diagnostics.push_back(
-                                {prefix + "/__proto__", "schema.record_key",
-                                 "Prototype record metadata key is invalid."});
-            }
-        }
-        result.accepted = result.diagnostics.empty();
-        if (result.accepted && value)
-            result.effective_json = value->to_string();
+        if (!contracts.roots.contains(contract))
+            return {false, {}, {{"", "contract.unknown", "Unknown generated contract."}}};
+        return validate_record_value(contract, Value(Json::parse(source_json)));
     } catch (const std::exception& error) {
-        result.diagnostics.push_back({"", "contract.failure", error.what()});
+        return {false, {}, {{"", "contract.failure", error.what()}}};
     }
-    return result;
 }
 
 ValidationResult validate_dialogue_window_metadata(std::string_view normalized_record,
@@ -2088,11 +2425,12 @@ static ValidationResult validate_workspace_domain(std::string_view domain,
     ValidationResult result;
     try {
         const auto& contracts = shared_contracts();
-        const auto root = contracts.document.at("roots").at("WorkspaceManifest").as<std::string>();
-        const auto id = contracts.node(root).at("children").at(domain).as<std::string>();
+        const auto root = contracts.root_index("WorkspaceManifest");
+        const auto id = contracts.node_index_of(
+            contracts.entries[root].children_json->at(domain).as_string_view());
         Validator validator(contracts);
-        std::set<std::string> visited;
-        contracts.check_support(id, visited, result.diagnostics);
+        std::vector<bool> visited(contracts.entries.size(), false);
+        contracts.check_support_node(id, visited, result.diagnostics);
         if (!result.diagnostics.empty())
             return result;
         Value value = Json::parse(source_json);
@@ -2114,8 +2452,8 @@ ValidationResult validate_workspace_project_identity(std::string_view source_jso
 bool workspace_manifest_has_field(std::string_view field)
 {
     const auto& contracts = shared_contracts();
-    const auto root = contracts.document.at("roots").at("WorkspaceManifest").as<std::string>();
-    return contracts.node(root).at("children").contains(field);
+    const auto root = contracts.root_index("WorkspaceManifest");
+    return contracts.entries[root].children_json->contains(field);
 }
 
 std::string structural_reference_rules_json()
@@ -2357,10 +2695,9 @@ ValidationResult validate_room_source(std::string_view source_json)
                                            "Room YAML must omit the inferred data.kind field."});
             return invalid;
         }
-        auto result = validate_record(
-            "RoomsRecord", SparseSourceProjection(contracts, "rooms", "RoomsRecord", "room")
-                               .project(source)
-                               .to_string());
+        auto result = validate_record_value(
+            "RoomsRecord", Value(SparseSourceProjection(contracts, "rooms", "RoomsRecord", "room")
+                                     .project(std::move(source))));
         if (!result.accepted)
             return result;
         const auto record = Json::parse(result.effective_json);
@@ -2426,10 +2763,9 @@ ValidationResult validate_map_source(std::string_view source_json)
                                            "Map YAML must omit the inferred data.kind field."});
             return invalid;
         }
-        return validate_record("MapsRecord",
-                               SparseSourceProjection(contracts, "maps", "MapsRecord", "map")
-                                   .project(source)
-                                   .to_string());
+        return validate_record_value(
+            "MapsRecord", Value(SparseSourceProjection(contracts, "maps", "MapsRecord", "map")
+                                    .project(std::move(source))));
     } catch (const SourceProjectionError& error) {
         return {false, {}, {error.diagnostic}};
     } catch (const std::exception& error) {
@@ -2454,9 +2790,9 @@ ValidationResult validate_sparse_record_source(std::string_view source_json,
                                            "Record YAML must omit the inferred data.kind field."});
             return invalid;
         }
-        return validate_record(contract, SparseSourceProjection(contracts, family, contract, kind)
-                                             .project(std::move(source))
-                                             .to_string());
+        return validate_record_value(contract,
+                                     Value(SparseSourceProjection(contracts, family, contract, kind)
+                                               .project(std::move(source))));
     } catch (const SourceProjectionError& error) {
         return {false, {}, {error.diagnostic}};
     } catch (const std::exception& error) {
@@ -2748,10 +3084,9 @@ ValidationResult validate_layout_source(std::string_view source_json,
         }
         if (!result.diagnostics.empty())
             return result;
-        const auto effective =
-            SparseSourceProjection(contracts, "layouts", "LayoutsRecord", "layout")
-                .project(std::move(source));
-        result = validate_record("LayoutsRecord", effective.to_string());
+        auto effective = SparseSourceProjection(contracts, "layouts", "LayoutsRecord", "layout")
+                             .project(std::move(source));
+        result = validate_record_value("LayoutsRecord", Value(std::move(effective)));
         if (!result.accepted)
             return result;
         const auto normalized_record = Json::parse(result.effective_json);

@@ -976,10 +976,26 @@ void select_path(Json& destination, const Json& desired, std::string_view path)
         parent->erase(key);
 }
 
-bool is_id(std::string_view id)
+bool is_id(std::string_view id) noexcept
 {
-    static const std::regex pattern(R"(^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$)");
-    return std::regex_match(id.begin(), id.end(), pattern);
+    const auto is_lower_alnum = [](char c) noexcept {
+        return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9');
+    };
+    if (id.empty() || id[0] < 'a' || id[0] > 'z')
+        return false;
+    bool prev_hyphen = false;
+    for (std::size_t i = 1; i < id.size(); ++i) {
+        if (id[i] == '-') {
+            if (prev_hyphen)
+                return false;
+            prev_hyphen = true;
+        } else if (is_lower_alnum(id[i])) {
+            prev_hyphen = false;
+        } else {
+            return false;
+        }
+    }
+    return !prev_hyphen;
 }
 
 bool tracked_fragment(std::string_view name)

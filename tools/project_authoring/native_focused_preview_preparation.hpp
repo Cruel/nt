@@ -88,6 +88,15 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
     const authoring::ProjectSession::FocusedWorkingPreparation& snapshot,
     const std::filesystem::path& project_root, const std::function<bool()>& cancelled = {});
 
+[[nodiscard]] bool
+verify_focused_source_revision_map(const std::map<std::string, std::string>& source_revisions,
+                                   const std::filesystem::path& project_root,
+                                   const std::function<bool()>& cancelled = {});
+
+[[nodiscard]] std::optional<std::string>
+read_pinned_source_revision_if_present(const std::filesystem::path& canonical_root,
+                                       std::string_view relative_path);
+
 // Private main-to-host operation. The caller owns the empty staging directory,
 // authenticates the working-session identity, and rechecks it before publication.
 [[nodiscard]] nlohmann::json prepare_editor_focused_working(std::string_view request_text);

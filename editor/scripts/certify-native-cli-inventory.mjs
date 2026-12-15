@@ -160,6 +160,7 @@ const ipcWitnesses = {
   NATIVE_PROJECT_EXTRACT_MODEL_TEXTURE: 'model-asset-inspector.test.tsx',
   NATIVE_PROJECT_DISCARD_MODEL_TEXTURE: 'model-asset-inspector.test.tsx',
   NATIVE_PROJECT_TEST_READINESS: 'native-editor-test-readiness.test.ts',
+  NATIVE_PROJECT_TEST_PROGRESS: 'test-suite-editor.test.tsx',
   NATIVE_PROJECT_RUN_TEST: 'native-authoring-worker.test.ts',
   NATIVE_PROJECT_RUN_SUITE: 'native-authoring-worker.test.ts',
   NATIVE_PROJECT_PREPARE_EXPORT: 'native-editor-export-service.test.ts',

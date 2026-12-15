@@ -94,6 +94,8 @@ jobs:
     runs-on: ubuntu-24.04
     needs: shader-assets
     timeout-minutes: 120
+    env:
+      CMAKE_BUILD_PARALLEL_LEVEL: "2"
     outputs:
       test-build-id: ${{ steps.test-build.outputs.artifact-id }}
       cli-id: ${{ steps.native-cli.outputs.artifact-id }}
@@ -103,7 +105,7 @@ jobs:
         uses: actions/checkout@v6
 
       # Coverage duplicates every instrumented native object and retains
-      # .gcno/.gcda alongside full Debug binaries. Hosted ubuntu runners
+      # .gcno/.gcda alongside instrumented binaries. Hosted ubuntu runners
       # have filled their workspace volume before even finishing compilation.
       # These unrelated toolchains are not used by the Linux desktop job.
       - name: Reclaim disk for native coverage build
@@ -147,7 +149,7 @@ jobs:
         id: ccache
         uses: ./.github/actions/setup-ccache
         with:
-          scope: linux-debug-coverage-v3
+          scope: linux-debug-coverage-v4
           storage: coverage-artifact
 
       - name: Download shader assets
@@ -196,7 +198,7 @@ jobs:
 
       - name: Build
         id: native_build
-        run: cmake --build --preset linux-debug
+        run: python3 scripts/ci/monitor-build-resources.py cmake --build --preset linux-debug
 
       - name: Clang-certify standalone host Narrative sources
         run: python3 scripts/check-host-narrative-clang.py build/linux-debug/compile_commands.json
@@ -204,7 +206,7 @@ jobs:
       # The authoring CLI certification executable is EXCLUDE_FROM_ALL, but
       # CTest still registers its named test. Build it before running CTest.
       - name: Build excluded native CLI certification target
-        run: cmake --build --preset linux-debug --target noveltea-cli-native-certify
+        run: python3 scripts/ci/monitor-build-resources.py cmake --build --preset linux-debug --target noveltea-cli-native-certify
 
       - name: Export exact instrumented native CLI for Editor integration coverage
         id: native-cli

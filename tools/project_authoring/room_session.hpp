@@ -649,7 +649,7 @@ private:
     bool advance_semantic_graph_owners(const std::set<std::string>& affected, bool external);
     bool advance_semantic_graph_external(const std::set<std::string>& reconciled = {});
     void advance_semantic_graph_after_text(const std::string& path);
-    std::string rebuild_semantic_graph(std::uint64_t expected_revision);
+    void rebuild_semantic_graph(std::uint64_t expected_revision);
     struct CacheLease;
     void initialize_cache_lease();
     void note_disk_cache_change();
