@@ -1,0 +1,30 @@
+id: humanoid
+label: Retargeting and semantic Character
+data:
+  space: world-3d
+  nodes:
+    - id: camera
+      transform: {position: [0, 1.5, 8]}
+      camera: {projection: orthographic-3d, verticalSize: 5, near: 0.1, far: 100}
+    - id: retargeted
+      transform: {position: [-1.8, 0, 0]}
+      model:
+        asset: avatar
+        clips:
+          - {clip: Retarget, clipAsset: motion, layer: 1}
+          - {clip: ExpressionStep, clipAsset: motion, layer: 2}
+    - id: semantic
+    - id: bone-gaze
+      transform: {position: [1.8, 0, 0]}
+      model: {asset: bone-gaze}
+    - id: material
+      transform: {position: [2, -0.5, 0]}
+      mesh: {primitive: box, size: [0.5, 0.5, 0.5], materialApplication: {material: mtoon}}
+    - id: plain
+      transform: {position: [-1.8, -1.5, 0]}
+      model: {asset: plain}
+  cast:
+    - {id: hero-slot, node: [semantic], character: hero, condition: {kind: always}, expressionId: happy}
+  outputs:
+    - camera: {compositionInstances: [], terminal: [camera]}
+      target: {kind: viewport}

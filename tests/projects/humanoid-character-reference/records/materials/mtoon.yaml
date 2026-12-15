@@ -1,0 +1,6 @@
+id: mtoon
+label: Standalone MToon
+data:
+  base: {kind: preset, preset: engine-3d-mtoon}
+  parameters: {}
+  textures: {}

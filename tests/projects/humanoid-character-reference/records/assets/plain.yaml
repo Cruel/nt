@@ -1,0 +1,8 @@
+id: plain
+label: Non-VRM control Model
+data:
+  kind: model
+  source: {type: project-file, path: assets/models/plain.glb}
+  mimeType: model/gltf-binary
+  extension: .glb
+  imageMetadata: null

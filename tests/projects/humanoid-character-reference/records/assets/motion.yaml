@@ -1,0 +1,8 @@
+id: motion
+label: Procedural reference animation library
+data:
+  kind: model
+  source: {type: project-file, path: assets/models/reference.vrma}
+  mimeType: model/gltf-binary
+  extension: .vrma
+  imageMetadata: null

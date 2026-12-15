@@ -1,0 +1,21 @@
+id: hero
+label: Humanoid Hero
+data:
+  displayName: Humanoid Hero
+  defaults: {profileId: world, expressionId: neutral}
+  profiles:
+    - id: world
+      label: World
+      kind: model-3d
+      asset: avatar
+      defaultPoseId: rest
+      poses:
+        - {id: rest, label: Rest}
+      layerMasks: {face: [head]}
+  expressions:
+    - {id: neutral, label: Neutral, profiles: []}
+    - id: happy
+      label: Happy
+      profiles:
+        - {profileId: world, expressionWeights: {happy: 0.75}}
+  inventories: []

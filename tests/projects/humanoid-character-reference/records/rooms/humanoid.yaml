@@ -1,0 +1,7 @@
+id: humanoid
+label: Humanoid reference Room
+data:
+  displayName: Humanoid reference Room
+  stages:
+    - {slotId: actors, stage: humanoid}
+  exits: []

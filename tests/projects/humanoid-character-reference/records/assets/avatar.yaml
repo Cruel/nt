@@ -1,0 +1,8 @@
+id: avatar
+label: Procedural reference avatar
+data:
+  kind: model
+  source: {type: project-file, path: assets/models/reference.vrm}
+  mimeType: model/gltf-binary
+  extension: .vrm
+  imageMetadata: null

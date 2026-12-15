@@ -400,7 +400,15 @@ qualification are not claimed as passing. See the
 
 #### Spec 3DD — Humanoid Characters (`Cruel/nt#818`, `#819`–`#827`)
 
-**Status:** Specified, EGM-reviewed & ticketed (`Cruel/nt#818`, `#819`–`#827`, `ready-for-agent`; Wave 1 `#820`/`#821` ready now; `#819` gated on `#820` to share canonical prepared humanoid structs directly; `#825` gated on `#813`; `#826` gated on `#814`; V2 certification owner `#827` gated on `#815`; proposed ADR [`0017-humanoid-characters-vrm-vrma-mtoon.md`](../../adr/0017-humanoid-characters-vrm-vrma-mtoon.md) and `CONTEXT.md` `Humanoid Rig` / `Model Asset` / `Model Clip` / `Character Presentation Profile` updates recorded). All engine symbols, schemas, `compiledFeatures`, CLI flags, tests, and fixtures use domain-descriptive names only (no roadmap labels).
+**Status:** Implementation tickets `#819`–`#826` integrated; V2 certification
+(`Cruel/nt#827`, parent `#818`) in progress. The initial procedural
+Humanoid Character Reference fixture and development admission witnesses
+are recorded in the [certification ledger](../../architecture/certifications/humanoid-characters-certification.md).
+ADR [`0017-humanoid-characters-vrm-vrma-mtoon.md`](../../adr/0017-humanoid-characters-vrm-vrma-mtoon.md)
+remains proposed until the complete V2 matrix passes; physical GPU driver
+matrices and packaged distribution remain V3 release qualification.
+All engine symbols, schemas, `compiledFeatures`, CLI flags, tests, and
+fixtures use domain-descriptive names only (no roadmap labels).
 
 **Settled Scope (3DD grilling + `three-vrm` / `UniVRM` / `godot-vrm` cross-check + EGM review revisions):**
 - **Headless VRM 1.0 / VRMA 1.0 Core & Strict Host Admission:** Keep `.vrm` and zero-mesh / scene-less `.vrma` animation libraries under `AssetKind::Model` (host-only `cgltf` + checked `nlohmann::json` parsing into `PreparedModel` V1 with incremented internal binary `layout` discriminator; CPU-only `MandatoryAssetGate` residency for animation libraries and `model.animation_only_asset` rejection if mounted as a renderable attachment; zero new third-party runtime C++ dependencies). Implement humanoid bone mapping, runtime VRMA retargeting, VRM expression arbitration, `lookAt` `RangeMap`s, `VRMC_node_constraint` (`roll`/`aim`/`rotation`), and `VRMC_springBone` + `VRMC_springBone_extended_collider` in a headless, renderer- and gameplay-agnostic C++ core inside `noveltea_domain` reusing `spatial_math.hpp` and `prepared_model.hpp` directly (zero `Stage`/`Room`/`Character`/`Session`/`Ozz`/`bgfx` headers, `-fno-exceptions -fno-rtti`). Fail closed on VRM 0.x (`model.unsupported_vrm_version`), cyclic constraints, non-positive humanoid scales, and explicit budgets (`64` springs, `256` spring joints, `128` colliders, `64` collider groups, `4,096` expanded `joint × collider` pairs, `256` constraints); diagnose `firstPerson` (`model.vrm_first_person_ignored`) and unsupported optional extensions such as `VRMC_springBone_limit` (`model.ignored_extension` / `model.unsupported_extension`).
