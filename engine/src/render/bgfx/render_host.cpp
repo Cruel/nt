@@ -1052,8 +1052,11 @@ RenderHost::prepare_model_deformation(std::span<StageSurfacePass> passes)
             continue;
         if (!model->morph_source)
             return fail("stage.morph_source", "Missing immutable Model morph geometry.");
-        const auto key = std::tuple{model->revision, model->occurrence, model->node,
-                                    model->vertices, model->indices};
+        // Snapshot revisions change during animation. Geometry and occurrence
+        // identity are stable, and a buffer already used this frame cannot be
+        // overwritten for a different transition surface or camera sample.
+        const auto key =
+            std::tuple{model->occurrence, model->node, model->vertices, model->indices};
         const auto same_geometry = [&](const auto& entry) {
             return entry.key == key && entry.source == model->morph_source;
         };

@@ -2045,7 +2045,7 @@ static std::string model_structure_hash(const authoring::ModelPreparation& prepa
             for (const auto& track : clip.morph_tracks) {
                 static_assert(sizeof(core::ModelMorphKeyframe) == 4 * sizeof(float));
                 tracks.push_back(
-                    Json::array({track.mesh, track.target, track.interpolation,
+                    Json::array({track.node, track.target, track.interpolation,
                                  core::sha256_hex(std::as_bytes(std::span(track.keys)))}));
             }
             entry.push_back(std::move(tracks));
@@ -2372,8 +2372,8 @@ pinned_model_attachment_lowerer(const Json& project, const std::filesystem::path
                     }
                     Json morph_channels = Json::array();
                     for (const auto& track : clip.morph_tracks) {
-                        def.morph_channels.insert({track.mesh, track.target});
-                        morph_channels.push_back({{"mesh", track.mesh}, {"target", track.target}});
+                        def.morph_channels.insert({track.node, track.target});
+                        morph_channels.push_back({{"node", track.node}, {"target", track.target}});
                     }
                     Json wire_clip{{"duration", clip.duration}, {"channels", channels}};
                     if (!morph_channels.empty())
@@ -2458,7 +2458,7 @@ pinned_model_attachment_lowerer(const Json& project, const std::filesystem::path
                         continue;
                     const auto& targets = binding_source.morph_targets[*mesh];
                     for (std::uint32_t target = 0; target < targets.size(); ++target) {
-                        catalog.morph_channels.insert({*mesh, target});
+                        catalog.morph_channels.insert({node, target});
                         if (!targets[target].empty() && !binding_keys.contains(targets[target]))
                             morph_names.insert(targets[target]);
                     }
@@ -2475,14 +2475,14 @@ pinned_model_attachment_lowerer(const Json& project, const std::filesystem::path
                     Json channels = Json::array();
                     for (const auto channel : targets.value().morph_targets) {
                         catalog.morph_keys[name].insert(channel);
-                        channels.push_back({{"mesh", channel.mesh}, {"target", channel.target}});
+                        channels.push_back({{"node", channel.node}, {"target", channel.target}});
                     }
                     morph_keys[name] = std::move(channels);
                 }
                 if (!catalog.morph_channels.empty()) {
                     Json channels = Json::array();
                     for (const auto channel : catalog.morph_channels)
-                        channels.push_back({{"mesh", channel.mesh}, {"target", channel.target}});
+                        channels.push_back({{"node", channel.node}, {"target", channel.target}});
                     result["playbackCatalog"]["morphChannels"] = std::move(channels);
                 }
                 if (!morph_keys.empty())

@@ -833,22 +833,9 @@ pick_model_draws(const core::WorldStageOutputFrame& output, const core::ModelPos
             continue;
         const auto origin = core::transform_point(*inverse, ray.origin);
         const auto direction = core::transform_vector(*inverse, ray.direction);
-        // Skinned draws already carry the evaluated joint-envelope bounds in
-        // Model-root space. Unskinned morphs expand their mesh-local rest bounds.
-        auto local_bounds = part->skin_matrices ? part->bounds : *bounds[part->mesh];
-        if (!part->skin_matrices) {
-            const auto& targets = model.meshes[part->mesh].morph_targets;
-            for (const auto& [target, weight] : part->morph_weights) {
-                if (target >= targets.size() || !targets[target].position_deltas)
-                    continue;
-                const auto& delta = *targets[target].position_deltas;
-                for (std::size_t axis = 0; axis < 3; ++axis) {
-                    const auto a = delta.min[axis] * weight, b = delta.max[axis] * weight;
-                    local_bounds.min[axis] += std::min(a, b);
-                    local_bounds.max[axis] += std::max(a, b);
-                }
-            }
-        }
+        // The evaluated draw already carries the deformed envelope in the
+        // same coordinate space as its vertices (Model-root or mesh-local).
+        const auto& local_bounds = part->bounds;
         const auto broad = model_bounds_hit(origin, direction, local_bounds, ray);
         if (!broad)
             continue;

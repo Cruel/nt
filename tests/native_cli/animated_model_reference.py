@@ -39,14 +39,14 @@ def inspect(cli, project):
         assert mesh["morphTargets"] == [
             {"name": "stretch", "defaultWeight": 0, "sparseDeltaCount": 3}], mesh
     binding = next(b for b in model["bindings"] if b["bindingKey"] == "stretch")
-    assert binding["resolvedMorphTargets"] == [{"mesh": 0, "target": 0},
-                                               {"mesh": 1, "target": 0}], binding
+    assert binding["resolvedMorphTargets"] == [{"node": 257, "target": 0},
+                                               {"node": 258, "target": 0}], binding
     clips = {clip["name"]: clip for clip in model["clips"]}
     for name, interpolation in (("Step", "step"), ("Linear", "linear"),
                                 ("Cubic", "cubic-spline")):
         assert clips[name]["morphChannels"] == [
-            {"interpolation": interpolation, "keyCount": 3, "mesh": mesh, "target": 0}
-            for mesh in range(2)], clips[name]
+            {"interpolation": interpolation, "keyCount": 3, "node": node, "target": 0}
+            for node in (257, 258)], clips[name]
     return model
 
 
@@ -343,7 +343,7 @@ def main():
             "bindingKey": "pinned", "kind": "morph", "target": {"mesh": 0, "ordinal": 0},
             "sourceRevision": model["sourceRevision"]}) + "\n")
         pinned = call(cli, project, "asset", "inspect", "animated")["model"]["bindings"][-1]
-        assert pinned["resolvedMorphTargets"] == [{"mesh": 0, "target": 0}], pinned
+        assert pinned["resolvedMorphTargets"] == [{"node": 257, "target": 0}], pinned
         record.write_text(record.read_text().replace(model["sourceRevision"], "sha256:" + "0" * 64))
         rejected = call(cli, project, "asset", "inspect", "animated", expected=4)
         assert "model.binding_stale" in {d["code"] for d in rejected["diagnostics"]}, rejected

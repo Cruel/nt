@@ -1003,6 +1003,7 @@ struct WorldModelPrimitive {
     std::map<std::uint32_t, float> morph_weights = {};
     std::optional<std::uint32_t> skin = std::nullopt;
     std::shared_ptr<const std::vector<Mat4>> skin_matrices = {};
+    std::shared_ptr<const PreparedModelPrimitiveBounds> primitive_bounds = {};
 };
 
 struct WorldShadowParticipation {

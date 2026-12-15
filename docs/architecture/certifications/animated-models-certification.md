@@ -320,6 +320,36 @@ with unchanged assertions and timeouts: `native_cli_focused_render` in
 no longer reproduced in this targeted run; the full parallel CI matrix
 has not been rerun. No separate timeout follow-up is required on this evidence.
 
+## Post-certification review (#806)
+
+The review corrects the prepared Model morph identity to `(node, target)`:
+shared immutable mesh geometry no longer couples node-specific defaults,
+animation channels, ordinal node bindings, subtree masks or clip root
+membership. The compiled and save wire records use node ordinals, and the
+prepared morph section rejects the previous mesh-indexed representation.
+These are pre-release contract corrections, not public version bumps.
+
+The renderer now reuses dynamic morph buffers across publication revisions
+for the same immutable geometry and occurrence, while protecting different
+samples submitted in the same bgfx frame. Per-primitive rest and morph
+envelopes are computed once at asset admission and used for deformed draw
+sorting and picking. Character Pose/Expression clip removal fades to the
+underlying semantic layers without persisting outgoing writers. Interrupted
+fades capture the composed semantic layer, including static overrides.
+
+Review verification on the working tree based on `2e85cf8b2`: native domain
+(53), content (189), presentation (310), non-GPU render backend (146),
+focused GPU morph pool (2), Lua Model runtime (8), and focused editor (57)
+tests passed. Native CLI Model import and Stage Controller tests passed.
+The full `animated_model_reference_native` analytical pixel suite passed in
+166.08 s after rebuilding `noveltea-stage-engine-worker` (the bare CLI
+target had left stale generated vertex shaders). The expanded import fixture
+also passed, checking independent shared-mesh node curves and single-node
+clip root membership. These are targeted review retests, not a new full
+platform or WebGL qualification. The prior certification evidence above
+remains historical; its revision-scoped allocation behavior is superseded
+by the stable geometry/occurrence pool.
+
 ## Acceptance
 
 The animated-model contract, matched performance, platform feature gates,

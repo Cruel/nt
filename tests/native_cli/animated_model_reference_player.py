@@ -454,15 +454,18 @@ def verify_material_transition(player, config):
         assert len(items) == 1
         equal(weights(items[0]), [.25, .25])
         assert items[0]["geometry"] == model(records[40])["geometry"]
-    # The incoming revision allocates two buffers (one per mesh). Both
-    # retained revisions reuse their distinct allocations until completion.
+    # Steady animation must reuse its buffers across publication revisions.
+    assert records[36]["dynamicMorphAllocations"] == records[39]["dynamicMorphAllocations"]
+    assert records[39]["dynamicMorphAllocations"] == records[40]["dynamicMorphAllocations"]
+    # Concurrent transition samples need at most two additional buffers.
     before = records[40]["dynamicMorphAllocations"]
-    assert records[41]["dynamicMorphAllocations"] == before + 2
+    during = records[41]["dynamicMorphAllocations"]
+    assert before <= during <= before + 2
     for frame in (42, 50, 60, 70, 90, 100):
-        assert records[frame]["dynamicMorphAllocations"] == before + 2
-    # Completion publishes a new current revision and releases the old two.
-    assert records[102]["dynamicMorphAllocations"] == before + 4
-    assert records[120]["dynamicMorphAllocations"] == before + 4
+        assert records[frame]["dynamicMorphAllocations"] == during
+    # Completing a transition must not allocate on a publication change.
+    assert records[102]["dynamicMorphAllocations"] == during
+    assert records[120]["dynamicMorphAllocations"] == during
     transitions, resources = {}, {}
     for line in (config.parent / "morph-transition.log").read_text().splitlines():
         if line.startswith(("NOVELTEA_SMOKE_TRANSITION ", "NOVELTEA_SMOKE_RESOURCE_FRAME ")):

@@ -22,7 +22,7 @@ The compiled Model path is `assets/.prepared-models/<asset-id>/model.ntpm`.
 NTPM V1 (current NDEF deformation layout) contains geometry, hierarchy (including exact signed glTF rest TRS where authored),
 materials, image metadata, skins and normalized joint influences, sparse morph targets and
 joint-local rest/delta envelopes. A required trailing clip count precedes length-prefixed clip
-sections, each with an MR1 scalar morph-track section and optional Ozz TRS payload. Static Models write zero.
+sections, each with an MRN node-addressed scalar morph-track section and optional Ozz TRS payload. Static Models write zero.
 A required layout discriminator rejects earlier development
 artifacts, which must be regenerated rather than migrated.
 Compiled Model attachments preserve sparse authored TRS channels and their blend, rather than
@@ -35,12 +35,11 @@ including `model-3d` and `spatial-3d`. Following [Ozz admission](../architecture
 native preparation and player templates enable Ozz by default with Model support. Static-only
 builds explicitly disable Ozz; their templates do not advertise `model-3d-ozz`, and preparation
 without the native Ozz converter rejects TRS-animated Models but can prepare morph-only clips.
-Morph playback addresses mesh/target pairs; nodes sharing the same mesh within
-an occurrence must agree on effective default weights. Separate occurrences can
-retain different node defaults. Conflicting animated writes to the same mesh
-target are rejected rather than silently choosing one node's curve.
+Morph playback addresses node/target pairs. Nodes sharing immutable mesh geometry
+retain independent default weights and animation curves. Logical named and mesh-pinned
+bindings fan out across selected matching nodes; node-pinned bindings address only that node.
 Model spawn catalogs include node-to-mesh membership so Character Profiles and Stage Controllers
-selecting roots retain only morph channels and binding targets on included meshes.
+selecting roots retain only morph channels and binding targets on included nodes.
 Encoded raster bytes live separately as `image-<index>.png` or `image-<index>.jpg`
 in that directory. The package inventory includes those files and excludes the raw
 glTF container and mesh dependencies. A linked Image Asset retains its ordinary path.

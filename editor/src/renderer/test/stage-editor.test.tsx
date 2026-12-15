@@ -870,7 +870,7 @@ describe('Stage editor viewport command boundary', () => {
               name: 'Face',
               durationSeconds: 1,
               channels: [],
-              morphChannels: [{ mesh: 0, target: 0, interpolation: 'linear', keyCount: 2 }],
+              morphChannels: [{ node: 0, target: 0, interpolation: 'linear', keyCount: 2 }],
             },
             {
               name: 'Idle',

@@ -210,12 +210,46 @@ with tempfile.TemporaryDirectory(prefix="noveltea-model-cli-") as directory:
     assert skin_metadata["meshes"][0]["morphTargets"][0] == {
         "name": "blink", "defaultWeight": .5, "sparseDeltaCount": 1}
     assert skin_metadata["bindings"][0]["resolvedMorphTargets"] == [
-        {"mesh": 0, "target": 0}, {"mesh": 1, "target": 0}]
+        {"node": 0, "target": 0}, {"node": 1, "target": 0}]
     assert [track["interpolation"] for track in skin_metadata["clips"][0]["morphChannels"]] == [
         "step", "step"]
     human = json.loads(command("asset", "inspect", skin_asset["assetId"], json_output=False))
     assert human["model"]["skins"] == skin_metadata["skins"]
     assert human["model"]["meshes"] == skin_metadata["meshes"]
+
+    # Shared mesh geometry is not shared morph playback state. Preserve
+    # independent node weights and conflicting (but valid) node curves.
+    shared_doc = json.loads(json.dumps(skin_doc))
+    shared_doc["nodes"][1]["mesh"] = 0
+    shared_doc["nodes"][1]["weights"] = [.75]
+    shared_doc["meshes"] = shared_doc["meshes"][:1]
+    shared_payload = skin_payload + struct.pack("<2f", 1, 0)
+    shared_doc["buffers"][0]["byteLength"] = len(shared_payload)
+    shared_doc["bufferViews"].append(
+        {"buffer": 0, "byteOffset": len(skin_payload), "byteLength": 8})
+    shared_doc["accessors"].append(
+        {"bufferView": 6, "componentType": 5126, "count": 2, "type": "SCALAR"})
+    shared_doc["animations"][0]["samplers"].append(
+        {"input": 4, "output": 6, "interpolation": "STEP"})
+    shared_doc["animations"][0]["channels"][1]["sampler"] = 1
+    shared_file = root / "shared-morph.glb"
+    shared_file.write_bytes(glb(shared_doc, shared_payload))
+    shared_asset = command("asset", "import", shared_file)["assets"][0]
+    shared_meta = command("asset", "inspect", shared_asset["assetId"])["model"]
+    assert len(shared_meta["meshes"]) == 1
+    assert [n["morphWeights"] for n in shared_meta["nodes"][:2]] == [[.25], [.75]]
+    assert [(c["node"], c["target"]) for c in shared_meta["clips"][0]["morphChannels"]] == [
+        (0, 0), (1, 0)]
+    assert shared_meta["clips"][0]["sceneRoots"] == [[0, 1]]
+    # A clip writing only one of those nodes must not couple the other root
+    # merely because it uses the same immutable mesh.
+    shared_doc["animations"][0]["channels"] = shared_doc["animations"][0]["channels"][:1]
+    single_file = root / "shared-single-morph.glb"
+    single_file.write_bytes(glb(shared_doc, shared_payload))
+    single_asset = command("asset", "import", single_file)["assets"][0]
+    single_meta = command("asset", "inspect", single_asset["assetId"])["model"]
+    assert single_meta["clips"][0]["sceneRoots"] == [[0]], single_meta
+    assert [(c["node"], c["target"]) for c in single_meta["clips"][0]["morphChannels"]] == [(0, 0)]
 
     # Interrupt extraction on both sides of YAML publication. Recovery must
     # distinguish the old Model record revision from the committed one.

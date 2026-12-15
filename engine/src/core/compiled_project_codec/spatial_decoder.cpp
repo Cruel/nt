@@ -360,18 +360,18 @@ std::optional<Model> decode_model(Decoder& decoder, const Json& value, const std
                     for (std::size_t i = 0; i < items.size(); ++i) {
                         const auto& item = items[i];
                         const auto ep = pointer_index(mp, i);
-                        if (!decoder.object(item, ep, {"mesh", "target"}))
+                        if (!decoder.object(item, ep, {"node", "target"}))
                             continue;
-                        const auto* mesh = decoder.member(item, "mesh", ep);
+                        const auto* node = decoder.member(item, "node", ep);
                         const auto* target = decoder.member(item, "target", ep);
-                        const auto m = mesh ? decoder.unsigned_integer<std::uint32_t>(
-                                                  *mesh, pointer_child(ep, "mesh"))
+                        const auto n = node ? decoder.unsigned_integer<std::uint32_t>(
+                                                  *node, pointer_child(ep, "node"))
                                             : std::nullopt;
                         const auto t = target ? decoder.unsigned_integer<std::uint32_t>(
                                                     *target, pointer_child(ep, "target"))
                                               : std::nullopt;
-                        if (!m || !t || *m >= model_limits::vertices ||
-                            *t >= model_limits::morph_targets || !channels.insert({*m, *t}).second)
+                        if (!n || !t || *n >= *node_count || *t >= model_limits::morph_targets ||
+                            !channels.insert({*n, *t}).second)
                             decoder.error(k_code_number,
                                           "Invalid or duplicate Model morph channel.", ep);
                     }
@@ -2597,6 +2597,11 @@ std::shared_ptr<const ModelSpawnCatalog> decode_model_spawn_catalog(Decoder& dec
                                                  scene.model.playback_catalog->morph_channels ||
                                              selection.value().playback_catalog->morph_keys !=
                                                  scene.model.playback_catalog->morph_keys))
+            return invalid();
+        if (scene.model.playback_catalog &&
+            std::ranges::any_of(scene.model.playback_catalog->morph_channels, [&](auto channel) {
+                return !scene.node_meshes.contains(channel.node);
+            }))
             return invalid();
         catalog.scenes.push_back(std::move(scene));
     }

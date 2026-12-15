@@ -3111,7 +3111,7 @@ const spatialInputRegionSchema = strict({
 });
 const modelIndex = z.number().int().min(0).max(4294967295);
 const modelMorphChannelSchema = strict({
-  mesh: modelIndex.max(262143),
+  node: modelIndex.max(1023),
   target: modelIndex.max(63),
 });
 const modelPlaybackCatalogSchema = strict({
@@ -3245,7 +3245,11 @@ const modelWireSchema = strict({
       }
       const writable = new Set(playbackCatalog.writableNodes);
       const channelKey = (channel: z.infer<typeof modelMorphChannelSchema>) =>
-        `${channel.mesh}:${channel.target}`;
+        `${channel.node}:${channel.target}`;
+      if (
+        (playbackCatalog.morphChannels ?? []).some(({ node }) => node >= playbackCatalog.nodeCount)
+      )
+        return false;
       const morphChannels = new Set((playbackCatalog.morphChannels ?? []).map(channelKey));
       if (morphChannels.size !== (playbackCatalog.morphChannels ?? []).length) return false;
       const validMorphs = (channels: z.infer<typeof modelMorphChannelSchema>[]) => {

@@ -60,8 +60,9 @@ regressing 2D/unlit performance or unchanged `sc2:` Save Contract hashes:
      buffer allocation (exposed via an observable renderer counter
      `dynamic_morph_vertex_buffer_allocations`). When morph weights become non-zero and change
      (dirty-checked), runtime accumulates active sparse deltas on CPU, re-orthonormalizes modified
-     normals/tangents with `dot > 1e-12` guards, and uploads into a per-Stage-revision pooled
-     `DynamicVertexBuffer` (isolated across `Transition Material` dual revisions, with brief idle
+     normals/tangents with `dot > 1e-12` guards, and uploads into a stable occurrence/primitive pooled
+     `DynamicVertexBuffer` (distinct concurrent samples across `Transition Material` dual revisions,
+     with immutable geometry identity and brief idle
      hysteresis so blinking/speech pauses do not thrash GPU buffer handles) consumed identically by
      main and shadow passes via `ModelDrawBuffers`.
 
@@ -86,15 +87,17 @@ regressing 2D/unlit performance or unchanged `sc2:` Save Contract hashes:
      clip over the new `fadeMs` without unbounded clip stacks.
    - **Exact native sparse 1D scalar morph tracks:** Encode glTF clip `weights` channels inside
      `PreparedModel` (format version `1`, atomic cutover in `#809`) as host-validated sparse 1D
-     scalar keyframe tracks (`STEP`, `LINEAR`, `CUBICSPLINE`) evaluated natively in
+     scalar keyframe tracks keyed by node and target (`STEP`, `LINEAR`, `CUBICSPLINE`) evaluated natively in
      `noveltea_domain` with exact interpolation (exact `STEP` discontinuities and zero resampling
      error). Morph-only clips do not require `model-3d-ozz` (only clips containing Ozz TRS payloads
      derive `model-3d-ozz`; static and morph-only animated models require `model-3d`).
    - **Multi-mesh `morph` `Model Binding`s & shared `nodeVisibility`:** Add a `morph` `Model Binding`
      kind extracting names from `mesh.extras.targetNames` that fans out across all qualifying
-     meshes/primitives in the selected glTF scene/roots (so split head/eyelash/mouth meshes sharing
+     mesh-bearing nodes in the selected glTF scene/roots (so split head/eyelash/mouth meshes sharing
      `blink` or `aa` drive in lockstep), with `(mesh/node, ordinal)` pinned-`sourceRevision`
-     selectors for unnamed or duplicate targets. `Motion Track`, `Composition Contract`
+     selectors for unnamed or duplicate targets. Mesh-pinned bindings fan out to selected instances;
+     node-pinned bindings address one node. Shared geometry never aliases independent node weights.
+     `Motion Track`, `Composition Contract`
      (`model.morphWeight.<morphKey>`), Scene/Dialogue cues, and `Stage Controller` APIs all address
      logical string `morph` binding keys. Add shared sparse `nodeVisibility` overrides (hiding
      meshes on a `Model Node` and its subtree while preserving skeletal joint transform evaluation
@@ -161,7 +164,8 @@ regressing 2D/unlit performance or unchanged `sc2:` Save Contract hashes:
           shared morph targets `Expression.clip` overrides static `Expression.morphWeights`;
           `Expression.fadeMs` linearly interpolates `Expression.morphWeights` from the prior
           settled Expression weights and linearly crossfades `Expression.clip` as `Disposable`
-          state).
+          state, including fading an outgoing clip into the lower semantic sample when the new
+          Expression has no clip). Pose clip removal likewise honors the incoming Pose fade.
        5. `Appearance` (`Appearance.morphWeights`, `Appearance.nodeVisibility`, and unified
           `MaterialApplication` overrides).
        6. `Gesture` (layer `4` finite clip TRS & morphs, overriding Pose/Idle/Expression/Appearance

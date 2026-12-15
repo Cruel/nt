@@ -124,7 +124,7 @@ TEST_CASE("RenderHost allocates depth only for explicit color-depth targets",
     host.frame();
 }
 
-TEST_CASE("Model morph buffers isolate revisions and immutable geometry generations",
+TEST_CASE("Model morph buffers reuse publications and isolate simultaneous samples and geometry",
           "[gpu][render][model][morph]")
 {
     Platform platform;
@@ -182,7 +182,7 @@ TEST_CASE("Model morph buffers isolate revisions and immutable geometry generati
     CHECK(model(active).vertices == model(second_camera).vertices);
     CHECK(count() == 1);
 
-    auto incoming = make_pass(2, 1, source);
+    auto incoming = make_pass(2, .75f, source);
     prepare(incoming);
     CHECK(model(incoming).vertices != model(active).vertices);
     CHECK(count() == 2);
@@ -193,6 +193,13 @@ TEST_CASE("Model morph buffers isolate revisions and immutable geometry generati
     CHECK(count() == 3);
 
     host.frame();
+    for (std::uint64_t revision = 3; revision < 30; ++revision) {
+        auto animated = make_pass(revision, .1f + float(revision) / 100, source);
+        prepare(animated);
+        CHECK(model(animated).vertices == model(active).vertices);
+        CHECK(count() == 3);
+        host.frame();
+    }
     auto pause = make_pass(1, 0, source);
     prepare(pause);
     CHECK(model(pause).vertex_kind == ModelDrawBuffers::VertexKind::Static);

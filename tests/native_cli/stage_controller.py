@@ -190,7 +190,7 @@ data:
             assert {entry["node"]: entry.get("mesh") for entry in scene["nodeMaterials"]} == {
                 0: 0, 1: None}
             assert scene["model"]["playbackCatalog"]["morphKeys"]["flex"] == [
-                {"mesh": 0, "target": 0}]
+                {"node": 0, "target": 0}]
             assert scene["rootKeys"]["door-node"] == 0 and scene["textureKeys"]["paint"] == 0
             assert scene["model"]["textures"] == [{"slot": 0, "channel": "baseColor", "image": {
                 "kind": "asset", "id": "binding-image"}}]

@@ -41,7 +41,7 @@ export const modelAssetInspectionSchema = z.object({
           morphChannels: z
             .array(
               z.object({
-                mesh: index,
+                node: index,
                 target: index,
                 interpolation: z.enum(['step', 'linear', 'cubic-spline']),
                 keyCount: index,
@@ -113,7 +113,7 @@ export const modelAssetInspectionSchema = z.object({
         z.object({
           bindingKey: z.string(),
           resolvedIndex: index.optional(),
-          resolvedMorphTargets: z.array(z.object({ mesh: index, target: index })).optional(),
+          resolvedMorphTargets: z.array(z.object({ node: index, target: index })).optional(),
           resolvedScene: index.nullable().optional(),
         }),
       ),
