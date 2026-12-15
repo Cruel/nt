@@ -1378,6 +1378,8 @@ void StageTransitionBackend::snap_to_target(core::PresentationOperationRef opera
 }
 void StageTransitionBackend::skip_operation(core::PresentationOperationRef operation)
 {
+    // The presentation bridge calls this only after an accepted semantic Skip.
+    m_stages.reset_model_springs();
     const auto found = std::ranges::find_if(
         m_active, [&](const auto& active) { return active.metadata.operation == operation; });
     if (found != m_active.end()) {

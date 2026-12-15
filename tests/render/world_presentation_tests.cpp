@@ -1389,6 +1389,133 @@ TEST_CASE("Model Character automatic morphs and clips remain sparse and visual-o
     CHECK(morphs(true) == morphs(false));
 }
 
+TEST_CASE("Retained Stage spring tails obey clocks, admission and reset boundaries",
+          "[vrm][stage-backend]")
+{
+    using namespace std::chrono_literals;
+    const auto domain =
+        GENERATE(LayoutClockDomain::Gameplay, LayoutClockDomain::UnscaledPresentation);
+    FakeWorldResources resources;
+    auto& asset = resources.model.emplace();
+    asset.path = "project:/assets/.prepared-models/spring/model.ntpm";
+    asset.model.scenes = {{"Scene", {0}}};
+    asset.model.nodes.resize(3);
+    asset.model.nodes[0].children = {1};
+    asset.model.nodes[1].children = {2};
+    for (auto& joint : asset.model.nodes)
+        joint.rest_trs = Transform{};
+    asset.model.nodes[2].rest_trs->position = {0, -.5f, 0};
+    asset.model.nodes[2].local = *local_matrix(*asset.model.nodes[2].rest_trs);
+    asset.model.nodes[2].mesh = 0;
+    auto& spring = asset.model.spring_bones.emplace().springs.emplace_back();
+    spring.joints = {{.node = 1,
+                      .stiffness = 0,
+                      .gravity_power = 2,
+                      .gravity_direction = {1, 0, 0},
+                      .drag_force = .5f},
+                     {.node = 2}};
+    PreparedModelPrimitive primitive{.material = std::nullopt};
+    primitive.vertices = {{{-.1f, -.1f, 0}}, {{.1f, -.1f, 0}}, {{0, .1f, 0}}};
+    primitive.indices = {0, 1, 2};
+    asset.model.meshes.push_back({{primitive}});
+    asset.mesh_bounds = prepared_model_geometry_bounds(asset.model);
+    asset.buffers = {{{10, 12}}};
+    asset.buffers[0][0].bounds = prepared_model_primitive_bounds(primitive);
+    resources.shared_model = std::make_shared<TestLeaseControl<assets::ModelAsset>>(asset);
+
+    Model model{id<AssetId>("spring"), {.scene = 0}, {}, {}};
+    model.active_node_count = 3;
+    model.playback_catalog = ModelPlaybackCatalog{{}, {}, {true, true, true}};
+    model.playback_catalog->parents = std::vector<std::optional<std::uint32_t>>{std::nullopt, 0, 1};
+    model.playback_catalog->blocked_tracking_nodes = {1, 2};
+    model.playback_catalog->gameplay_tracked_ancestors = {0};
+    model.node_keys = {{"root", 0}, {"joint", 1}, {"tail", 2}};
+    InputRegion region{id<InputRegionId>("root"), Rect{-.1f, -.1f, .2f, .2f}};
+    region.model_node = 0;
+    StageNode camera{.id = id<StageNodeId>("camera")};
+    camera.attachments.emplace_back(Camera{Perspective3D{60, 1, 20}});
+    StageNode other_camera{.id = id<StageNodeId>("other-camera")};
+    other_camera.attachments.emplace_back(Camera{Perspective3D{60, 1, 20}});
+    StageNode prop{.id = id<StageNodeId>("prop")};
+    prop.transform.position = {0, 0, -4};
+    prop.attachments = {
+        model, region,
+        StageControllerAttachment{.script = id<ScriptId>("controller"), .clock = domain}};
+    const auto stage = id<StageId>("world");
+    const PresentationOwner owner = SessionPresentationOwner{PresentationSessionId::from_number(1)};
+    const StageMount mount{{owner, id<StageMountSlotId>("world")}, stage};
+    StageOccurrences occurrences;
+    StagePresentationBackend backend(resources, {}, [](Rect) {
+        return Result<RenderSurfaceLease, Diagnostics>::success(
+            std::make_shared<RetainedRenderSurface>(RetainedRenderSurface{{1, 1}, {100, 100}}));
+    });
+    const auto publish = [&](std::uint64_t revision, bool snap = false, bool reject = false) {
+        SpatialDefinitions definitions;
+        definitions.stages.emplace(
+            stage, Stage{stage,
+                         StageSpace::World3D,
+                         {camera, other_camera, prop},
+                         {{{{}, {camera.id}}, ViewportOutput{.bounds = {0, 0, .5f, 1}}},
+                          {{{}, {other_camera.id}}, ViewportOutput{.bounds = {.5f, 0, .5f, 1}}}}});
+        REQUIRE(occurrences.recompose(definitions, {mount}));
+        RuntimePresentationSnapshot snapshot;
+        snapshot.revision = PresentationSnapshotRevision::from_number(revision);
+        snapshot.stages = std::make_shared<const StageSnapshot>(occurrences.snapshot());
+        snapshot.snap_audio_filters = snap;
+        return backend.reconcile(snapshot, {100, 100}, [reject](const auto&) {
+            return reject ? Result<void, Diagnostics>::failure(
+                                {{"test.rejected", "Injected admission failure."}})
+                          : Result<void, Diagnostics>::success();
+        });
+    };
+    const auto visual = [&] {
+        const auto* frame = backend.frame();
+        REQUIRE(frame);
+        REQUIRE(frame->outputs.size() == 2);
+        const auto& first = frame->outputs[0].world->geometry;
+        const auto& second = frame->outputs[1].world->geometry;
+        REQUIRE(first.draws.size() == 1);
+        REQUIRE(second.draws.size() == 1);
+        CHECK(first.draws.front().world == second.draws.front().world);
+        REQUIRE(first.regions.size() == 1);
+        CHECK(first.regions.front().world[12] == Catch::Approx(0));
+        CHECK(first.regions.front().world[14] == Catch::Approx(-4));
+        return first.draws.front().world;
+    };
+    const auto tick = [&](auto gameplay, auto unscaled, bool paused = false) {
+        backend.realize(RuntimeClockUpdate{.unscaled_presentation_time = unscaled,
+                                           .gameplay_time = gameplay,
+                                           .gameplay_paused = paused});
+        CHECK(backend.take_diagnostics().empty());
+    };
+    REQUIRE(publish(1));
+    tick(0ms, 0ms);
+    const auto rest = visual();
+    tick(17ms, 17ms);
+    const auto moving = visual();
+    CHECK(moving != rest);
+    tick(17ms, 34ms, true);
+    const auto paused = visual();
+    CHECK((paused == moving) == (domain == LayoutClockDomain::Gameplay));
+    // Passive checkpoint writes reset reactive filters, not spring tails.
+    backend.reset_reactive();
+    CHECK(visual() == paused);
+    REQUIRE(publish(2));
+    CHECK(visual() == paused);
+    // A rejected candidate must not reset or publish the predecessor.
+    prop.transform.position.x = 3;
+    REQUIRE_FALSE(publish(3, false, true));
+    CHECK(visual() == paused);
+    prop.transform.position.x = 0;
+    REQUIRE(publish(4, true));
+    CHECK(visual() == rest);
+    tick(34ms, 51ms);
+    CHECK(visual() != rest);
+    backend.reset_speech();
+    tick(34ms, 51ms);
+    CHECK(visual() == rest);
+}
+
 TEST_CASE("Focused Model auditions crossfade across publications and scrub without history",
           "[model][focused-preview][stage-backend]")
 {

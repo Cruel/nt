@@ -4,6 +4,7 @@
 #include "noveltea/core/save_state_codec.hpp"
 #include "noveltea/core/spatial_region_coverage.hpp"
 #include "noveltea/core/stage_motion.hpp"
+#include "noveltea/vrm/spring_bones.hpp"
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
@@ -1299,6 +1300,7 @@ TEST_CASE(
     model.playback_catalog = ModelPlaybackCatalog{{}, {}, {true, true, true}};
     model.playback_catalog->parents = std::vector<std::optional<std::uint32_t>>{std::nullopt, 0, 0};
     model.playback_catalog->gameplay_tracked_ancestors = {0, 2};
+    model.node_keys = {{"tracked", 2}};
     InputRegion region{id<InputRegionId>("tracked"), Rect{-.5f, -.5f, 1, 1}};
     region.model_node = 2;
     prop.attachments.emplace_back(region);
@@ -1347,6 +1349,105 @@ TEST_CASE(
     CHECK(visual.value().draws.front().world[0] == Approx(std::cos(50.f * 3.14159265f / 180.f)));
     CHECK(visual.value().draws.front().world != baseline.value().draws.front().world);
     CHECK(eval().value().draws.front().world == visual.value().draws.front().world);
+}
+
+TEST_CASE("Stage 5 spring sampling modifies draws but never tracked picking", "[vrm][model-ozz]")
+{
+    SpatialDefinitions definitions;
+    const auto stage_id = id<StageId>("world");
+    auto camera = node("camera");
+    camera.attachments.emplace_back(Camera{Perspective3D{60, 1, 20}});
+    auto prop = node("prop");
+    prop.transform.position = {0, 0, -6};
+    Model model{id<AssetId>("spring"), {.scene = 0}, {}, {}};
+    model.playback_catalog = ModelPlaybackCatalog{{}, {}, {true, true, true}};
+    model.playback_catalog->parents = std::vector<std::optional<std::uint32_t>>{std::nullopt, 0, 1};
+    model.playback_catalog->gameplay_tracked_ancestors = {0};
+    model.playback_catalog->blocked_tracking_nodes = {1, 2};
+    model.node_keys = {{"root", 0}, {"spring", 1}, {"tail", 2}};
+    InputRegion region{id<InputRegionId>("tracked"), Rect{-.5f, -.5f, 1, 1}};
+    region.model_node = 0;
+    prop.attachments.emplace_back(region);
+    prop.attachments.emplace_back(model);
+    definitions.stages.emplace(stage_id, Stage{stage_id,
+                                               StageSpace::World3D,
+                                               {camera, prop},
+                                               {{address({"camera"}), ViewportOutput{}}}});
+    StageOccurrences occurrences;
+    const auto mounted = mount(shell(), "main", "world");
+    REQUIRE(occurrences.recompose(definitions, {mounted}));
+    const auto& snapshot = occurrences.snapshot();
+    const auto occurrence = occurrences.resolve({mounted.key, address({"prop"})})->occurrence;
+    auto prepared = std::make_shared<PreparedModel>();
+    prepared->scenes = {{"spring", {0}}};
+    prepared->nodes.resize(3);
+    prepared->nodes[0].children = {1};
+    prepared->nodes[1].children = {2};
+    for (auto& n : prepared->nodes)
+        n.rest_trs = Transform{};
+    prepared->nodes[2].rest_trs->position = {0, -1, 0};
+    prepared->nodes[2].local = *local_matrix(*prepared->nodes[2].rest_trs);
+    prepared->nodes[2].mesh = 0;
+    prepared->meshes.resize(1);
+    auto& spring = prepared->spring_bones.emplace().springs.emplace_back();
+    spring.joints = {{.node = 1, .stiffness = 0, .drag_force = .5f}, {.node = 2}};
+    const PreparedModelBounds bounds{{-.1f, -.1f, -.1f}, {.1f, .1f, .1f}};
+    auto mesh_bounds = std::make_shared<std::vector<std::optional<PreparedModelBounds>>>(1, bounds);
+    StageEvaluationSamples samples;
+    samples.model_pose_inputs[occurrence] =
+        std::make_shared<ModelPoseInputs>(ModelPoseInputs{prepared, mesh_bounds, {}, {}});
+    samples.models[occurrence] = std::make_shared<std::vector<WorldModelPrimitive>>(
+        std::vector<WorldModelPrimitive>{{2, 0, 0, identity_matrix, bounds, false}});
+    // A real simulator sees the visual upstream transform, including motion and
+    // overrides, but its sampled rotation never enters authoritative picking.
+    vrm::SpringSimulation simulation;
+    double dt = 0.;
+    std::size_t calls = 0;
+    ModelSpringSampler sampler = [&](auto id, const PreparedModel& input,
+                                     const PreparedModelStaticPose& pose, const Mat4& root) {
+        using R = DiagnosticResult<ModelSpringRotations>;
+        ++calls;
+        CHECK(id == occurrence);
+        CHECK(&input == prepared.get());
+        CHECK(root[14] == Approx(-6.f));
+        std::vector<Transform> dense(3);
+        for (const auto& n : pose.nodes) {
+            REQUIRE(n.local_trs);
+            dense[n.node] = *n.local_trs;
+        }
+        const auto root_trs = decompose_model_rest_matrix(root);
+        REQUIRE(root_trs);
+        auto result = simulation.advance(input, dense, dt, {3, 0, 0}, *root_trs);
+        REQUIRE(result);
+        return R::success({{1, result->local_pose[1].rotation}});
+    };
+    const auto eval = [&](const ModelSpringSampler* pass) {
+        return evaluate_world_output(snapshot.stages.front(), snapshot.outputs.front(),
+                                     {0, 0, 100, 100}, {}, samples, nullptr, pass);
+    };
+    const auto baseline = eval(nullptr);
+    REQUIRE(baseline);
+    REQUIRE(baseline.value().draws.size() == 1);
+    REQUIRE(baseline.value().regions.size() == 1);
+    const auto reset = eval(&sampler);
+    REQUIRE(reset);
+    CHECK(reset.value().draws.front().world == baseline.value().draws.front().world);
+    dt = 1. / 60.;
+    const auto moved = eval(&sampler);
+    REQUIRE(moved);
+    CHECK(calls == 2);
+    CHECK(moved.value().draws.front().world != baseline.value().draws.front().world);
+    CHECK(moved.value().regions.front().world == baseline.value().regions.front().world);
+    CHECK(moved.value().model_poses.at(occurrence).nodes.back().world ==
+          baseline.value().model_poses.at(occurrence).nodes.back().world);
+    dt = 0;
+    const auto paused = eval(&sampler);
+    REQUIRE(paused);
+    CHECK(paused.value().draws.front().world == moved.value().draws.front().world);
+    simulation = {};
+    const auto restored = eval(&sampler);
+    REQUIRE(restored);
+    CHECK(restored.value().draws.front().world == baseline.value().draws.front().world);
 }
 
 TEST_CASE("Model morph pose composes defaults, clips, overrides, motion and visual-only writes",

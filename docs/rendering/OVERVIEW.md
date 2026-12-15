@@ -207,6 +207,15 @@ re-evaluate affected constraints from the upstream pose, not from an already
 weighted correction. Intermediate IK corrections update joint matrices without
 rebuilding geometry bounds at each solver step.
 
+Spring simulation is disposable per realized Model occurrence. Candidate admission
+copies retained state, samples each occurrence once across outputs, and publishes
+the correction and tail state only after successful evaluation. The nearest
+owning Stage Controller supplies the clock domain (Gameplay by default); the
+simulation uses world-scaled transforms, and springs are applied after visual
+constraints. Passive checkpoint saves leave tails untouched. Restore, accepted
+skip, static scrub, remount, and teleport reset to the evaluated upstream pose.
+The retained rotation sample is read-only during ordinary output resampling.
+
 ## Agent Rules
 
 Keep backend-neutral text/layout/state separate from bgfx submission and platform windowing details.

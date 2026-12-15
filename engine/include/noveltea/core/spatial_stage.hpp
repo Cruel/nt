@@ -1083,6 +1083,12 @@ sample_character_model_playback_inputs(ModelPoseInputs& inputs,
     ModelMorphPose morph_defaults = {}, ModelAnimationLibraries libraries = {},
     ModelIkEvaluator ik_evaluator = {});
 
+using ModelSpringRotations = std::map<std::uint32_t, Quaternion>;
+// A presentation-owned sampler may advance disposable state. The domain
+// never retains the callable or mutates the logical Model state.
+using ModelSpringSampler = std::function<DiagnosticResult<ModelSpringRotations>(
+    StageOccurrenceId, const PreparedModel&, const PreparedModelStaticPose&, const Mat4&)>;
+
 // Immutable target sample for a single occurrence. Target resolution must use
 // settled Stage transforms, not the partially evaluated humanoid pose.
 struct ModelPoseTargetContext {
@@ -1090,6 +1096,8 @@ struct ModelPoseTargetContext {
     std::optional<Vec3> active_camera = std::nullopt;
     std::function<std::optional<Vec3>(const ModelIkTarget&)> resolve = {};
     std::optional<Vec3> pointer = std::nullopt;
+    Mat4 visual_model_to_world = identity_matrix;
+    const ModelSpringSampler* springs = nullptr;
 };
 
 struct StageEvaluationSamples {
@@ -1120,6 +1128,9 @@ struct StageEvaluationSamples {
     // Prepared logical-pixel envelope, independent of reveal and GPU effects.
     std::map<StageOccurrenceId, float> text_effect_padding = {};
     std::map<StageOccurrenceId, StageControllerSample> controllers = {};
+    // Last admitted visual spring correction, for read-only output resampling.
+    // Never copied into a logical StageSnapshot or used by authoritative picking.
+    std::map<StageOccurrenceId, ModelSpringRotations> model_spring_rotations = {};
 };
 
 // Evaluate the presentation channels without mutating the authored or desired Light.
@@ -1204,11 +1215,10 @@ struct WorldStageOutputFrame {
     ToneMapping tone_mapping = ToneMapping::Aces;
 };
 
-[[nodiscard]] Result<WorldStageOutputFrame, Diagnostics>
-evaluate_world_output(const MountedStage& stage, const StageOutputSnapshot& output,
-                      Rect target_viewport, const StageDesiredState& desired,
-                      const StageEvaluationSamples& samples,
-                      const StageViewOverride* workspace_view = nullptr);
+[[nodiscard]] Result<WorldStageOutputFrame, Diagnostics> evaluate_world_output(
+    const MountedStage& stage, const StageOutputSnapshot& output, Rect target_viewport,
+    const StageDesiredState& desired, const StageEvaluationSamples& samples,
+    const StageViewOverride* workspace_view = nullptr, const ModelSpringSampler* springs = nullptr);
 
 [[nodiscard]] Result<WorldStageOutputFrame, Diagnostics>
 evaluate_world_output(const MountedStage& stage, const StageOutputSnapshot& output,

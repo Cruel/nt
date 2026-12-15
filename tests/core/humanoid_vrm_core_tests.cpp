@@ -422,6 +422,10 @@ TEST_CASE("VRM spring time is fixed and paused state is retained", "[vrm-core]")
     CHECK(teleported->reset);
     CHECK(teleported->substeps == 0);
     CHECK(teleported->local_pose == pose);
+    auto paused_teleport = unpaused.advance(model, pose, 0, {}, root);
+    REQUIRE(paused_teleport);
+    CHECK(paused_teleport->reset);
+    CHECK(paused_teleport->local_pose == pose);
     SpringSimulation fresh;
     REQUIRE(fresh.reset(model, pose, root));
     const auto first = sim.advance(model, pose, 1. / 120, {}, root);

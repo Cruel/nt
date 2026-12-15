@@ -3542,7 +3542,7 @@ Result<WorldStageOutputFrame, Diagnostics>
 evaluate_world_output(const MountedStage& stage, const StageOutputSnapshot& output,
                       Rect target_viewport, const StageDesiredState& desired,
                       const StageEvaluationSamples& samples,
-                      const StageViewOverride* workspace_view)
+                      const StageViewOverride* workspace_view, const ModelSpringSampler* springs)
 {
     using Result = core::Result<WorldStageOutputFrame, Diagnostics>;
     if (stage.space != StageSpace::World3D || stage.key != output.stage ||
@@ -3688,6 +3688,8 @@ evaluate_world_output(const MountedStage& stage, const StageOutputSnapshot& outp
                     const auto& source = *input->second;
                     prepared_model = source.model.get();
                     ModelPoseTargetContext targets;
+                    targets.visual_model_to_world = *world;
+                    targets.springs = springs;
                     targets.model_to_world =
                         needs_targets ? target_nodes[index].transform.world : *world;
                     if (needs_targets) {
@@ -3821,6 +3823,8 @@ evaluate_world_output(const MountedStage& stage, const StageOutputSnapshot& outp
                     if (!disposable.empty() || source.visual_clips || source.visual_clip_morphs ||
                         !source.humanoid.expressions.empty() || source.visual_humanoid ||
                         !gaze_channels.expressions.empty() || source.pointer_gaze ||
+                        (prepared_model->spring_bones &&
+                         (springs || samples.model_spring_rotations.contains(node.occurrence))) ||
                         !model->expression_weights.empty() || !source.expression_weights.empty() ||
                         disposable_morphs || !source.automatic_nodes.empty() ||
                         !source.blink_morphs.empty() || !source.automatic_morphs.empty()) {
@@ -4186,6 +4190,10 @@ DiagnosticResult<PreparedModelStaticPose> evaluate_sampled_model_pose(
                 value.scale = channels.scale;
         }
     const auto& prepared = *source.model;
+    const auto spring_sample = samples.model_spring_rotations.find(occurrence);
+    const bool apply_springs =
+        visual && prepared.spring_bones &&
+        ((targets && targets->springs) || spring_sample != samples.model_spring_rotations.end());
     const auto& clips = visual && source.visual_clips ? *source.visual_clips : source.clips;
     const auto& channels =
         visual && source.visual_humanoid ? *source.visual_humanoid : source.humanoid;
@@ -4196,7 +4204,8 @@ DiagnosticResult<PreparedModelStaticPose> evaluate_sampled_model_pose(
         : model.gaze ? std::optional<ModelGazeTarget>{model.gaze->target}
                      : std::nullopt;
     const bool pointer = visual && source.pointer_gaze && targets && targets->pointer;
-    if (ik.empty() && !gaze && !channels.look_at && !pointer && prepared.constraints.empty())
+    if (ik.empty() && !gaze && !channels.look_at && !pointer && prepared.constraints.empty() &&
+        !apply_springs)
         return evaluate_model_pose(prepared, *source.mesh_bounds, model.occurrence, world, clips,
                                    source.desired, replace, layer(samples.model_motion_additive),
                                    final, morphs.value());
@@ -4493,6 +4502,26 @@ DiagnosticResult<PreparedModelStaticPose> evaluate_sampled_model_pose(
         evaluate_sampled_model_morphs(model, occurrence, samples, visual, &gaze_channels);
     if (!weights)
         return R::failure(weights.error());
+    if (apply_springs) {
+        auto upstream_pose = compose(identity_matrix, solved, weights.value());
+        if (!upstream_pose)
+            return upstream_pose;
+        ModelSpringRotations rotations;
+        if (targets && targets->springs) {
+            auto sampled = (*targets->springs)(occurrence, prepared, upstream_pose.value(),
+                                               targets->visual_model_to_world);
+            if (!sampled)
+                return R::failure(sampled.error());
+            rotations = std::move(sampled).value();
+        } else {
+            rotations = spring_sample->second;
+        }
+        for (const auto& [node, rotation] : rotations) {
+            if (!find(node) || !writable(node))
+                return invalid("Spring correction references an excluded or locked Model Node.");
+            solved[node].rotation = rotation;
+        }
+    }
     return compose(world, solved, weights.value());
 }
 

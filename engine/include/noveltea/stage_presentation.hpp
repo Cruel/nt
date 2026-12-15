@@ -8,6 +8,7 @@
 #include "noveltea/core/runtime_presentation_contracts.hpp"
 #include "noveltea/render/sprite_resources.hpp"
 #include "noveltea/render/stage_surface_pass.hpp"
+#include "noveltea/vrm/spring_bones.hpp"
 
 #include <map>
 #include <memory>
@@ -209,6 +210,13 @@ struct RealizedStageFrame {
         std::optional<core::ModelGesturePlayback> preview_gesture = std::nullopt;
     };
     std::map<core::StageOccurrenceId, CharacterModelPlayback> character_model_playbacks = {};
+    struct ModelSpringState {
+        std::shared_ptr<const core::PreparedModel> model;
+        vrm::SpringSimulation simulation;
+        std::optional<std::chrono::microseconds> sampled_at;
+        core::LayoutClockDomain clock = core::LayoutClockDomain::Gameplay;
+    };
+    std::map<core::StageOccurrenceId, ModelSpringState> model_springs = {};
     bool focused_model_sample_clips = false;
     StageMotionNodeSamples ambient_samples = {};
     // Hidden mounted Animation occurrences retain clock anchors, not media
@@ -360,6 +368,7 @@ public:
                     const core::SpeechSignalFrame& speech = {});
     void reset_reactive() noexcept { m_reactive.clear(); }
     void reset_speech() noexcept;
+    void reset_model_springs() noexcept;
     [[nodiscard]] core::Diagnostics take_diagnostics();
 
     [[nodiscard]] const RealizedStageFrame* frame() const noexcept;
