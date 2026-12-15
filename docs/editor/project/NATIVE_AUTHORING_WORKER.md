@@ -115,8 +115,14 @@ projects the retained catalog without rerunning semantic compilation.
 Releasing a Play capability or switching Projects relinquishes its native lease.
 The mutable working physical cache is reclaimed as a unit when it exceeds
 1 GiB or 16,384 files, after preparation completes; immutable leases are not
-evicted by this operation. A host-owned private connection directory also
-allows Electron main to reclaim worker files after abnormal exit. Prepared
+evicted by this operation. Prepared Model payloads are indexed independently
+of gameplay, locale and shader variant by Asset ID, source path and the exact
+source/external dependency content hashes. Hits reprove the admitted inputs
+and output digests without importing or encoding the Model again. The
+session-local index is limited to 256 Models; missing files after physical
+cache eviction cause a fresh import. This is the physical package stage, not
+the semantic compiler's Model binding validation. A host-owned private connection
+directory also allows Electron main to reclaim worker files after abnormal exit. Prepared
 lease descriptors contain a count and six-item Play diagnostic projection
 (plus any errors); the complete normalized diagnostic batch remains available
 to tooling via the private diagnostics file. Blocked preparations keep their

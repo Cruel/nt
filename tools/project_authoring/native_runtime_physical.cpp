@@ -180,9 +180,37 @@ fs::path stage_content_file(const fs::path& root, const std::string& directory,
     return destination;
 }
 
+[[nodiscard]] std::string check_revision(const fs::path& root, const Json& revisions,
+                                         const std::string& relative, std::uintmax_t max_bytes,
+                                         const WorkingRuntimePhysicalInputs* working,
+                                         std::size_t* pinned_size);
+
+// All consumed Model bytes, including external buffers and images, are part
+// of the physical key. Reprove them even on a hit: a stale admission must not
+// be disguised by a previously prepared output.
+std::map<std::string, std::string> prove_model_sources(const Json& data, const fs::path& root,
+                                                       const Json& revisions,
+                                                       const WorkingRuntimePhysicalInputs& working)
+{
+    std::set<std::string> paths{data.at("source").at("path").get<std::string>()};
+    for (const auto& path : data.value("modelDependencies", std::vector<std::string>{}))
+        paths.insert(path);
+    std::map<std::string, std::string> hashes;
+    for (const auto& path : paths) {
+        if (working.overlays.contains(path) || working.deletions.contains(path))
+            throw PreparationError("model.source_revision", "/sourceRevisions",
+                                   "Model source is not available in the working generation: " +
+                                       path);
+        hashes.emplace(path, check_revision(root, revisions, path, core::model_limits::source_bytes,
+                                            &working, nullptr));
+    }
+    return hashes;
+}
+
 void prepare_runtime_models(Json& artifact, const Json& project, const Json& revisions,
                             const fs::path& root, const std::function<bool()>& cancelled,
-                            const fs::path& output_root = {})
+                            const fs::path& output_root = {},
+                            const WorkingRuntimePhysicalInputs* working = nullptr)
 {
     auto& entries = artifact.at("fileEntries");
     auto& package = artifact.at("packageOptions").at("fileEntries");
@@ -198,28 +226,83 @@ void prepare_runtime_models(Json& artifact, const Json& project, const Json& rev
         const auto id = entry.at("assetId").get<std::string>();
         const auto owner = "/assets/" + id + "/data";
         const auto& data = project.at("assets").at(id).at("data");
-        const auto prepared = prepare_pinned_model_asset(data, root, revisions, owner);
-        auto files = authoring::prepare_model_files(id, prepared);
-        if (!files)
-            throw PreparationError(files.error().code, owner, files.error().message);
+        const auto source_path = data.at("source").at("path").get<std::string>();
+        const auto hashes = working ? prove_model_sources(data, root, revisions, *working)
+                                    : std::map<std::string, std::string>{};
+        auto* cache = working ? working->models : nullptr;
+        Json physical_files;
+        if (cache) {
+            const auto found = cache->entries.find(id);
+            if (found != cache->entries.end() && found->second.source_path == source_path &&
+                found->second.source_hashes == hashes &&
+                std::ranges::all_of(found->second.files, [&](const Json& file) {
+                    const auto path = fs::path(file.at("source").get<std::string>());
+                    return path.parent_path() == output_root / ".noveltea/build/prepared-models" &&
+                           fs::is_regular_file(fs::symlink_status(path));
+                })) {
+                // Final package proof below verifies the generated files'
+                // cryptographic hashes before any bytes can be leased.
+                physical_files = found->second.files;
+                runtime_preparation_count(RuntimePreparationMetric::runtimeModelCacheHits);
+            }
+        }
         const auto package_path = entry.at("packagePath").get<std::string>();
-        if (package_path != files.value().front().path)
+        if (physical_files.is_null()) {
+            runtime_preparation_count(RuntimePreparationMetric::runtimeModelImports);
+            const auto prepared = prepare_pinned_model_asset(data, root, revisions, owner);
+            if (working) {
+                // Compare the importer-consumed source proofs with the exact
+                // input key, not just the later filesystem state.
+                std::map<std::string, std::string> consumed{{source_path, prepared.source_hash}};
+                const fs::path source(std::u8string(source_path.begin(), source_path.end()));
+                for (const auto& dependency : prepared.dependencies) {
+                    const auto relative = (source.parent_path() /
+                                           fs::path(std::u8string(dependency.relative_path.begin(),
+                                                                  dependency.relative_path.end())))
+                                              .generic_u8string();
+                    consumed.emplace(std::string(relative.begin(), relative.end()),
+                                     dependency.content_hash);
+                }
+                if (consumed != hashes)
+                    throw PreparationError("model.source_revision", owner,
+                                           "Model bytes changed during preparation.");
+            }
+            auto files = authoring::prepare_model_files(id, prepared);
+            if (!files)
+                throw PreparationError(files.error().code, owner, files.error().message);
+            physical_files = Json::array();
+            for (const auto& file : files.value()) {
+                if (cancelled && cancelled())
+                    return;
+                const std::string_view bytes(reinterpret_cast<const char*>(file.bytes.data()),
+                                             file.bytes.size());
+                const auto hash = sha256(bytes);
+                const auto source = stage_content_file(output_root.empty() ? root : output_root,
+                                                       "prepared-models", bytes, hash)
+                                        .generic_string();
+                physical_files.push_back({{"source", source},
+                                          {"packagePath", file.path},
+                                          {"storage", "stored"},
+                                          {"expectedSha256", hash}});
+            }
+            if (cache) {
+                // Keep the metadata bounded independently of the physical
+                // cache's byte/file budget. A missing payload is a miss.
+                constexpr std::size_t max_model_entries = 256;
+                if (!cache->entries.contains(id) && cache->entries.size() >= max_model_entries)
+                    cache->entries.erase(cache->entries.begin());
+                cache->entries.insert_or_assign(
+                    id, WorkingRuntimeModelCache::Entry{source_path, hashes, physical_files});
+            }
+        }
+        if (physical_files.empty() || package_path != physical_files.front().at("packagePath"))
             throw PreparationError("model.staging_path", owner,
                                    "Compiled Model path does not match prepared artifact path.");
-        for (const auto& file : files.value()) {
+        for (auto physical : physical_files) {
             if (cancelled && cancelled())
                 return;
-            const std::string_view bytes(reinterpret_cast<const char*>(file.bytes.data()),
-                                         file.bytes.size());
-            const auto hash = sha256(bytes);
-            const auto source = stage_content_file(output_root.empty() ? root : output_root,
-                                                   "prepared-models", bytes, hash)
-                                    .generic_string();
-            Json physical{{"source", source},
-                          {"packagePath", file.path},
-                          {"storage", "stored"},
-                          {"expectedSha256", hash}};
-            if (file.path == package_path) {
+            const auto& file_path = physical.at("packagePath").get_ref<const std::string&>();
+            if (file_path == package_path) {
                 const auto previous = std::ranges::find_if(package, [&](const Json& item) {
                     return item.at("packagePath").get<std::string>() == package_path;
                 });
@@ -227,11 +310,11 @@ void prepare_runtime_models(Json& artifact, const Json& project, const Json& rev
                     throw PreparationError("model.staging_path", owner,
                                            "Model package entry is missing.");
                 *previous = physical;
-                entry["source"] = source;
+                entry["source"] = physical.at("source");
                 entry["storage"] = "stored";
-                entry["expectedSha256"] = hash;
+                entry["expectedSha256"] = physical.at("expectedSha256");
             } else {
-                if (!paths.insert(file.path).second)
+                if (!paths.insert(file_path).second)
                     throw PreparationError("model.staging_path", owner,
                                            "Prepared Model image path conflicts.");
                 package.push_back(physical);
@@ -932,7 +1015,7 @@ Json prepare_native_runtime_physical(const Json& assembled, const Json& admitted
             return cancelled_result();
         timer.next(RuntimePreparationMetric::runtimePhysicalModelsMicros);
         prepare_runtime_models(artifact, admitted.at("project"), revisions, root, cancelled,
-                               output_root);
+                               output_root, working);
         if (stopped())
             return cancelled_result();
         timer.next(RuntimePreparationMetric::runtimePhysicalMediaMicros);

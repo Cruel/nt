@@ -1,6 +1,7 @@
 #pragma once
 
 #include "native_authoring_messages.hpp"
+#include "native_runtime_physical.hpp"
 
 #include <nlohmann/json.hpp>
 #include <cstdint>
@@ -65,6 +66,7 @@ private:
         std::weak_ptr<Content> content;
     };
     std::map<std::string, SourcePin> source_pins_;
+    cli::WorkingRuntimeModelCache models_;
 };
 
 } // namespace noveltea::tooling

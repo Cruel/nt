@@ -6,7 +6,7 @@ import { spawn, execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { once } from 'node:events';
 import { createReadStream, readFileSync } from 'node:fs';
-import { cp, mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
+import { cp, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { tmpdir, hostname, cpus, totalmem, release } from 'node:os';
 import path from 'node:path';
@@ -21,12 +21,19 @@ const [cliArg, addonArg, fixtureArg, selected = 'all', mode = 'transport', repea
   process.argv.slice(2);
 assert.ok(
   cliArg && addonArg && fixtureArg,
-  'Expected <cli> <addon> <Feature Lab> [workload] [transport|delta|admission|prediction|startup|startup-cold|play] [paragraph repeats]',
+  'Expected <cli> <addon> <Project fixture> [workload] [transport|delta|admission|prediction|startup|startup-cold|play|model-play] [paragraph repeats]',
 );
 assert.ok(
-  ['transport', 'delta', 'admission', 'prediction', 'startup', 'startup-cold', 'play'].includes(
-    mode,
-  ),
+  [
+    'transport',
+    'delta',
+    'admission',
+    'prediction',
+    'startup',
+    'startup-cold',
+    'play',
+    'model-play',
+  ].includes(mode),
   'Unknown measurement mode',
 );
 const paragraphRepeats = Number(repeatArg);
@@ -37,6 +44,7 @@ const workloads = [
   { name: 'fixture-smoke', records: 312, bytes: 106000 },
   { name: '500-10m-short-lines', records: 500, bytes: 10_000_000, fixedRepeats: 5 },
   { name: 'feature-lab', records: 0, bytes: 0 },
+  { name: 'model-reference', records: 0, bytes: 0 },
   { name: '500-10m', records: 500, bytes: 10_000_000 },
   { name: '5000-10m', records: 5000, bytes: 10_000_000 },
   { name: '5000-50m', records: 5000, bytes: 50_000_000 },
@@ -265,7 +273,12 @@ async function measure(workload) {
       'ok',
     );
     log({ state: 'worker-init', ms: ms(initStarted) });
-    const observe = async (state, includePrediction = false, runtimePreparation) => {
+    const observe = async (
+      state,
+      includePrediction = false,
+      runtimePreparation,
+      inspectArtifact,
+    ) => {
       const start = performance.now();
       const validated = JSON.parse(native.validateWorking(handle, revision));
       const stage1Ms = ms(start);
@@ -367,13 +380,16 @@ async function measure(workload) {
           assert.equal(ack.work?.runtimeArtifactPreparations, 0);
           assert.ok(ack.receivedBytes < 64 * 1024, 'Warm Play returned an oversized descriptor');
         }
-        const released = await send({
-          protocolVersion: 1,
-          type: 'releaseRuntimeArtifact',
-          requestId: state + '-release',
-          leaseId: ack.runtimeArtifact.leaseId,
-        });
-        assert.equal(released.releasedRuntimeArtifact, true);
+        const retain = await inspectArtifact?.(ack);
+        if (!retain) {
+          const released = await send({
+            protocolVersion: 1,
+            type: 'releaseRuntimeArtifact',
+            requestId: state + '-release',
+            leaseId: ack.runtimeArtifact.leaseId,
+          });
+          assert.equal(released.releasedRuntimeArtifact, true);
+        }
       }
       return ack.status;
     };
@@ -386,6 +402,97 @@ async function measure(workload) {
       revision = result.workingRevision;
       log({ state: 'patch', pointer, ms: ms(start), addonPeakRss: memory(process.pid) });
     };
+    if (mode === 'model-play') {
+      const options = { shaderVariant: 'essl-300', previewLocale: null };
+      const modelFiles = async (lease) => {
+        const manifest = JSON.parse(await readFile(lease.manifestPath, 'utf8'));
+        const files = manifest.files.filter((file) =>
+          file.runtimePath.startsWith('assets/.prepared-models/'),
+        );
+        const hashes = {};
+        for (const file of files) {
+          const source = path.join(lease.root, 'resources', file.runtimePath);
+          assert.equal('sha256:' + (await sha256(source)), file.sha256);
+          hashes[file.runtimePath] = file.sha256;
+        }
+        return hashes;
+      };
+      let firstLease;
+      let baseline;
+      let modelCount;
+      assert.equal(
+        await observe('cold-play', false, options, async (ack) => {
+          firstLease = ack.runtimeArtifact;
+          baseline = await modelFiles(firstLease);
+          modelCount = Object.keys(baseline).filter((file) => file.endsWith('/model.ntpm')).length;
+          assert.ok(modelCount >= 2);
+          assert.equal(ack.work.runtimeModelImports, modelCount);
+          assert.equal(ack.work.runtimeModelCacheHits, 0);
+          return true;
+        }),
+        'ok',
+      );
+      const unchangedModels = async (ack) => {
+        assert.equal(ack.work.runtimeModelImports, 0);
+        assert.equal(ack.work.runtimeModelCacheHits, modelCount);
+        assert.deepEqual(await modelFiles(ack.runtimeArtifact), baseline);
+      };
+      const pseudo = { ...options, previewLocale: '__noveltea_pseudo__' };
+      assert.equal(await observe('pseudo-play', false, pseudo, unchangedModels), 'ok');
+      assert.equal(
+        await observe(
+          'variant-play',
+          false,
+          { ...options, shaderVariant: 'glsl-330' },
+          unchangedModels,
+        ),
+        'ok',
+      );
+      patch('replace', '/project/name', 'Model Reference unsaved Play');
+      assert.equal(await observe('dirty-play', false, options, unchangedModels), 'ok');
+      const relative = 'assets/models/static-multimaterial.glb';
+      const bytes = await readFile(path.join(root, relative));
+      const original = Buffer.from('"baseColorFactor":[1,0,0,1]');
+      const replacement = Buffer.from('"baseColorFactor":[0,1,0,1]');
+      const offset = bytes.indexOf(original);
+      assert.ok(offset >= 0 && original.length === replacement.length, 'Expected fixture material');
+      replacement.copy(bytes, offset);
+      await writeFile(path.join(root, relative), bytes);
+      native.hint(handle, relative);
+      native.observe(handle);
+      revision = JSON.parse(native.snapshot(handle)).workingRevision;
+      assert.equal(
+        await observe('model-source-edit', false, options, async (ack) => {
+          assert.equal(ack.work.runtimeModelImports, 1);
+          assert.equal(ack.work.runtimeModelCacheHits, modelCount - 1);
+          const changed = await modelFiles(ack.runtimeArtifact);
+          const edited = 'assets/.prepared-models/static-multimaterial/model.ntpm';
+          assert.notEqual(changed[edited], baseline[edited]);
+          assert.deepEqual(
+            Object.entries(changed).filter(([key]) => key !== edited),
+            Object.entries(baseline).filter(([key]) => key !== edited),
+          );
+          assert.deepEqual(
+            await modelFiles(firstLease),
+            baseline,
+            'Older lease bytes must survive a model edit',
+          );
+        }),
+        'ok',
+      );
+      assert.equal(
+        (
+          await send({
+            protocolVersion: 1,
+            type: 'releaseRuntimeArtifact',
+            requestId: 'model-baseline-release',
+            leaseId: firstLease.leaseId,
+          })
+        ).releasedRuntimeArtifact,
+        true,
+      );
+      return;
+    }
     if (mode === 'play') {
       const options = { shaderVariant: 'essl-300', previewLocale: null };
       assert.equal(await observe('cold-play', false, options), 'ok');
@@ -475,7 +582,10 @@ assert.ok(
 );
 for (const workload of workloads.filter(
   ({ name }) =>
-    (selected === 'all' && name !== 'fixture-smoke' && name !== '500-10m-short-lines') ||
+    (selected === 'all' &&
+      name !== 'fixture-smoke' &&
+      name !== '500-10m-short-lines' &&
+      name !== 'model-reference') ||
     selected === name,
 )) {
   try {

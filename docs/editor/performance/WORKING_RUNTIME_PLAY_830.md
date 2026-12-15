@@ -131,9 +131,48 @@ witness, and existing Web Debug Chromium/WASM saved/dirty two-lease witness
 all passed. No wire or schema version changes. Cold admission/validation,
 first physical shader compilation, and actual semantic recompilation remain
 separate costs. This benchmark has no meaningful model import workload;
-the model importer still runs on artifact misses, and model-specific
-incremental reuse needs separate certification. No Release/RelWithDebInfo
+see the Model Reference witness below. No Release/RelWithDebInfo
 measurements were made here.
+
+### Independent Model preparation witness
+
+Model Reference, Linux Debug, the real retained worker and native addon.
+Run the same transport harness with fixture `tests/projects/model-reference`,
+workload `model-reference`, mode `model-play`.
+
+| Request | Total ms | Physical Model ms | Model imports | Model cache hits | Semantic compilations |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Cold Play | 240.68 | 18.62 | 2 | 0 | 1 |
+| Pseudo locale | 71.70 | 1.63 | 0 | 2 | 0 |
+| Shader variant | 58.67 | 1.71 | 0 | 2 | 0 |
+| Unrelated project-name edit | 66.09 | 1.78 | 0 | 2 | 1 |
+| One changed GLB | 97.10 | 7.89 | 1 | 1 | 1 |
+
+The witness hashes every prepared Model file, including embedded texture
+outputs, verifies that only the changed Model payload changes, and checks
+the older lease's complete Model resources after the edit. The native
+cache-publish certification also converts a real fixture GLB into glTF with
+an external buffer; it rejects stale and deleted dependencies, imports the
+changed buffer generation, reuses the new result and regenerates outputs
+after physical cache eviction. The independent Model cache is owned by the
+worker and limited to 256 indexed Assets, subject to the existing physical
+cache byte/file budgets. The counters concern physical packaging, not
+the semantic compiler's Model binding/selector validation during a new
+semantic compilation. Feature Lab is already covered for ordinary Play;
+Model Reference is the appropriate authored fixture for this Model
+incremental reuse invariant.
+
+Final IPC review moved capability publication into one main-owned helper shared
+by the production handler and real authenticated IPC witness. The focused
+minimal-project saved/dirty Play test passed, including rejected untrusted
+calls, stale revision rejection, handle-only replies and explicit revocation.
+The CLI inventory includes the new release route. The broader Feature Lab
+Open/Save/Validate/reopen/Play/Test/export/Close IPC test timed out at its
+existing 120-second limit on the concurrently loaded Debug host, without a
+reported assertion failure. That full cross-consumer witness remains
+unverified; its timeout was not relaxed. It belongs to the integrated #832
+certification boundary. The separate Play-only and native Model witnesses
+passed.
 
 ### Existing certification
 

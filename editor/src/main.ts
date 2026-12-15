@@ -180,6 +180,7 @@ import { NativeEditorObserverWatchService } from './main/services/native-editor-
 import { createNativeEditorProject } from './main/services/native-editor-project-create';
 import { NativeEditorProjectHandoff } from './main/services/native-editor-project-handoff';
 import { NativeEditorSessionController } from './main/services/native-editor-session-controller';
+import { publishNativeRuntimePreview } from './main/services/native-runtime-preview-publication';
 import { createNativeWorkingSourceExitGuard } from './main/services/native-working-source-exit-guard';
 import { createNativeEditorQuitDrain } from './main/services/native-editor-quit-drain';
 import { saveNativeProjectCopyAs } from './main/services/native-project-copy-service';
@@ -1837,40 +1838,15 @@ void app.whenReady().then(async () => {
     async (projectSessionId, expectedRevision, shaderVariant, previewLocale) => {
       if (!nativeEditorAdmission)
         throw new Error('Native runtime preparation is not enabled for this editor.');
-      const controller = nativeEditorAdmission;
-      const projectRoot = activeProjectSessions.requireActiveProjectRoot(projectSessionId);
-      enginePreviewServer.setProjectFilePath(
-        path.join(projectRoot, 'project.yaml'),
-        projectSessionId,
-      );
-      const expectedGeneration = enginePreviewServer.captureFocusedGeneration(projectSessionId);
-      const result = await controller.prepareRuntime(
+      return publishNativeRuntimePreview(
+        nativeEditorAdmission,
+        enginePreviewServer,
+        activeProjectSessions.requireActiveProjectRoot(projectSessionId),
         projectSessionId,
         expectedRevision,
         shaderVariant,
         previewLocale,
       );
-      if (result.status !== 'prepared') return result;
-      let artifactHandle: string | undefined;
-      try {
-        artifactHandle = await enginePreviewServer.registerRuntimeArtifact({
-          projectSessionId,
-          expectedGeneration,
-          lease: result.lease,
-          release: result.release,
-        });
-        await result.assertPublicationCurrent();
-        return {
-          status: 'prepared' as const,
-          artifactHandle,
-          sourceFingerprint: result.lease.sourceFingerprint,
-          diagnostics: result.lease.diagnostics,
-        };
-      } catch (error) {
-        if (artifactHandle) await enginePreviewServer.releaseRuntimeArtifact(artifactHandle);
-        else await result.release();
-        throw error;
-      }
     },
   );
 

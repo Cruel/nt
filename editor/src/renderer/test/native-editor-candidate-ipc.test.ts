@@ -1,7 +1,7 @@
 import { cp, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { describe, expect, it } from 'vite-plus/test';
+import { describe, expect, it, vi } from 'vite-plus/test';
 import { IPC_CHANNELS } from '../../shared/ipc-channels';
 import { guardNativeEditorProjectAuthority } from '../../shared/project-workspace/legacy-project-authority-guard';
 import {
@@ -9,6 +9,7 @@ import {
   createGuardedIpcRegistrar,
   nativeProjectPatchArgumentsSchema,
   nativeProjectPrepareRuntimeArgumentsSchema,
+  nativeProjectReleaseRuntimeArgumentsSchema,
   nativeProjectRunTestArgumentsSchema,
   nativeProjectSaveUnitArgumentsSchema,
   nativeProjectFullValidateArgumentsSchema,
@@ -21,6 +22,8 @@ import {
   type EditorWindow,
 } from '../../main/editor-ipc-trust-boundary';
 import { ActiveProjectSessionService } from '../../main/services/active-project-session-service';
+import { EnginePreviewServer } from '../../main/engine-preview-server';
+import { publishNativeRuntimePreview } from '../../main/services/native-runtime-preview-publication';
 import { NativeAuthoringSessionBridge } from '../../main/services/native-authoring-session-bridge';
 import { NativeAuthoringWorkingProject } from '../../main/services/native-authoring-working-project';
 import { NativeEditorSessionController } from '../../main/services/native-editor-session-controller';
@@ -32,6 +35,10 @@ import {
   semanticUsagesForTarget,
 } from '../project/authoring-graph-consumers';
 import { generateAuthoringRepairPlan, recordTarget } from '../project/authoring-repair';
+
+vi.mock('electron', () => ({
+  app: { isPackaged: false, getAppPath: () => process.cwd() },
+}));
 
 class InProcessIpc implements EditorIpcMain {
   readonly handlers = new Map<string, (event: EditorIpcEvent, ...args: unknown[]) => unknown>();
@@ -48,6 +55,125 @@ class InProcessIpc implements EditorIpcMain {
 describe.skipIf(!process.env.NOVELTEA_AUTHORING_NODE_ADDON)(
   'real native Editor candidate through authenticated renderer/main IPC',
   () => {
+    it('publishes and revokes only a scoped Play handle for the admitted generation', async () => {
+      const root = await mkdtemp(path.join(tmpdir(), 'native-editor-play-ipc-'));
+      await cp(
+        path.resolve(
+          process.cwd(),
+          'src/renderer/test/fixtures/project-compiler-cli/minimal-project',
+        ),
+        root,
+        {
+          recursive: true,
+          filter: (source) => !source.split(path.sep).includes('.noveltea'),
+        },
+      );
+      const sessions = new ActiveProjectSessionService();
+      const server = new EnginePreviewServer();
+      const handoff = new NativeEditorProjectHandoff(sessions, () => {
+        const bridge = new NativeAuthoringSessionBridge(sessions, {
+          addonPath: process.env.NOVELTEA_AUTHORING_NODE_ADDON!,
+          workerScript: path.resolve(
+            process.cwd(),
+            'dist-electron/authoring-worker/native-authoring-worker.cjs',
+          ),
+          pollIntervalMs: 100,
+        });
+        return new NativeEditorSessionController(
+          sessions,
+          bridge,
+          new NativeAuthoringWorkingProject(bridge),
+        );
+      });
+      const guard = guardNativeEditorProjectAuthority();
+      try {
+        const opened = await handoff.open(root);
+        expect(opened.success, JSON.stringify(opened)).toBe(true);
+        const id = opened.projectSessionId!;
+        const mainFrame = { detached: false, url: 'noveltea-editor://app/index.html' };
+        const webContents: EditorWebContents = { mainFrame, isDestroyed: () => false };
+        const owner: EditorWindow = { webContents, isDestroyed: () => false };
+        const trusted = { sender: webContents, senderFrame: mainFrame };
+        const untrusted = { sender: { ...webContents }, senderFrame: mainFrame };
+        const ipc = new InProcessIpc();
+        const registrar = createGuardedIpcRegistrar({
+          ipcMain: ipc,
+          getOwner: () => owner,
+          documentPolicy: createEditorDocumentPolicy(),
+        });
+        registrar.handle(
+          IPC_CHANNELS.NATIVE_PROJECT_PREPARE_RUNTIME,
+          (args) => nativeProjectPrepareRuntimeArgumentsSchema.parse(args),
+          (session, revision, variant, locale) =>
+            publishNativeRuntimePreview(
+              handoff.current()!,
+              server,
+              sessions.requireActiveProjectRoot(session),
+              session,
+              revision,
+              variant,
+              locale,
+            ),
+        );
+        registrar.handle(
+          IPC_CHANNELS.NATIVE_PROJECT_RELEASE_RUNTIME,
+          (args) => nativeProjectReleaseRuntimeArgumentsSchema.parse(args),
+          (session, handle) => server.releaseRuntimeArtifact(handle, session),
+        );
+        const prepare = (event: EditorIpcEvent, revision: number) =>
+          ipc.invoke(
+            IPC_CHANNELS.NATIVE_PROJECT_PREPARE_RUNTIME,
+            event,
+            id,
+            revision,
+            'essl-300',
+            null,
+          );
+        const release = (event: EditorIpcEvent, handle: string) =>
+          ipc.invoke(IPC_CHANNELS.NATIVE_PROJECT_RELEASE_RUNTIME, event, id, handle);
+        await expect(prepare(untrusted, opened.nativeWorkingRevision!)).rejects.toThrow();
+        const saved = await prepare(trusted, opened.nativeWorkingRevision!);
+        expect(saved, JSON.stringify(saved)).toMatchObject({
+          status: 'prepared',
+          artifactHandle: expect.stringMatching(/^[0-9a-f]{32}$/),
+        });
+        expect(Object.keys(saved as object).sort()).toEqual([
+          'artifactHandle',
+          'diagnostics',
+          'sourceFingerprint',
+          'status',
+        ]);
+        const patched = await handoff
+          .current()!
+          .applyRevisionedPatches(id, opened.nativeWorkingRevision!, [
+            { op: 'replace', path: '/project/name', value: 'Unsaved IPC Play' },
+          ]);
+        expect(patched.accepted, patched.error).toBe(true);
+        await expect(prepare(trusted, opened.nativeWorkingRevision!)).rejects.toThrow();
+        const dirty = await prepare(trusted, patched.workingRevision);
+        expect(dirty).toMatchObject({
+          status: 'prepared',
+          artifactHandle: expect.stringMatching(/^[0-9a-f]{32}$/),
+        });
+        const a = (saved as { artifactHandle: string }).artifactHandle;
+        const b = (dirty as { artifactHandle: string }).artifactHandle;
+        expect(b).not.toBe(a);
+        await expect(release(untrusted, a)).rejects.toThrow();
+        expect(await release(trusted, a)).toBe(true);
+        expect(await release(trusted, a)).toBe(false);
+        expect(await release(trusted, b)).toBe(true);
+        expect(await readFile(path.join(root, 'project.yaml'), 'utf8')).not.toContain(
+          'Unsaved IPC Play',
+        );
+      } finally {
+        await server.stop();
+        await handoff.close();
+        sessions.dispose();
+        guard();
+        await rm(root, { recursive: true, force: true });
+      }
+    }, 30_000);
+
     it('authenticates Open, revisions, Save, validation, same-root reopen and Close', async () => {
       const releaseNativeAuthorityGuard = guardNativeEditorProjectAuthority();
       const root = await mkdtemp(path.join(tmpdir(), 'native-editor-ipc-'));
@@ -64,6 +190,7 @@ describe.skipIf(!process.env.NOVELTEA_AUTHORING_NODE_ADDON)(
         ),
       );
       const sessions = new ActiveProjectSessionService();
+      const previewServer = new EnginePreviewServer();
       const handoff = new NativeEditorProjectHandoff(sessions, () => {
         const bridge = new NativeAuthoringSessionBridge(sessions, {
           addonPath: process.env.NOVELTEA_AUTHORING_NODE_ADDON!,
@@ -145,7 +272,20 @@ describe.skipIf(!process.env.NOVELTEA_AUTHORING_NODE_ADDON)(
         IPC_CHANNELS.NATIVE_PROJECT_PREPARE_RUNTIME,
         (args) => nativeProjectPrepareRuntimeArgumentsSchema.parse(args),
         (id, revision, shaderVariant, previewLocale) =>
-          handoff.current()!.prepareRuntime(id, revision, shaderVariant, previewLocale),
+          publishNativeRuntimePreview(
+            handoff.current()!,
+            previewServer,
+            sessions.requireActiveProjectRoot(id),
+            id,
+            revision,
+            shaderVariant,
+            previewLocale,
+          ),
+      );
+      registrar.handle(
+        IPC_CHANNELS.NATIVE_PROJECT_RELEASE_RUNTIME,
+        (args) => nativeProjectReleaseRuntimeArgumentsSchema.parse(args),
+        (id, artifactHandle) => previewServer.releaseRuntimeArtifact(artifactHandle, id),
       );
       registrar.handle(
         IPC_CHANNELS.NATIVE_PROJECT_RUN_TEST,
@@ -310,7 +450,42 @@ describe.skipIf(!process.env.NOVELTEA_AUTHORING_NODE_ADDON)(
           null,
         );
         expect(nativePreview, JSON.stringify(nativePreview)).toMatchObject({ status: 'prepared' });
-        expect(nativePreview).toHaveProperty('artifact.compiledProject');
+        expect(nativePreview).toMatchObject({
+          artifactHandle: expect.stringMatching(/^[0-9a-f]{32}$/),
+          sourceFingerprint: expect.any(String),
+          diagnostics: expect.any(Array),
+        });
+        expect(Object.keys(nativePreview as object).sort()).toEqual([
+          'artifactHandle',
+          'diagnostics',
+          'sourceFingerprint',
+          'status',
+        ]);
+        const { artifactHandle } = nativePreview as { artifactHandle: string };
+        await expect(
+          ipc.invoke(
+            IPC_CHANNELS.NATIVE_PROJECT_RELEASE_RUNTIME,
+            untrusted,
+            reopenedId,
+            artifactHandle,
+          ),
+        ).rejects.toThrow();
+        expect(
+          await ipc.invoke(
+            IPC_CHANNELS.NATIVE_PROJECT_RELEASE_RUNTIME,
+            trusted,
+            reopenedId,
+            artifactHandle,
+          ),
+        ).toBe(true);
+        expect(
+          await ipc.invoke(
+            IPC_CHANNELS.NATIVE_PROJECT_RELEASE_RUNTIME,
+            trusted,
+            reopenedId,
+            artifactHandle,
+          ),
+        ).toBe(false);
         const testReport = await ipc.invoke(
           IPC_CHANNELS.NATIVE_PROJECT_RUN_TEST,
           trusted,
@@ -339,6 +514,7 @@ describe.skipIf(!process.env.NOVELTEA_AUTHORING_NODE_ADDON)(
         await ipc.invoke(IPC_CHANNELS.CLOSE_ACTIVE_PROJECT, trusted);
         expect(sessions.currentSessionId()).toBeNull();
       } finally {
+        await previewServer.stop();
         await handoff.close();
         sessions.dispose();
         releaseNativeAuthorityGuard();

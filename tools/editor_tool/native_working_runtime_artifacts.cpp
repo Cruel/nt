@@ -398,7 +398,8 @@ Json WorkingRuntimeArtifacts::prepare(const Inputs& inputs, const std::function<
                 source_pins.emplace(hash, pinned);
                 source_pins_.insert_or_assign(relative, SourcePin{revision, hash, pinned});
                 return hash;
-            }};
+            },
+            &models_};
         timer.next(RuntimePreparationMetric::runtimeArtifactPhysicalMicros);
         auto prepared = cli::prepare_native_runtime_physical(assembled.at("artifact"), admitted,
                                                              inputs.project_root.generic_string(),

@@ -26,6 +26,17 @@ void prepare_native_shader_metadata(nlohmann::json& metadata, const nlohmann::js
 
 [[nodiscard]] nlohmann::json prepare_editor_models(const nlohmann::json& request);
 
+// Session-private metadata for derived Model files. File bytes are owned by
+// the bounded physical cache, not by this index or the authored Project.
+struct WorkingRuntimeModelCache {
+    struct Entry {
+        std::string source_path;
+        std::map<std::string, std::string> source_hashes;
+        nlohmann::json files;
+    };
+    std::map<std::string, Entry> entries;
+};
+
 // Working preparation must never publish into the saved CLI's build/cache
 // namespace. The caller owns this private cache and the admitted source view.
 struct WorkingRuntimePhysicalInputs {
@@ -38,6 +49,7 @@ struct WorkingRuntimePhysicalInputs {
     // after derived preparation; the caller also owns the generation fence.
     std::function<std::string(const std::string&, const std::string&, std::string_view)>
         pin_source{};
+    WorkingRuntimeModelCache* models = nullptr;
 };
 
 // Physical preparation is deliberately separate from pure artifact assembly.

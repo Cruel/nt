@@ -9,11 +9,13 @@
 #include "native_compiled_project.hpp"
 #include "native_runtime_artifact.hpp"
 #include "native_runtime_physical.hpp"
+#include "native_runtime_preparation_profile.hpp"
 #include "native_runtime_media.hpp"
 #include "source_authority.hpp"
 #include <noveltea/core/compiled_project_codec.hpp>
 #include <noveltea/core/save_state_codec.hpp>
 #include <noveltea/core/player_bootstrap.hpp>
+#include <noveltea/core/prepared_model_paths.hpp>
 #include <noveltea/runtime/runtime_executor.hpp>
 #include <noveltea/presentation/runtime_presentation_model.hpp>
 #include <noveltea/script/script_runtime.hpp>
@@ -59,6 +61,111 @@ Json invoke(std::uint64_t (*operation)(const std::uint8_t*, std::uint64_t, std::
                                  output.data(), output.size());
     require(count < output.size(), "Runtime cache C ABI response is too large.");
     return Json::parse(output.begin(), output.begin() + static_cast<std::ptrdiff_t>(count));
+}
+
+void certify_working_model_cache(const std::filesystem::path& root,
+                                 const std::filesystem::path& fixture)
+{
+    namespace fs = std::filesystem;
+    using namespace noveltea;
+    const auto project_root = root / "model-cache-project";
+    const auto cache_root = root / "model-cache-physical";
+    fs::create_directories(project_root);
+    fs::create_directories(cache_root);
+    // Convert a real Model Reference GLB into glTF plus an external buffer
+    // to prove that the cache key covers dependencies, not just the root.
+    const auto glb = read(fixture / "assets/models/static-multimaterial.glb");
+    const auto u32 = [&](std::size_t offset) {
+        std::uint32_t value = 0;
+        for (unsigned i = 0; i < 4; ++i)
+            value |= static_cast<std::uint32_t>(static_cast<unsigned char>(glb.at(offset + i)))
+                     << (i * 8);
+        return value;
+    };
+    const auto json_size = u32(12);
+    auto model = Json::parse(glb.substr(20, json_size));
+    const auto bin_offset = 20 + json_size;
+    auto buffer = glb.substr(bin_offset + 8, u32(bin_offset));
+    const std::string source = "assets/model.gltf";
+    const std::string dependency = "assets/geometry.bin";
+    model["buffers"][0]["uri"] = "geometry.bin";
+    write(project_root / source, model.dump());
+    write(project_root / dependency, buffer);
+    Json admitted{{"project",
+                   {{"settings", Json::object()},
+                    {"assets",
+                     {{"probe",
+                       {{"data",
+                         {{"kind", "model"},
+                          {"source", {{"path", source}}},
+                          {"modelDependencies", Json::array({dependency})}}}}}}}}},
+                  {"sourceRevisions",
+                   {{source, authoring::exact_source_revision(model.dump())},
+                    {dependency, authoring::exact_source_revision(buffer)}}}};
+    const auto runtime_path = core::prepared_model_path("probe");
+    const Json package_file{{"source", (project_root / source).generic_string()},
+                            {"packagePath", runtime_path},
+                            {"storage", "auto"}};
+    auto entry = package_file;
+    entry["assetId"] = "probe";
+    entry["kind"] = "model";
+    const Json artifact{
+        {"schema", "noveltea.prepared-runtime-artifact"},
+        {"fileEntries", Json::array({entry})},
+        {"packageOptions",
+         {{"fileEntries", Json::array({package_file})}, {"textEntries", Json::array()}}},
+        {"manifestPreview", {{"entryCount", 1}}}};
+    cli::WorkingRuntimeModelCache cache;
+    const std::map<std::string, std::string> overlays;
+    std::set<std::string> deletions;
+    const cli::WorkingRuntimePhysicalInputs inputs{
+        fs::canonical(cache_root), overlays, deletions, {}, &cache};
+    const auto prepare = [&](std::uint64_t imports, std::uint64_t hits, bool valid = true) {
+        cli::RuntimePreparationProfile profile;
+        cli::RuntimePreparationProfileScope scope(&profile);
+        const auto result = cli::prepare_native_runtime_physical(
+            artifact, admitted, fs::canonical(project_root).generic_string(), {}, &inputs);
+        if (result.value("status", "") != (valid ? "prepared" : "blocked"))
+            throw std::runtime_error("Model cache preparation: " + result.dump());
+        Json work = Json::object();
+        profile.append(work);
+        require(work.at("runtimeModelImports") == imports &&
+                    work.at("runtimeModelCacheHits") == hits,
+                "Model cache must import only changed or missing inputs.");
+        return result;
+    };
+    const auto first = prepare(1, 0);
+    const auto first_file = first.at("artifact").at("fileEntries").front();
+    const auto first_path = first_file.at("source").get<std::string>();
+    const auto first_bytes = read(first_path);
+    require(prepare(0, 1) == first, "Compatible Model preparation must reuse exact outputs.");
+    // Change a position value in the external buffer without changing its
+    // topology, so the root glTF and all other dependency keys stay constant.
+    const auto& accessor = model.at("accessors").at(0);
+    const auto& view = model.at("bufferViews").at(accessor.at("bufferView").get<std::size_t>());
+    const auto position =
+        view.value("byteOffset", std::size_t{}) + accessor.value("byteOffset", std::size_t{});
+    const auto original_buffer = buffer;
+    // IEEE-754 little-endian float 0.25.
+    buffer.replace(position, 4, std::string("\0\0\x80\x3e", 4));
+    require(buffer != original_buffer, "Expected a distinct Model dependency revision.");
+    write(project_root / dependency, buffer);
+    prepare(0, 0, false);
+    admitted["sourceRevisions"][dependency] = authoring::exact_source_revision(buffer);
+    const auto changed = prepare(1, 0);
+    require(changed.at("artifact").at("fileEntries").front().at("expectedSha256") !=
+                    first_file.at("expectedSha256") &&
+                read(first_path) == first_bytes,
+            "Changed Model buffer must produce new bytes without replacing older cache content.");
+    require(prepare(0, 1) == changed, "Changed Model generation must be reusable.");
+    deletions.insert(dependency);
+    prepare(0, 0, false);
+    deletions.clear();
+    fs::remove_all(cache_root);
+    fs::create_directory(cache_root);
+    require(prepare(1, 0) == changed, "Model cache rollover must regenerate missing outputs.");
+    fs::remove_all(project_root);
+    fs::remove_all(cache_root);
 }
 } // namespace
 int main(int argc, char** argv)
@@ -662,6 +769,7 @@ int main(int argc, char** argv)
                                                                   root.string());
         require(prepared.value("status", "") == "prepared",
                 "Small cache-publish fixture physical preparation failed.");
+        certify_working_model_cache(root, fixture.parent_path() / "model-reference");
         write(root / "records/scenes/example.yaml", "id: example\n");
         write(root / "records/tests/example.yaml", "id: example\n");
         Json artifact = prepared.at("artifact");

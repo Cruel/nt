@@ -30,6 +30,8 @@ namespace noveltea::cli {
     X(runtimePhysicalNoticesMicros)                                                                \
     X(runtimePhysicalShadersMicros)                                                                \
     X(runtimePhysicalModelsMicros)                                                                 \
+    X(runtimeModelImports)                                                                         \
+    X(runtimeModelCacheHits)                                                                       \
     X(runtimePhysicalMediaMicros)                                                                  \
     X(runtimePhysicalFileProofMicros)                                                              \
     X(runtimePhysicalPackageProofMicros)                                                           \
