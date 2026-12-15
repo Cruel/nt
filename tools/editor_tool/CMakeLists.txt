@@ -945,6 +945,37 @@ if(BUILD_TESTING)
     add_test(NAME native_compiled_project_certification
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tests/native_cli/compiled_project_certification.py"
             "$<TARGET_FILE:noveltea-runtime-cache-publish-certify>" "${CMAKE_SOURCE_DIR}")
+    # Editor fixture constructors and wire-schema checks are test clients of
+    # the native compiler, not a second semantic implementation. The native
+    # executable is mandatory for this registration.
+    add_test(NAME native_compiler_editor_fixture_certification
+        COMMAND "${NOVELTEA_NATIVE_NODE_EXECUTABLE}"
+            "${CMAKE_SOURCE_DIR}/editor/node_modules/vite-plus/bin/vp" test run --testTimeout=30000
+            src/renderer/test/archetype-semantics.test.ts
+            src/renderer/test/asset-operations.test.ts
+            src/renderer/test/authoring-scenes.test.ts
+            src/renderer/test/authoring-spatial.test.ts
+            src/renderer/test/compiled-project-wire.test.ts
+            src/renderer/test/hotspot-semantic-validation.test.ts
+            src/renderer/test/narrative-authoring-references.test.ts
+            src/renderer/test/platform-export-acceptance-fixture.test.ts
+            src/renderer/test/preview-locale.test.ts
+            src/renderer/test/shared-contracts-characterization.test.ts)
+    set_tests_properties(native_compiler_editor_fixture_certification PROPERTIES
+        WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}/editor"
+        ENVIRONMENT "NOVELTEA_COMPILER_CERTIFY=$<TARGET_FILE:noveltea-runtime-cache-publish-certify>"
+        TIMEOUT 180)
+    if(TARGET noveltea-room-map-certify)
+        add_test(NAME native_compiler_map_fixture_certification
+            COMMAND "${NOVELTEA_NATIVE_NODE_EXECUTABLE}"
+                "${CMAKE_SOURCE_DIR}/editor/node_modules/vite-plus/bin/vp" test run --testTimeout=30000
+                src/renderer/test/native-room-map-parity.test.ts
+                -t "persists ID-keyed nested Map edits")
+        set_tests_properties(native_compiler_map_fixture_certification PROPERTIES
+            WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}/editor"
+            ENVIRONMENT "NOVELTEA_COMPILER_CERTIFY=$<TARGET_FILE:noveltea-runtime-cache-publish-certify>;NOVELTEA_ROOM_MAP_CERTIFY=$<TARGET_FILE:noveltea-room-map-certify>"
+            TIMEOUT 180)
+    endif()
     add_test(NAME native_runtime_artifact_certification
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tests/native_cli/runtime_artifact_certification.py"
             "$<TARGET_FILE:noveltea-runtime-cache-publish-certify>" "${CMAKE_SOURCE_DIR}")

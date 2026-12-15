@@ -19,7 +19,7 @@ import { buildScenePreviewDocumentData } from '../../shared/project-schema/scene
 import { compileAudioFilterTarget } from '../../shared/project-schema/authoring-audio';
 import { defaultCharacterData } from '../../shared/project-schema/authoring-characters';
 import { assetDataFromImportMetadata } from '../../shared/project-schema/authoring-assets';
-import { compileAuthoringProjectValue } from '../../shared/authoring-compiler-lowering';
+import { compileNativeFixture, nativeIt } from './native-compiler-fixture';
 import {
   decodeSparseRecordYaml,
   encodeSparseRecordYaml,
@@ -27,7 +27,7 @@ import {
 import { sceneRecordSchema } from '../../shared/project-schema/authoring-records';
 
 describe('authoring scenes', () => {
-  it('preserves Voice speaker and opt-out through YAML and compiled lowering', () => {
+  nativeIt('preserves Voice speaker and opt-out through YAML and compiled lowering', () => {
     const project = createAuthoringProject();
     project.characters.hero = { id: 'hero', label: 'Hero', data: defaultCharacterData('Hero') };
     project.assets.voice = {
@@ -67,9 +67,8 @@ describe('authoring scenes', () => {
       ),
     ).toEqual(sceneRecordSchema.parse(record));
     expect(validateSceneData(project, 'speech', record)).toEqual([]);
-    const result = compileAuthoringProjectValue(project);
-    if (!result.ok) throw new Error(JSON.stringify(result.diagnostics));
-    expect(result.project.definitions.scenes[0]?.program.events[0]?.instruction).toMatchObject({
+    const result = compileNativeFixture(project);
+    expect(result.definitions.scenes[0]?.program.events[0]?.instruction).toMatchObject({
       kind: 'audio-cue',
       speaker: { kind: 'character', id: 'hero' },
       speechSync: false,

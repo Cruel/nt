@@ -1005,6 +1005,8 @@
     "native_cli_test_catalog_certification": 0.01,
     "native_cli_windows_pe_resources": 0,
     "native_compiled_project_certification": 143.67,
+    "native_compiler_editor_fixture_certification": 23.06,
+    "native_compiler_map_fixture_certification": 17.69,
     "native_runtime_artifact_certification": 32.87,
     "newer locale media generation rejects stale ready replacement and leaves nonlocalized audio alone": 0.04,
     "no-highlight hotspots stay semantic and allocate no overlay resources": 0,

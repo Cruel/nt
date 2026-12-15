@@ -28,7 +28,7 @@ import { Copy, Plus, Trash2 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { ToolDiagnostic } from '../../shared/editor-tooling';
-import { localizationWarningDiagnostics } from '../../shared/export-localization-closure';
+import { localizationWarningDiagnostics } from '../../shared/export-localization-diagnostics';
 import { parseAssetData } from '../../shared/project-schema/authoring-assets';
 import {
   defaultPackageOutputFileName,

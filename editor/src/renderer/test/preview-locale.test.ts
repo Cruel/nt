@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vite-plus/test';
-import { lowerSharedAuthoringProject } from '../../shared/authoring-compiler-shared-lowering';
+import { compileNativeFixture, nativeIt } from './native-compiler-fixture';
 import { lowerRmlLocalization } from '../../shared/authoring-rml-localization-lowering';
 import { effectivePreviewLocale, projectWithPreviewLocale } from '../../shared/preview-locale';
 import {
@@ -222,95 +222,92 @@ describe('Preview Locale', () => {
     },
   );
 
-  it('generates pseudo only in the detached Play project and compiles it as the active catalog', () => {
-    const project = createAuthoringProject();
-    const room = defaultRoomData('foyer');
-    room.description.source = { kind: 'inline', text: 'A quiet foyer' };
-    project.rooms.foyer = { id: 'foyer', label: 'Foyer', data: room };
-    project.entrypoint = { kind: 'room', id: 'foyer' };
-    project.localization.messages[MESSAGE_ID] = {
-      kind: 'named',
-      key: 'ui.preview.greeting',
-      source: 'Hello {name}',
-      arguments: { name: 'string' },
-    };
-    project.localization.messages[PATTERN_MESSAGE_ID] = {
-      kind: 'named',
-      key: 'ui.preview.items',
-      source: '{count} items',
-      arguments: { count: 'plural-number' },
-      pattern: {
-        kind: 'plural',
-        argument: 'count',
-        cases: {
-          one: { kind: 'text', text: 'One {count} item' },
-          other: { kind: 'text', text: '{count} items' },
+  nativeIt(
+    'generates pseudo only in the detached Play project and compiles it as the active catalog',
+    () => {
+      const project = createAuthoringProject();
+      const room = defaultRoomData('foyer');
+      room.description.source = { kind: 'inline', text: 'A quiet foyer' };
+      project.rooms.foyer = { id: 'foyer', label: 'Foyer', data: room };
+      project.entrypoint = { kind: 'room', id: 'foyer' };
+      project.localization.messages[MESSAGE_ID] = {
+        kind: 'named',
+        key: 'ui.preview.greeting',
+        source: 'Hello {name}',
+        arguments: { name: 'string' },
+      };
+      project.localization.messages[PATTERN_MESSAGE_ID] = {
+        kind: 'named',
+        key: 'ui.preview.items',
+        source: '{count} items',
+        arguments: { count: 'plural-number' },
+        pattern: {
+          kind: 'plural',
+          argument: 'count',
+          cases: {
+            one: { kind: 'text', text: 'One {count} item' },
+            other: { kind: 'text', text: '{count} items' },
+          },
         },
-      },
-    };
-    const layout = defaultLayoutData('Pseudo RML', 'document');
-    layout.rml.sourceText =
-      '<rml><head></head><body><nt-tr arg-name="Ada">Hello <em>{name}</em>.</nt-tr></body></rml>';
-    project.layouts.pseudo = { id: 'pseudo', label: 'Pseudo RML', data: layout };
-    project.editor.previewLocale = PSEUDO_PREVIEW_LOCALE;
+      };
+      const layout = defaultLayoutData('Pseudo RML', 'document');
+      layout.rml.sourceText =
+        '<rml><head></head><body><nt-tr arg-name="Ada">Hello <em>{name}</em>.</nt-tr></body></rml>';
+      project.layouts.pseudo = { id: 'pseudo', label: 'Pseudo RML', data: layout };
+      project.editor.previewLocale = PSEUDO_PREVIEW_LOCALE;
 
-    const runtimeLocale = pseudoPreviewRuntimeLocale(project.localization.sourceLocale);
-    const preview = projectWithPreviewLocale(project);
+      const runtimeLocale = pseudoPreviewRuntimeLocale(project.localization.sourceLocale);
+      const preview = projectWithPreviewLocale(project);
 
-    expect(effectivePreviewLocale(project)).toBe(PSEUDO_PREVIEW_LOCALE);
-    expect(preview.localization.defaultLocale).toBe(runtimeLocale);
-    expect(preview.localization.locales[runtimeLocale]).toMatchObject({
-      supported: true,
-      parentLocale: project.localization.sourceLocale,
-    });
-    expect(preview.localization.translations[runtimeLocale]?.[MESSAGE_ID]?.text).toContain(
-      '{name}',
-    );
+      expect(effectivePreviewLocale(project)).toBe(PSEUDO_PREVIEW_LOCALE);
+      expect(preview.localization.defaultLocale).toBe(runtimeLocale);
+      expect(preview.localization.locales[runtimeLocale]).toMatchObject({
+        supported: true,
+        parentLocale: project.localization.sourceLocale,
+      });
+      expect(preview.localization.translations[runtimeLocale]?.[MESSAGE_ID]?.text).toContain(
+        '{name}',
+      );
 
-    expect(project.localization.defaultLocale).toBe('en');
-    expect(project.localization.locales[runtimeLocale]).toBeUndefined();
-    expect(project.localization.translations[runtimeLocale]).toBeUndefined();
+      expect(project.localization.defaultLocale).toBe('en');
+      expect(project.localization.locales[runtimeLocale]).toBeUndefined();
+      expect(project.localization.translations[runtimeLocale]).toBeUndefined();
 
-    const compiled = lowerSharedAuthoringProject(preview);
-    expect(compiled.draft, JSON.stringify(compiled.diagnostics)).toBeDefined();
-    if (!compiled.draft) return;
-    expect(compiled.draft.localization.defaultLocale).toBe(runtimeLocale);
-    const pseudoCatalog = compiled.draft.localization.catalogs.find(
-      (catalog) => catalog.locale === runtimeLocale,
-    );
-    expect(pseudoCatalog).toBeDefined();
-    expect(pseudoCatalog?.entries.some((entry) => entry.value.includes('{name}'))).toBe(true);
-    expect(
-      pseudoCatalog?.entries.some(
-        (entry) => entry.value.includes('<em>') && entry.value.includes('{name}'),
-      ),
-    ).toBe(true);
-    expect(
-      pseudoCatalog?.entries.some(
-        (entry) =>
-          entry.pattern?.nodes.some(
-            (node) =>
-              node.kind === 'text' && node.text.includes('{count}') && node.text.includes('⟦'),
-          ) === true,
-      ),
-    ).toBe(true);
-    const compiledRml = compiled.draft.resources.layouts.find(
-      (entry) => entry.id === 'pseudo',
-    )?.rml;
-    expect(compiledRml?.kind).toBe('inline');
-    if (compiledRml?.kind === 'inline') {
-      expect(compiledRml.text).toMatch(/<nt-tr\s+arg-name="Ada"\s+message="\d+"><\/nt-tr>/u);
-      expect(compiledRml.text).not.toContain('⟦');
-    }
+      const compiled = compileNativeFixture(preview);
+      expect(compiled.localization.defaultLocale).toBe(runtimeLocale);
+      const pseudoCatalog = compiled.localization.catalogs.find(
+        (catalog) => catalog.locale === runtimeLocale,
+      );
+      expect(pseudoCatalog).toBeDefined();
+      expect(pseudoCatalog?.entries.some((entry) => entry.value.includes('{name}'))).toBe(true);
+      expect(
+        pseudoCatalog?.entries.some(
+          (entry) => entry.value.includes('<em>') && entry.value.includes('{name}'),
+        ),
+      ).toBe(true);
+      expect(
+        pseudoCatalog?.entries.some(
+          (entry) =>
+            entry.pattern?.nodes.some(
+              (node) =>
+                node.kind === 'text' && node.text.includes('{count}') && node.text.includes('⟦'),
+            ) === true,
+        ),
+      ).toBe(true);
+      const compiledRml = compiled.resources.layouts.find((entry) => entry.id === 'pseudo')?.rml;
+      expect(compiledRml?.kind).toBe('inline');
+      if (compiledRml?.kind === 'inline') {
+        expect(compiledRml.text).toMatch(/<nt-tr\s+arg-name="Ada"\s+message="\d+"><\/nt-tr>/u);
+        expect(compiledRml.text).not.toContain('⟦');
+      }
 
-    const shipping = lowerSharedAuthoringProject(project);
-    expect(shipping.draft, JSON.stringify(shipping.diagnostics)).toBeDefined();
-    if (!shipping.draft) return;
-    expect(
-      shipping.draft.localization.locales.some((locale) => locale.locale === runtimeLocale),
-    ).toBe(false);
-    expect(
-      shipping.draft.localization.catalogs.some((catalog) => catalog.locale === runtimeLocale),
-    ).toBe(false);
-  });
+      const shipping = compileNativeFixture(project);
+      expect(shipping.localization.locales.some((locale) => locale.locale === runtimeLocale)).toBe(
+        false,
+      );
+      expect(
+        shipping.localization.catalogs.some((catalog) => catalog.locale === runtimeLocale),
+      ).toBe(false);
+    },
+  );
 });

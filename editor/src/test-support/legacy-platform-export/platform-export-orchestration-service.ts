@@ -3,7 +3,7 @@ import { lstat, mkdtemp, readFile, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import type { PackageExportResponse, ShaderCompileResponse } from '../../shared/editor-tooling';
-import { localizationWarningDiagnostics } from '../../shared/export-localization-closure';
+import { localizationWarningDiagnostics } from '../../shared/export-localization-diagnostics';
 import { invokeNovelTeaNativeOperation } from '../../shared/noveltea-cli-subprocess';
 import { parseAssetData } from '../../shared/project-schema/authoring-assets';
 import { runtimeExportProfileForPlatform } from '../../shared/project-schema/authoring-export';

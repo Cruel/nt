@@ -238,6 +238,43 @@ int main(int argc, char** argv)
             std::cout << compiled.dump() << '\n';
             return 0;
         }
+        if (argc == 2 && std::string_view(argv[1]) == "--save-contract-stdin") {
+            const std::string input{std::istreambuf_iterator<char>(std::cin),
+                                    std::istreambuf_iterator<char>()};
+            const auto request = Json::parse(input);
+            const auto* revisions =
+                request.contains("sourceRevisions") ? &request.at("sourceRevisions") : nullptr;
+            std::cout << Json(noveltea::cli::compiled_project_save_contract(
+                                  request.at("compiledProject"), revisions))
+                             .dump()
+                      << '\n';
+            return 0;
+        }
+        if (argc == 2 && std::string_view(argv[1]) == "--message-ids-stdin") {
+            const std::string input{std::istreambuf_iterator<char>(std::cin),
+                                    std::istreambuf_iterator<char>()};
+            const auto messages = noveltea::cli::lower_authoring_messages(Json::parse(input));
+            std::cout << messages.ids.dump() << '\n';
+            return 0;
+        }
+        if (argc == 2 && std::string_view(argv[1]) == "--lower-condition-stdin") {
+            const std::string input{std::istreambuf_iterator<char>(std::cin),
+                                    std::istreambuf_iterator<char>()};
+            std::cout << noveltea::cli::lower_gameplay_condition(Json::parse(input)).dump() << '\n';
+            return 0;
+        }
+        if (argc == 2 && std::string_view(argv[1]) == "--lower-command-stdin") {
+            const std::string input{std::istreambuf_iterator<char>(std::cin),
+                                    std::istreambuf_iterator<char>()};
+            const auto request = Json::parse(input);
+            const auto& project = request.at("project");
+            const auto messages = noveltea::cli::lower_authoring_messages(project);
+            std::cout << noveltea::cli::lower_gameplay_command(project, messages,
+                                                               request.at("command"), "/command")
+                             .dump()
+                      << '\n';
+            return 0;
+        }
         if (argc == 2 && std::string_view(argv[1]) == "--exercise-compiled-stdin") {
             const std::string input{std::istreambuf_iterator<char>(std::cin),
                                     std::istreambuf_iterator<char>()};

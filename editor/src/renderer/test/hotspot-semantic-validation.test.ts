@@ -9,7 +9,7 @@ import { defaultMaterialData } from '../../shared/project-schema/authoring-mater
 import { createAuthoringProject } from '../../shared/project-schema/authoring-project';
 import { defaultRoomData, type RoomData } from '../../shared/project-schema/authoring-rooms';
 import { validateHotspotAuthoringSemantics } from '../../shared/project-schema/authoring-hotspot-validation';
-import { compileAuthoringProjectValue } from '../../shared/authoring-compiler-lowering';
+import { compileNativeFixture, nativeIt } from './native-compiler-fixture';
 import { interactableRecordSchema } from '../../shared/project-schema/authoring-records';
 import {
   decodeSparseRecordYaml,
@@ -69,7 +69,7 @@ function bindRoomRegion(
 }
 
 describe('hotspot semantic validation', () => {
-  it('round-trips and lowers additive Interactable regions without replacing V1', () => {
+  nativeIt('round-trips and lowers additive Interactable regions without replacing V1', () => {
     const project = createAuthoringProject();
     project.rooms.room = { id: 'room', label: 'Room', data: defaultRoomData('Room') };
     project.entrypoint = { kind: 'room', id: 'room' };
@@ -117,12 +117,8 @@ describe('hotspot semantic validation', () => {
     expect(
       validateHotspotAuthoringSemantics(project).filter((issue) => issue.severity === 'error'),
     ).toEqual([]);
-    const result = compileAuthoringProjectValue(project);
-    expect(result.ok).toBe(true);
-    if (!result.ok) throw new Error(JSON.stringify(result.diagnostics));
-    expect(
-      result.project.definitions.interactables[0]?.presentation.inputRegions?.[0],
-    ).toMatchObject({
+    const result = compileNativeFixture(project);
+    expect(result.definitions.interactables[0]?.presentation.inputRegions?.[0]).toMatchObject({
       id: 'handle-region',
       maskMode: 'indexed',
       maskIndex: 2,
@@ -133,7 +129,7 @@ describe('hotspot semantic validation', () => {
     project.assets.image.data = { ...imageAsset(), sampling: 'linear' };
     expect(codes(project)).toContain('spatial.indexed_mask_requires_nearest');
   });
-  it('round-trips additive World3D primitive meshes and local InputBoxes', () => {
+  nativeIt('round-trips additive World3D primitive meshes and local InputBoxes', () => {
     const project = createAuthoringProject();
     project.rooms.room = { id: 'room', label: 'Room', data: defaultRoomData('Room') };
     project.entrypoint = { kind: 'room', id: 'room' };
@@ -160,9 +156,8 @@ describe('hotspot semantic validation', () => {
     expect(
       validateHotspotAuthoringSemantics(project).filter((issue) => issue.severity === 'error'),
     ).toEqual([]);
-    const result = compileAuthoringProjectValue(project);
-    if (!result.ok) throw new Error(JSON.stringify(result.diagnostics));
-    expect(result.project.definitions.interactables[0]?.presentation).toMatchObject({
+    const result = compileNativeFixture(project);
+    expect(result.definitions.interactables[0]?.presentation).toMatchObject({
       mesh: { primitive: 'box', size: [2, 3, 4] },
       inputRegions: [{ shape: { kind: 'box', minimum: [-1, -1.5, -2], maximum: [1, 1.5, 2] } }],
     });

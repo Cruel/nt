@@ -4,7 +4,7 @@ import type {
   SourceMessageTrackingOccurrence,
 } from './project-schema/authoring-localization';
 import { structuredMessages } from './authoring-structured-messages';
-import { collectManagedLuaLocalizationSources } from './authoring-lua-localization-lowering';
+import { collectManagedLuaLocalizationSources } from './managed-lua-localization-sources';
 import type { AuthoringLuaSourceDescriptor } from './authoring-source-contracts';
 import { collectRmlLocalizationSources } from './authoring-rml-localization-lowering';
 import {

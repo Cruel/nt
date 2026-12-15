@@ -38,6 +38,8 @@ const candidates = [
 const retired = [
   /(?:^|\/)authoring-compiler\.ts$/u,
   /(?:^|\/)authoring-compiler-(?:dialogue-interaction-|scene-room-|shared-)?lowering\.ts$/u,
+  /(?:^|\/)authoring-(?:condition|lua-localization|message)-lowering\.ts$/u,
+  /(?:^|\/)export-localization-closure\.ts$/u,
   /(?:^|\/)flow-prediction-index-compiler\.ts$/u,
   /(?:^|\/)runtime-artifact-preparation\.ts$/u,
   /(?:^|\/)runtime-(?:build-cache|test-catalog)\.ts$/u,

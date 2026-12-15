@@ -7,10 +7,7 @@ import {
 } from '@/project/archetype-operations';
 import { deleteInteractableHotspot } from '@/project/hotspot-operations';
 import { replaceRoomDataPatches } from '@/project/room-operations';
-import {
-  lowerSharedAuthoringProject,
-  lowerSpatialAuthoringProject,
-} from '../../shared/authoring-compiler-shared-lowering';
+import { compileNativeFixture, nativeIt } from './native-compiler-fixture';
 import {
   buildCharacterPreviewDocumentData,
   characterPreviewRevision,
@@ -350,8 +347,11 @@ describe('Archetype authoring semantics', () => {
     });
   });
 
-  it('fully flattens effective Archetype configuration into compiled definitions', () => {
-    const project = createAuthoringProject({ id: 'archetype-compile', name: 'Archetype Compile' });
+  nativeIt('fully flattens effective Archetype configuration into compiled definitions', () => {
+    const project = createAuthoringProject({
+      id: 'archetype-compile',
+      name: 'Archetype Compile',
+    });
     addArchetype(project, 'room-base', 'room', {
       overrides: {
         '/data/displayName': 'Compiled inherited room',
@@ -382,9 +382,8 @@ describe('Archetype authoring semantics', () => {
     };
     project.entrypoint = { kind: 'room', id: 'start' };
 
-    const lowered = lowerSharedAuthoringProject(project);
-    expect(lowered.diagnostics).toEqual([]);
-    const room = lowered.draft?.definitions.rooms.find((candidate) => candidate.id === 'start');
+    const lowered = compileNativeFixture(project);
+    const room = lowered.definitions.rooms.find((candidate) => candidate.id === 'start');
     expect(room).toMatchObject({
       id: 'start',
       displayName: expect.objectContaining({
@@ -393,7 +392,7 @@ describe('Archetype authoring semantics', () => {
       }),
     });
     expect(room).not.toHaveProperty('background');
-    const spatial = lowerSpatialAuthoringProject(project);
+    const spatial = lowered;
     expect(spatial.roomStageMounts?.start).toMatchObject([
       { slotId: 'default', stage: { id: 'room:start:default' } },
     ]);
@@ -402,7 +401,7 @@ describe('Archetype authoring semantics', () => {
         expect.objectContaining({ id: 'background', visualColor: '#123456' }),
       ]),
     });
-    expect(lowered.draft?.archetypes).toEqual([
+    expect(lowered.archetypes).toEqual([
       expect.objectContaining({
         id: 'room-base',
         instanceKind: 'room',
@@ -414,7 +413,7 @@ describe('Archetype authoring semantics', () => {
         }),
       }),
     ]);
-    expect(lowered.draft?.definitions).not.toHaveProperty('archetypes');
+    expect(lowered.definitions).not.toHaveProperty('archetypes');
     expect(spatial.roomArchetypeStageMounts?.['room-base']).toMatchObject([
       { slotId: 'default', stage: { id: 'archetype:room-base:default' } },
     ]);
@@ -427,7 +426,7 @@ describe('Archetype authoring semantics', () => {
     });
   });
 
-  it('resolves Trait, Archetype Default, and concrete Value Property precedence', () => {
+  nativeIt('resolves Trait, Archetype Default, and concrete Value Property precedence', () => {
     const project = createAuthoringProject({
       id: 'property-precedence',
       name: 'Property Precedence',
@@ -472,15 +471,14 @@ describe('Archetype authoring semantics', () => {
       expect.objectContaining({ id: 'mood', defaultValue: 'child' }),
     ]);
 
-    const lowered = lowerSharedAuthoringProject(project);
-    expect(lowered.diagnostics).toEqual([]);
+    const lowered = compileNativeFixture(project);
     expect(
-      lowered.draft?.archetypes.find((item) => item.id === 'room-child')?.configuration,
+      lowered.archetypes.find((item) => item.id === 'room-child')?.configuration,
     ).toMatchObject({
       traits: ['atmosphere'],
       properties: [expect.objectContaining({ id: 'mood', defaultValue: 'child' })],
     });
-    expect(lowered.draft?.definitions.rooms.find((item) => item.id === 'start')).toMatchObject({
+    expect(lowered.definitions.rooms.find((item) => item.id === 'start')).toMatchObject({
       traits: ['atmosphere'],
       properties: [expect.objectContaining({ id: 'mood', defaultValue: 'child' })],
       propertyAssignments: [{ propertyId: 'mood', value: 'concrete' }],

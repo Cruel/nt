@@ -4,7 +4,6 @@ import type { AuthoringProject } from '../../shared/project-schema/authoring-pro
 import {
   prepareRuntimeArtifact,
   type PrepareRuntimeArtifactResult,
-  type RuntimeArtifactAssessment,
   type RuntimeArtifactPathAdapter,
 } from '../../shared/runtime-artifact-preparation';
 import { rendererRuntimeArtifactPaths } from '../export/runtime-artifact-adapters';
@@ -43,13 +42,4 @@ export async function prepareRuntimeArtifactForTest(
         }
       : {}),
   });
-}
-
-export async function prepareRuntimeAssessmentForTest(
-  project: AuthoringProject,
-  options: RuntimeArtifactTestOptions,
-): Promise<RuntimeArtifactAssessment> {
-  const result = await prepareRuntimeArtifactForTest(project, options);
-  if (result.status === 'cancelled') throw new Error('Preparation unexpectedly cancelled.');
-  return result.assessment;
 }

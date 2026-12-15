@@ -1,4 +1,4 @@
-import { collectManagedLuaLocalizationSources } from './authoring-lua-localization-lowering';
+import { collectManagedLuaLocalizationSources } from './managed-lua-localization-sources';
 import { collectRmlLocalizationSources } from './authoring-rml-localization-lowering';
 import { analyzeManagedLuaLocalization } from './authoring-source-downstream';
 import { buildJsonPointer } from './json-pointer';

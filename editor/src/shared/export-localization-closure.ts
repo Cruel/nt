@@ -360,11 +360,3 @@ export function applyExportLocalizationClosure(
     },
   };
 }
-
-export function localizationWarningDiagnostics(
-  diagnostics: readonly ProjectValidationDiagnostic[],
-): ProjectValidationDiagnostic[] {
-  return diagnostics.filter(
-    (item) => item.severity === 'warning' && item.code.startsWith('localization.export.'),
-  );
-}

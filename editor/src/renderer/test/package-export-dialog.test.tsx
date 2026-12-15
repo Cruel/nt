@@ -1,5 +1,5 @@
 import { admitNativeRendererCommandFixture } from '../test-support/native-acknowledged-command-fixture';
-import { prepareRuntimeAssessmentForTest } from './runtime-artifact-test-helpers';
+import { nativeExportAssessmentFixture } from './native-export-assessment-fixture';
 import {
   defaultExportProfile,
   runtimeExportProfileForPlatform,
@@ -142,14 +142,21 @@ beforeEach(() => {
                 project.export.profiles.find((item) => item.id === profileId)?.target ?? 'linux',
               )
             : defaultExportProfile(project);
-        const assessment = await prepareRuntimeAssessmentForTest(project, {
-          profile,
-          projectRoot: '/project',
+        const assessment = nativeExportAssessmentFixture({
+          sourceFingerprint: `fixture-native-revision-${_revision}`,
+          manifestPreview: {
+            projectName: project.project.name,
+            projectVersion: project.project.version,
+            entryCount: 2,
+          },
+          localization: {
+            includedLocales: profile.localization.locales,
+            sourceFallback: { messageCount: 0, assetCount: 0 },
+          },
         });
         return {
-          status: assessment.ready ? 'prepared' : 'blocked',
-          assessment: { ...assessment, fileCount: assessment.fileEntries.length },
-          diagnostics: assessment.diagnostics,
+          status: 'prepared' as const,
+          assessment,
         };
       },
     ),

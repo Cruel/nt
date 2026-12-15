@@ -3,7 +3,7 @@ import {
   localizationMessageWorkflowView,
   localizationMessageWorkflowViews,
 } from '../../shared/authoring-localization-workflow';
-import { collectManagedLuaLocalizationSources } from '../../shared/authoring-lua-localization-lowering';
+import { collectManagedLuaLocalizationSources } from '../../shared/managed-lua-localization-sources';
 import {
   namedMessageUsageDetails,
   namedMessageUsages,

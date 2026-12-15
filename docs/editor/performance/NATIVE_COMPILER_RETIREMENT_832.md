@@ -74,6 +74,40 @@ bundles were rebuilt and passed closure after the removal. The Linux Debug
 `format-check` and `cxx-policy` targets passed, including JSON boundaries,
 schema inventory, module boundaries and dependency checks.
 
+## Editor fixture migration and localization closure
+
+41 editor fixture cases now use the native compiler certification executable
+for compilation, shared lowering, Save Contract hashing, condition/command
+lowering and Message IDs. CTest supplies the executable explicitly; independent
+editor-only runs skip these native-dependent cases instead of invoking the
+retired compiler. The native Map fixture also compares compiled output before
+and after normalization; the full Map suite passed 20/20. The permanent focused
+Map registration avoids repeating the full semantic suite. Native-process tests
+have a 30-second per-case timeout for Debug/loaded-host execution. Both final
+CTest registrations passed (23.06 s compiler and 17.69 s focused Map). The
+compiler suite has 134 passing tests and two independently gated preview tests
+that remain skipped without their focused-preview executable.
+
+The export dialog and platform readiness unit tests now consume bounded native
+assessment fixtures rather than computing an assessment with TypeScript runtime
+artifact preparation. The platform acceptance fixture uses native compilation.
+The 35 focused export tests passed. These UI mocks are not end-to-end export
+certification.
+
+Managed Lua source tracking was separated from runtime localization lowering,
+and the export localization diagnostic filter was separated from export
+localization closure. The unused TypeScript focused-preview Lua realization
+implementation was deleted. The source and emitted-bundle closure guards now
+reject the old condition, Lua localization, Message and export localization
+lowering modules. All 42 focused localization tests, all 16 closure guard tests,
+editor typechecking and independently built renderer/Electron production closure
+passed (Node 24.16.0; workspace requests 24.18.0).
+
+The remaining retired compiler, localization and runtime artifact implementations
+still have test-only consumers in the legacy export orchestration/adapter and
+localization reference tests. Their physical deletion remains pending migration
+of those witnesses; no production path may import them.
+
 ## Outstanding V2 work
 
 Physical deletion of the remaining semantic test implementations and migration of

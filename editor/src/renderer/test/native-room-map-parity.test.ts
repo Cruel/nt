@@ -19,7 +19,7 @@ import {
   parseInteractableData,
 } from '../../shared/project-schema/authoring-interactables';
 import { defaultHotspotBehavior } from '../../shared/project-schema/authoring-hotspots';
-import { lowerSharedAuthoringProject } from '../../shared/authoring-compiler-shared-lowering';
+import { compileNativeFixture, nativeCompilerAvailable } from './native-compiler-fixture';
 import { defaultMaterialData } from '../../shared/project-schema/authoring-materials';
 import { emptyMaterialApplication } from '../../shared/project-schema/authoring-material-applications';
 import { defaultCharacterData } from '../../shared/project-schema/authoring-characters';
@@ -871,16 +871,14 @@ describe.skipIf(!executable)('native Room/Map/Hotspot semantic differential', ()
     expect(normalized.data.connections).toEqual(project.maps.world!.data.connections);
     const reopenedProject = structuredClone(project);
     reopenedProject.maps.world = normalized;
-    const beforeCompiled = lowerSharedAuthoringProject(project);
-    const afterCompiled = lowerSharedAuthoringProject(reopenedProject);
-    expect(beforeCompiled.draft, JSON.stringify(beforeCompiled.diagnostics)).toBeDefined();
-    expect(afterCompiled.draft, JSON.stringify(afterCompiled.diagnostics)).toBeDefined();
-    if (beforeCompiled.draft && afterCompiled.draft) {
-      expect(afterCompiled.draft.definitions.maps[0]!.connections).toEqual(
-        beforeCompiled.draft.definitions.maps[0]!.connections,
+    if (nativeCompilerAvailable) {
+      const beforeCompiled = compileNativeFixture(project);
+      const afterCompiled = compileNativeFixture(reopenedProject);
+      expect(afterCompiled.definitions.maps[0]!.connections).toEqual(
+        beforeCompiled.definitions.maps[0]!.connections,
       );
-      expect(afterCompiled.draft.definitions.rooms).toEqual(beforeCompiled.draft.definitions.rooms);
-      expect(afterCompiled.draft.definitions.maps[0]!.locations[0]!.pickOrder).toBe(7);
+      expect(afterCompiled.definitions.rooms).toEqual(beforeCompiled.definitions.rooms);
+      expect(afterCompiled.definitions.maps[0]!.locations[0]!.pickOrder).toBe(7);
     }
   });
 });

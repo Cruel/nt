@@ -15,7 +15,7 @@ import {
   defaultDialogueBlock,
   defaultDialogueSegment,
 } from '../../shared/project-schema/authoring-dialogues';
-import { compileAuthoringProjectValue } from '../../shared/authoring-compiler-lowering';
+import { compileNativeFixture, nativeIt } from './native-compiler-fixture';
 import { canonicalVocabularyGoldenProject } from './fixtures/compiled-project-golden-projects';
 
 const links = ['event.trial', 'milestone.permission-granted'];
@@ -122,17 +122,14 @@ describe('optional Story-to-implementation narrative references', () => {
     ).toBe(false);
   });
 
-  it('erases every author-only link from compiled bytes with identical gameplay', () => {
+  nativeIt('erases every author-only link from compiled bytes with identical gameplay', () => {
     const baseline = canonicalVocabularyGoldenProject();
     const linked = withNarrativeLinks().project;
-    const before = compileAuthoringProjectValue(baseline);
-    const after = compileAuthoringProjectValue(linked);
-    expect(before.ok, JSON.stringify(before.diagnostics)).toBe(true);
-    expect(after.ok, JSON.stringify(after.diagnostics)).toBe(true);
-    if (!before.ok || !after.ok) throw new Error('Expected valid compiled projects');
-    expect(after.project).toEqual(before.project);
-    expect(JSON.stringify(after.project)).not.toContain('narrativeRefs');
-    expect(JSON.stringify(after.project)).not.toContain('event.trial');
+    const before = compileNativeFixture(baseline);
+    const after = compileNativeFixture(linked);
+    expect(after).toEqual(before);
+    expect(JSON.stringify(after)).not.toContain('narrativeRefs');
+    expect(JSON.stringify(after)).not.toContain('event.trial');
   });
 
   it('supports nested semantic Dialogue edges independently of the scene operation kind', () => {

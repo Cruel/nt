@@ -6,7 +6,7 @@ import {
   type LocalizationTranslation,
 } from './project-schema/authoring-localization';
 import { dialogueMessageCueContracts, structuredMessages } from './authoring-structured-messages';
-import { collectManagedLuaLocalizationSources } from './authoring-lua-localization-lowering';
+import { collectManagedLuaLocalizationSources } from './managed-lua-localization-sources';
 import type { AuthoringLuaSourceDescriptor } from './authoring-source-contracts';
 import { collectRmlLocalizationSources } from './authoring-rml-localization-lowering';
 import { parseDialogueCueMarkup } from './project-schema/dialogue-cue-markup';
