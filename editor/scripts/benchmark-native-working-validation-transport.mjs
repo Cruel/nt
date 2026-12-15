@@ -17,11 +17,18 @@ import {
   workingValidationRequestParts,
 } from '../src/shared/working-validation-worker-contract.ts';
 
-const [cliArg, addonArg, fixtureArg, selected = 'all', mode = 'transport', repeatArg = '50'] =
-  process.argv.slice(2);
+const [
+  cliArg,
+  addonArg,
+  fixtureArg,
+  selected = 'all',
+  mode = 'transport',
+  repeatArg = '50',
+  warmArg = '1',
+] = process.argv.slice(2);
 assert.ok(
   cliArg && addonArg && fixtureArg,
-  'Expected <cli> <addon> <Project fixture> [workload] [transport|delta|admission|prediction|startup|startup-cold|play|model-play] [paragraph repeats]',
+  'Expected <cli> <addon> <Project fixture> [workload] [transport|delta|admission|prediction|startup|startup-cold|play|model-play] [paragraph repeats] [warm samples]',
 );
 assert.ok(
   [
@@ -38,6 +45,8 @@ assert.ok(
 );
 const paragraphRepeats = Number(repeatArg);
 assert.ok(Number.isSafeInteger(paragraphRepeats) && paragraphRepeats > 0);
+const warmSamples = Number(warmArg);
+assert.ok(Number.isSafeInteger(warmSamples) && warmSamples > 0 && warmSamples <= 100);
 const [cli, addon, fixture] = [cliArg, addonArg, fixtureArg].map((file) => path.resolve(file));
 const native = createRequire(import.meta.url)(addon);
 const workloads = [
@@ -323,16 +332,25 @@ async function measure(workload) {
         knownDiagnosticsId = ack.diagnosticsId ?? null;
         if (
           state === 'dirty-edit' ||
-          state === 'warm-dirty' ||
           state === 'repair' ||
           state === 'saved-after-edit' ||
-          state === 'warm-saved'
-        )
+          /^(?:prediction-)?warm-/.test(state)
+        ) {
           assert.notEqual(
             target.baseProjectionId,
             null,
             'Ordinary synchronization must be incremental',
           );
+          assert.equal(validated.work.completeProjectPreparations, 0);
+          assert.equal(validated.work.completeProjectBytesSerialized, 0);
+        }
+        if (/^(?:prediction-)?warm-/.test(state) || state === 'saved-after-edit') {
+          assert.equal(
+            ack.work?.semanticCompilations,
+            0,
+            'Compatible warm request recompiled gameplay',
+          );
+        }
       }
       log({
         state,
@@ -392,6 +410,11 @@ async function measure(workload) {
         }
       }
       return ack.status;
+    };
+    const repeatWarm = async (state, includePrediction = false, runtimePreparation) => {
+      for (let sample = 0; sample < warmSamples; sample++) {
+        assert.equal(await observe(state, includePrediction, runtimePreparation), 'ok');
+      }
     };
     const patch = (operation, pointer, value) => {
       const start = performance.now();
@@ -496,10 +519,10 @@ async function measure(workload) {
     if (mode === 'play') {
       const options = { shaderVariant: 'essl-300', previewLocale: null };
       assert.equal(await observe('cold-play', false, options), 'ok');
-      assert.equal(await observe('warm-play', false, options), 'ok');
+      await repeatWarm('warm-play', false, options);
       const pseudo = { ...options, previewLocale: '__noveltea_pseudo__' };
       assert.equal(await observe('pseudo-play', false, pseudo), 'ok');
-      assert.equal(await observe('warm-pseudo-play', false, pseudo), 'ok');
+      await repeatWarm('warm-pseudo-play', false, pseudo);
       patch('replace', '/project/name', 'Feature Lab unsaved Play');
       assert.equal(await observe('dirty-play', false, options), 'ok');
       const saved = JSON.parse(native.saveOwners(handle, revision, '["project"]', false, 'keep'));
@@ -510,12 +533,12 @@ async function measure(workload) {
     }
     const first = await observe('cold-saved');
     assert.equal(first, 'ok', 'Initial generation was not acknowledged');
-    if (mode !== 'delta') assert.equal(await observe('warm-saved'), 'ok');
+    if (mode !== 'delta') await repeatWarm('warm-saved');
     if (mode === 'startup' || mode === 'startup-cold') {
-      assert.equal(await observe('prediction-warm-saved', true), 'ok');
+      await repeatWarm('prediction-warm-saved', true);
       return;
     }
-    if (mode === 'prediction') assert.equal(await observe('prediction-warm-saved', true), 'ok');
+    if (mode === 'prediction') await repeatWarm('prediction-warm-saved', true);
     const prefix = `/dialogues/${dataset.id}`;
     // Replace the actual line rather than edit only its label.
     if (mode === 'delta' && editedPassage) {
@@ -529,8 +552,8 @@ async function measure(workload) {
     }
     assert.equal(await observe('dirty-edit'), 'ok');
     if (mode === 'delta') return;
-    assert.equal(await observe('warm-dirty'), 'ok');
-    if (mode === 'prediction') assert.equal(await observe('prediction-warm-dirty', true), 'ok');
+    await repeatWarm('warm-dirty');
+    if (mode === 'prediction') await repeatWarm('prediction-warm-dirty', true);
     patch('replace', `${prefix}/data/defaultSpeaker`, 'transport-missing-character');
     assert.equal(await observe('invalid'), 'invalid');
     patch('replace', `${prefix}/data/defaultSpeaker`, 'pilot-guide');
@@ -573,6 +596,7 @@ log({
   ramBytes: totalmem(),
   frameLimit: WORKING_VALIDATION_MAX_REQUEST_BYTES,
   paragraphRepeats,
+  warmSamples,
   methodology:
     'real addon and persistent worker; synchronous addon call duration is a command-lane latency proxy, not renderer input latency; Linux VmHWM is per-process lifetime peak',
 });

@@ -493,20 +493,13 @@ describe.skipIf(!process.env.NOVELTEA_AUTHORING_NODE_ADDON)(
           savedRevision,
           'active-text-flow',
         );
-        // Feature Lab intentionally includes experimental video/material
-        // references unsupported by the current runnable-player package.
-        // A native runtime-admission diagnostic is a valid negative outcome;
-        // silently succeeding through the old TypeScript Test route is not.
-        if ((testReport as { ok: boolean }).ok === false) {
-          expect(testReport).toMatchObject({
-            compiledProjectAdmissionRejected: true,
-            diagnostics: expect.arrayContaining([
-              expect.objectContaining({ code: 'runtime_package.missing_prepared_video_motion' }),
-            ]),
-          });
-        } else {
-          expect(testReport).toMatchObject({ ok: true, success: true });
-        }
+        // The native single-Test contract reports execution separately from
+        // assertion success. Require a real passing Test; the historical
+        // missing-prepared-video admission exception is not a success witness.
+        expect(testReport, JSON.stringify(testReport)).toMatchObject({
+          ok: true,
+          report: { id: 'active-text-flow', passed: true },
+        });
         expect((await handoff.current()!.prepareCleanExport(reopenedId)).project.name).toBe(
           'IPC native edit',
         );

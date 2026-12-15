@@ -236,6 +236,29 @@ describe.skipIf(!process.env.NOVELTEA_AUTHORING_NODE_ADDON)(
         const id = opened.projectSessionId!;
         expect('requireActiveWorkspace' in sessions).toBe(false);
         const native = handoff.current()!;
+        const savedRevision = opened.nativeWorkingRevision!;
+        const savedValidation = await native.validate(id, savedRevision, true);
+        expect(savedValidation, JSON.stringify(savedValidation)).toMatchObject({
+          success: true,
+          validationStatus: 'complete',
+          compiledEligible: true,
+          workingRevision: savedRevision,
+        });
+        expect(savedValidation).not.toHaveProperty('prediction');
+        const savedPrediction = await native.validate(
+          id,
+          savedRevision,
+          true,
+          savedRevision,
+          undefined,
+          true,
+        );
+        expect(savedPrediction).toMatchObject({
+          success: true,
+          projectionId: savedValidation.projectionId,
+          prediction: { derived: true, readOnly: true, slices: expect.any(Array) },
+        });
+        expect(savedPrediction).not.toHaveProperty('compiledProject');
         const prepared = await native.prepareRuntime(id, opened.nativeWorkingRevision!, 'glsl-330');
         expect(prepared, JSON.stringify(prepared)).toMatchObject({ status: 'prepared' });
         if (prepared.status !== 'prepared') return;
@@ -375,6 +398,21 @@ describe.skipIf(!process.env.NOVELTEA_AUTHORING_NODE_ADDON)(
         ]);
         expect(dirty.accepted, dirty.error).toBe(true);
         const dirtyRevision = dirty.workingRevision;
+        const dirtyPrediction = await native.validate(
+          id,
+          dirtyRevision,
+          true,
+          dirtyRevision,
+          undefined,
+          true,
+        );
+        expect(dirtyPrediction).toMatchObject({
+          success: true,
+          validationStatus: 'complete',
+          workingRevision: dirtyRevision,
+          prediction: savedPrediction.prediction,
+        });
+        expect(dirtyPrediction.projectionId).not.toBe(savedPrediction.projectionId);
         const dirtyPreview = await native.prepareRuntime(id, dirtyRevision, 'glsl-330');
         expect(dirtyPreview.status).toBe('prepared');
         if (dirtyPreview.status === 'prepared') {
@@ -429,6 +467,39 @@ describe.skipIf(!process.env.NOVELTEA_AUTHORING_NODE_ADDON)(
           native.prepareRuntime(id, opened.nativeWorkingRevision!, 'glsl-330'),
         ).rejects.toThrow(/Stale native runtime preparation revision/);
 
+        // A Test-only edit changes the working generation, but must not
+        // rebuild compatible gameplay or alter its derived prediction.
+        const testOnly = await native.applyRevisionedPatches(id, dirtyRevision, [
+          { op: 'replace', path: '/tests/native-smoke/data/steps/0/label', value: 'Edited Start' },
+        ]);
+        expect(testOnly.accepted, testOnly.error).toBe(true);
+        const testRevision = testOnly.workingRevision;
+        const testPrediction = await native.validate(
+          id,
+          testRevision,
+          true,
+          testRevision,
+          undefined,
+          true,
+        );
+        expect(testPrediction).toMatchObject({
+          success: true,
+          workingRevision: testRevision,
+          prediction: dirtyPrediction.prediction,
+        });
+        expect(testPrediction.projectionId).not.toBe(dirtyPrediction.projectionId);
+        const testOnlyPlay = await native.prepareRuntime(id, testRevision, 'glsl-330');
+        expect(testOnlyPlay.status).toBe('prepared');
+        if (testOnlyPlay.status === 'prepared' && dirtyPreview.status === 'prepared') {
+          expect(testOnlyPlay.lease.artifactId).toBe(dirtyPreview.lease.artifactId);
+          expect(testOnlyPlay.lease.leaseId).not.toBe(dirtyPreview.lease.leaseId);
+          await testOnlyPlay.release();
+        }
+        expect(await native.runTest(id, testRevision, 'native-smoke')).toMatchObject({
+          ok: true,
+          report: { id: 'native-smoke', passed: true },
+        });
+
         // Out-of-band CLI/source writes must either invalidate admission or
         // reprepare from the new physical source, never return stale Play data.
         const roomPath = path.join(root, 'records/rooms/native-room.yaml');
@@ -436,7 +507,7 @@ describe.skipIf(!process.env.NOVELTEA_AUTHORING_NODE_ADDON)(
         expect(roomSource).toContain('width: 1920');
         await writeFile(roomPath, roomSource.replace('width: 1920', 'width: 1600'));
         const externalEdit = await native
-          .prepareRuntime(id, dirtyRevision, 'glsl-330')
+          .prepareRuntime(id, testRevision, 'glsl-330')
           .catch((error: Error) => {
             expect(error.message).toMatch(/superseded|changed|conflict/i);
             return null;

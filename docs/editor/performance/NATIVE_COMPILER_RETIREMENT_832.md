@@ -180,12 +180,130 @@ minutes; no local launch or receipt is claimed. Source-matched release templates
 and host launch lanes remain V3 work, not certified by these Linux Debug fixture
 tests. AppImage tooling and Weston were unavailable locally.
 
+## Integrated native editor lifecycle and comparative Debug measurements
+
+Rebuilt the native CLI, engine worker and Node addon in the same worktree using
+the standard `linux-debug` preset with `NOVELTEA_BUILD_AUTHORING_NODE_ADDON=ON`.
+The five actual editor/backend and transport suites passed 75/75 in 274.52 s,
+including the admitted saved/dirty Play and Test, clean export, source drift,
+diagnostics publication, revision eligibility, crash/recovery and worker replacement
+witnesses. The expanded real-editor runtime equivalence test also passed on its own
+(4.85 s). It now demands native prediction for the acknowledged saved and dirty
+generations, verifies that validation without demand does not return prediction,
+and checks that a Test-only edit preserves prediction and the gameplay artifact
+identity while acquiring an independent lease. The worker CTests
+`native_cli_cache_writer_editor_interop` (6.53 s) and
+`native_cli_working_validation_worker` (11.05 s) both passed with the real addon
+and executable, covering native source proofs, cancellation, targeted stage reuse,
+saved/working isolation, catalog-only edits, and generation recovery.
+Typechecking passed after these additions. This does not yet count the optional
+actual browser/WASM launch witness as passed.
+
+The benchmark now accepts an optional final warm-sample count, defaulting to
+one for historical invocations. Every ordinary incremental operation asserts
+an acknowledged base and zero complete Project preparation/serialization;
+compatible warm requests additionally assert zero semantic compilations.
+Repeat invocations of warm Play and prediction use the same retained generation.
+
+Measured on the same lawdeep host (Ryzen 7 5700G, 16 logical CPUs, Linux
+6.1.0-35-amd64, Node 24.16.0, standard Debug), with other verification work
+overlapping some samples. Native build source: `e775b7cff349370c493f4882985f706d1b75f81e`.
+CLI SHA-256: `3afd065bac0fc0e0e0b5e5db8f4007fe0f674ed11b8c2355ee04d32d0c4cdc9f`;
+addon SHA-256: `33bd926217e50f148265352b6ca76338de3c69d263d459a764e985b94d7180db`.
+The exact original workload generator is retained (50 paragraph repeats,
+original Feature Lab locale and formatting inputs), not a substitute sparse
+markup or fewer-locale fixture. Run each independently to preserve RSS meaning:
+
+```sh
+export NOVELTEA_AUTHORING_PROFILE=1
+node editor/scripts/benchmark-native-working-validation-transport.mjs \
+  build/linux-debug/tools/editor_tool/native-cli/noveltea \
+  build/linux-debug/tools/project_authoring/noveltea-authoring-node.node \
+  tests/projects/feature-lab feature-lab prediction 50 10
+# Repeat for 500-10m and 5000-10m, with final sample count 5.
+```
+
+Warm results are median [minimum, maximum] in milliseconds; cold, edit, repair,
+and Save are individual samples, not distributions. The original baseline
+large-Project sequences were incomplete; no numerical speedup against those
+uncompleted baselines is inferred.
+
+| State | Feature Lab, 310 YAML records | 500 records, 10,019,232 added text bytes | 5,000 records, 10,863,088 added text bytes |
+| --- | ---: | ---: | ---: |
+| Open | 2,010.97 | 5,410.68 | 22,417.72 |
+| Cold saved | 12,164.35 | 30,588.12 | 84,755.46 |
+| Warm saved | 32.12 [30.93, 46.81] | 52.26 [49.76, 62.39] | 153.87 [143.83, 191.18] |
+| Warm saved prediction | 53.64 [52.84, 56.72] | 150.68 [146.43, 157.06] | 1,058.19 [921.01, 1,094.91] |
+| Single text patch (synchronous addon) | 2,244.66 | 4,158.12 | 22,299.90 |
+| Dirty validation | 1,731.44 | 16,784.92 | 36,837.25 |
+| Warm dirty | 34.47 [32.08, 38.11] | 43.92 [40.23, 45.02] | 182.73 [178.58, 266.74] |
+| Warm dirty prediction | 55.91 [53.25, 59.14] | 154.61 [140.92, 162.93] | 1,065.33 [993.66, 1,213.76] |
+| Invalid reference (Stage 1) | 336.06 | 80.63 | 77.88 |
+| Repair validation | 374.60 | 129.88 | 441.51 |
+| Scoped Save | 276.60 | 339.32 | 545.66 |
+| Equivalent post-Save validation | 102.08 | 128.97 | 542.39 |
+| Peak addon RSS (bytes) | 207,282,176 | 572,059,648 | 1,054,437,376 |
+| Peak worker RSS (bytes) | 179,879,936 | 1,295,736,832 | 1,702,203,392 |
+
+| Transport and work | Feature Lab | 500 records | 5,000 records |
+| --- | ---: | ---: | ---: |
+| Initial domain transfer bytes | 1,512,234 | 12,118,396 | 18,358,902 |
+| Single text edit request bytes | 3,717 | 95,977 | 2,167 |
+| Warm validation request bytes | 332 | 332 | 332 |
+| Warm saved validation response bytes | 745 | 745 | 746 |
+| Warm dirty validation response bytes | 745 | 746 | 747 |
+| Warm prediction request bytes | 368 | 368 | 368 |
+| Warm saved prediction response bytes | 371,910 | 1,613,442 | 10,286,816 |
+| Full domain transfers after initial admission | 0 | 0 | 0 |
+| Warm compatible gameplay compilations | 0 | 0 | 0 |
+| Max incremental native projection bytes hashed | 49,108 | 94,806 | 48,447 |
+| Complete Project preparations/serialized bytes in incremental projection calls | 0 / 0 | 0 / 0 | 0 / 0 |
+
+The per-call addon profile independently confirms zero complete preparations,
+physical projections, and complete serialized bytes on incremental projection
+calls; source-proof hashing remains permitted. Cold/dirty compilation counts
+were 1/1 in each workload; warm, repair and equivalent Save were zero.
+Feature Lab warm validation/prediction distributions fall within the #829
+provisional budgets (prediction worker medians 42.11/44.01 ms), and the
+text-patch sample improves on #828's 4,840.64 ms. Neither these Debug patch
+measurements nor the worker latency establish actual renderer input-to-paint
+latency. The 5,000-record prediction is a deliberately requested derived
+projection, not a compiled gameplay/prepared artifact, but its 10.3 MB response
+and roughly one-second cost are significant. Cold admission and editing
+latency for large text-heavy Projects are still expensive; the large-workload
+baseline gaps cannot be represented as performance passes.
+
+The actual editor candidate IPC tests also passed (2/2, 54.38 s) after
+correcting the old single-Test assertion to require `report.passed: true`.
+The historical allowance for missing prepared video is no longer accepted
+as successful Test evidence. The Electron/Xvfb lifecycle smoke passed with
+the assembled editor and the source-matched Debug addon/CLI. Its first launch
+failed because the worktree lacked Electron's executable distribution; the
+retry reused the host's matching Electron 43.1.1 distribution, not another
+checkout's editor bundle. This smoke covers rendering, authenticated IPC,
+validation, live working-file observation/import, and project creation/open;
+it is not a browser/WASM Play launch or input-to-paint timing measurement.
+Formatting and TypeScript typechecking passed for the final changes.
+
+### Optimized native certification
+
+The standard `linux-authoring-release` preset was built from the same native
+source with testing, the tests manifest feature and the authoring addon enabled.
+CLI SHA-256: `7fd0e1297659cf40fe4c0f9c0c827b4e69f4fcfdb32bb8a902ca893bcb30b2b6`;
+addon SHA-256: `d96f94327c56b0cfd3c94f1298b3d52d53d73b1b07b69e03d05bace4babc346f`.
+All five selected CTests passed (62.54 s total): cache-writer/editor interop
+(2.06 s), working validation worker (2.26 s), semantic prediction (14.19 s),
+compiled Project certification (26.62 s), and runtime artifact certification
+(17.41 s). These are optimized correctness witnesses, not optimized latency
+or complete platform qualification.
+
 ## Outstanding V2 work
 
-Optimized compiler corpus certification; actual editor Play/Test/export integration and
-lifecycle/failure witnesses; applicable web/platform runs; and comparative
-performance certification against the #828 baseline and #829 budgets. Record
-Feature Lab and the three representative text-heavy workload sizes, including
-the structural counters, latency, memory and responsiveness measures from
-#832. See `NATIVE_SEMANTIC_RETENTION_BUDGET_829.md` for the baseline limitations
-and existing budgets. No schema or protocol versions changed in this slice.
+The original 50 MB workload remains to be measured. Optimized comparative
+timings and actual editor responsiveness measurements are still outstanding;
+the Debug latency distributions above do not establish the latter. Run the
+source-matched browser/WASM Play witness, applicable web/platform and remaining
+required tier checks, and complete the comparative certification against
+the #828 baseline and #829 budgets. See `NATIVE_SEMANTIC_RETENTION_BUDGET_829.md`
+for the baseline limitations and existing budgets. No schema or protocol
+versions changed in this slice.
