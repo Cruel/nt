@@ -3746,6 +3746,11 @@ TEST_CASE("V1 stageNodes 7-key contract round-trips motion overrides and rejects
     auto humanoid_wire = layered_wire;
     auto& humanoid = humanoid_wire["presentation"]["stageNodes"][0]["modelPlayback"];
     humanoid["entries"][1]["clipAsset"] = "external-motion";
+    // VRMA targets expressions, never embedded Model morph indices.
+    CHECK_FALSE(decode_save_state_wire(humanoid_wire, "invalid-vrma-morph-channel.json"));
+    humanoid["entries"][1].erase("morphChannels");
+    humanoid["entries"][1]["expressionChannels"] = nlohmann::json::array({"happy"});
+    humanoid["entries"][1]["lookAt"] = true;
     humanoid["expressionWeights"] =
         nlohmann::json::array({{{"expression", "happy"}, {"weight", .75}}});
     humanoid["gaze"] = {{"kind", "none"}};
