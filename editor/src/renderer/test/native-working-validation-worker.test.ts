@@ -25,11 +25,15 @@ function reply(request, status, projection, diagnostics = [], extra = {}) {
     protocolVersion: 1, requestId: request.requestId ?? '',
     status, acknowledgedProjectionId: projection, diagnostics, ...extra,
   }));
-  const header = Buffer.alloc(4);
-  header.writeUInt32BE(payload.length);
-  process.stdout.write(header.subarray(0, 2));
-  process.stdout.write(header.subarray(2));
-  process.stdout.write(payload);
+  for (let offset = 0; offset < payload.length;) {
+    const size = Math.min(16 * 1024 * 1024, payload.length - offset);
+    const header = Buffer.alloc(4);
+    header.writeUInt32BE(size + (offset + size < payload.length ? 0x80000000 : 0));
+    process.stdout.write(header.subarray(0, 2));
+    process.stdout.write(header.subarray(2));
+    process.stdout.write(payload.subarray(offset, offset + size));
+    offset += size;
+  }
 }
 process.stdin.on('data', (chunk) => {
   let offset = 0;
@@ -81,12 +85,14 @@ process.stdin.on('data', (chunk) => {
     }
     if (request.targetProjectionId === 'crash') process.exit(11);
     if (request.targetProjectionId === 'hang') continue;
-    if (request.targetProjectionId === 'slow') {
+    if (request.targetProjectionId === 'slow' || request.targetProjectionId === 'slow-readiness') {
       const timer = setTimeout(() => {
         slow = null;
         acknowledged = request.targetProjectionId;
-        reply(request, 'ok', acknowledged);
-      }, 100);
+        reply(request, 'ok', acknowledged, [{
+          code: 'test.request', path: '/', severity: 'info', message: JSON.stringify(request),
+        }], request.testOperation ? { testResult: { status: 'ready' } } : {});
+      }, 250);
       slow = { request, timer };
       continue;
     }
@@ -132,6 +138,12 @@ process.stdin.on('data', (chunk) => {
       continue;
     }
     if (request.testOperation) {
+      if (!request.testOperation.execute) {
+        reply(request, 'ok', acknowledged, [{
+          code: 'test.request', path: '/', severity: 'info', message: JSON.stringify(request),
+        }], { testResult: { status: 'ready' } });
+        continue;
+      }
       for (const [completed, testId] of [[0, request.testOperation.testId], [1, null]]) {
         const payload = Buffer.from(JSON.stringify({
           protocolVersion: 1, type: 'testProgress', requestId: request.requestId,
@@ -161,6 +173,12 @@ process.stdin.on('data', (chunk) => {
           suffix: request.changes.replacements['/overlays/dialogue.yaml'].slice(-4),
         }),
       }]);
+      continue;
+    }
+    if (request.includePrediction) {
+      reply(request, 'ok', acknowledged, [], {
+        prediction: { text: 'é'.repeat(9 * 1024 * 1024) + '終' },
+      });
       continue;
     }
     if (acknowledged === 'retained') {
@@ -270,8 +288,6 @@ describe('persistent working validation transport', () => {
       const background = transport.validate(projection('background', 1, 'old', 'old'));
       const first = transport.prepareRuntime(projection('play', 1, 'old', 'old'), options);
       const second = transport.prepareRuntime(projection('play', 1, 'old', 'old'), options);
-      transport.supersedeValidation();
-      expect(await background).toEqual({ status: 'superseded' });
       const a = await first;
       const b = await second;
       if (
@@ -294,6 +310,100 @@ describe('persistent working validation transport', () => {
       expect(await transport.releaseRuntimeArtifact(a.ack.runtimeArtifact.leaseId)).toBe(true);
       expect(await transport.releaseRuntimeArtifact(a.ack.runtimeArtifact.leaseId)).toBe(false);
       expect(await transport.releaseRuntimeArtifact(b.ack.runtimeArtifact.leaseId)).toBe(true);
+      expect(await request(background)).toMatchObject({ baseProjectionId: 'play' });
+    } finally {
+      await transport.close();
+    }
+  });
+
+  it('preempts dispatched validation for Play and resumes it on the acknowledged base', async () => {
+    const transport = worker();
+    try {
+      await request(transport.validate(projection('base', 1, 'old', 'old'), true));
+      let backgroundDone = false;
+      const background = transport
+        .validate(projection('slow', 1, 'old', 'old'), true)
+        .then((result) => {
+          backgroundDone = true;
+          return result;
+        });
+      await new Promise<void>((resolve) => setTimeout(resolve, 40));
+      const play = await transport.prepareRuntime(projection('play', 1, 'old', 'old'), {
+        shaderVariant: 'essl-300',
+        previewLocale: null,
+      });
+      expect(backgroundDone).toBe(false);
+      expect(play.status).toBe('complete');
+      if (play.status !== 'complete') throw new Error('Expected Play');
+      expect(JSON.parse(play.ack.diagnostics[0]!.message)).toMatchObject({
+        baseProjectionId: 'slow',
+      });
+      expect(await request(background)).toMatchObject({ baseProjectionId: 'play' });
+    } finally {
+      await transport.close();
+    }
+  });
+
+  it('runs explicit Tests ahead of active and queued readiness checks without losing them', async () => {
+    const transport = worker();
+    try {
+      await request(transport.validate(projection('base', 1, 'old', 'old'), true));
+      const order: string[] = [];
+      const first = transport
+        .requestTest(projection('slow-readiness', 1, 'old', 'old'), {
+          testId: 'a',
+          execute: false,
+        })
+        .then((result) => {
+          order.push('a');
+          return result;
+        });
+      await new Promise<void>((resolve) => setTimeout(resolve, 40));
+      const second = transport
+        .requestTest(projection('readiness-b', 1, 'old', 'old'), {
+          testId: 'b',
+          execute: false,
+        })
+        .then((result) => {
+          order.push('b');
+          return result;
+        });
+      const run = await transport.requestTest(projection('run', 1, 'old', 'old'), {
+        testId: 'b',
+        execute: true,
+      });
+      expect(run.status).toBe('complete');
+      expect(order).toEqual([]);
+      if (run.status !== 'complete') throw new Error('Expected Test execution');
+      expect(JSON.parse(run.ack.diagnostics[0]!.message)).toMatchObject({
+        baseProjectionId: 'slow-readiness',
+      });
+      for (const result of await Promise.all([first, second])) {
+        expect(result).toMatchObject({
+          status: 'complete',
+          ack: { testResult: { status: 'ready' } },
+        });
+      }
+      expect(order).toEqual(['a', 'b']);
+    } finally {
+      await transport.close();
+    }
+  });
+
+  it('reassembles predictions beyond 16 MiB and retains the worker generation', async () => {
+    const transport = worker();
+    try {
+      const result = await transport.validate(
+        projection('large-prediction', 1, 'old', 'old'),
+        true,
+        true,
+      );
+      expect(result.status).toBe('complete');
+      if (result.status !== 'complete') throw new Error('Expected prediction');
+      expect(result.ack.prediction?.text).toBe('é'.repeat(9 * 1024 * 1024) + '終');
+      expect(
+        await request(transport.validate(projection('after-prediction', 1, 'old', 'old'), true)),
+      ).toMatchObject({ baseProjectionId: 'large-prediction' });
     } finally {
       await transport.close();
     }

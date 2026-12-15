@@ -1,4 +1,5 @@
 #include "native_runtime_media.hpp"
+#include "native_runtime_paths.hpp"
 #include "native_runtime_preparation_profile.hpp"
 #include "source_authority.hpp"
 #include "tooling_native_c.h"
@@ -111,7 +112,7 @@ void write(const fs::path& path, std::string_view bytes)
     if (source.empty() || source.front() == '/' || source.find('\\') != source.npos ||
         source.find(':') != source.npos)
         return false;
-    for (const auto& part : fs::path(source))
+    for (const auto& part : runtime_path_from_utf8(source))
         if (part == "." || part == ".." || part.empty())
             return false;
     return true;
@@ -122,7 +123,7 @@ void write(const fs::path& path, std::string_view bytes)
     if (!safe_relative(relative))
         throw VideoError("Video Asset source is not a safe relative Project path.");
     auto path = root;
-    for (const auto& component : fs::path(relative)) {
+    for (const auto& component : runtime_path_from_utf8(relative)) {
         path /= component;
         if (fs::is_symlink(fs::symlink_status(path)))
             throw VideoError("Video Asset source traverses a symlink.");
@@ -148,9 +149,15 @@ struct Output {
 
 [[nodiscard]] std::string ffmpeg_binary()
 {
+#if defined(_WIN32)
+    const auto* override = _wgetenv(L"NOVELTEA_FFMPEG");
+    if (override && *override)
+        return runtime_path_to_utf8(fs::path(override));
+#else
     const auto* override = std::getenv("NOVELTEA_FFMPEG");
     if (override && *override)
         return override;
+#endif
     // The shipped native CLI carries FFmpeg in its private installation
     // tree. Looking up only PATH silently selects a system binary (or none)
     // even though 'noveltea media-tool check' succeeds after relocation.
@@ -532,7 +539,7 @@ struct ColorConversion {
                               segment(motion) + "/" + key.substr(0, 16) + "/opaque.webm";
     const auto append_file = [&](const std::string& filename, const std::string& path,
                                  const std::string& suffix, const Json& hash) {
-        Json entry{{"source", (destination / filename).generic_string()},
+        Json entry{{"source", runtime_path_to_utf8(destination / filename)},
                    {"packagePath", path},
                    {"storage", "stored"},
                    {"expectedSha256", hash}};
@@ -704,10 +711,10 @@ struct ColorConversion {
     const auto version = run_ffmpeg({"-version"}, stage, cancelled).stdout_text;
     if (!version.starts_with("ffmpeg version 9.0.1"))
         throw VideoError("Video preparation requires NovelTea's pinned FFmpeg 9.0.1 (ffmpeg-r3).");
-    const auto probe = run_ffmpeg({"-hide_banner", "-i", snapshot.string(), "-map", "0:v:0", "-an",
-                                   "-sn", "-dn", "-vf", "setpts=PTS-STARTPTS,showinfo", "-fps_mode",
-                                   "passthrough", "-f", "null", "-"},
-                                  stage, cancelled, true);
+    const auto probe = run_ffmpeg(
+        {"-hide_banner", "-i", runtime_path_to_utf8(snapshot), "-map", "0:v:0", "-an", "-sn", "-dn",
+         "-vf", "setpts=PTS-STARTPTS,showinfo", "-fps_mode", "passthrough", "-f", "null", "-"},
+        stage, cancelled, true);
     const auto source_samples =
         samples_from_ffmpeg(probe.stderr_text, MediaFailureKind::InvalidContent);
     const auto color = source_color_conversion(probe.stderr_text);
@@ -769,7 +776,7 @@ struct ColorConversion {
     (void)run_ffmpeg({"-hide_banner",
                       "-y",
                       "-i",
-                      snapshot.string(),
+                      runtime_path_to_utf8(snapshot),
                       "-map",
                       "0:v:0",
                       "-an",
@@ -811,11 +818,11 @@ struct ColorConversion {
                       "+bitexact",
                       "-fflags",
                       "+bitexact",
-                      stage_video.string()},
+                      runtime_path_to_utf8(stage_video)},
                      stage, cancelled);
     const auto verification =
-        run_ffmpeg({"-hide_banner", "-i", stage_video.string(), "-map", "0:v:0", "-an", "-sn",
-                    "-dn", "-vf", "showinfo", "-fps_mode", "passthrough", "-f", "null", "-"},
+        run_ffmpeg({"-hide_banner", "-i", runtime_path_to_utf8(stage_video), "-map", "0:v:0", "-an",
+                    "-sn", "-dn", "-vf", "showinfo", "-fps_mode", "passthrough", "-f", "null", "-"},
                    stage, cancelled);
     const auto verified =
         samples_from_ffmpeg(verification.stderr_text, MediaFailureKind::Infrastructure);
@@ -838,9 +845,9 @@ struct ColorConversion {
     if (browser_bytes.empty())
         throw VideoError("Prepared VP9 output is empty.");
     std::vector<std::string> decoder;
-    if (fs::path(relative).extension() == ".webm") {
-        const auto header = run_ffmpeg({"-hide_banner", "-i", snapshot.string(), "-map", "0:v:0",
-                                        "-frames:v", "0", "-f", "null", "-"},
+    if (runtime_path_from_utf8(relative).extension() == ".webm") {
+        const auto header = run_ffmpeg({"-hide_banner", "-i", runtime_path_to_utf8(snapshot),
+                                        "-map", "0:v:0", "-frames:v", "0", "-f", "null", "-"},
                                        stage, cancelled)
                                 .stderr_text;
         const std::regex codec_pattern(R"(Video: (vp8|vp9)\b)");
@@ -852,9 +859,10 @@ struct ColorConversion {
     }
     std::vector<std::string> alpha_probe{"-hide_banner"};
     alpha_probe.insert(alpha_probe.end(), decoder.begin(), decoder.end());
-    alpha_probe.insert(alpha_probe.end(), {"-i", snapshot.string(), "-map", "0:v:0", "-an", "-sn",
-                                           "-dn", "-vf", "setpts=PTS-STARTPTS,showinfo",
-                                           "-fps_mode", "passthrough", "-f", "null", "-"});
+    alpha_probe.insert(alpha_probe.end(),
+                       {"-i", runtime_path_to_utf8(snapshot), "-map", "0:v:0", "-an", "-sn", "-dn",
+                        "-vf", "setpts=PTS-STARTPTS,showinfo", "-fps_mode", "passthrough", "-f",
+                        "null", "-"});
     const auto alpha_diagnostics = run_ffmpeg(alpha_probe, stage, cancelled).stderr_text;
     const auto has_alpha = source_has_alpha(alpha_diagnostics);
     if (!has_alpha && std::regex_search(alpha_diagnostics, std::regex(R"(alpha_mode\s*:\s*1\b)")))
@@ -872,7 +880,7 @@ struct ColorConversion {
         std::vector<std::string> arguments{"-nostdin", "-hide_banner", "-y"};
         arguments.insert(arguments.end(), decoder.begin(), decoder.end());
         arguments.insert(arguments.end(), {"-i",
-                                           snapshot.string(),
+                                           runtime_path_to_utf8(snapshot),
                                            "-map",
                                            "0:v:0",
                                            "-an",
@@ -893,12 +901,13 @@ struct ColorConversion {
                                            "-f",
                                            "webp",
                                            "pipe:1"});
-        const auto alpha = native_alpha_encode({{"executable", absolute_ffmpeg_binary().string()},
-                                                {"arguments", arguments},
-                                                {"durationsMs", durations},
-                                                {"width", width},
-                                                {"height", height},
-                                                {"outputPath", stage_alpha.generic_string()}});
+        const auto alpha =
+            native_alpha_encode({{"executable", runtime_path_to_utf8(absolute_ffmpeg_binary())},
+                                 {"arguments", arguments},
+                                 {"durationsMs", durations},
+                                 {"width", width},
+                                 {"height", height},
+                                 {"outputPath", runtime_path_to_utf8(stage_alpha)}});
         if (!alpha.value("ok", false))
             throw VideoError("Native animated WebP alpha preparation failed: " +
                              alpha.value("error", std::string("invalid runtime alpha")));
@@ -972,7 +981,7 @@ struct ColorConversion {
 fs::path focused_media_work_directory(const fs::path& cache_root, const fs::path& private_root)
 {
     return cache_root / ".noveltea/build/prepared-media" /
-           (".focused-" + digest(private_root.generic_string()));
+           (".focused-" + digest(runtime_path_to_utf8(private_root)));
 }
 
 void prepare_native_runtime_media(Json& artifact, const Json& project, const Json& revisions,

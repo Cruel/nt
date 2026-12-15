@@ -5,7 +5,7 @@ import type { ShaderVariant } from './shader-variants';
 const shaderVariantSchema = z.enum(['glsl-330', 'essl-300', 'metal'] satisfies ShaderVariant[]);
 
 export const WORKING_VALIDATION_PROTOCOL_VERSION = 1;
-// A logical request consists of one or more frames. The high bit indicates
+// A logical request or response consists of one or more frames. The high bit indicates
 // that another frame follows; the remaining bits encode the payload length.
 export const WORKING_VALIDATION_REQUEST_CONTINUATION = 0x80000000;
 export const WORKING_VALIDATION_MAX_REQUEST_BYTES = 32 * 1024 * 1024;
