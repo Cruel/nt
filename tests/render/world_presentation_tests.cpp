@@ -1648,6 +1648,17 @@ TEST_CASE("Retained humanoid damping precedes weighted constraints and never cha
     REQUIRE(publish(4, true));
     const auto snapped = sample();
     CHECK(snapped.first[0] == Catch::Approx(snapped.second[0]).margin(.001));
+    model.gaze = ModelGazeIntent{ModelWorldPointTarget{{-1, 0, -3}}, 100};
+    REQUIRE(publish(5));
+    const auto pending = sample();
+    CHECK(pending.first != pending.second);
+    StageTransitionBackend transitions(backend);
+    transitions.snap_disposable_model_state();
+    // Skip can settle without a new logical publication or clock advance.
+    tick(100ms, 200ms, true);
+    const auto no_publication_skip = sample();
+    CHECK(no_publication_skip.first[0] ==
+          Catch::Approx(no_publication_skip.second[0]).margin(.001));
 }
 
 TEST_CASE("Retained Stage spring tails obey clocks, admission and reset boundaries",

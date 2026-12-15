@@ -2757,11 +2757,13 @@ void StagePresentationBackend::realize(const core::RuntimeClockUpdate& live_cloc
                            *state->second.sampled_at != clock_time(clock, state->second.clock);
                 });
         const bool damping_tick =
-            !m_fixed_sample && std::ranges::any_of(frame->model_damping, [&](const auto& entry) {
-                const auto& state = entry.second;
-                return state.pending &&
-                       (!state.sampled_at || *state.sampled_at != clock_time(clock, state.clock));
-            });
+            !m_fixed_sample &&
+            (frame->model_damping.size() != frame->ambient_samples.eval.model_pose_inputs.size() ||
+             std::ranges::any_of(frame->model_damping, [&](const auto& entry) {
+                 const auto& state = entry.second;
+                 return state.pending &&
+                        (!state.sampled_at || *state.sampled_at != clock_time(clock, state.clock));
+             }));
         if (!frame->ambient_motions.empty() || !frame->focused_model_playbacks.empty() ||
             !frame->character_model_playbacks.empty() ||
             previous_controllers != controller_samples || spring_tick || pointer_changed ||
