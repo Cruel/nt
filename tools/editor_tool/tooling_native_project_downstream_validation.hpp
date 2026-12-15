@@ -2,6 +2,7 @@
 
 #include "tooling_native.hpp"
 #include "tooling_native_project_asset.hpp"
+#include "tooling_native_project_localization.hpp"
 #include "tooling_native_project_model.hpp"
 #include "tooling_native_project_shader_validation.hpp"
 #include "../project_authoring/validation_work_instrumentation.hpp"
@@ -72,6 +73,8 @@ struct NativeDownstreamValidationOptions {
     // and admitted physical source identities, never a complete Project dump.
     const SourceRevisions* working_semantic_identity = nullptr;
     std::function<void()> checkpoint = {};
+    // Only non-compact inspection/test callers need the expanded fontCoverageInputs JSON array.
+    bool emit_font_coverage_inputs = false;
 };
 
 struct NativeDownstreamValidationCache {
@@ -133,11 +136,12 @@ struct NativeDownstreamValidationCache {
     };
     // Derived only from this session's last certified localization generation.
     // A new admission cannot borrow another Project's source projection.
-    std::shared_ptr<const Json> font_inputs;
+    std::shared_ptr<const FontCoverageProjection> font_inputs;
+    WorkingFontLocalizationCache working_font_localization_cache;
     std::map<std::string, std::string> stage_text_projection_sources;
     std::optional<Json> certified_font_result;
     std::uint64_t certified_system_font_generation = 0;
-    std::shared_ptr<const Json> certified_font_inputs;
+    std::shared_ptr<const FontCoverageProjection> certified_font_inputs;
     std::map<std::string, std::string> certified_font_sources;
     noveltea::tooling::FontCoverageSourceProofs font_source_proofs;
     noveltea::tooling::FontCoverageSourceProofs& current_font_proofs(std::uint64_t epoch)
@@ -231,6 +235,7 @@ struct NativeDownstreamValidationCache {
         spatial_label_independent_records.clear();
         spatial_layout_text_proofs.clear();
         font_inputs.reset();
+        working_font_localization_cache.clear();
         stage_text_projection_sources.clear();
         certified_font_result.reset();
         certified_system_font_generation = 0;

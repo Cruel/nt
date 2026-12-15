@@ -2,10 +2,14 @@
 
 #include <nlohmann/json_fwd.hpp>
 
+#include <cstdint>
+#include <filesystem>
+#include <functional>
+#include <limits>
+#include <map>
 #include <string>
 #include <string_view>
-#include <map>
-#include <cstdint>
+#include <vector>
 
 namespace noveltea::tooling {
 
@@ -30,13 +34,65 @@ struct FontCoverageSourceProofs {
     std::map<std::string, Source> project_fonts;
     std::uint64_t watch_epoch = 0;
 };
+
+struct FontCoverageStyleSpec {
+    double font_size = 24.0;
+    double letter_spacing = 0.0;
+    std::map<std::string, std::uint32_t> open_type_features;
+    std::string text_style;
+    std::string style_signature;
+    bool explicit_typography = false;
+    bool operator==(const FontCoverageStyleSpec&) const = default;
+};
+
+struct FontCoverageMessageUse {
+    std::string message_id;
+    std::string source_path;
+    std::string text;
+    static constexpr std::uint32_t kDefaultIndex = std::numeric_limits<std::uint32_t>::max();
+    std::uint32_t font_stack_index = kDefaultIndex;
+    std::uint32_t style_index = kDefaultIndex;
+    bool operator==(const FontCoverageMessageUse&) const = default;
+};
+
+struct FontCoverageLocaleInput {
+    std::string locale;
+    bool supported = false;
+    bool has_active_text = false;
+    std::vector<std::string> default_fonts;
+    std::vector<std::vector<std::string>> font_stacks;
+    std::vector<FontCoverageStyleSpec> styles;
+    std::vector<FontCoverageMessageUse> messages;
+    // Sorted distinct logical font paths referenced by this locale (includes kSystemFontAsset).
+    std::vector<std::string> font_sources;
+    // Canonical dependency fingerprint of this locale's exact coverage inputs.
+    std::string locale_fingerprint;
+    bool operator==(const FontCoverageLocaleInput&) const = default;
+};
+
+struct FontCoverageProjection {
+    std::vector<FontCoverageLocaleInput> locales;
+    // False when restored as compact key-only summaries from the persisted stage ledger.
+    bool materialized = true;
+    bool operator==(const FontCoverageProjection&) const = default;
+};
+
+[[nodiscard]] std::string compute_font_coverage_locale_fingerprint(
+    const FontCoverageLocaleInput& locale);
+[[nodiscard]] nlohmann::json validate_font_coverage_structured(
+    const std::filesystem::path& project_root, const FontCoverageProjection& projection,
+    const std::map<std::string, std::string>* observed_project_revisions,
+    FontCoverageSourceProofs& proofs,
+    const std::function<const FontCoverageProjection*()>& materialize_on_miss = {});
 [[nodiscard]] NativeOperationResult
 validate_font_coverage(std::string_view request_json,
                        const std::map<std::string, std::string>* observed_project_revisions,
                        FontCoverageSourceProofs& proofs);
 // Optional same-build ledger data; imported entries must establish fresh physical authority.
 std::string font_coverage_ledger();
+nlohmann::json font_coverage_ledger_json();
 bool restore_font_coverage_ledger(std::string_view snapshot);
+bool restore_font_coverage_ledger_json(const nlohmann::json& value);
 // Fast fail-closed fence for already-certified system font bytes; Linux's
 // inode+parent watches must still match current file metadata.
 std::uint64_t retained_font_system_sources_generation();

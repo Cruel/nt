@@ -1,5 +1,19 @@
 # Native CLI validation performance investigation
 
+## #834: compact dependency-keyed caches and cold admission (December 14, 2026)
+
+Issue #834 replaced serialized JSON font cache keys and persisted
+`stages.projection.fontCoverageInputs` with compact XXH3-128 digests
+(`font-coverage:xxh3-128:`, `typography-shape:xxh3-128:`, and
+`stages.projection.fontCoverageKeys`), added single-pass header/stage scanning
+for `native-clean-current.json`, enabled read-only cold Stage 1 hydration and
+equivalent scoped Save reuse in `ProjectSession`, and added bounded parallel
+cold shader compilation subprocesses on Linux. Feature Lab's
+`native-clean-current.json` dropped from 23.55 MB to 5.05 MB. See
+[NATIVE_VALIDATION_COMPACTION_834.md](performance/NATIVE_VALIDATION_COMPACTION_834.md)
+for matched Debug and Release before/after measurements and V1 verification
+boundaries. Historical #576–#600 measurements below are preserved unchanged.
+
 ## #576 final review: corrupted-cache certification and source-revision types (November 2, 2026)
 
 The native source-revision contract is XXH3-128 (32 lowercase hex digits).

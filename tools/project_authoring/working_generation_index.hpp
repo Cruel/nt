@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <cstdlib>
 #include <limits>
 #include <map>
 #include <memory>
@@ -52,7 +53,11 @@ public:
             target = offered_;
         else {
             if (sequence_ == std::numeric_limits<std::uint64_t>::max())
+#if defined(__cpp_exceptions) || defined(_CPPUNWIND)
                 throw std::overflow_error("Working generation identity exhausted.");
+#else
+                std::abort();
+#endif
             target = std::make_shared<const Generation>(
                 Generation{"generation:" + std::to_string(++sequence_), std::move(current)});
         }

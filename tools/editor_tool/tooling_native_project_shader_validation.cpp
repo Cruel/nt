@@ -9,10 +9,13 @@
 #include "../project_authoring/validation_work_instrumentation.hpp"
 
 #include <noveltea/core/player_bootstrap.hpp>
+#include <noveltea/render/shader_compiler.hpp>
 
 #include <algorithm>
+#include <atomic>
 #include <cerrno>
 #include <cstdio>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
@@ -23,10 +26,15 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <vector>
 
 #if defined(__linux__)
+#include <poll.h>
+#include <signal.h>
 #include <sys/inotify.h>
+#include <sys/socket.h>
+#include <sys/wait.h>
 #endif
 
 #if defined(_WIN32)
@@ -642,6 +650,14 @@ void MaterialShaderValidationCache::certify_stage(
 
     if (!artifact_proof_ || artifact_proof_->root != root || artifact_proof_->lost)
         artifact_proof_ = std::make_unique<ArtifactProof>(root);
+    else {
+        // Atomic renames over watched outputs or materialized engine includes
+        // emit IN_DELETE_SELF/IN_IGNORED on the superseded inode. Drain now
+        // and re-arm a fresh watcher before establishing the new stage proof.
+        bool stale_events = false;
+        if (!artifact_proof_->drain(stale_events))
+            artifact_proof_ = std::make_unique<ArtifactProof>(root);
+    }
     auto& proof = *artifact_proof_;
     std::map<std::string, std::string> dependencies;
     std::map<fs::path, std::string> engine;
@@ -772,11 +788,324 @@ Json MaterialShaderValidationCache::validate(
                 {"outputs", Json::array()},
                 {"diagnostics", Json::array()}};
     std::unique_ptr<WorkingCacheLock> working_lock;
+    struct ShaderMiss {
+        std::string id;
+        std::string key;
+        const Json* program = nullptr;
+    };
+
+#if defined(__linux__)
+    const auto parallel_cli_executable = [&]() -> std::optional<fs::path> {
+        if (const char* disabled = std::getenv("NOVELTEA_DISABLE_PARALLEL_SHADER_COMPILE");
+            disabled && *disabled != '\0')
+            return std::nullopt;
+        std::error_code ec;
+        const auto exe = fs::read_symlink("/proc/self/exe", ec);
+        if (ec || !fs::is_regular_file(exe, ec) || ec || exe.filename() != "noveltea")
+            return std::nullopt;
+        return exe;
+    };
+
+    const auto compile_misses_parallel = [&](const fs::path& cli_exe,
+                                             const std::vector<ShaderMiss>& misses)
+        -> std::map<std::string, Json> {
+        std::map<std::string, Json> compiled_by_id;
+        const std::size_t hw = std::max<std::size_t>(1, std::thread::hardware_concurrency());
+        const std::size_t worker_count =
+            std::min<std::size_t>({4, misses.size(), std::max<std::size_t>(1, hw / 2)});
+        if (worker_count < 2)
+            return compiled_by_id;
+        if (!ShaderCompilerService::materialize_embedded_resources(cache_root))
+            return compiled_by_id;
+
+        static std::atomic<std::uint64_t> batch_sequence{0};
+        const auto batch_id =
+            std::to_string(getpid()) + "." + std::to_string(batch_sequence.fetch_add(1));
+
+        std::vector<std::vector<const ShaderMiss*>> shards(worker_count);
+        for (std::size_t i = 0; i < misses.size(); ++i)
+            shards[i % worker_count].push_back(&misses[i]);
+
+        std::vector<fs::path> shard_manifests;
+        shard_manifests.reserve(worker_count);
+        struct ShardFileCleanup {
+            std::vector<fs::path>* files = nullptr;
+            ~ShardFileCleanup()
+            {
+                if (!files)
+                    return;
+                for (const auto& file : *files) {
+                    std::error_code ignored;
+                    fs::remove(file, ignored);
+                }
+            }
+        } shard_cleanup{&shard_manifests};
+
+        struct WorkerProc {
+            pid_t pid = -1;
+            int stdin_fd = -1;
+            int stdout_fd = -1;
+            std::string request;
+            std::size_t written = 0;
+            std::string response;
+            bool reaped = false;
+            int status = 0;
+            bool failed = false;
+        };
+        std::vector<WorkerProc> workers(worker_count);
+        struct WorkerPoolCleanup {
+            std::vector<WorkerProc>* pool = nullptr;
+            ~WorkerPoolCleanup()
+            {
+                if (!pool)
+                    return;
+                for (auto& w : *pool) {
+                    if (w.stdin_fd >= 0) {
+                        close(w.stdin_fd);
+                        w.stdin_fd = -1;
+                    }
+                    if (w.stdout_fd >= 0) {
+                        close(w.stdout_fd);
+                        w.stdout_fd = -1;
+                    }
+                    if (w.pid > 0 && !w.reaped) {
+                        (void)kill(w.pid, SIGKILL);
+                        int status = 0;
+                        while (waitpid(w.pid, &status, 0) < 0 && errno == EINTR) {
+                        }
+                        w.reaped = true;
+                    }
+                }
+            }
+        } pool_cleanup{&workers};
+
+        const Json variant_list =
+            variants ? Json(*variants) : Json::array({"glsl-330", "essl-300", "metal"});
+        const Json overlay_map = working ? Json(working->overlays) : Json::object();
+        const Json deletion_list = working ? Json(working->deletions) : Json::array();
+
+        for (std::size_t i = 0; i < worker_count; ++i) {
+            if (checkpoint)
+                checkpoint();
+            const auto shard_manifest =
+                cache_root / "shader-cache" /
+                ("manifest.shard." + batch_id + "." + std::to_string(i) + ".json");
+            shard_manifests.push_back(shard_manifest);
+            Json shard_programs = Json::object();
+            for (const auto* miss : shards[i])
+                shard_programs[miss->id] = *miss->program;
+            const Json request = {
+                {"perProgramResults", true},
+                {"shaderProject",
+                 {{"schema", "noveltea.shader-source-programs"},
+                  {"programs", std::move(shard_programs)}}},
+                {"options",
+                 {{"projectRoot", root.string()},
+                  {"outputRoot", output_root.string()},
+                  {"cacheRoot", cache_root.string()},
+                  {"manifestShardPath", shard_manifest.string()},
+                  {"shaderVariants", variant_list},
+                  {"forceRebuild", false},
+                  {"sourceOverlays", overlay_map},
+                  {"deletedSources", deletion_list}}}};
+            workers[i].request = request.dump();
+
+            // Prepare argv before fork so the child runs only async-signal-safe syscalls.
+            std::string exe_str = cli_exe.string();
+            char arg1[] = "__editor-native";
+            char arg2[] = "compile-shaders";
+            char* child_argv[] = {exe_str.data(), arg1, arg2, nullptr};
+
+            int in_sock[2]{-1, -1};
+            int out_pipe[2]{-1, -1};
+            if (socketpair(AF_UNIX, SOCK_STREAM, 0, in_sock) != 0)
+                return compiled_by_id;
+            if (pipe(out_pipe) != 0) {
+                close(in_sock[0]);
+                close(in_sock[1]);
+                return compiled_by_id;
+            }
+            for (int fd : {in_sock[0], in_sock[1], out_pipe[0], out_pipe[1]})
+                (void)fcntl(fd, F_SETFD, FD_CLOEXEC);
+
+            const pid_t pid = fork();
+            if (pid < 0) {
+                close(in_sock[0]);
+                close(in_sock[1]);
+                close(out_pipe[0]);
+                close(out_pipe[1]);
+                return compiled_by_id;
+            }
+            if (pid == 0) {
+                (void)dup2(in_sock[0], STDIN_FILENO);
+                (void)dup2(out_pipe[1], STDOUT_FILENO);
+                const int null_fd = open("/dev/null", O_WRONLY);
+                if (null_fd >= 0) {
+                    (void)dup2(null_fd, STDERR_FILENO);
+                    close(null_fd);
+                }
+                close(in_sock[0]);
+                close(in_sock[1]);
+                close(out_pipe[0]);
+                close(out_pipe[1]);
+                execv(exe_str.c_str(), child_argv);
+                _exit(127);
+            }
+            close(in_sock[0]);
+            close(out_pipe[1]);
+            (void)fcntl(in_sock[1], F_SETFL, O_NONBLOCK);
+            (void)fcntl(out_pipe[0], F_SETFL, O_NONBLOCK);
+            workers[i].pid = pid;
+            workers[i].stdin_fd = in_sock[1];
+            workers[i].stdout_fd = out_pipe[0];
+        }
+
+        constexpr std::size_t kMaxWorkerResponse = 16u * 1024 * 1024;
+        for (;;) {
+            if (checkpoint)
+                checkpoint();
+            std::vector<struct pollfd> fds;
+            std::vector<std::pair<std::size_t, bool>> owners;
+            for (std::size_t i = 0; i < worker_count; ++i) {
+                if (workers[i].stdin_fd >= 0) {
+                    fds.push_back({workers[i].stdin_fd, POLLOUT, 0});
+                    owners.emplace_back(i, true);
+                }
+                if (workers[i].stdout_fd >= 0) {
+                    fds.push_back({workers[i].stdout_fd, POLLIN, 0});
+                    owners.emplace_back(i, false);
+                }
+            }
+            if (fds.empty())
+                break;
+            const int ready = poll(fds.data(), fds.size(), 20);
+            if (ready < 0) {
+                if (errno == EINTR)
+                    continue;
+                return compiled_by_id;
+            }
+            if (ready == 0)
+                continue;
+            for (std::size_t k = 0; k < fds.size(); ++k) {
+                if (fds[k].revents == 0)
+                    continue;
+                auto& w = workers[owners[k].first];
+                if (owners[k].second) {
+                    if (fds[k].revents & (POLLERR | POLLHUP | POLLNVAL)) {
+                        close(w.stdin_fd);
+                        w.stdin_fd = -1;
+                        w.failed = true;
+                        continue;
+                    }
+                    const auto remaining = w.request.size() - w.written;
+                    if (remaining > 0) {
+                        const ssize_t n =
+                            send(w.stdin_fd, w.request.data() + w.written, remaining, MSG_NOSIGNAL);
+                        if (n > 0) {
+                            w.written += static_cast<std::size_t>(n);
+                        } else if (n < 0 && errno != EAGAIN && errno != EWOULDBLOCK &&
+                                   errno != EINTR) {
+                            close(w.stdin_fd);
+                            w.stdin_fd = -1;
+                            w.failed = true;
+                            continue;
+                        }
+                    }
+                    if (w.written >= w.request.size()) {
+                        close(w.stdin_fd);
+                        w.stdin_fd = -1;
+                    }
+                } else {
+                    char buffer[16384];
+                    const ssize_t n = read(w.stdout_fd, buffer, sizeof(buffer));
+                    if (n > 0) {
+                        if (w.response.size() + static_cast<std::size_t>(n) > kMaxWorkerResponse) {
+                            close(w.stdout_fd);
+                            w.stdout_fd = -1;
+                            w.failed = true;
+                            continue;
+                        }
+                        w.response.append(buffer, static_cast<std::size_t>(n));
+                    } else if (n == 0) {
+                        close(w.stdout_fd);
+                        w.stdout_fd = -1;
+                    } else if (errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR) {
+                        close(w.stdout_fd);
+                        w.stdout_fd = -1;
+                        w.failed = true;
+                    }
+                }
+            }
+        }
+
+        for (;;) {
+            if (checkpoint)
+                checkpoint();
+            bool any_pending = false;
+            for (auto& w : workers) {
+                if (w.pid <= 0 || w.reaped)
+                    continue;
+                int status = 0;
+                const pid_t done = waitpid(w.pid, &status, WNOHANG);
+                if (done == w.pid) {
+                    w.reaped = true;
+                    w.status = status;
+                } else if (done == 0) {
+                    any_pending = true;
+                } else if (errno != EINTR) {
+                    w.reaped = true;
+                    w.failed = true;
+                } else {
+                    any_pending = true;
+                }
+            }
+            if (!any_pending)
+                break;
+            struct pollfd none{};
+            (void)poll(&none, 0, 10);
+        }
+
+        std::vector<fs::path> successful_shards;
+        for (std::size_t i = 0; i < worker_count; ++i) {
+            const auto& w = workers[i];
+            if (w.failed || !w.reaped || !WIFEXITED(w.status) || WEXITSTATUS(w.status) != 0)
+                continue;
+            const auto parsed = Json::parse(w.response, nullptr, false);
+            if (!parsed.is_object() || !parsed.value("ok", false) || !parsed.contains("results") ||
+                !parsed.at("results").is_object())
+                continue;
+            const auto& results = parsed.at("results");
+            bool shard_complete = true;
+            for (const auto* miss : shards[i])
+                if (!results.contains(miss->id) || !results.at(miss->id).is_object()) {
+                    shard_complete = false;
+                    break;
+                }
+            if (!shard_complete)
+                continue;
+            for (const auto* miss : shards[i])
+                compiled_by_id.emplace(miss->id, results.at(miss->id));
+            successful_shards.push_back(shard_manifests[i]);
+        }
+        if (!successful_shards.empty())
+            (void)ShaderCompilerService::merge_manifest_shards(cache_root, successful_shards);
+        return compiled_by_id;
+    };
+#endif
+
+    // Phase 1: check resident proofs and collect uncached misses in canonical order.
+    std::map<std::string, Json> reusable_results;
+    std::vector<ShaderMiss> misses;
     for (const auto& [id, program] : programs) {
         if (checkpoint)
             checkpoint();
-        const auto key =
-            id + "\n" + program.dump() + (variants ? "\n" + Json(*variants).dump() : std::string{});
+        std::string key = id;
+        key.push_back('\n');
+        key += program.dump();
+        if (variants) {
+            key.push_back('\n');
+            key += Json(*variants).dump();
+        }
         auto cached = entries_.find(key);
         bool reusable = cached != entries_.end() &&
                         source_matches(cached->second.source_revisions, source_revisions);
@@ -805,24 +1134,45 @@ Json MaterialShaderValidationCache::validate(
                 }
                 work.output_proofs += checked;
             }
-
-        Json compiled;
         if (reusable) {
-            compiled = cached->second.response;
+            Json compiled = cached->second.response;
             for (auto& output : compiled["outputs"])
                 output["cacheHit"] = true;
+            reusable_results.emplace(id, std::move(compiled));
             ++work.reused_programs;
         } else {
             // A failed proof must force compiler staging and manifest checks;
             // never return a cached result for tampered or missing binaries.
             entries_.erase(key);
-            if (working && !working_lock) {
-                working_lock = std::make_unique<WorkingCacheLock>(root);
-                reclaim_locked(root);
+            misses.push_back({id, std::move(key), &program});
+        }
+    }
+
+    // Phase 2: compile misses (bounded parallel subprocesses when >= 2 misses
+    // on Linux noveltea CLI, with clean serial in-process fallback).
+    std::map<std::string, Json> compiled_misses;
+    if (!misses.empty()) {
+        if (working && !working_lock) {
+            working_lock = std::make_unique<WorkingCacheLock>(root);
+            reclaim_locked(root);
+        }
+#if defined(__linux__)
+        if (misses.size() >= 2) {
+            if (const auto cli_exe = parallel_cli_executable()) {
+                compiled_misses = compile_misses_parallel(*cli_exe, misses);
+                work.compiler_runs += compiled_misses.size();
             }
+        }
+#endif
+        for (const auto& miss : misses) {
+            if (compiled_misses.contains(miss.id))
+                continue;
+            if (checkpoint)
+                checkpoint();
             const Json request = {
                 {"shaderProject",
-                 {{"schema", "noveltea.shader-source-programs"}, {"programs", {{id, program}}}}},
+                 {{"schema", "noveltea.shader-source-programs"},
+                  {"programs", {{miss.id, *miss.program}}}}},
                 {"options",
                  {{"projectRoot", root.string()},
                   {"outputRoot", output_root.string()},
@@ -833,10 +1183,31 @@ Json MaterialShaderValidationCache::validate(
                   {"sourceOverlays", working ? Json(working->overlays) : Json::object()},
                   {"deletedSources", working ? Json(working->deletions) : Json::array()}}}};
             ++work.compiler_runs;
+            Json compiled;
             {
                 SuppressCompilerStdout silence;
                 compiled = Json::parse(compile_shaders(request.dump()).response_json);
             }
+            compiled_misses.emplace(miss.id, std::move(compiled));
+        }
+    }
+
+    // Phase 3: prove dependencies, admit cache entries, and assemble outputs
+    // in exact canonical program order.
+    std::map<std::string, std::string> miss_keys;
+    for (auto& miss : misses)
+        miss_keys.emplace(miss.id, std::move(miss.key));
+
+    for (const auto& [id, program] : programs) {
+        (void)program;
+        if (checkpoint)
+            checkpoint();
+        Json compiled;
+        if (const auto hit = reusable_results.find(id); hit != reusable_results.end()) {
+            compiled = std::move(hit->second);
+        } else {
+            compiled = std::move(compiled_misses.at(id));
+            const auto& key = miss_keys.at(id);
             Entry entry;
             entry.response = compiled;
             entry.failed = deterministic_failure(compiled);

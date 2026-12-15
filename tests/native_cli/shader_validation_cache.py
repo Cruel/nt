@@ -353,4 +353,33 @@ with private_daemon_fixture() as root:
     assert orphan_repaired["validationWork"]["endToEnd"]["materialShaderPreparations"] == 1
     assert signature(orphan_repaired) == initial_diagnostics
 
+    # Cold parallel shader compilation must leave no shard manifests behind and
+    # match the serial compilation path identically.
+    assert not list((project / ".noveltea/cache/shader-cache").glob("manifest.shard.*"))
+    if sys.platform.startswith("linux"):
+        parallel_project = root / "project-parallel"
+        serial_project = root / "project-serial"
+        shutil.copytree(fixture, parallel_project, ignore=shutil.ignore_patterns(".noveltea"))
+        shutil.copytree(fixture, serial_project, ignore=shutil.ignore_patterns(".noveltea"))
+        parallel_proc = subprocess.run(
+            [str(cli), "--json", "--no-daemon", "--project", str(parallel_project), "validate"],
+            env=env, capture_output=True, text=True, timeout=180)
+        assert parallel_proc.returncode == 0 and not parallel_proc.stderr, (
+            parallel_proc.returncode, parallel_proc.stdout, parallel_proc.stderr)
+        assert not list(
+            (parallel_project / ".noveltea/cache/shader-cache").glob("manifest.shard.*"))
+        serial_env = {**env, "NOVELTEA_DISABLE_PARALLEL_SHADER_COMPILE": "1"}
+        serial_proc = subprocess.run(
+            [str(cli), "--json", "--no-daemon", "--project", str(serial_project), "validate"],
+            env=serial_env, capture_output=True, text=True, timeout=180)
+        assert serial_proc.returncode == 0 and not serial_proc.stderr, (
+            serial_proc.returncode, serial_proc.stdout, serial_proc.stderr)
+        assert signature(json.loads(parallel_proc.stdout)) == signature(
+            json.loads(serial_proc.stdout))
+        parallel_manifest = json.loads(
+            (parallel_project / ".noveltea/cache/shader-cache/manifest.json").read_text())
+        serial_manifest = json.loads(
+            (serial_project / ".noveltea/cache/shader-cache/manifest.json").read_text())
+        assert parallel_manifest == serial_manifest
+
     print("Resident shader validation cache certification passed")

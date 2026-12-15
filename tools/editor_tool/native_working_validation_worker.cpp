@@ -155,10 +155,13 @@ std::optional<Json> label_independent_record(const Json& project, const std::str
         if (!path.starts_with(prefix) || !path.ends_with(".yaml"))
             continue;
         const auto id = path.substr(prefix.size(), path.size() - prefix.size() - 5);
-        const auto records = project.value(family, Json::object());
-        if (!records.contains(id))
+        const auto collection = project.find(family);
+        if (collection == project.end() || !collection->is_object())
             return std::nullopt;
-        auto record = records.at(id);
+        const auto found = collection->find(id);
+        if (found == collection->end())
+            return std::nullopt;
+        auto record = *found;
         record.erase("label");
         return record;
     }
@@ -654,7 +657,10 @@ private:
             [&] { return epoch != 0; },
             [&] { return epoch; },
             [&](Json&) { return next.project; },
-            [&](const Json& project) { return native_working_localization_view(project); },
+            [&](const Json& project) {
+                return native_working_font_localization_view(
+                    project, &next.fragment_identities, &cache_.working_font_localization_cache);
+            },
             portable,
             [&](const std::vector<std::string>&) { return portable(next.project); },
             [&](const std::string& id) -> std::optional<std::string> {
@@ -688,8 +694,10 @@ private:
         options.compiled_eligible = entrypoint;
         options.readmitted =
             full || epoch != watch_epoch_ || !projection_id_ || readmit_after_cancel_;
-        options.working_font_inputs_unchanged = !options.readmitted && epoch != 0 &&
-                                                cache_.font_inputs && changes.font_inputs_unchanged;
+        options.working_font_inputs_unchanged =
+            !full && projection_id_ && !readmit_after_cancel_ && cache_.font_inputs &&
+            (changes.unchanged ||
+             (!options.readmitted && epoch != 0 && changes.font_inputs_unchanged));
         if (!options.readmitted && changes.unchanged) {
             options.semantic_work = {0, 0, 0, 0, 0, 1};
         } else if (!options.readmitted && changes.labels_only) {

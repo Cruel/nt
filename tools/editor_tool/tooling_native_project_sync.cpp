@@ -923,6 +923,34 @@ native_project_localization_sources(ProjectSession& session, bool validated_prep
 }
 
 std::vector<NativeLocalizationTrackingSource>
+native_working_localization_sources_for_record(const std::string& family, const std::string& id,
+                                               const Json& record)
+{
+    std::vector<NativeLocalizationTrackingSource> current;
+    if (!record.is_object() || !record.contains("data"))
+        return current;
+    std::set<std::string> paths;
+    register_source_fields(family, id, record.at("data"), paths);
+    if (family == "layouts") {
+        const auto& rml = field(record.at("data"), "rml");
+        if (field(rml, "sourceMode") == "inline" && field(rml, "sourceText").is_string())
+            paths.insert("/layouts/" + id + "/data/rml/sourceText");
+    }
+    const std::string prefix = "/" + family + "/" + id;
+    for (const auto& path : paths) {
+        if (!path.starts_with(prefix))
+            continue;
+        const auto& source = record.at(Json::json_pointer(path.substr(prefix.size())));
+        const auto language = path.ends_with("/rml/sourceText") ? "rml" : "lua";
+        const auto analysis = analyze_project_text(
+            "inline/" + path.substr(1) + "." + language, source.get<std::string>());
+        current.push_back(native_localization_tracking_source(
+            analysis, language, "record:" + family + ":" + id, path));
+    }
+    return current;
+}
+
+std::vector<NativeLocalizationTrackingSource>
 native_working_localization_sources(const Json& project)
 {
     std::vector<NativeLocalizationTrackingSource> current;
@@ -930,23 +958,9 @@ native_working_localization_sources(const Json& project)
         if (!records.is_object())
             continue;
         for (const auto& [id, record] : records.items()) {
-            if (!record.is_object() || !record.contains("data"))
-                continue;
-            std::set<std::string> paths;
-            register_source_fields(family, id, record.at("data"), paths);
-            if (family == "layouts") {
-                const auto& rml = field(record.at("data"), "rml");
-                if (field(rml, "sourceMode") == "inline" && field(rml, "sourceText").is_string())
-                    paths.insert("/layouts/" + id + "/data/rml/sourceText");
-            }
-            for (const auto& path : paths) {
-                const auto& source = project.at(Json::json_pointer(path));
-                const auto language = path.ends_with("/rml/sourceText") ? "rml" : "lua";
-                const auto analysis = analyze_project_text(
-                    "inline/" + path.substr(1) + "." + language, source.get<std::string>());
-                current.push_back(native_localization_tracking_source(
-                    analysis, language, "record:" + family + ":" + id, path));
-            }
+            auto sources = native_working_localization_sources_for_record(family, id, record);
+            for (auto& source : sources)
+                current.push_back(std::move(source));
         }
     }
     std::sort(current.begin(), current.end(),

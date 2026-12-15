@@ -160,6 +160,7 @@ public:
 
 private:
     friend class ProjectSession;
+    friend struct CleanCacheHydrator;
     RoomSession(std::filesystem::path path, std::string room_id, std::string source,
                 std::string source_json);
     RoomSessionResult result(bool accepted, std::string error = {}, bool changed = false) const;
@@ -715,8 +716,10 @@ private:
     // is published; repeated preparation of the same generation is unchanged.
     std::uint64_t validation_generation_ = 0;
     // Cold diagnostics stay usable without materializing record sessions or graph contents.
+    friend struct CleanCacheHydrator;
     void hydrate_clean_validation();
     void revoke_clean_validation();
+    std::optional<RoomSessionSnapshot> try_hydrate_working_from_clean_cache();
     std::function<bool()> pending_clean_hydration_;
     std::string pending_clean_resident_json_;
     std::string pending_clean_cache_file_revision_;

@@ -1383,6 +1383,9 @@ shader_compile_options_from_json(const nlohmann::json& json,
     options.engine_shader_root =
         filesystem_path_from_utf8(json_access::value_or(json, "engineShaderRoot", std::string{}));
     options.force_rebuild = json_access::value_or(json, "forceRebuild", false);
+    if (const auto shard = json_access::value_or(json, "manifestShardPath", std::string{});
+        !shard.empty())
+        options.manifest_shard_path = filesystem_path_from_utf8(shard);
     if (const auto overlays = json.find("sourceOverlays");
         overlays != json.end() && overlays->is_object())
         for (const auto& [path, bytes] : overlays->items())
@@ -1976,6 +1979,36 @@ nlohmann::json run_command(std::string_view command, const nlohmann::json& reque
         const auto programs_it = shader_project->find("programs");
         if (programs_it == shader_project->end() || !programs_it->is_object())
             return fail("Shader source-program request requires programs.");
+
+        if (json_access::value_or(request, "perProgramResults", false)) {
+            auto per_program = nlohmann::json::object();
+            for (const auto& [program, value] : programs_it->items()) {
+                if (!value.is_object())
+                    return fail("Shader source-program entry must be an object.");
+                noveltea::ShaderSourceProgramRequest source_request{
+                    .vertex_source = json_access::value_or(value, "vertexSource", std::string{}),
+                    .fragment_source =
+                        json_access::value_or(value, "fragmentSource", std::string{}),
+                    .varying_definition =
+                        json_access::value_or(value, "varyingDefinition", std::string{}),
+                    .interface_contract =
+                        json_access::value_or(value, "interfaceContract", std::string{}),
+                    .interface_fingerprint =
+                        json_access::value_or(value, "interfaceFingerprint", std::string{}),
+                };
+                auto result = compiler.compile_source_program(source_request, options);
+                std::vector<noveltea::ShaderCompileDiagnostic> program_diagnostics =
+                    variant_diagnostics;
+                program_diagnostics.insert(program_diagnostics.end(), result.diagnostics.begin(),
+                                           result.diagnostics.end());
+                per_program[program] = {
+                    {"ok", true},
+                    {"success", variant_diagnostics.empty() && result.success()},
+                    {"outputs", source_program_outputs_to_json(program, result)},
+                    {"diagnostics", shader_compile_diagnostics_to_json(program_diagnostics)}};
+            }
+            return ok({{"results", std::move(per_program)}});
+        }
 
         auto outputs = nlohmann::json::array();
         std::vector<noveltea::ShaderCompileDiagnostic> diagnostics = std::move(variant_diagnostics);

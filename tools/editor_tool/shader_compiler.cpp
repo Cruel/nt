@@ -2053,6 +2053,7 @@ ShaderSourceProgramCompileResult ShaderCompilerService::compile_source_program(
 
     const auto manifest_path = effective_options.cache_root / "shader-cache" / "manifest.json";
     auto cache_manifest = read_cache_manifest(manifest_path, result.diagnostics);
+    nlohmann::json shard_manifest_updates = nlohmann::json::object();
     for (const auto& stage : stages) {
         for (const auto& variant : effective_options.variants) {
             std::ostringstream key_input;
@@ -2291,6 +2292,8 @@ ShaderSourceProgramCompileResult ShaderCompilerService::compile_source_program(
                     cache_key + "\n" + metadata->byte_hash + "\n" + stage_json.dump());
                 cache_manifest[package_path]["samplerStages"] = std::move(stage_json);
 #endif
+                if (!effective_options.manifest_shard_path.empty())
+                    shard_manifest_updates[package_path] = cache_manifest[package_path];
                 return true;
             };
 
@@ -2368,7 +2371,18 @@ ShaderSourceProgramCompileResult ShaderCompilerService::compile_source_program(
             }
         }
     }
-    write_cache_manifest(manifest_path, cache_manifest, result.diagnostics);
+    if (!effective_options.manifest_shard_path.empty()) {
+        if (!shard_manifest_updates.empty()) {
+            auto existing_shard =
+                read_cache_manifest(effective_options.manifest_shard_path, result.diagnostics);
+            for (auto& [key, entry] : shard_manifest_updates.items())
+                existing_shard[key] = std::move(entry);
+            write_cache_manifest(effective_options.manifest_shard_path, existing_shard,
+                                 result.diagnostics);
+        }
+    } else {
+        write_cache_manifest(manifest_path, cache_manifest, result.diagnostics);
+    }
     return result;
 }
 
@@ -2611,6 +2625,43 @@ std::string_view to_string(ShaderCompileDiagnosticCode code) noexcept
         return "cache_write_failed";
     }
     return "compiler_failed";
+}
+
+bool ShaderCompilerService::materialize_embedded_resources(const std::filesystem::path& cache_root)
+{
+#if NOVELTEA_HAS_EMBEDDED_SHADERC
+    return materialize_embedded_bgfx_resources(cache_root).has_value() &&
+           materialize_embedded_engine_shader_resources(cache_root).has_value();
+#else
+    (void)cache_root;
+    return true;
+#endif
+}
+
+bool ShaderCompilerService::merge_manifest_shards(const std::filesystem::path& cache_root,
+                                                  const std::vector<std::filesystem::path>& shards)
+{
+    std::vector<ShaderCompileDiagnostic> ignored_diagnostics;
+    const auto manifest_path = cache_root / "shader-cache" / "manifest.json";
+    auto manifest = read_cache_manifest(manifest_path, ignored_diagnostics);
+    bool changed = false;
+    for (const auto& shard_path : shards) {
+        std::error_code exists_error;
+        if (!std::filesystem::is_regular_file(shard_path, exists_error) || exists_error)
+            continue;
+        auto shard = read_cache_manifest(shard_path, ignored_diagnostics);
+        if (shard.is_object()) {
+            for (auto& [key, entry] : shard.items()) {
+                manifest[key] = std::move(entry);
+                changed = true;
+            }
+        }
+        std::error_code remove_error;
+        std::filesystem::remove(shard_path, remove_error);
+    }
+    if (!changed)
+        return true;
+    return write_text_file_if_changed(manifest_path, manifest.dump(2));
 }
 
 } // namespace noveltea

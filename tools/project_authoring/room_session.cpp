@@ -1919,6 +1919,7 @@ std::unique_ptr<ProjectSession> ProjectSession::fork_working_validation()
     fork->localization_content_generation_ = localization_content_generation_;
     fork->localization_structured_sources_ = localization_structured_sources_;
     fork->localization_source_lock_ = localization_source_lock_;
+    fork->exact_asset_proofs_ = exact_asset_proofs_;
     if (pending_clean_hydration_) {
         fork->validation_snapshot_.reset();
         fork->validation_source_revisions_.clear();
@@ -1997,6 +1998,7 @@ bool ProjectSession::adopt_working_validation(ProjectSession& fork)
     localization_source_lock_ = std::move(fork.localization_source_lock_);
     indexed_asset_sources_ = std::move(fork.indexed_asset_sources_);
     layout_declared_scripts_ = std::move(fork.layout_declared_scripts_);
+    exact_asset_proofs_ = std::move(fork.exact_asset_proofs_);
     // Assembly and graph caches are independently owned by the live session.
     // Their next read consumes the same pending validation owner changes.
     return true;
@@ -2004,13 +2006,18 @@ bool ProjectSession::adopt_working_validation(ProjectSession& fork)
 
 RoomSessionSnapshot ProjectSession::validate_working_project()
 {
+    if (!validation_snapshot_ && !validation_pending_uncertain_ &&
+        validation_pending_source_revisions_.empty()) {
+        if (auto hydrated = try_hydrate_working_from_clean_cache())
+            return *hydrated;
+    }
 #ifdef __linux__
-    // Both fences are required: the first admits the resident physical
-    // generation, and validate_project's final fence rejects concurrent
-    // external writes. A lost watch or pending source event takes the normal
-    // observe/reconcile path, never an optimistic working-result cache hit.
-    const bool fenced = source_authority_->verified_revisions_view() && fence_observed_sources();
-    return validate_project(fenced, fenced);
+    // Fence without revoking coverage on pending hints (such as our own Save
+    // acknowledgment): a pending path takes the scoped observe_sources() path
+    // inside validate_project() instead of blowing away the watcher epoch.
+    const bool fenced =
+        source_authority_->verified_revisions_view() && source_authority_->fence(false);
+    return validate_project(fenced, true);
 #else
     return validate_project();
 #endif
@@ -2376,6 +2383,8 @@ RoomSessionSnapshot ProjectSession::validate_project(bool observed_at_entry,
         source_->snapshot().source_json != validation_snapshot_->source_json)
         validation_invalidated_owners_.insert("project");
     std::set<std::string> presentation_only_updates;
+    std::set<std::string> equivalent_saved_updates;
+    std::set<std::string> equivalent_saved_paths;
     std::string invalid_manifest;
     if (const auto pending = validation_pending_source_revisions_.find("project.yaml");
         pending != validation_pending_source_revisions_.end() &&
@@ -2572,13 +2581,44 @@ RoomSessionSnapshot ProjectSession::validate_project(bool observed_at_entry,
             ++validation_work_.retained_records;
             continue;
         }
+        const auto previous_record = validation_records_.find(owner);
+        // Saving an already-validated dirty owner without changing its
+        // semantic contents only transitions dirty->clean on disk. Preserve
+        // its verified contribution and normalized graph edges instead of
+        // revalidating the owner, reverse dependents, and global stage.
+        if (working != records_.end() && inspected_matches_disk &&
+            (observation.authoritative || observation.scoped_authority) &&
+            (revision == validation_pending_source_revisions_.end() ||
+             revision->second == working->second->snapshot().disk_source_revision) &&
+            previous_record != validation_records_.end() &&
+            !validation_pending_asset_owners_.contains(owner) &&
+            validation_contributions_.contains(owner) &&
+            validation_normalized_records_.contains(owner)) {
+            const auto prev_snap = previous_record->second->snapshot();
+            const auto curr_snap = working->second->snapshot();
+            if (prev_snap.source_json == curr_snap.source_json &&
+                prev_snap.normalized_json == curr_snap.normalized_json &&
+                prev_snap.valid == curr_snap.valid &&
+                prev_snap.diagnostics == curr_snap.diagnostics &&
+                (owner != "traits" || traits_baseline_json_ == curr_snap.normalized_json)) {
+                validation_source_errors_.erase(path);
+                validation_records_.insert_or_assign(owner, working->second->clone());
+                validation_source_revisions_.insert_or_assign(path, curr_snap.disk_source_revision);
+                validation_contributions_.at(owner).dirty = curr_snap.dirty;
+                if (prev_snap.dirty != curr_snap.dirty)
+                    changed = true;
+                equivalent_saved_updates.insert(owner);
+                equivalent_saved_paths.insert(path);
+                ++validation_work_.retained_records;
+                continue;
+            }
+        }
         changed = true;
         ++validation_work_.rechecked_records;
 #if NOVELTEA_ENABLE_VALIDATION_COUNTERS
         validation_work_.rechecked_record_owners.insert(owner);
 #endif
         validation_invalidated_owners_.insert(owner);
-        const auto previous_record = validation_records_.find(owner);
         // An offline ledger restores the previous normalized identity without
         // materializing a stale RoomSession for a changed owner. Use that
         // before-state here too: a label-only offline edit should preserve
@@ -3041,42 +3081,65 @@ RoomSessionSnapshot ProjectSession::validate_project(bool observed_at_entry,
         std::all_of(validation_pending_source_revisions_.begin(),
                     validation_pending_source_revisions_.end(),
                     [](const auto& entry) { return entry.first == "project.yaml"; });
-    reuse_validation_global_contribution_ =
-        validation_snapshot_ &&
-        (text_only_updates || manifest_presentation_global || !presentation_only_updates.empty()) &&
-        !validation_pending_uncertain_ &&
+    const bool manifest_equivalent_saved =
+        validation_snapshot_ && validation_snapshot_->dirty != source_->snapshot().dirty &&
+        source_->snapshot().source_json == validation_snapshot_->source_json &&
+        source_->snapshot().normalized_json == validation_snapshot_->normalized_json;
+    if (manifest_equivalent_saved) {
+        if (const auto pending = validation_pending_source_revisions_.find("project.yaml");
+            pending == validation_pending_source_revisions_.end() ||
+            pending->second == source_->snapshot().disk_source_revision)
+            equivalent_saved_paths.insert("project.yaml");
+    }
+    const bool all_pending_sources_equivalent = std::all_of(
+        validation_pending_source_revisions_.begin(), validation_pending_source_revisions_.end(),
+        [&](const auto& entry) { return equivalent_saved_paths.contains(entry.first); });
+    const bool equivalent_saved_only =
+        validation_snapshot_ && !validation_pending_uncertain_ &&
         (observation.authoritative || observation.scoped_authority) &&
-        (text_only_updates || manifest_presentation_global ||
-         validation_invalidated_owners_ == presentation_only_updates) &&
-        (validation_pending_asset_owners_.empty() ||
-         (!validation_pending_source_revisions_.empty() &&
+        validation_invalidated_owners_.empty() && all_pending_sources_equivalent &&
+        validation_pending_asset_owners_.empty() &&
+        validation_shader_overlays_ == shader_overlays_ &&
+        validation_text_source_overlays_ == text_source_overlays_ && localization_cache_ &&
+        (!equivalent_saved_updates.empty() || manifest_equivalent_saved);
+    reuse_validation_global_contribution_ =
+        equivalent_saved_only ||
+        (validation_snapshot_ &&
+         (text_only_updates || manifest_presentation_global ||
+          !presentation_only_updates.empty()) &&
+         !validation_pending_uncertain_ &&
+         (observation.authoritative || observation.scoped_authority) &&
+         (text_only_updates || manifest_presentation_global ||
+          validation_invalidated_owners_ == presentation_only_updates) &&
+         (validation_pending_asset_owners_.empty() ||
+          (!validation_pending_source_revisions_.empty() &&
+           std::all_of(validation_pending_source_revisions_.begin(),
+                       validation_pending_source_revisions_.end(),
+                       [](const auto& entry) { return analyzable_text_path(entry.first); }))) &&
+         validation_shader_overlays_ == shader_overlays_ && localization_cache_ &&
+         (text_only_updates || manifest_presentation_global ||
+          std::all_of(presentation_only_updates.begin(), presentation_only_updates.end(),
+                      [](const std::string& owner) {
+                          // Other families can feed generated localization and
+                          // message diagnostics even on a label-only edit.
+                          return owner.starts_with("rooms/") || owner.starts_with("maps/");
+                      })) &&
+         (text_only_updates || manifest_presentation_global ||
           std::all_of(validation_pending_source_revisions_.begin(),
-                      validation_pending_source_revisions_.end(),
-                      [](const auto& entry) { return analyzable_text_path(entry.first); }))) &&
-        validation_shader_overlays_ == shader_overlays_ && localization_cache_ &&
-        (text_only_updates || manifest_presentation_global ||
-         std::all_of(presentation_only_updates.begin(), presentation_only_updates.end(),
-                     [](const std::string& owner) {
-                         // Other families can feed generated localization and
-                         // message diagnostics even on a label-only edit.
-                         return owner.starts_with("rooms/") || owner.starts_with("maps/");
-                     })) &&
-        (text_only_updates || manifest_presentation_global ||
-         std::all_of(validation_pending_source_revisions_.begin(),
-                     validation_pending_source_revisions_.end(), [&](const auto& entry) {
-                         const auto& path = entry.first;
-                         if (!path.starts_with("records/") || !path.ends_with(".yaml"))
-                             return false;
-                         return std::any_of(presentation_only_updates.begin(),
-                                            presentation_only_updates.end(),
-                                            [&](const std::string& owner) {
-                                                const auto record = validation_records_.find(owner);
-                                                return record != validation_records_.end() &&
-                                                       record->second->source_path()
-                                                               .lexically_relative(root_)
-                                                               .generic_string() == path;
-                                            });
-                     }));
+                      validation_pending_source_revisions_.end(), [&](const auto& entry) {
+                          const auto& path = entry.first;
+                          if (!path.starts_with("records/") || !path.ends_with(".yaml"))
+                              return false;
+                          return std::any_of(
+                              presentation_only_updates.begin(), presentation_only_updates.end(),
+                              [&](const std::string& owner) {
+                                  const auto record = validation_records_.find(owner);
+                                  return record != validation_records_.end() &&
+                                         record->second->source_path()
+                                                 .lexically_relative(root_)
+                                                 .generic_string() == path;
+                              });
+                      })));
     ++validation_work_.diagnostic_assemblies;
     auto result = snapshot();
     reuse_validation_global_contribution_ = false;
@@ -3279,10 +3342,11 @@ RoomSessionSnapshot ProjectSession::validate_project(bool observed_at_entry,
     // authority did not advance while we were building the diagnostic set.
     SourceObservation final_observation;
 #ifdef __linux__
-    if (defer_publication_proof && observed_at_entry) {
-        // The native public owner will independently check the pinned exact
-        // Asset generation at its final CLI publication boundary. Fencing
-        // the healthy watcher epoch here avoids a second source capture.
+    if (defer_publication_proof && (observation.authoritative || observation.scoped_authority) &&
+        source_authority_->watcher_proof_available()) {
+        // Entry either fenced or observed a live watcher generation; fencing
+        // the healthy watcher epoch here proves no intervening mutation without
+        // repeating a full source capture.
         if (fence_observed_sources()) {
             final_observation.authoritative = true;
             final_observation.scoped_authority = true;

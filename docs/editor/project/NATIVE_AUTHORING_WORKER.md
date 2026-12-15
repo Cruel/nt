@@ -80,7 +80,11 @@ An unknown base forces a fresh native full offer. A source conflict before
 dispatch leaves the already acknowledged worker generation intact.
 
 See [#828 cutover transport evidence](../performance/WORKING_VALIDATION_TRANSPORT_CUTOVER_828.md)
-for measured wire traffic and current limitations.
+for measured wire traffic and current limitations, and
+[#834 cache compaction and cold-admission evidence](../performance/NATIVE_VALIDATION_COMPACTION_834.md)
+for compact dependency-keyed font/stage caches, single-pass saved-ledger hydration,
+read-only cold Stage 1 hydration, equivalent scoped Save reuse, and bounded
+parallel cold shader compilation.
 
 The native working-validation seam is the production validation route:
 `noveltea __editor-native working-validation-worker` accepts only the current

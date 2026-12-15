@@ -362,4 +362,67 @@ TEST_CASE("font coverage invalidates only locales consuming an edited Project fo
     REQUIRE(after_stack["work"]["reusedLocales"] == 1);
 }
 
+TEST_CASE("font coverage uses compact digest keys, caches >16KB shapes, and rejects retired keys")
+{
+    struct RestoreLedger {
+        std::string prior;
+        ~RestoreLedger() { (void)noveltea::tooling::restore_font_coverage_ledger(prior); }
+    } restore{noveltea::tooling::font_coverage_ledger()};
+    REQUIRE(noveltea::tooling::restore_font_coverage_ledger("[]"));
+
+    std::string large_paragraph;
+    large_paragraph.reserve(24 * 1024);
+    for (int i = 0; i < 600; ++i)
+        large_paragraph += "Long paragraph prose for compact digest caching. ";
+    REQUIRE(large_paragraph.size() > 16384);
+
+    auto request = coverage_request();
+    request["locales"][0]["messages"] = {
+        {{"messageId", "large-a"}, {"sourcePath", "/large/a"}, {"text", large_paragraph}},
+        {{"messageId", "small-b"}, {"sourcePath", "/small/b"}, {"text", "Initial short text"}}};
+    const auto run = [&](const nlohmann::json& value) {
+        return nlohmann::json::parse(
+            noveltea::tooling::validate_font_coverage(value.dump()).response_json);
+    };
+
+    const auto initial = run(request);
+    REQUIRE(initial.at("ok") == true);
+    CHECK(initial["work"]["executedLocales"] == 1);
+    CHECK(initial["work"]["executedShapes"] == 2);
+
+    // Mutate only the small message; the >16KB paragraph must hit the shape cache.
+    request["locales"][0]["messages"][1]["text"] = "Edited short text";
+    const auto edited = run(request);
+    REQUIRE(edited.at("ok") == true);
+    CHECK(edited["work"]["executedLocales"] == 1);
+    CHECK(edited["work"]["executedShapes"] == 1);
+    CHECK(edited["work"]["reusedShapes"] == 1);
+
+    // Verify ledger keys are compact digests rather than embedded text/JSON dumps.
+    const auto ledger_json = noveltea::tooling::font_coverage_ledger_json();
+    REQUIRE(ledger_json.is_array());
+    REQUIRE_FALSE(ledger_json.empty());
+    for (const auto& entry : ledger_json) {
+        REQUIRE(entry.contains("request"));
+        const auto key = entry.at("request").get<std::string>();
+        CHECK(key.size() < 128);
+        CHECK(key.find("Long paragraph prose") == std::string::npos);
+        CHECK((key.starts_with("font-coverage:xxh3-128:") ||
+               key.starts_with("font-coverage-failure:xxh3-128:") ||
+               key.starts_with("typography-shape:xxh3-128:")));
+    }
+
+    // Reject retired key prefixes atomically under the existing contract.
+    for (const char* retired_key :
+         {"font-coverage-groups-v1:{}", "typography-shape-v1:abc", "typography-shape-v2:abc"}) {
+        const nlohmann::json retired =
+            nlohmann::json::array({{{"request", retired_key},
+                                    {"failure", false},
+                                    {"exitCode", 0},
+                                    {"response", "[]"},
+                                    {"fingerprints", nlohmann::json::array()}}});
+        CHECK_FALSE(noveltea::tooling::restore_font_coverage_ledger_json(retired));
+    }
+}
+
 } // namespace
