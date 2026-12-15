@@ -4,7 +4,7 @@ Status: accepted (2026-12-14; specification: `Cruel/nt#806`; follows ADRs `0003`
 
 Certification: [Animated Models V2 ledger](../architecture/certifications/animated-models-certification.md)
 (`#815`). Dedicated witnesses and matched 2D performance passed; Android is
-waived and pre-existing broader-suite issues remain tracked by #817 and #835.
+waived and the pre-existing compiler-parity discrepancy remains tracked by #817.
 This decision does not certify the physical-device V3 release matrix.
 
 ## Decision

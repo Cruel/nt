@@ -3,8 +3,8 @@
 **Status: implementation accepted for integration (2026-12-14).** ADR 0016
 is accepted. The dedicated V2 witnesses, matched baseline and the platform
 feature gates passed on the clean implementation revision recorded below.
-Android is waived by the maintainer; pre-existing broader-suite failures
-are tracked in #817 and #835. Whole-suite qualification on the integration
+Android is waived by the maintainer; the remaining pre-existing compiler
+parity discrepancy is tracked in #817. Whole-suite qualification on the integration
 revision remains with CI. This is not a claim of an entirely green native
 CTest matrix or V3 release qualification.
 
@@ -309,12 +309,16 @@ passed; the old texture fixture still failed) and `history-unit-fixed.log`.
 Test-only corrections are committed at `8c8c09399` and `2540a417c`.
 The isolated sequential retry of `native_cli_focused_render` again reached
 its 240 s limit (240.15 s; llvmpipe; no assertion failure reported before
-timeout). The full-suite `native_cli_focused_feature_lab` 300 s timeout also
-predates this work. Both remain enabled and are assigned to #835 for
-per-command timing, integration-revision reproduction (including #834),
-and repair without weakening the rendering assertions. The separate
-Feature Lab retry does not constitute a passing result. See
-`focused-timeout-retest-8c8c09399.log` and `ctest-e74e54396.log`.
+timeout). `native_cli_focused_feature_lab` passed that sequential retry in
+253.27 s. See `focused-timeout-retest-8c8c09399.log`.
+
+After merging #834 into the certification branch at `059016a97`, the native
+CLI and worker build completed and both focused tests passed sequentially
+with unchanged assertions and timeouts: `native_cli_focused_render` in
+223.91 s (240 s limit), and `native_cli_focused_feature_lab` in 249.03 s
+(300 s limit). See `focused-retest-with-834.log`. The earlier timeouts are
+no longer reproduced in this targeted run; the full parallel CI matrix
+has not been rerun. No separate timeout follow-up is required on this evidence.
 
 ## Acceptance
 
@@ -323,7 +327,7 @@ Feature Lab and editor matrix are certified at the clean implementation
 revision above. The later merge and test-only corrections have separate
 build and targeted regression evidence; the entire matrix was not rerun on
 that merge. ADR 0016 is accepted for integration on this evidence. The
-remaining native failures are pre-existing suite issues assigned to #817
-and #835, not waived passing checks. Android alone is explicitly waived.
+remaining native compiler-parity failures are pre-existing suite issues
+assigned to #817, not waived passing checks. Android alone is explicitly waived.
 Integration CI must continue to run the normal matrix; physical device and
 driver qualification remains at the V3 release boundary.
