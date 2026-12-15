@@ -1,0 +1,58 @@
+id: runtime
+label: Retargeting, scalar tracks, gameplay picking and clocks
+data:
+  space: world-3d
+  nodes:
+    - id: camera
+      transform: {position: [0, 1, 8]}
+      camera: {projection: orthographic-3d, verticalSize: 7, near: 0.1, far: 100}
+    - id: retarget
+      transform: {position: [-3, 0, 0]}
+      model:
+        asset: avatar
+        clips:
+          - {clip: Retarget, clipAsset: motion, layer: 0, clock: gameplay, loopMode: once}
+          - {clip: ExpressionStep, clipAsset: motion, layer: 1, clock: gameplay, loopMode: once}
+      inputRegions:
+        - id: head
+          shape: box
+          modelNode: head
+          minimum: [-0.08, -0.08, -0.08]
+          maximum: [0.08, 0.08, 0.08]
+          target: {kind: feature, room: runtime, feature: tracked-head}
+      controller: {script: runtime-control, clock: gameplay}
+    - id: cubic
+      transform: {position: [-1, 0, 0]}
+      model:
+        asset: avatar
+        clips:
+          - {clip: ExpressionCubic, clipAsset: motion, clock: gameplay, loopMode: once}
+    - id: linear
+      transform: {position: [1, 0, 0]}
+      model:
+        asset: avatar
+        clips:
+          - {clip: ExpressionLinear, clipAsset: motion, clock: ambient, loopMode: once}
+      controller: {script: bootstrap, clock: unscaled}
+    - id: gaze
+      transform: {position: [3, 0, 0]}
+      model:
+        asset: avatar
+        clips:
+          - {clip: GazeBaseline, clipAsset: motion, clock: gameplay, loopMode: once}
+    - id: ik
+      transform: {position: [-3, -2.5, 0]}
+      model:
+        asset: bone-gaze
+        ik:
+          - binding: {limb: leftArm}
+            target: {kind: worldPoint, position: [-2.6, -1.0, 0.3]}
+            poleVector: [0, 0, 1]
+    - id: bone-aim
+      transform: {position: [-1, -2.5, 0]}
+      model:
+        asset: bone-gaze
+        gaze: {kind: worldPoint, position: [-0.3, -0.8, 3]}
+  outputs:
+    - camera: {compositionInstances: [], terminal: [camera]}
+      target: {kind: viewport}

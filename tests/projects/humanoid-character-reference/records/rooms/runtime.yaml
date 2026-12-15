@@ -1,0 +1,10 @@
+id: runtime
+label: Live humanoid witness
+data:
+  displayName: Live humanoid witness
+  stages:
+    - {slotId: actors, stage: runtime}
+  features:
+    - {id: tracked-head, label: Tracked head, traits: [], localProperties: [], defaultProperties: [], inventories: []}
+  exits:
+    - {id: humanoid, label: Reference Room, direction: west, target: humanoid}

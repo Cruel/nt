@@ -15,7 +15,7 @@ data:
           - {clip: ExpressionStep, clipAsset: motion, layer: 2}
     - id: semantic
     - id: bone-gaze
-      transform: {position: [1.8, 0, 0]}
+      transform: {position: [1.8, 0, 0], scale: [-1, 1, 1]}
       model: {asset: bone-gaze}
     - id: material
       transform: {position: [2, -0.5, 0]}

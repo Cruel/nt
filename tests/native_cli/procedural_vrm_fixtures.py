@@ -57,6 +57,19 @@ def accessor(doc, data, values, kind, count, **fields):
     return len(accessors) - 1
 
 
+def integer_accessor(doc, data, values, kind, count, *, component_type=5121):
+    code = {5121: "B", 5123: "H"}[component_type]
+    data.extend(b"\0" * (-len(data) % 4))
+    offset = len(data)
+    data.extend(struct.pack("<" + code * len(values), *values))
+    views = doc.setdefault("bufferViews", [])
+    views.append({"buffer": 0, "byteOffset": offset, "byteLength": len(data) - offset})
+    accessors = doc.setdefault("accessors", [])
+    accessors.append({"bufferView": len(views) - 1, "componentType": component_type,
+                      "type": kind, "count": count})
+    return len(accessors) - 1
+
+
 def avatar():
     nodes, humanoid = rig()
     nodes += [{"name": "face", "mesh": 0}, {"name": "hair", "children": [17]},
@@ -188,7 +201,53 @@ def complete_rig(doc, humanoid, *, source=False):
     assert len(bones) == 55
 
 
-def reference_avatar():
+def add_reference_skin(doc, data):
+    """Closed, smoothly normaled hull with a morph and two real joint binds."""
+    data.extend(b"\0" * (-len(data) % 4))
+    # The head rests at 1.7 m; hair is its child. Place the hull beside the
+    # original face, with its lower half following the spring joint.
+    center = [-.38, 1.62, 0]
+    half = [.20, .20, .16]
+    corners = [(-1, -1, -1), (1, -1, -1), (1, 1, -1), (-1, 1, -1),
+               (-1, -1, 1), (1, -1, 1), (1, 1, 1), (-1, 1, 1)]
+    positions = [center[i] + sign[i] * half[i] for sign in corners for i in range(3)]
+    normals = [axis / math.sqrt(3) for sign in corners for axis in sign]
+    indices = [4, 5, 6, 4, 6, 7, 0, 3, 2, 0, 2, 1, 1, 2, 6, 1, 6, 5,
+               0, 4, 7, 0, 7, 3, 3, 7, 6, 3, 6, 2, 0, 1, 5, 0, 5, 4]
+    attributes = {
+        "POSITION": accessor(doc, data, positions, "VEC3", 8,
+                             min=[c-h for c, h in zip(center, half)],
+                             max=[c+h for c, h in zip(center, half)]),
+        "NORMAL": accessor(doc, data, normals, "VEC3", 8),
+        "TEXCOORD_0": accessor(doc, data, [v for x, y, _ in corners
+                                         for v in ((x+1)/2, (y+1)/2)], "VEC2", 8),
+        "WEIGHTS_0": accessor(doc, data, [v for _, y, _ in corners
+                                         for v in ((1, 0, 0, 0) if y > 0 else (.25, .75, 0, 0))],
+                              "VEC4", 8),
+        "JOINTS_0": integer_accessor(doc, data, [0, 1, 0, 0] * 8, "VEC4", 8),
+    }
+    data.extend(b"\0" * (-len(data) % 4))
+    morph = accessor(doc, data, [v for _, y, _ in corners for v in (0, .12 if y > 0 else 0, 0)],
+                     "VEC3", 8, min=[0, 0, 0], max=[0, .12, 0])
+    inverse = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, -1.7, 0, 1]
+    skin = {"name": "HeadAndHair", "skeleton": 2, "joints": [2, 16],
+            "inverseBindMatrices": accessor(doc, data, inverse * 2, "MAT4", 2)}
+    doc["skins"] = [skin]
+    mesh = len(doc["meshes"])
+    doc["meshes"].append({"name": "ClosedHull", "weights": [0], "extras": {"targetNames": ["hullMorph"]},
+                          "primitives": [{"attributes": attributes, "material": 0,
+                                          "indices": integer_accessor(doc, data, indices, "SCALAR", 36,
+                                                                      component_type=5123),
+                                          "targets": [{"POSITION": morph}]}]})
+    node = len(doc["nodes"])
+    doc["nodes"].append({"name": "skinnedHull", "mesh": mesh, "skin": 0})
+    doc["scenes"][0]["nodes"].append(node)
+    doc["extensions"]["VRMC_vrm"]["expressions"]["preset"]["happy"]["morphTargetBinds"].append(
+        {"node": node, "index": 0, "weight": .5})
+    doc["buffers"][0]["byteLength"] = len(data)
+
+
+def reference_avatar(*, skinned=True):
     doc, data = avatar()
     vrm = doc["extensions"]["VRMC_vrm"]
     complete_rig(doc, vrm["humanoid"])
@@ -232,6 +291,8 @@ def reference_avatar():
     spring["springs"][0]["center"] = 0
     spring["springs"][0]["joints"][0].update(
         {"hitRadius": .01, "gravityPower": .3, "gravityDir": [0, 0, 1], "stiffness": .4})
+    if skinned:
+        add_reference_skin(doc, data)
     return doc, data
 
 
@@ -250,6 +311,19 @@ def reference_animation():
         "channels": [{"sampler": 0, "target": {"node": 0, "path": "translation"}},
                      {"sampler": 1, "target": {"node": 2, "path": "rotation"}}],
     })
+    # Separate non-node channels to measure them without unrelated skeletal
+    # motion or expression-layer precedence.
+    linear = accessor(doc, data, [0, 0, 0, 1, 0, 0], "VEC3", 2)
+    gaze = accessor(doc, data, [0, 0, 0, 1, 0, s, 0, c], "VEC4", 2)
+    for name, node, path, output in (
+        ("ExpressionLinear", 15, "translation", linear),
+        ("GazeBaseline", 16, "rotation", gaze),
+    ):
+        doc["animations"].append({
+            "name": name,
+            "samplers": [{"input": times, "output": output, "interpolation": "LINEAR"}],
+            "channels": [{"sampler": 0, "target": {"node": node, "path": path}}],
+        })
     doc["buffers"][0]["byteLength"] = len(data)
     return doc, data
 
@@ -264,7 +338,7 @@ def reference_bone_avatar():
 
 
 def reference_plain_model():
-    doc, data = reference_avatar()
+    doc, data = reference_avatar(skinned=False)
     # Same node names and geometry without any reachable humanoid extension.
     doc.pop("extensions")
     doc["extensionsUsed"] = ["KHR_materials_unlit"]
@@ -308,9 +382,9 @@ def negative_avatar(case):
 
 
 REFERENCE_SHA256 = {
-    "reference.vrm": "7b5266bcf4a6cb1d1c2ead1cb6ede9384544b88f9e684bc1249bd1397e9ecc8f",
-    "bone-gaze.vrm": "474ad4eb9ee272caab36839ab6ef608faa171c686d754c2b75a63c0c9801c9c3",
-    "reference.vrma": "b56e4fb8267c2e16556c9205b3cfcae85b06efe0761bdacd6e92f086c1cda115",
+    "reference.vrm": "7645d7313c853fc3e117868771508888511bd269d1b10e8b48edfd99a749e92b",
+    "bone-gaze.vrm": "0ce33e208594c06ff5c39c501e1b80ee50bbfbeaf1c419bf9f3f16aafef507fe",
+    "reference.vrma": "5cad3256099b9df0471b117052ac8d5f22673e61872d6505099c786f19c6bea2",
     "plain.glb": "138480479c7b730b40fef8fe3909410c2fc8e80a02f9a6816ec07ab7d2876d4e",
 }
 

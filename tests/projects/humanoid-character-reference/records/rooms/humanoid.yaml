@@ -4,4 +4,5 @@ data:
   displayName: Humanoid reference Room
   stages:
     - {slotId: actors, stage: humanoid}
-  exits: []
+  exits:
+    - {id: runtime, label: Live witness, direction: east, target: runtime}

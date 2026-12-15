@@ -49,8 +49,9 @@ def inspect(cli, project):
         assert material["mtoon"]["outlineMode"] == outline, material
         assert len(material["mtoon"]["textureSlots"]) == 6
         expressions = {e["name"]: e for e in model["expressions"]}
-        assert all(expressions["happy"][k] == 1
-                   for k in ("morphBindCount", "colorBindCount", "textureBindCount"))
+        assert expressions["happy"]["morphBindCount"] == 2
+        assert all(expressions["happy"][k] == 1 for k in ("colorBindCount", "textureBindCount"))
+        assert len(model["skins"]) == 1 and len(model["skins"][0]["joints"]) == 2
         assert expressions["blink"]["isBinary"] and "aa" in expressions
         assert model["springBones"]["interactionCount"] == 8, model["springBones"]
         assert model["constraints"] == [{"node": 18, "source": 2, "type": "rotation", "weight": .5}]
@@ -60,10 +61,11 @@ def inspect(cli, project):
     assert abs(motion["humanoid"]["restHipsHeight"] - 1.4) < 1e-6
     clips = {c["name"]: c for c in motion["vrmaClips"]}
     for name, interpolation in (("ExpressionStep", "step"), ("ExpressionCubic", "cubic-spline"),
-                                ("Mixed", "linear")):
+                                ("Mixed", "linear"), ("ExpressionLinear", "linear")):
         assert clips[name]["expressions"] == [
             {"name": "happy", "interpolation": interpolation, "keyCount": 2}], clips[name]
     assert clips["Mixed"]["lookAt"]["keyCount"] == 2
+    assert clips["GazeBaseline"]["lookAt"]["keyCount"] == 2
     assert clips["Retarget"]["hasBoneTracks"]
     assert all(path.read_bytes() == content for path, content in authored.items())
 
@@ -105,6 +107,13 @@ def negatives(cli, project):
         diagnostic(command(cli, project, "validate", success=False), "model.animation_only_asset")
     finally:
         stage.write_bytes(original)
+    stage = project / "records/stages/runtime.yaml"
+    original = stage.read_bytes()
+    try:
+        stage.write_text(original.decode().replace("modelNode: head", "modelNode: hairTip"))
+        diagnostic(command(cli, project, "validate", success=False), "model.tracked_region_target")
+    finally:
+        stage.write_bytes(original)
     command(cli, project, "validate")
 
 
@@ -134,6 +143,10 @@ def gate_packages(cli, root, disabled_player=None):
             ".noveltea", "*.vrm", "*.vrma", "*.glb"))
         generate(project / "assets/models", reference=True)
         (project / "records/characters/hero.yaml").unlink()
+        (project / "records/stages/runtime.yaml").unlink()
+        (project / "records/rooms/runtime.yaml").unlink()
+        room = project / "records/rooms/humanoid.yaml"
+        room.write_text(room.read_text().split("  exits:")[0] + "  exits: []\n")
         if case == "avatar":
             # Compatible VRMA libraries become dynamic dependencies of a VRM
             # target even without an initial clip. Remove the library record

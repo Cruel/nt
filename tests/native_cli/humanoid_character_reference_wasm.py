@@ -28,7 +28,9 @@ def rect(x, y, size):
 REGIONS = {
     "retargeted-face": rect(425, 303, 16),
     "semantic-face": rect(670, 303, 16),
-    "bone-gaze-face": rect(928, 303, 16),
+    "bone-gaze-face": rect(863, 303, 16),
+    "world-outline-skinned-hull": rect(585, 343, 16),
+    "mirrored-screen-outline-skinned-hull": rect(954, 343, 16),
     "standalone-mtoon": rect(928, 648, 5),
     "non-vrm": rect(410, 518, 16),
     "background": rect(640, 500, 5),
@@ -41,7 +43,8 @@ def digest(path):
 
 def semantics(capture):
     colors = {name: capture.mean(bounds)[:3] for name, bounds in REGIONS.items()}
-    for name in ("retargeted-face", "semantic-face", "bone-gaze-face"):
+    for name in ("retargeted-face", "semantic-face", "bone-gaze-face",
+                 "world-outline-skinned-hull", "mirrored-screen-outline-skinned-hull"):
         red, green, blue = colors[name]
         assert red > 40 and red > 2 * max(green, blue), (name, colors)
     red, green, blue = colors["non-vrm"]
