@@ -9,7 +9,6 @@
 #include <cmath>
 #include <cstdlib>
 #include <memory>
-#include <regex>
 #include <set>
 #include <stdexcept>
 #include <utility>
@@ -111,6 +110,156 @@ std::size_t location(fy_node* node)
     return mark_offset(fy_node_get_start_token(node)).value_or(0);
 }
 
+bool has_wrong_yaml_version(std::string_view source) noexcept
+{
+    std::size_t pos = 0;
+    while ((pos = source.find("%YAML", pos)) != std::string_view::npos) {
+        if (pos == 0 || source[pos - 1] == '\n') {
+            std::size_t i = pos + 5;
+            const std::size_t ws_start = i;
+            while (i < source.size() && (source[i] == ' ' || source[i] == '\t'))
+                ++i;
+            if (i > ws_start) {
+                const bool is_1_2 =
+                    source.substr(i).starts_with("1.2") &&
+                    (i + 3 == source.size() || source[i + 3] == ' ' || source[i + 3] == '\t' ||
+                     source[i + 3] == '\r' || source[i + 3] == '\n');
+                if (!is_1_2)
+                    return true;
+            }
+        }
+        pos += 5;
+    }
+    return false;
+}
+
+bool ambiguous(std::string_view s) noexcept
+{
+    if (s.empty())
+        return false;
+    {
+        const std::size_t start = (s[0] == '-' || s[0] == '+') ? 1 : 0;
+        if (start + 1 < s.size() && s[start] == '0') {
+            bool all_digits = true;
+            for (std::size_t j = start + 1; j < s.size(); ++j) {
+                if (s[j] < '0' || s[j] > '9') {
+                    all_digits = false;
+                    break;
+                }
+            }
+            if (all_digits)
+                return true;
+        }
+    }
+    if (s.size() > 5)
+        return false;
+    char lower[5];
+    for (std::size_t i = 0; i < s.size(); ++i) {
+        const unsigned char c = static_cast<unsigned char>(s[i]);
+        lower[i] = (c >= 'A' && c <= 'Z') ? static_cast<char>(c - 'A' + 'a') : static_cast<char>(c);
+    }
+    const std::string_view v(lower, s.size());
+    switch (v.size()) {
+    case 1:
+        return v == "y" || v == "n" || v == "~";
+    case 2:
+        return v == "no" || v == "on";
+    case 3:
+        return v == "yes" || v == "off";
+    case 4:
+        return v == "true" || v == "null" || v == ".inf" || v == ".nan";
+    case 5:
+        return v == "false";
+    default:
+        return false;
+    }
+}
+
+bool json_number(std::string_view s) noexcept
+{
+    const auto is_digit = [](char c) noexcept { return c >= '0' && c <= '9'; };
+    std::size_t i = 0;
+    if (i < s.size() && s[i] == '-')
+        ++i;
+    if (i >= s.size())
+        return false;
+    if (s[i] == '0') {
+        ++i;
+    } else if (s[i] >= '1' && s[i] <= '9') {
+        ++i;
+        while (i < s.size() && is_digit(s[i]))
+            ++i;
+    } else {
+        return false;
+    }
+    if (i < s.size() && s[i] == '.') {
+        ++i;
+        if (i >= s.size() || !is_digit(s[i]))
+            return false;
+        while (i < s.size() && is_digit(s[i]))
+            ++i;
+    }
+    if (i < s.size() && (s[i] == 'e' || s[i] == 'E')) {
+        ++i;
+        if (i < s.size() && (s[i] == '+' || s[i] == '-'))
+            ++i;
+        if (i >= s.size() || !is_digit(s[i]))
+            return false;
+        while (i < s.size() && is_digit(s[i]))
+            ++i;
+    }
+    return i == s.size();
+}
+
+bool other_number(std::string_view s) noexcept
+{
+    const auto is_digit = [](char c) noexcept { return c >= '0' && c <= '9'; };
+    const auto is_hex = [](char c) noexcept {
+        return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F');
+    };
+    std::size_t i = 0;
+    if (i < s.size() && (s[i] == '-' || s[i] == '+'))
+        ++i;
+    if (i >= s.size())
+        return false;
+    if (s[i] == '.') {
+        ++i;
+        if (i >= s.size() || !is_digit(s[i]))
+            return false;
+        while (i < s.size() && is_digit(s[i]))
+            ++i;
+        return i == s.size();
+    }
+    if (s[i] == '0' && i + 2 < s.size() &&
+        (s[i + 1] == 'x' || s[i + 1] == 'X' || s[i + 1] == 'o' || s[i + 1] == 'O' ||
+         s[i + 1] == 'b' || s[i + 1] == 'B')) {
+        std::size_t j = i + 2;
+        while (j < s.size() && is_hex(s[j]))
+            ++j;
+        if (j == s.size())
+            return true;
+    }
+    if (!is_digit(s[i]))
+        return false;
+    while (i < s.size() && is_digit(s[i]))
+        ++i;
+    if (i < s.size() && s[i] == '.') {
+        ++i;
+        while (i < s.size() && is_digit(s[i]))
+            ++i;
+    }
+    if (i < s.size() && (s[i] == 'e' || s[i] == 'E')) {
+        ++i;
+        if (i < s.size() && (s[i] == '+' || s[i] == '-'))
+            ++i;
+        if (i >= s.size() || !is_digit(s[i]))
+            return false;
+        while (i < s.size() && is_digit(s[i]))
+            ++i;
+    }
+    return i == s.size();
+}
+
 class Parsed {
 public:
     explicit Parsed(std::string_view text) : source(text)
@@ -147,9 +296,7 @@ public:
             if (fy_parser_get_stream_error(parser))
                 throw SourceFailure("Invalid YAML stream.");
             // A 1.1 directive changes implicit type resolution and is never canonical.
-            static const std::regex wrong_version(
-                R"((^|\n)%YAML[ \t]+(?!1\.2(?:[ \t\r\n]|$))[^\r\n]*)");
-            if (std::regex_search(source, wrong_version))
+            if (has_wrong_yaml_version(source))
                 throw SourceFailure("Only YAML 1.2 documents are supported.", 0);
             if (!fy_document_root(doc))
                 throw SourceFailure("Expected a YAML document root.");
@@ -196,23 +343,6 @@ private:
     fy_parser* parser = nullptr;
     fy_document* doc = nullptr;
 };
-
-bool ambiguous(std::string_view s)
-{
-    std::string value(s);
-    std::transform(value.begin(), value.end(), value.begin(),
-                   [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-    static const std::set<std::string> words{"yes", "no",   "on",    "off",  "y",    "n",
-                                             "~",   "true", "false", "null", ".inf", ".nan"};
-    static const std::regex zeroes(R"(^[-+]?0[0-9]+$)");
-    return words.contains(value) || std::regex_match(value, zeroes);
-}
-
-bool json_number(std::string_view s)
-{
-    static const std::regex number(R"(^-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?$)");
-    return std::regex_match(s.begin(), s.end(), number);
-}
 
 bool has_comment(fy_node* node)
 {
@@ -342,9 +472,7 @@ Json visit(fy_node* node, std::string_view path, std::vector<YamlSourceLocation>
             throw SourceFailure("Invalid YAML numeric scalar.", location(node));
         }
     }
-    static const std::regex other_number(
-        R"(^[-+]?(?:[0-9]+(?:\.[0-9]*)?(?:[eE][+-]?[0-9]+)?|0[xXoObB][0-9a-fA-F]+|\.[0-9]+)$)");
-    if (std::regex_match(value, other_number))
+    if (other_number(value))
         throw SourceFailure("YAML numeric scalar is not a JSON number: " + value, location(node));
     return Json(value);
 }

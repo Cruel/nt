@@ -1,4 +1,5 @@
 #include "native_cli_render.hpp"
+#include "native_cli_contract.hpp"
 #include "native_cli_paths.hpp"
 #include "native_focused_preview_preparation.hpp"
 #include "native_runtime_media.hpp"
@@ -21,6 +22,10 @@
 #include <thread>
 #include <utility>
 #include "native_cli_render_protocol.hpp"
+
+#if defined(__linux__) || defined(__APPLE__)
+#include <sys/stat.h>
+#endif
 
 namespace noveltea::cli {
 namespace {
@@ -311,19 +316,507 @@ Json source_proof(const authoring::ProjectSession::FocusedWorkingPreparation& sn
             {"sourceRevisions", snapshot.source_revisions}};
 }
 
+bool ignored_project_root_entry(std::string_view name)
+{
+    return name == ".git" || name == "node_modules" || name == "build" || name == ".cache" ||
+           name == ".noveltea";
+}
+
+#if defined(__linux__) || defined(__APPLE__)
+std::pair<std::int64_t, std::int64_t> stat_mtime(const struct stat& info) noexcept
+{
+#if defined(__APPLE__)
+    return {static_cast<std::int64_t>(info.st_mtimespec.tv_sec),
+            static_cast<std::int64_t>(info.st_mtimespec.tv_nsec)};
+#else
+    return {static_cast<std::int64_t>(info.st_mtim.tv_sec),
+            static_cast<std::int64_t>(info.st_mtim.tv_nsec)};
+#endif
+}
+
+std::pair<std::int64_t, std::int64_t> stat_ctime(const struct stat& info) noexcept
+{
+#if defined(__APPLE__)
+    return {static_cast<std::int64_t>(info.st_ctimespec.tv_sec),
+            static_cast<std::int64_t>(info.st_ctimespec.tv_nsec)};
+#else
+    return {static_cast<std::int64_t>(info.st_ctim.tv_sec),
+            static_cast<std::int64_t>(info.st_ctim.tv_nsec)};
+#endif
+}
+
+std::int64_t wall_clock_ns() noexcept
+{
+    return std::chrono::duration_cast<std::chrono::nanoseconds>(
+               std::chrono::system_clock::now().time_since_epoch())
+        .count();
+}
+
+std::int64_t timespec_ns(std::pair<std::int64_t, std::int64_t> ts) noexcept
+{
+    return ts.first * 1'000'000'000LL + ts.second;
+}
+
+Json file_stat_fingerprint(const struct stat& info)
+{
+    const auto [mtime_sec, mtime_nsec] = stat_mtime(info);
+    const auto [ctime_sec, ctime_nsec] = stat_ctime(info);
+    return Json::array({static_cast<std::uint64_t>(info.st_dev),
+                        static_cast<std::uint64_t>(info.st_ino),
+                        static_cast<std::int64_t>(info.st_size), mtime_sec, mtime_nsec, ctime_sec,
+                        ctime_nsec});
+}
+
+// Verify .noveltea/ contains no symlinks or special files (matching
+// inventory_project()'s containment check without pinning cache churn).
+bool noveltea_dir_has_only_regular_entries(const fs::path& root, const Deadline* deadline)
+{
+    const auto base = root / ".noveltea";
+    struct stat root_info {};
+    if (lstat(base.c_str(), &root_info) != 0)
+        return errno == ENOENT;
+    if (S_ISLNK(root_info.st_mode) || !S_ISDIR(root_info.st_mode))
+        return false;
+    std::vector<fs::path> pending{base};
+    while (!pending.empty()) {
+        if (deadline)
+            deadline->check();
+        const auto dir = std::move(pending.back());
+        pending.pop_back();
+        std::error_code ec;
+        for (fs::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec)) {
+            struct stat info {};
+            if (lstat(it->path().c_str(), &info) != 0 || S_ISLNK(info.st_mode))
+                return false;
+            if (S_ISDIR(info.st_mode))
+                pending.push_back(it->path());
+            else if (!S_ISREG(info.st_mode))
+                return false;
+        }
+        if (ec)
+            return false;
+    }
+    return true;
+}
+
+struct ScannedEntry {
+    std::string name;
+    char kind = 'o';
+    struct stat info {};
+};
+
+bool scan_directory_entries(const fs::path& dir, bool is_project_root,
+                            std::vector<ScannedEntry>& out)
+{
+    out.clear();
+    std::error_code ec;
+    for (fs::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec)) {
+        const auto name = path_text(it->path().filename());
+        if (is_project_root && ignored_project_root_entry(name))
+            continue;
+        struct stat info {};
+        if (lstat(it->path().c_str(), &info) != 0 || S_ISLNK(info.st_mode))
+            return false;
+        const char kind = S_ISDIR(info.st_mode) ? 'd' : S_ISREG(info.st_mode) ? 'f' : 'o';
+        out.push_back({name, kind, info});
+    }
+    if (ec)
+        return false;
+    std::sort(out.begin(), out.end(),
+              [](const ScannedEntry& a, const ScannedEntry& b) { return a.name < b.name; });
+    return true;
+}
+#endif
+
+// Capture the exact directory membership and ambient file metadata alongside
+// pinned closure revisions so post-render reproof can prove unchanged disk
+// state without re-opening the Project or rebuilding the full semantic graph.
+Json capture_reproof_fence(const fs::path& root,
+                           const std::map<std::string, std::string>& source_revisions)
+{
+    Json fence{{"fastReproofEligible", false},
+               {"capturedAtNs", 0},
+               {"extraRevisions", Json::object()},
+               {"directories", Json::object()},
+               {"ambientFiles", Json::object()}};
+#if defined(__linux__) || defined(__APPLE__)
+    static constexpr const char* required_paths[] = {
+        "project.yaml",    "traits.yaml",          "editor.yaml",
+        "typography.yaml", "i18n/project.yaml",    "i18n/messages.yaml",
+        "i18n/usage-notes.yaml", "i18n/tracking.yaml", "i18n/orphans.yaml"};
+    constexpr std::int64_t racy_window_ns = 50'000'000LL;
+    const auto captured_at_ns = wall_clock_ns();
+    fence["capturedAtNs"] = captured_at_ns;
+    if (!noveltea_dir_has_only_regular_entries(root, nullptr))
+        return fence;
+    std::set<std::string> pinned_paths;
+    for (const auto& [path, _] : source_revisions)
+        pinned_paths.insert(path);
+    for (const auto* path : required_paths) {
+        if (pinned_paths.contains(path))
+            continue;
+        const auto revision = read_pinned_source_revision_if_present(root, path);
+        if (!revision)
+            return fence;
+        fence["extraRevisions"][path] = *revision;
+        pinned_paths.insert(path);
+    }
+    std::vector<std::string> pending_dirs{""};
+    std::vector<ScannedEntry> entries;
+    while (!pending_dirs.empty()) {
+        const auto rel_dir = std::move(pending_dirs.back());
+        pending_dirs.pop_back();
+        const auto dir = rel_dir.empty() ? root : (root / native_path_from_utf8(rel_dir));
+        if (!scan_directory_entries(dir, rel_dir.empty(), entries))
+            return fence;
+        Json serialized = Json::array();
+        for (const auto& entry : entries) {
+            const auto rel_path = rel_dir.empty() ? entry.name : (rel_dir + "/" + entry.name);
+            serialized.push_back(Json::array({entry.name, std::string(1, entry.kind)}));
+            if (entry.kind == 'd') {
+                pending_dirs.push_back(rel_path);
+            } else if (entry.kind == 'f' && !pinned_paths.contains(rel_path)) {
+                // Promote recently touched ambient files (within the coarse
+                // filesystem clock tick window) to exact byte-hash pinning.
+                const auto file_ctime_ns = timespec_ns(stat_ctime(entry.info));
+                if (captured_at_ns - file_ctime_ns < racy_window_ns) {
+                    const auto revision = read_pinned_source_revision_if_present(root, rel_path);
+                    if (!revision)
+                        return fence;
+                    fence["extraRevisions"][rel_path] = *revision;
+                    pinned_paths.insert(rel_path);
+                } else {
+                    fence["ambientFiles"][rel_path] = file_stat_fingerprint(entry.info);
+                }
+            }
+        }
+        fence["directories"][rel_dir] = std::move(serialized);
+    }
+    fence["fastReproofEligible"] = true;
+#else
+    (void)root;
+    (void)source_revisions;
+#endif
+    return fence;
+}
+
+bool verify_fast_reproof_fence(const fs::path& root, const Json& fence,
+                               const Deadline* deadline)
+{
+#if defined(__linux__) || defined(__APPLE__)
+    const auto check_deadline = [&] {
+        if (deadline)
+            deadline->check();
+    };
+    if (!fence.is_object() || !fence.value("fastReproofEligible", false) ||
+        !fence.contains("capturedAtNs") || !fence.at("capturedAtNs").is_number_integer() ||
+        !fence.contains("extraRevisions") || !fence.at("extraRevisions").is_object() ||
+        !fence.contains("directories") || !fence.at("directories").is_object() ||
+        !fence.contains("ambientFiles") || !fence.at("ambientFiles").is_object())
+        return false;
+    if (wall_clock_ns() < fence.at("capturedAtNs").get<std::int64_t>())
+        return false;
+    if (!noveltea_dir_has_only_regular_entries(root, deadline))
+        return false;
+    std::map<std::string, std::string> extra_revisions;
+    for (const auto& [path, rev] : fence.at("extraRevisions").items()) {
+        if (!rev.is_string())
+            return false;
+        extra_revisions.emplace(path, rev.get<std::string>());
+    }
+    const auto cancelled = [&] { return deadline && deadline->cancelled(); };
+    if (!verify_focused_source_revision_map(extra_revisions, root, cancelled)) {
+        check_deadline();
+        return false;
+    }
+    std::vector<ScannedEntry> actual;
+    for (const auto& [rel_dir, expected] : fence.at("directories").items()) {
+        check_deadline();
+        if (!expected.is_array())
+            return false;
+        const auto dir = rel_dir.empty() ? root : (root / native_path_from_utf8(rel_dir));
+        if (!scan_directory_entries(dir, rel_dir.empty(), actual) ||
+            actual.size() != expected.size())
+            return false;
+        for (std::size_t i = 0; i < actual.size(); ++i) {
+            if (!expected[i].is_array() || expected[i].size() != 2 ||
+                expected[i][0] != actual[i].name ||
+                expected[i][1] != std::string(1, actual[i].kind))
+                return false;
+        }
+    }
+    for (const auto& [rel_path, expected_meta] : fence.at("ambientFiles").items()) {
+        check_deadline();
+        struct stat info {};
+        const auto file = root / native_path_from_utf8(rel_path);
+        if (lstat(file.c_str(), &info) != 0 || !S_ISREG(info.st_mode) ||
+            file_stat_fingerprint(info) != expected_meta)
+            return false;
+    }
+    check_deadline();
+    return true;
+#else
+    (void)root;
+    (void)fence;
+    if (deadline)
+        deadline->check();
+    return false;
+#endif
+}
+
+// Disposable, build-bound focused-admission cache under .noveltea/cache/focused-render/.
+// Only verified hits whose closure sources (exact XXH3-128) and ambient directory/file
+// fence match on disk are admitted; any mismatch or corruption falls back cleanly.
+#if defined(__linux__) || defined(__APPLE__)
+std::string focused_admission_build_identity()
+{
+    if (!compiler_identity.empty())
+        return "sealed:" + std::string(compiler_identity);
+    struct stat info {};
+    const auto self = executable_path();
+    if (stat(self.c_str(), &info) != 0 || !S_ISREG(info.st_mode))
+        return {};
+    const auto [mtime_sec, mtime_nsec] = stat_mtime(info);
+    return "dev:" + std::string(version) + ":" + std::to_string(info.st_size) + ":" +
+           std::to_string(mtime_sec) + "." + std::to_string(mtime_nsec);
+}
+
+Json focused_admission_cache_key(const Options& options)
+{
+    return {{"subject", options.stage.subject},
+            {"id", options.stage.id},
+            {"locale", options.stage.locale},
+            {"inputOwners", options.input_owners},
+            {"sampleText", options.stage.sample_text.value_or("")}};
+}
+
+fs::path focused_admission_cache_path(const fs::path& root, const std::string& identity,
+                                      const Json& key)
+{
+    std::string seed = identity;
+    seed.push_back('\0');
+    seed.append(key.dump());
+    const auto id = core::sha256_hex(std::as_bytes(std::span(seed.data(), seed.size())));
+    return root / ".noveltea" / "cache" / "focused-render" / (id + ".json");
+}
+
+bool no_symlink_ancestors(const fs::path& root, std::initializer_list<const char*> components)
+{
+    fs::path cur = root;
+    for (const auto* component : components) {
+        cur /= component;
+        std::error_code ec;
+        const auto st = fs::symlink_status(cur, ec);
+        if (ec || fs::is_symlink(st))
+            return false;
+        if (!fs::exists(st))
+            return false;
+    }
+    return true;
+}
+
+bool try_load_focused_admission_cache(
+    const Options& options, const fs::path& root,
+    authoring::ProjectSession::FocusedWorkingPreparation& snapshot_out, Json& fence_out)
+{
+    const auto identity = focused_admission_build_identity();
+    if (identity.empty())
+        return false;
+    try {
+        const auto key = focused_admission_cache_key(options);
+        const auto path = focused_admission_cache_path(root, identity, key);
+        if (!no_symlink_ancestors(root, {".noveltea", "cache", "focused-render"}))
+            return false;
+        std::error_code ec;
+        const auto st = fs::symlink_status(path, ec);
+        if (ec || fs::is_symlink(st) || !fs::is_regular_file(st))
+            return false;
+        const auto doc = parse_unique_object(read_bounded(path, wire_limit, 70), 70);
+        if (!exact_keys(doc, {"schema", "compilerIdentity", "key", "payloadDigest", "snapshot",
+                              "fence"}) ||
+            doc["schema"] != "noveltea.focused-render-admission-cache" ||
+            doc["compilerIdentity"] != identity || doc["key"] != key ||
+            !doc["payloadDigest"].is_string() || !doc["snapshot"].is_object() ||
+            !doc["fence"].is_object())
+            return false;
+        const Json payload{{"snapshot", doc["snapshot"]}, {"fence", doc["fence"]}};
+        if (doc["payloadDigest"] != digest(payload.dump()))
+            return false;
+        const auto& snap = doc["snapshot"];
+        if (!exact_keys(snap, {"locale", "projectJson", "owners", "sourceRevisions",
+                               "localizedAssets", "inlineStageOrigin", "diagnostics"}) ||
+            !snap["locale"].is_string() || !snap["projectJson"].is_string() ||
+            !snap["owners"].is_array() || !snap["sourceRevisions"].is_object() ||
+            !snap["localizedAssets"].is_object() ||
+            !(snap["inlineStageOrigin"].is_null() || snap["inlineStageOrigin"].is_object()) ||
+            !snap["diagnostics"].is_array())
+            return false;
+        authoring::ProjectSession::FocusedWorkingPreparation candidate;
+        candidate.accepted = true;
+        candidate.graph_generation = 1;
+        candidate.working_revision = 0;
+        candidate.locale = snap["locale"].get<std::string>();
+        candidate.project_json = snap["projectJson"].get<std::string>();
+        for (const auto& owner : snap["owners"]) {
+            if (!owner.is_string())
+                return false;
+            candidate.owners.insert(owner.get<std::string>());
+        }
+        for (const auto& [src, rev] : snap["sourceRevisions"].items()) {
+            if (!rev.is_string())
+                return false;
+            candidate.source_revisions.emplace(src, rev.get<std::string>());
+        }
+        for (const auto& [logical_id, physical_id] : snap["localizedAssets"].items()) {
+            if (!physical_id.is_string())
+                return false;
+            candidate.localized_assets.emplace(logical_id, physical_id.get<std::string>());
+        }
+        if (snap["inlineStageOrigin"].is_object()) {
+            const auto& origin = snap["inlineStageOrigin"];
+            if (!exact_keys(origin, {"room", "local"}) || !origin["room"].is_string() ||
+                !origin["local"].is_string())
+                return false;
+            candidate.inline_stage_origin =
+                authoring::ProjectSession::FocusedWorkingPreparation::InlineStageOrigin{
+                    origin["room"].get<std::string>(), origin["local"].get<std::string>()};
+        }
+        for (const auto& item : snap["diagnostics"]) {
+            if (!exact_keys(item, {"path", "code", "message", "severity"}) ||
+                !item["path"].is_string() || !item["code"].is_string() ||
+                !item["message"].is_string() || !item["severity"].is_string() ||
+                item["severity"] == "error")
+                return false;
+            candidate.diagnostics.push_back({item["path"].get<std::string>(),
+                                             item["code"].get<std::string>(),
+                                             item["message"].get<std::string>(),
+                                             item["severity"].get<std::string>()});
+        }
+        if (!verify_focused_source_revision_map(candidate.source_revisions, root))
+            return false;
+        if (!verify_fast_reproof_fence(root, doc["fence"], nullptr))
+            return false;
+        snapshot_out = std::move(candidate);
+        fence_out = doc["fence"];
+        return true;
+    } catch (const std::exception&) {
+        return false;
+    }
+}
+
+void save_focused_admission_cache(
+    const Options& options, const fs::path& root,
+    const authoring::ProjectSession::FocusedWorkingPreparation& snapshot, const Json& fence)
+{
+    const auto identity = focused_admission_build_identity();
+    if (identity.empty() || !snapshot.accepted || !fence.is_object() ||
+        !fence.value("fastReproofEligible", false))
+        return;
+    try {
+        fs::path dir = root;
+        for (const auto* component : {".noveltea", "cache", "focused-render"}) {
+            dir /= component;
+            std::error_code ec;
+            const auto st = fs::symlink_status(dir, ec);
+            if ((ec && ec != std::errc::no_such_file_or_directory) || fs::is_symlink(st))
+                return;
+            if (!fs::exists(st)) {
+                fs::create_directory(dir, ec);
+                if (ec)
+                    return;
+            } else if (!fs::is_directory(st)) {
+                return;
+            }
+        }
+        const auto key = focused_admission_cache_key(options);
+        const auto target = focused_admission_cache_path(root, identity, key);
+        Json diagnostics = Json::array();
+        for (const auto& item : snapshot.diagnostics)
+            diagnostics.push_back({{"path", item.path},
+                                   {"code", item.code},
+                                   {"message", item.message},
+                                   {"severity", item.severity}});
+        Json snap{{"locale", snapshot.locale},
+                  {"projectJson", snapshot.project_json},
+                  {"owners", snapshot.owners},
+                  {"sourceRevisions", snapshot.source_revisions},
+                  {"localizedAssets", snapshot.localized_assets},
+                  {"inlineStageOrigin",
+                   snapshot.inline_stage_origin
+                       ? Json{{"room", snapshot.inline_stage_origin->room},
+                              {"local", snapshot.inline_stage_origin->local}}
+                       : Json(nullptr)},
+                  {"diagnostics", std::move(diagnostics)}};
+        const Json payload{{"snapshot", snap}, {"fence", fence}};
+        Json doc{{"schema", "noveltea.focused-render-admission-cache"},
+                 {"compilerIdentity", identity},
+                 {"key", key},
+                 {"payloadDigest", digest(payload.dump())},
+                 {"snapshot", std::move(snap)},
+                 {"fence", fence}};
+        const auto bytes = doc.dump();
+        if (bytes.size() > wire_limit)
+            return;
+        const auto tmp =
+            dir / (".focused-admission-" + std::to_string(static_cast<long long>(getpid())) + "-" +
+                   std::to_string(
+                       static_cast<long long>(Clock::now().time_since_epoch().count())) +
+                   ".tmp");
+        Fd fd(open(tmp.c_str(), O_CREAT | O_EXCL | O_WRONLY | O_NOFOLLOW | O_CLOEXEC, 0600));
+        if (fd.value < 0)
+            return;
+        std::size_t written = 0;
+        while (written < bytes.size()) {
+            const auto count = write(fd.value, bytes.data() + written, bytes.size() - written);
+            if (count < 0 && errno == EINTR)
+                continue;
+            if (count <= 0) {
+                fd = Fd{};
+                std::error_code ignored;
+                fs::remove(tmp, ignored);
+                return;
+            }
+            written += static_cast<std::size_t>(count);
+        }
+        fd = Fd{};
+        std::error_code ec;
+        fs::rename(tmp, target, ec);
+        if (ec) {
+            std::error_code ignored;
+            fs::remove(tmp, ignored);
+        }
+    } catch (const std::exception&) {
+    }
+}
+#endif
+
 int prepare_body(const Options& options, const fs::path& root, const fs::path& staging)
 {
     Json result{{"exitCode", 4}, {"diagnostics", Json::array()}};
-    std::string error;
-    auto session = authoring::ProjectSession::open_editor(root, error);
-    if (!session) {
-        result["exitCode"] = 3;
-        result["diagnostics"].push_back(diagnostic("render.workspace", error));
-    } else {
-        auto snapshot = session->prepare_focused_working(
-            session->working_revision(), options.stage.subject, options.stage.id,
-            options.stage.locale, options.input_owners, false,
-            options.stage.sample_text.value_or(""));
+    authoring::ProjectSession::FocusedWorkingPreparation snapshot;
+    Json fence;
+    bool cache_hit = false;
+#if defined(__linux__) || defined(__APPLE__)
+    cache_hit = try_load_focused_admission_cache(options, root, snapshot, fence);
+#endif
+    bool workspace_error = false;
+    if (!cache_hit) {
+        std::string error;
+        auto session = authoring::ProjectSession::open_editor(root, error);
+        if (!session) {
+            workspace_error = true;
+            result["exitCode"] = 3;
+            result["diagnostics"].push_back(diagnostic("render.workspace", error));
+        } else {
+            snapshot = session->prepare_focused_working(
+                session->working_revision(), options.stage.subject, options.stage.id,
+                options.stage.locale, options.input_owners, false,
+                options.stage.sample_text.value_or(""));
+            if (snapshot.accepted)
+                fence = capture_reproof_fence(root, snapshot.source_revisions);
+        }
+    }
+    if (!workspace_error) {
         if (!snapshot.accepted) {
             result["diagnostics"].push_back(diagnostic("render.admission", snapshot.error));
             for (const auto& item : snapshot.diagnostics)
@@ -340,8 +833,13 @@ int prepare_body(const Options& options, const fs::path& root, const fs::path& s
                     item.code, item.message,
                     item.severity == core::ErrorSeverity::Warning ? "warning" : "error"));
             if (prepared.prepared) {
+#if defined(__linux__) || defined(__APPLE__)
+                if (!cache_hit)
+                    save_focused_admission_cache(options, root, snapshot, fence);
+#endif
                 const auto& value = *prepared.prepared;
                 result["proof"] = source_proof(snapshot);
+                result["fence"] = std::move(fence);
                 result["request"] = {
                     {"schema", "noveltea.engine-render-request"},
                     {"version", 1},
@@ -448,8 +946,25 @@ Json prepare_request(const Options& options, const fs::path& root, const fs::pat
 }
 
 void reprove(const Options& options, const fs::path& root, const fs::path& staging,
-             const Json& proof, const Deadline& deadline)
+             const Json& proof, const Json& fence, const Deadline& deadline)
 {
+    deadline.check();
+    verify_composition_inputs(options);
+    std::map<std::string, std::string> source_revisions;
+    for (const auto& [path, revision] : proof.at("sourceRevisions").items())
+        source_revisions.emplace(path, revision.get<std::string>());
+    const auto cancelled = [&] { return deadline.cancelled(); };
+    // Every pinned closure source must still match byte-for-byte; any drift
+    // here is guaranteed to fail full reproof, so fail closed immediately.
+    if (!verify_focused_source_revision_map(source_revisions, root, cancelled)) {
+        deadline.check();
+        fail(5, "render.source_drift", "Focused Project source or dependency closure changed.");
+    }
+    // If all non-closure directories and ambient files are also unchanged,
+    // a fresh ProjectSession admission is mathematically guaranteed to yield
+    // the identical proof. Otherwise fall back to the full supervised reproof.
+    if (verify_fast_reproof_fence(root, fence, &deadline))
+        return;
     const auto process = run_preparation(options, root, staging, deadline, proof);
     if (process.status != 0 || read_json(staging / "fence.json") != Json{{"verified", true}})
         fail(5, "render.source_drift", "Focused Project source or dependency closure changed.");
@@ -558,7 +1073,7 @@ NativeRenderResult run_native_render(const std::vector<std::string>& command,
             fail(6, "render.worker_unavailable", "Private engine worker is unavailable.");
         PrivateRoot staging;
         options->stage.request_id = path_text(staging.path.filename());
-        Json request, proof;
+        Json request, proof, fence;
         std::optional<Destination> destination;
         fs::path root;
         if (options->status) {
@@ -586,6 +1101,7 @@ NativeRenderResult run_native_render(const std::vector<std::string>& command,
             }
             request = std::move(preparation.at("request"));
             proof = std::move(preparation.at("proof"));
+            fence = preparation.contains("fence") ? std::move(preparation.at("fence")) : Json();
             envelope["diagnostics"] = std::move(preparation.at("diagnostics"));
             reject_sources(*destination, root, proof.at("sourceRevisions"));
         }
@@ -609,8 +1125,9 @@ NativeRenderResult run_native_render(const std::vector<std::string>& command,
                 verify_png(png, width, height);
                 deadline.check();
                 destination->stage(png, deadline);
-                reprove(*options, root, staging.path, proof, deadline);
-                // The supervised reproof is the final content fence.
+                reprove(*options, root, staging.path, proof, fence, deadline);
+                // The post-render reproof (in-process fence or supervised fallback)
+                // is the final content fence.
                 reject_sources(*destination, root, proof.at("sourceRevisions"));
                 reject_inputs(*destination, *options);
                 Json published = renderer;

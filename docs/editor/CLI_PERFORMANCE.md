@@ -1,5 +1,26 @@
 # Native CLI validation performance investigation
 
+## #835: focused CLI render admission, contracts, and source reproof (December 15, 2026)
+
+Issue #835 established matched Debug and Release focused-render baselines on
+Feature Lab, added an authoritative in-process closure-boundary reproof fence
+(with full supervised fallback on ambient/directory changes), stripped the
+unused `"schemas"` payload from `embedded_contracts.hpp` with lazy per-node
+`jsoncons::jsonschema` compilation and index-based validation in
+`contracts.cpp`, enabled cold read-only clean-cache hydration and lazy
+serialization in `semantic_graph.cpp`, replaced hot `std::regex` checks in
+`yaml_codec.cpp` and `room_session.cpp`, avoided duplicate font/resource
+staging copies/hashes in `prepare_focused_stage()`, and added a disposable,
+exact-source-and-fence-verified focused-admission cache under
+`.noveltea/cache/focused-render/`. On Feature Lab `alpha-occupancy-loop`
+(`--backend software`), Release wall time dropped from `3,754 ms` to `2,241 ms`
+cold (`1,465 ms` warm repeat, with `llvmpipe` graphics worker at `~1,427 ms` /
+`~94%` of total), Debug wall time dropped from `25.5 s` to `9.0 s` cold
+(`2.66 s` warm repeat), and `native_cli_focused_feature_lab` dropped from
+`249.03 s` to `83.58 s` (`native_cli_focused_render`: `223.91 s` → `129.36 s`).
+See [FOCUSED_RENDER_OPTIMIZATION_835.md](performance/FOCUSED_RENDER_OPTIMIZATION_835.md)
+for full matched Release and Debug measurements and remaining bottlenecks.
+
 ## #834: compact dependency-keyed caches and cold admission (December 14, 2026)
 
 Issue #834 replaced serialized JSON font cache keys and persisted

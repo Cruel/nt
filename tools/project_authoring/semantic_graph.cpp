@@ -1825,6 +1825,7 @@ struct ProjectSession::ResidentSemanticGraph {
     std::uint64_t source_generation = 0;
     std::uint64_t watch_epoch = 0;
     Json body;
+    Json rebuilt_body;
     std::string encoded_body;
     std::string full_reply;
     std::optional<std::uint64_t> delta_base;
@@ -2880,6 +2881,12 @@ struct ProjectSession::ResidentSemanticGraph {
                    "," + encoded_delta.substr(1);
         if (full_reply.empty()) {
             materialize_body();
+            // Cold proofs defer full JSON serialization until reply() is asked;
+            // no client can request a delta from a generation it has not fetched.
+            if (encoded_body.empty()) {
+                encoded_body = body.to_string();
+                full_body_size = encoded_body.size();
+            }
             full_reply = envelope("full") + "," + encoded_body.substr(1);
         }
         return full_reply;
@@ -2974,7 +2981,9 @@ void ProjectSession::ensure_semantic_graph(std::uint64_t expected_revision)
     resident.valid = false;
     if (!resident.force_full_readmission)
         resident.materialize_body();
-    auto body = Json::parse(rebuild_semantic_graph(expected_revision));
+    rebuild_semantic_graph(expected_revision);
+    auto body = std::move(resident.rebuilt_body);
+    resident.rebuilt_body = Json::null();
     body.erase("workingRevision");
     const auto epoch = source_authority_->watch_epoch();
     const bool continuous = !resident.force_full_readmission && resident.generation != 0 &&
@@ -2982,8 +2991,9 @@ void ProjectSession::ensure_semantic_graph(std::uint64_t expected_revision)
     if (!continuous || resident.body != body) {
         resident.delta_base.reset();
         resident.encoded_delta.clear();
-        auto encoded = body.to_string();
+        std::string encoded;
         if (continuous) {
+            encoded = body.to_string();
             Json delta = Json::object();
             delta["complete"] = body.at("complete");
             delta["incompleteOwners"] = body.at("incompleteOwners");
@@ -4459,7 +4469,7 @@ void ProjectSession::advance_semantic_graph_after_text(const std::string& path)
     }
 }
 
-std::string ProjectSession::rebuild_semantic_graph(std::uint64_t expected_revision)
+void ProjectSession::rebuild_semantic_graph(std::uint64_t expected_revision)
 {
     count_validation_work<WorkCounter::GraphFullAssemblies>();
     if (expected_revision != working_revision_)
@@ -4470,7 +4480,13 @@ std::string ProjectSession::rebuild_semantic_graph(std::uint64_t expected_revisi
     if (first.full_rescan || (!first.authoritative && !first.scoped_authority) ||
         !first.delta_revisions.empty())
         throw std::runtime_error("Native semantic graph source generation changed.");
-    validate_project();
+    if (!validation_snapshot_ && !validation_pending_uncertain_ &&
+        validation_pending_source_revisions_.empty() && try_hydrate_working_from_clean_cache()) {
+        // Cold read-only hydration from the clean-validation ledger avoids
+        // re-validating every record in the Project without taking a writer lock.
+    } else {
+        validate_project();
+    }
     if (expected_revision != working_revision_)
         throw std::runtime_error("Native semantic graph working revision advanced.");
     auto verified = source_authority_->scoped_revisions();
@@ -4938,6 +4954,6 @@ std::string ProjectSession::rebuild_semantic_graph(std::uint64_t expected_revisi
     response["diagnostics"] = std::move(graph.diagnostics);
     response["occurrences"] = std::move(occurrences);
     canonicalize_source_maps(response);
-    return response.to_string();
+    resident.rebuilt_body = std::move(response);
 }
 } // namespace noveltea::authoring

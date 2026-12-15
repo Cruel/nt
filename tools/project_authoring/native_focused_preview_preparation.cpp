@@ -317,51 +317,98 @@ struct Staging {
     fs::path resources;
     Json revisions = Json::object();
     Json source_digests = Json::object();
+    std::map<std::string, std::size_t> source_sizes;
     Json manifest = Json::array();
     std::size_t source_bytes = 0;
     std::size_t resource_bytes = 0;
     std::map<std::string, std::string> resource_paths;
 
-    void stage_source(const std::string& path, std::string_view bytes)
+    void stage_source(const std::string& path, std::string_view bytes,
+                      std::string_view verified_revision = {})
     {
         if (bytes.size() > Limits{}.max_resource_bytes ||
             bytes.size() > Limits{}.max_total_resource_bytes - source_bytes)
             throw Failure(4, "Focused source snapshot exceeds byte limit.");
         write_bytes(sources, path, bytes);
         source_bytes += bytes.size();
-        revisions[path] = authoring::exact_source_revision(bytes);
+        source_sizes[path] = bytes.size();
+        revisions[path] = verified_revision.empty() ? authoring::exact_source_revision(bytes)
+                                                    : std::string(verified_revision);
         source_digests[path] = digest(bytes);
+    }
+
+    void record_resource_manifest(const std::string& path, std::size_t size, std::string hash,
+                                  Json entry)
+    {
+        resource_bytes += size;
+        entry["logicalPath"] = "project:/" + path;
+        entry["contentHash"] = std::move(hash);
+        entry["byteSize"] = size;
+        manifest.push_back(std::move(entry));
+    }
+
+    void reserve_resource_slot(const std::string& path, std::size_t size, const Json& entry,
+                               std::size_t max_bytes = Limits{}.max_resource_bytes)
+    {
+        if (size > max_bytes || size > Limits{}.max_resource_bytes ||
+            size > Limits{}.max_total_resource_bytes - resource_bytes ||
+            manifest.size() >= Limits{}.max_resources)
+            throw Failure(4, "Focused resource manifest exceeds size limit.");
+        const auto identity = entry.at("resourceId").get<std::string>();
+        if (!resource_paths.emplace(path, identity).second)
+            throw Failure(4, "Conflicting focused logical resource path: " + path);
     }
 
     void stage_resource(const std::string& path, std::string_view bytes, Json entry)
     {
-        if (bytes.size() > Limits{}.max_resource_bytes ||
-            bytes.size() > Limits{}.max_total_resource_bytes - resource_bytes ||
-            manifest.size() >= Limits{}.max_resources)
-            throw Failure(4, "Focused resource manifest exceeds size limit.");
-        const auto hash = digest(bytes);
-        const auto identity = entry.at("resourceId").get<std::string>();
-        if (!resource_paths.emplace(path, identity).second)
-            throw Failure(4, "Conflicting focused logical resource path: " + path);
+        reserve_resource_slot(path, bytes.size(), entry);
+        auto hash = digest(bytes);
         write_bytes(resources, path, bytes);
-        resource_bytes += bytes.size();
-        entry["logicalPath"] = "project:/" + path;
-        entry["contentHash"] = hash;
-        entry["byteSize"] = bytes.size();
-        manifest.push_back(std::move(entry));
+        record_resource_manifest(path, bytes.size(), std::move(hash), std::move(entry));
+    }
+
+    // Reuse already-staged private source bytes and SHA-256 without re-reading
+    // or re-hashing large assets such as fonts or textures.
+    void stage_resource_from_staged_source(const std::string& path, const std::string& source_path,
+                                           Json entry,
+                                           std::size_t max_bytes = Limits{}.max_resource_bytes)
+    {
+        const auto size_it = source_sizes.find(source_path);
+        const auto digest_it = source_digests.find(source_path);
+        if (size_it == source_sizes.end() || digest_it == source_digests.end() ||
+            !digest_it->is_string() || digest_it->get_ref<const std::string&>() == "absent") {
+            const auto bytes = read_bounded(checked_path(sources, source_path), max_bytes, 4);
+            stage_resource(path, bytes, std::move(entry));
+            return;
+        }
+        const auto size = size_it->second;
+        reserve_resource_slot(path, size, entry, max_bytes);
+        const auto src = checked_path(sources, source_path);
+        const auto dst = checked_path(resources, path);
+        if (fs::exists(dst))
+            throw Failure(4, "Conflicting focused resource path: " + path);
+        fs::create_directories(dst.parent_path());
+        std::error_code ec;
+        fs::create_hard_link(src, dst, ec);
+        if (ec) {
+            ec.clear();
+            fs::copy_file(src, dst, ec);
+            if (ec)
+                throw Failure(6, "Cannot stage private focused resource: " + path);
+        }
+        record_resource_manifest(path, size, digest_it->get_ref<const std::string&>(),
+                                 std::move(entry));
     }
 };
 } // namespace
 
-bool verify_focused_source_revisions(
-    const authoring::ProjectSession::FocusedWorkingPreparation& snapshot,
-    const fs::path& project_root, const std::function<bool()>& cancelled)
+bool verify_focused_source_revision_map(const std::map<std::string, std::string>& source_revisions,
+                                        const fs::path& project_root,
+                                        const std::function<bool()>& cancelled)
 {
     try {
-        if (!snapshot.accepted || !snapshot.graph_generation)
-            return false;
         const auto root = fs::canonical(project_root);
-        for (const auto& [path, revision] : snapshot.source_revisions) {
+        for (const auto& [path, revision] : source_revisions) {
             check_cancelled(cancelled);
             (void)read_pinned(root, path, revision);
         }
@@ -369,6 +416,29 @@ bool verify_focused_source_revisions(
     } catch (const std::exception&) {
         return false;
     }
+}
+
+std::optional<std::string> read_pinned_source_revision_if_present(const fs::path& canonical_root,
+                                                                  std::string_view relative_path)
+{
+    try {
+        const auto file = checked_path(canonical_root, relative_path);
+        if (!fs::exists(file))
+            return std::string("absent");
+        const auto bytes = read_bounded(file, Limits{}.max_resource_bytes, 5);
+        return authoring::exact_source_revision(bytes);
+    } catch (const std::exception&) {
+        return std::nullopt;
+    }
+}
+
+bool verify_focused_source_revisions(
+    const authoring::ProjectSession::FocusedWorkingPreparation& snapshot,
+    const fs::path& project_root, const std::function<bool()>& cancelled)
+{
+    if (!snapshot.accepted || !snapshot.graph_generation)
+        return false;
+    return verify_focused_source_revision_map(snapshot.source_revisions, project_root, cancelled);
 }
 
 FocusedPreparationResult
@@ -535,7 +605,7 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
                      shader != snapshot.shader_overlays.end())
                 staging.stage_source(path, shader->second);
             else if (revision != "absent")
-                staging.stage_source(path, bytes);
+                staging.stage_source(path, bytes, revision);
             else
                 staging.source_digests[path] = "absent";
         }
@@ -1310,12 +1380,12 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
             const auto companion_rcss = companion_base + "rcss";
             if (!interactive && staging.revisions.contains(companion_rcss) &&
                 !staging.resource_paths.contains(companion_rcss)) {
-                const auto bytes = read_bounded(checked_path(staging.sources, companion_rcss),
-                                                Limits{}.max_source_bytes, 4);
-                staging.stage_resource(companion_rcss, bytes,
-                                       {{"resourceId", "source:" + companion_rcss},
-                                        {"sourceKind", "project-source"},
-                                        {"kind", "rcss"}});
+                staging.stage_resource_from_staged_source(
+                    companion_rcss, companion_rcss,
+                    {{"resourceId", "source:" + companion_rcss},
+                     {"sourceKind", "project-source"},
+                     {"kind", "rcss"}},
+                    Limits{}.max_source_bytes);
             }
             auto layout_environment = environment;
             layout_environment["profile"]["scalePolicy"] = layout.at("scalePolicy");
@@ -1363,12 +1433,11 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
         for (const auto& path : script_paths) {
             if (!staging.revisions.contains(path))
                 throw Failure(4, "Unpinned focused Layout script: " + path);
-            const auto bytes =
-                read_bounded(checked_path(staging.sources, path), Limits{}.max_source_bytes, 4);
-            staging.stage_resource(path, bytes,
-                                   {{"resourceId", "source:" + path},
-                                    {"sourceKind", "project-source"},
-                                    {"kind", "lua"}});
+            staging.stage_resource_from_staged_source(path, path,
+                                                      {{"resourceId", "source:" + path},
+                                                       {"sourceKind", "project-source"},
+                                                       {"kind", "lua"}},
+                                                      Limits{}.max_source_bytes);
         }
         if (spatial.contains("stages")) {
             auto& stages = spatial.at("stages");
@@ -1670,9 +1739,7 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
                 if (explicit_region_masks.contains(id))
                     entry["retainRegionMaskCoverage"] = true;
             }
-            const auto bytes = read_bounded(checked_path(staging.sources, physical_path),
-                                            Limits{}.max_resource_bytes, 4);
-            staging.stage_resource(path, bytes, std::move(entry));
+            staging.stage_resource_from_staged_source(path, physical_path, std::move(entry));
         }
         for (const auto& [id, material] : materials.at("materials").items()) {
             auto& dependencies = catalog[checked_id<core::MaterialId>(id)];

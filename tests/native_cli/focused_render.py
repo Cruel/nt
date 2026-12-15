@@ -1302,6 +1302,11 @@ while True:
         require(localized_pixels[0] == localized_pixels[1] and
                 localized_pixels[2] == localized_pixels[3] == pixels["layered"],
                 "Locale parent fallback or explicit source override changed pixels")
+        # Repeating a localized render must preserve localized_assets across
+        # warm focused-admission cache hits.
+        warm_fr = call(frame_args("layered", output, "a", "--locale", "fr"))["render"]
+        require(warm_fr["locale"] == "fr" and decode_png(output)[2] == localized_pixels[0],
+                "Warm repeat of localized Stage lost its physical asset override")
         policy.write_text(original_policy)
         variant.unlink()
         variant_bytes.unlink()
@@ -1658,6 +1663,9 @@ elif mode == "png-structure":
 elif mode in ("source-drift", "destination-drift"):
     path = pathlib.Path(os.environ["NT_RENDER_WITNESS_DRIFT"])
     path.write_bytes(path.read_bytes() + b"\n")
+elif mode == "corrupt-drift":
+    path = pathlib.Path(os.environ["NT_RENDER_WITNESS_DRIFT"])
+    path.write_bytes(b"corrupt: [\n")
 elif mode == "destination-symlink":
     path = pathlib.Path(os.environ["NT_RENDER_WITNESS_DRIFT"])
     path.rename(path.with_suffix(".incumbent"))
@@ -1694,9 +1702,72 @@ sys.exit(0)
         # A transient change is not a mixed-revision render: the real worker
         # reads the private pinned bytes, and the final proof sees the restored
         # exact source. Its decoded pixels must still match the original.
-        call(baseline, overrides=proxy("source-restore", NT_RENDER_WITNESS_DRIFT=str(asset)))
+        warm_response = call(baseline, overrides=proxy("source-restore",
+                                                       NT_RENDER_WITNESS_DRIFT=str(asset)))["render"]
         require(verify_pixels(output, "layered") == pixels["layered"],
                 "Worker used live source rather than pinned bytes")
+        # Corrupting or symlinking the disposable focused-admission cache must
+        # fall back cleanly without reading or overwriting the link target.
+        focused_cache_dir = projects["a"] / ".noveltea/cache/focused-render"
+        if focused_cache_dir.is_dir():
+            for existing in focused_cache_dir.glob("*.json"):
+                existing.unlink()
+            call(baseline)
+            cache_entries = list(focused_cache_dir.glob("*.json"))
+            require(len(cache_entries) == 1, "Expected one focused-admission cache entry for Stage")
+            cache_entry = cache_entries[0]
+            cache_entry.write_bytes(b"{corrupt")
+            call(baseline)
+            require(verify_pixels(output, "layered") == pixels["layered"],
+                    "Corrupt focused-admission cache altered rendered pixels")
+            require(json.loads(cache_entry.read_text())["schema"] ==
+                    "noveltea.focused-render-admission-cache",
+                    "Corrupt focused-admission cache was not regenerated")
+            cache_victim = base / "cache-victim.json"
+            cache_victim.write_bytes(b"must not be followed")
+            cache_entry.unlink()
+            cache_entry.symlink_to(cache_victim)
+            # Escaping cache symlinks must never be followed by the cache loader
+            # and must fall back to Project admission's root-escape rejection.
+            call(baseline, 3)
+            require(cache_entry.is_symlink() and
+                    cache_victim.read_bytes() == b"must not be followed",
+                    "Escaping symlinked focused-admission cache was followed or overwritten")
+            cache_entry.unlink()
+            in_root_victim = focused_cache_dir / "cache-victim.txt"
+            in_root_victim.write_bytes(b"in-root victim must survive")
+            cache_entry.symlink_to(in_root_victim)
+            call(baseline)
+            require(verify_pixels(output, "layered") == pixels["layered"] and
+                    in_root_victim.read_bytes() == b"in-root victim must survive" and
+                    cache_entry.is_symlink(),
+                    "In-root symlinked focused-admission cache modified target or skipped symlink guard")
+            cache_entry.unlink()
+            in_root_victim.unlink()
+        # Same-size, restored-mtime edits to a closure source must invalidate
+        # the focused-admission cache via exact XXH3-128 verification.
+        original_stat = stage_source.stat()
+        original_text = original_source.decode()
+        require("label: Layered" in original_text, "Unexpected Stage fixture label")
+        stage_source.write_bytes(original_text.replace("label: Layered", "label: Altered", 1).encode())
+        os.utime(stage_source, ns=(original_stat.st_atime_ns, original_stat.st_mtime_ns))
+        try:
+            mutated_response = call(baseline)["render"]
+            require(mutated_response["sourceRevision"] != warm_response["sourceRevision"],
+                    "Same-size restored-mtime closure edit hit stale focused-admission cache")
+        finally:
+            stage_source.write_bytes(original_source)
+            os.utime(stage_source, ns=(original_stat.st_atime_ns, original_stat.st_mtime_ns))
+        # Corrupting a non-closure required Project file during worker execution
+        # must still fail closed at the post-render reproof fence.
+        traits_source = projects["a"] / "traits.yaml"
+        original_traits = traits_source.read_bytes()
+        output.write_bytes(sentinel)
+        try:
+            call(baseline, 5, proxy("corrupt-drift", NT_RENDER_WITNESS_DRIFT=str(traits_source)))
+            require(output.read_bytes() == sentinel, "Non-closure required-file drift published PNG")
+        finally:
+            traits_source.write_bytes(original_traits)
         output.write_bytes(sentinel)
         call(baseline, 5, proxy("destination-drift", NT_RENDER_WITNESS_DRIFT=str(output)))
         require(output.read_bytes() == sentinel + b"\n", "Destination drift was overwritten")

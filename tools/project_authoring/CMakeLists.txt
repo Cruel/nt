@@ -87,6 +87,8 @@ foreach(artifact IN ITEMS contracts.json operations.hpp project_types.hpp runtim
     endif()
 endforeach()
 file(READ "${NOVELTEA_NATIVE_SCHEMA_DIRECTORY}/contracts.json" contract_json)
+# Native C++ contracts never read the top-level schemas table; drop it to shrink embedded data and cold parse cost.
+string(JSON contract_json REMOVE "${contract_json}" schemas)
 string(LENGTH "${contract_json}" contract_length)
 set(NOVELTEA_NATIVE_CONTRACT_CHUNKS "")
 set(offset 0)
