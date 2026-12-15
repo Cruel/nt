@@ -28,7 +28,9 @@
 #include <algorithm>
 #include <array>
 #include <bit>
+#include <cmath>
 #include <fstream>
+#include <ranges>
 #include <string>
 #include <vector>
 
@@ -1744,6 +1746,7 @@ TEST_CASE("World Stage surfaces depth test indexed primitives and composite with
     bool pbr_back_face = false, pbr_front_face = false;
     bool spot_hard_edge = false, spot_penumbra = false, short_range = false;
     bool shadow = false, shadow_spot = false, shadow_model = false, shadow_masked_out = false;
+    bool mtoon_shadow = false;
     bool shadow_blend = false, shadow_no_receive = false;
     bool shadow_rollback = false;
     bool skin_caster = false, morph_caster = false, opaque_caster = false, skin_rollback = false;
@@ -1799,6 +1802,12 @@ TEST_CASE("World Stage surfaces depth test indexed primitives and composite with
     {
         authored_material = directional = shadow = true;
     }
+#if NOVELTEA_ENABLE_MODEL_VRM
+    SECTION("Directional PCF shadow shifts MToon to its shade color")
+    {
+        authored_material = directional = shadow = mtoon_shadow = true;
+    }
+#endif
     SECTION("Spot depth map darkens an otherwise lit receiver")
     {
         authored_material = directional = shadow = shadow_spot = true;
@@ -1866,7 +1875,8 @@ TEST_CASE("World Stage surfaces depth test indexed primitives and composite with
     ShaderMaterialProject materials;
     if (authored_material) {
         const std::string variant = fixture.renderer.active_shader_variant();
-        const auto base = "system:/shaders/bgfx/" + variant + "/engine_3d_pbr";
+        const auto base = "system:/shaders/bgfx/" + variant +
+                          (mtoon_shadow ? "/engine_3d_mtoon" : "/engine_3d_pbr");
         fixture.replay_program = BgfxShaderLoader(fixture.assets).load_resolved_program(base);
         REQUIRE(bgfx::isValid(fixture.replay_program));
         ShaderDefinition shader;
@@ -1895,6 +1905,32 @@ TEST_CASE("World Stage surfaces depth test indexed primitives and composite with
             {.name = "s_emissive", .stage = 4},     {.name = "s_shadowMap0", .stage = 12},
             {.name = "s_shadowMap1", .stage = 13},  {.name = "s_shadowMap2", .stage = 14},
             {.name = "s_skinMatrices", .stage = 15}};
+        if (mtoon_shadow) {
+            shader.interface_contract = "noveltea.material-preset:engine-3d-mtoon:1";
+            std::erase_if(shader.uniforms,
+                          [](const auto& uniform) { return uniform.name == "u_pbrParams"; });
+            const std::array<std::pair<std::string_view, std::array<float, 4>>, 8> defaults{
+                {{"u_mtoonShadeColor", {0, 0, 0, 1}},
+                 {"u_mtoonShading", {0, 1, .9f, .9f}},
+                 {"u_mtoonMatcapColor", {1, 1, 1, 1}},
+                 {"u_mtoonRimColor", {0, 0, 0, 1}},
+                 {"u_mtoonRimParams", {5, 0, 1, 0}},
+                 {"u_mtoonUvAnimation", {0, 0, 0, 0}},
+                 {"u_mtoonOutlineColor", {0, 0, 0, 1}},
+                 {"u_mtoonPipeline", {0, 0, 0, 0}}}};
+            for (const auto& [name, value] : defaults)
+                shader.uniforms.push_back({.name = std::string(name),
+                                           .type = ShaderUniformType::Vec4,
+                                           .default_value = value});
+            std::erase_if(shader.samplers, [](const auto& sampler) {
+                return sampler.stage == 1 || sampler.stage == 3;
+            });
+            constexpr std::array names{"s_mtoonShade", "s_mtoonShadingShift", "s_mtoonMatcap",
+                                       "s_mtoonRim",   "s_mtoonOutlineWidth", "s_mtoonUvMask"};
+            for (std::uint8_t i = 0; i < names.size(); ++i)
+                shader.samplers.push_back(
+                    {.name = names[i], .stage = static_cast<std::uint8_t>(5 + i)});
+        }
         MaterialDefinition material;
         material.id = noveltea::MaterialId("test-world-pbr");
         material.role = ShaderRole::Engine3D;
@@ -2258,6 +2294,346 @@ TEST_CASE("World Stage surfaces depth test indexed primitives and composite with
     CHECK(center[3] == 255);
     CHECK(pixel(4, size / 2) == std::array<std::uint8_t, 4>{255, 255, 255, 255});
 }
+
+#if NOVELTEA_ENABLE_MODEL_VRM
+TEST_CASE("MToon hull uses the surface deformation and submits only when enabled",
+          "[gpu][spatial][model-render][mtoon]")
+{
+    using namespace noveltea;
+    using namespace noveltea::core;
+    using namespace noveltea::bgfx_backend;
+    constexpr std::uint16_t size = 128;
+    const Rect viewport{0, 0, size, size};
+    DebugCompositionFixture fixture;
+    REQUIRE(fixture.platform.initialize(
+        {.title = "MToon hull", .width = size, .height = size, .vsync = false}));
+    fixture.assets.mount_directory("system",
+                                   std::string(NOVELTEA_TEST_RUNTIME_ASSET_ROOT) + "/system");
+    const auto handles = fixture.platform.native_window_handles();
+    const auto presentation = make_presentation_metrics(fixture.platform.surface(),
+                                                        {.reference = {.size = {size, size}}});
+    REQUIRE(presentation);
+    REQUIRE(fixture.renderer.initialize({.native_display = handles.display,
+                                         .native_window = handles.window,
+                                         .native_window_type = handles.type,
+                                         .presentation = presentation.value(),
+                                         .vsync = false,
+                                         .assets = &fixture.assets}));
+    fixture.color =
+        bgfx::createTexture2D(size, size, false, 1, bgfx::TextureFormat::RGBA8, BGFX_TEXTURE_RT);
+    fixture.readback = bgfx::createTexture2D(size, size, false, 1, bgfx::TextureFormat::RGBA8,
+                                             BGFX_TEXTURE_BLIT_DST | BGFX_TEXTURE_READ_BACK);
+    REQUIRE(bgfx::isValid(fixture.color));
+    REQUIRE(bgfx::isValid(fixture.readback));
+    fixture.framebuffer = bgfx::createFrameBuffer(1, &fixture.color, false);
+    REQUIRE(bgfx::isValid(fixture.framebuffer));
+
+    auto projection = CameraProjection{Orthographic3D{4, .1f, 100}};
+    auto mode = ModelMToonOutlineMode::WorldCoordinates;
+    bool mirrored = false, deformed = false;
+    SECTION("world coordinates") {}
+    SECTION("screen coordinates orthographic") { mode = ModelMToonOutlineMode::ScreenCoordinates; }
+    SECTION("screen coordinates perspective")
+    {
+        projection = Perspective3D{60, .1f, 100};
+        mode = ModelMToonOutlineMode::ScreenCoordinates;
+    }
+    SECTION("mirrored skin and morph") { mirrored = deformed = true; }
+    const auto camera = camera_matrices(projection, identity_matrix, viewport);
+    REQUIRE(camera);
+    const std::array<std::array<float, 3>, 8> positions{{{-1, -1, -1},
+                                                         {1, -1, -1},
+                                                         {1, 1, -1},
+                                                         {-1, 1, -1},
+                                                         {-1, -1, 1},
+                                                         {1, -1, 1},
+                                                         {1, 1, 1},
+                                                         {-1, 1, 1}}};
+    auto source = std::make_shared<PreparedModelPrimitive>();
+    for (const auto& position : positions) {
+        PreparedModelVertex vertex;
+        for (std::size_t axis = 0; axis < 3; ++axis) {
+            vertex.position[axis] = position[axis] * .6f;
+            vertex.normal[axis] = position[axis] / std::sqrt(3.f);
+        }
+        source->vertices.push_back(vertex);
+    }
+    const std::uint16_t indices[]{4, 5, 6, 4, 6, 7, 0, 3, 2, 0, 2, 1, 1, 2, 6, 1, 6, 5,
+                                  0, 4, 7, 0, 7, 3, 3, 7, 6, 3, 6, 2, 0, 1, 5, 0, 5, 4};
+    struct Geometry {
+        bgfx::VertexBufferHandle vertices;
+        bgfx::IndexBufferHandle indices;
+        ~Geometry()
+        {
+            if (bgfx::isValid(vertices))
+                bgfx::destroy(vertices);
+            if (bgfx::isValid(indices))
+                bgfx::destroy(indices);
+        }
+    } geometry{bgfx::createVertexBuffer(
+                   bgfx::copy(source->vertices.data(),
+                              static_cast<std::uint32_t>(source->vertices.size() *
+                                                         sizeof(PreparedModelVertex))),
+                   engine_3d_vertex_layout()),
+               bgfx::createIndexBuffer(bgfx::copy(indices, sizeof(indices)))};
+    REQUIRE(bgfx::isValid(geometry.vertices));
+    REQUIRE(bgfx::isValid(geometry.indices));
+
+    WorldMeshCommand command{.shape = InputBox{{-.6f, -.6f, -.6f}, {.6f, .6f, .6f}},
+                             .color = {1, 1, 1, 1}};
+    command.world[14] = -3;
+    if (mirrored)
+        command.world[0] = -1;
+    command.model = ModelDrawBuffers{geometry.vertices.idx,
+                                     geometry.indices.idx,
+                                     ModelAlphaMode::Opaque,
+                                     .5f,
+                                     false,
+                                     {0, 0, 1, 1},
+                                     0};
+    command.model->pbr.emplace();
+    command.model->mtoon.emplace();
+    auto& toon = command.model->mtoon->parameters;
+    toon.outline_width = mode == ModelMToonOutlineMode::WorldCoordinates ? .25f : .08f;
+    toon.outline_color = {0, 0, 1};
+    toon.outline_lighting_mix = 0;
+    if (deformed) {
+        source->morph_deltas.emplace_back();
+        for (std::uint32_t vertex = 0; vertex < source->vertices.size(); ++vertex)
+            source->morph_deltas.back().push_back({vertex, {.15f, 0, 0}});
+        command.model->morph_source = source;
+        command.model->morph_weights = {{0, 1}};
+        command.model->skin = 0;
+        auto joint = identity_matrix;
+        joint[12] = .1f;
+        command.model->skin_matrices =
+            std::make_shared<const std::vector<Mat4>>(std::vector<Mat4>{joint});
+    }
+    WorldMeshBatch mesh{*camera, {command}};
+    mesh.tone_mapping = ToneMapping::None;
+    mesh.lighting.sky = mesh.lighting.ground = {.25f, .25f, .25f};
+    auto depth = fixture.renderer.allocate_stage_surface(viewport, true);
+    REQUIRE(depth);
+    StageSurfacePass pass{depth.value(), viewport, mesh};
+    QuadBatch composite;
+    composite.draw({.rect = viewport, .surface_source = pass.target->surface});
+    auto& part = *std::get<WorldMeshBatch>(pass.content).commands.front().model;
+    const auto render = [&](std::uint32_t expected_outlines) {
+        fixture.renderer.begin_frame();
+        const auto outlines_before =
+            fixture.renderer.spatial_render_counters().mtoon_outline_submissions;
+        bgfx::setViewFrameBuffer(ViewWorldTargetContent, fixture.framebuffer);
+        bgfx::setViewClear(ViewWorldTargetContent, BGFX_CLEAR_COLOR, 0x000000ff);
+        REQUIRE(fixture.renderer.draw_stage_surface_passes(std::span(&pass, 1)));
+        CHECK(fixture.renderer.spatial_render_counters().mtoon_outline_submissions -
+                  outlines_before ==
+              expected_outlines);
+        fixture.renderer.draw_stage_canvas(composite, viewport, WorldCompositionPass::Ordinary);
+        fixture.renderer.end_frame();
+        bgfx::TextureRegion dst, src;
+        dst.init(fixture.readback, 0, 0, size, size);
+        src.init(fixture.color, 0, 0, size, size);
+        bgfx::blit(0, dst, src);
+        std::vector<std::array<std::uint8_t, 4>> pixels(size * size);
+        const auto ready_frame = bgfx::read(dst, pixels.data());
+        bool ready = false;
+        for (unsigned frame = 0; frame < 16; ++frame)
+            if (bgfx::frame() >= ready_frame) {
+                ready = true;
+                break;
+            }
+        REQUIRE(ready);
+        return pixels;
+    };
+    const auto no_outline = render(0);
+    const auto center = no_outline[size * (size / 2) + size / 2];
+    for (unsigned channel = 0; channel < 3; ++channel)
+        CHECK(std::abs(int(center[channel]) - 137) <= 4);
+    part.mtoon->parameters.outline_mode = mode;
+    const auto outlined = render(1);
+    CHECK(outlined[size * (size / 2) + size / 2] == center);
+    CHECK(std::ranges::any_of(outlined, [](const auto& pixel) {
+        return pixel[0] <= 2 && pixel[1] <= 2 && pixel[2] >= 253;
+    }));
+    const std::array<std::uint8_t, 4> black{0, 0, 0, 255};
+    fixture.sprite_texture =
+        bgfx::createTexture2D(1, 1, false, 1, bgfx::TextureFormat::RGBA8, BGFX_SAMPLER_POINT,
+                              bgfx::copy(black.data(), black.size()));
+    REQUIRE(bgfx::isValid(fixture.sprite_texture));
+    part.mtoon->textures[4] = {fixture.sprite_texture.idx};
+    CHECK(render(1) == no_outline);
+    part.mtoon->parameters.outline_width = 0;
+    CHECK(render(0) == no_outline);
+
+    // With a single light behind the surface, the shade term rather than
+    // the base color must receive the radiance.
+    auto& draw_batch = std::get<WorldMeshBatch>(pass.content);
+    auto& parameters = part.mtoon->parameters;
+    draw_batch.lighting = {};
+    draw_batch.lighting.direct.push_back({StageOccurrenceId::from_number(1),
+                                          Light{.kind = LightKind::Directional},
+                                          {.25f, .25f, .25f},
+                                          {},
+                                          {0, 0, 1}});
+    parameters.shade_color = {1, 0, 0};
+    parameters.shading_shift = 0;
+    parameters.shading_toony = .9f;
+    const auto center_pixel = [&](const auto& pixels) {
+        return pixels[size * (size / 2) + size / 2];
+    };
+    const auto expect_pixel = [&](const auto& pixels, std::array<int, 3> expected) {
+        int total_delta = 0, max_delta = 0;
+        for (unsigned y = size / 2 - 2; y <= size / 2 + 2; ++y)
+            for (unsigned x = size / 2 - 2; x <= size / 2 + 2; ++x)
+                for (unsigned channel = 0; channel < 3; ++channel) {
+                    const int delta =
+                        std::abs(int(pixels[y * size + x][channel]) - expected[channel]);
+                    total_delta += delta;
+                    max_delta = std::max(max_delta, delta);
+                }
+        CHECK(total_delta <= 5 * 5 * 3 * 4);
+        CHECK(max_delta <= 12);
+    };
+    expect_pixel(render(0), {137, 0, 0});
+    draw_batch.lighting.direct.front().direction = {0, 0, -1};
+    expect_pixel(render(0), {137, 137, 137});
+    parameters.shading_shift = -1;
+    // The cube's interpolated front normal is nearly +Z at its center,
+    // so a shift of -1 cannot retain the fully lit base color.
+    const auto shifted = center_pixel(render(0));
+    CHECK(shifted[0] >= 133);
+    CHECK(shifted[1] < 125);
+    CHECK(shifted[2] < 125);
+
+    struct TestTextures {
+        std::vector<bgfx::TextureHandle> handles;
+        ~TestTextures()
+        {
+            for (const auto handle : handles)
+                bgfx::destroy(handle);
+        }
+        Texture make(std::uint16_t width, std::span<const std::uint8_t> bytes)
+        {
+            const auto handle = bgfx::createTexture2D(
+                width, 1, false, 1, bgfx::TextureFormat::RGBA8,
+                BGFX_SAMPLER_POINT | BGFX_SAMPLER_U_CLAMP | BGFX_SAMPLER_V_CLAMP,
+                bgfx::copy(bytes.data(), static_cast<std::uint32_t>(bytes.size())));
+            REQUIRE(bgfx::isValid(handle));
+            handles.push_back(handle);
+            return {handle.idx};
+        }
+    };
+    TestTextures textures;
+    const std::array<std::uint8_t, 4> white_pixel{255, 255, 255, 255};
+    const auto white = textures.make(1, white_pixel);
+    part.mtoon->textures[1] = white;
+    parameters.shading_shift_texture_scale = 1;
+    expect_pixel(render(0), {137, 137, 137});
+    part.mtoon->textures[1] = {};
+    // Shade texture and factor multiply in linear RGB.
+    const std::array<std::uint8_t, 4> green_pixel{0, 255, 0, 255};
+    part.mtoon->textures[0] = textures.make(1, green_pixel);
+    parameters.shade_color = {1, 1, 1};
+    parameters.shading_shift = 0;
+    draw_batch.lighting.direct.front().direction = {0, 0, 1};
+    expect_pixel(render(0), {0, 137, 0});
+    part.mtoon->textures[0] = {};
+    draw_batch.lighting = {};
+    parameters.shading_shift = 0;
+    parameters.matcap_factor = {0, .25f, 0};
+    parameters.rim_lighting_mix = 0;
+    part.mtoon->textures[2] = white;
+    expect_pixel(render(0), {0, 137, 0});
+    part.mtoon->textures[2] = {};
+    parameters.parametric_rim_color = {0, 0, .25f};
+    parameters.parametric_rim_fresnel_power = 0;
+    expect_pixel(render(0), {0, 0, 137});
+    parameters.parametric_rim_color = {};
+
+    // Equalization must remove normal-dependent variation from the Stage's
+    // hemisphere fill, including on a skinned or morphed silhouette.
+    draw_batch.lighting.sky = {1, 0, 0};
+    draw_batch.lighting.ground = {0, 0, 1};
+    parameters.gi_equalization = 1;
+    const auto equalized = render(0);
+    expect_pixel(equalized, {188, 0, 188});
+    parameters.gi_equalization = 0;
+    const auto unequalized = render(0);
+    CHECK(
+        std::ranges::any_of(std::views::iota(std::size_t{0}, equalized.size()), [&](std::size_t i) {
+            return equalized[i][0] >= 184 && equalized[i][0] <= 192 && equalized[i][2] >= 184 &&
+                   equalized[i][2] <= 192 &&
+                   std::abs(int(equalized[i][0]) - int(unequalized[i][0])) > 20;
+        }));
+
+    // Static sampling is neutral even when an authored scroll is nonzero.
+    draw_batch.lighting.sky = draw_batch.lighting.ground = {.25f, .25f, .25f};
+    const std::array<std::uint8_t, 8> scroll_pixels{255, 0, 0, 255, 0, 255, 0, 255};
+    part.pbr->textures[0] = textures.make(2, scroll_pixels);
+    part.uv_transform = {.25f, .5f, .5f, 1};
+    parameters.uv_animation_scroll_x = 1.f;
+    draw_batch.mtoon_elapsed_seconds = 0;
+    expect_pixel(render(0), {137, 0, 0});
+    draw_batch.mtoon_elapsed_seconds = 1;
+    expect_pixel(render(0), {0, 137, 0});
+    part.mtoon->textures[5] = {fixture.sprite_texture.idx};
+    expect_pixel(render(0), {137, 0, 0});
+    draw_batch.tone_mapping = ToneMapping::Reinhard;
+    expect_pixel(render(0), {124, 0, 0});
+
+    // Final per-slot expression values must reach the same shader bindings
+    // as the imported material factors, without modifying the source slot.
+    draw_batch.tone_mapping = ToneMapping::None;
+    part.pbr->textures[0] = {};
+    part.material_expression.emplace();
+    part.material_expression->colors[static_cast<std::size_t>(ModelExpressionColor::Color)] =
+        std::array<float, 4>{0, 1, 0, 1};
+    part.material_expression
+        ->colors[static_cast<std::size_t>(ModelExpressionColor::EmissionColor)] =
+        std::array<float, 4>{.25f, 0, 0, 1};
+    expect_pixel(render(0), {137, 137, 0});
+    part.material_expression.reset();
+    expect_pixel(render(0), {137, 137, 137});
+
+    // Draw the translucent layers deliberately out of order. The green
+    // Z-writing layer must occlude the farther ordinary red blend even though
+    // the latter is in an earlier ordinary-blend queue. The two nearer
+    // ordinary blends then compose in ascending queue order.
+    const auto prototype = draw_batch.commands.front();
+    const auto layer = [&](float depth, std::array<float, 3> emission, float alpha,
+                           ModelAlphaMode alpha_mode, bool mtoon, bool z_write, int queue) {
+        auto result = prototype;
+        result.world = identity_matrix;
+        result.world[14] = -depth;
+        result.color = {1, 1, 1, alpha};
+        result.transparent = alpha_mode == ModelAlphaMode::Blend;
+        auto& buffers = *result.model;
+        buffers.alpha_mode = alpha_mode;
+        buffers.alpha_cutoff = .5f;
+        buffers.skin.reset();
+        buffers.skin_matrices.reset();
+        buffers.morph_source.reset();
+        buffers.morph_weights.clear();
+        buffers.pbr = ModelPbrDraw{.emissive = emission};
+        buffers.mtoon = std::nullopt;
+        if (mtoon) {
+            buffers.mtoon.emplace();
+            buffers.mtoon->parameters.transparent_with_z_write = z_write;
+            buffers.mtoon->parameters.render_queue_offset = queue;
+        }
+        return result;
+    };
+    draw_batch.lighting = {};
+    draw_batch.tone_mapping = ToneMapping::None;
+    draw_batch.commands = {layer(1.8f, {0, 0, 1}, .5f, ModelAlphaMode::Blend, false, false, 0),
+                           layer(4.f, {1, 0, 0}, .5f, ModelAlphaMode::Blend, true, false, -9),
+                           layer(3.f, {0, 1, 0}, .5f, ModelAlphaMode::Blend, true, true, 0),
+                           layer(2.f, {1, 0, 0}, .5f, ModelAlphaMode::Blend, true, false, -9),
+                           layer(5.f, {0, 0, 1}, 1.f, ModelAlphaMode::Opaque, true, false, 0),
+                           layer(4.5f, {1, 0, 0}, .1f, ModelAlphaMode::Mask, true, false, 0)};
+    expect_pixel(render(0), {64, 32, 160});
+}
+#endif
 
 TEST_CASE("Native ImGui remains visible after presentation clear", "[gpu][imgui]")
 {

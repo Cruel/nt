@@ -190,6 +190,10 @@ struct NtDirectLight
 {
     highp vec3 direction;
     highp vec3 radiance;
+#if defined(NOVELTEA_MTOON_LIGHTING)
+    highp vec3 unshadowedRadiance;
+    highp float shadow;
+#endif
 };
 
 NtDirectLight noveltea_3d_direct_light(int index, highp vec3 pos, highp vec3 normal)
@@ -220,8 +224,14 @@ NtDirectLight noveltea_3d_direct_light(int index, highp vec3 pos, highp vec3 nor
             attenuation *= falloff;
         }
     }
+#if defined(NOVELTEA_MTOON_LIGHTING)
+    light.unshadowedRadiance = ci.rgb * ci.w * attenuation;
+    light.shadow = noveltea_sample_shadow_pcf(int(ss.z), pos, normal);
+    light.radiance = light.unshadowedRadiance * light.shadow;
+#else
     light.radiance = ci.rgb * ci.w * attenuation *
                      noveltea_sample_shadow_pcf(int(ss.z), pos, normal);
+#endif
     return light;
 }
 

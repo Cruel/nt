@@ -2,6 +2,7 @@
 
 #include "bgfx_geometry_submission.hpp"
 #include "bgfx_world_mesh.hpp"
+#include "bgfx_material_binder.hpp"
 #include "bgfx_renderer_internal.hpp"
 #include "render_host.hpp"
 #include "bgfx_shader_program_cache.hpp"
@@ -600,8 +601,10 @@ core::Result<void, core::Diagnostics> StageSurfaceExecutor::draw_stage_surface_p
                 if (command.model)
                     continue;
                 const bool box = std::holds_alternative<core::InputBox>(command.shape);
-                vertices += box ? 25 : 5;
-                indices += box ? 36 : 6;
+                const auto count =
+                    world_material_pipeline(m_shader_materials, command).outline ? 2 : 1;
+                vertices += count * (box ? 25 : 5);
+                indices += count * (box ? 36 : 6);
             }
         } else {
             const auto* material = std::get_if<LayoutSurfaceMaterialBatch>(&pass.content);
@@ -740,40 +743,49 @@ core::Result<void, core::Diagnostics> StageSurfaceExecutor::draw_stage_surface_p
             bgfx::setViewClear(view, BGFX_CLEAR_COLOR | BGFX_CLEAR_DEPTH, 0x00000000, 1.0f);
             m_render_host->pass(view).set_camera(world->camera);
             touch_spatial_view(view);
-            // Authored Engine3D alpha mode is known only once its Material
-            // lease is resident. Retain occurrence order in the batch and
-            // arrange the actual submissions opaque-first, then back-to-front.
-            std::vector<const WorldMeshCommand*> ordered;
+            struct OrderedDraw {
+                const WorldMeshCommand* command;
+                WorldMaterialPipeline pipeline;
+                float depth;
+            };
+            std::vector<OrderedDraw> ordered;
             ordered.reserve(world->commands.size());
-            for (const auto& command : world->commands)
-                ordered.push_back(&command);
-            if (std::ranges::any_of(ordered, [](const auto* command) {
-                    return command->material_binding && command->transparent;
-                })) {
-                const auto depth = [&](const WorldMeshCommand& command) {
-                    const auto center = std::visit(
-                        [](const auto& shape) -> Vec3 {
-                            using T = std::decay_t<decltype(shape)>;
-                            if constexpr (std::is_same_v<T, Rect>)
-                                return {shape.x + shape.width / 2, shape.y + shape.height / 2, 0};
-                            else
-                                return {(shape.minimum.x + shape.maximum.x) / 2,
-                                        (shape.minimum.y + shape.maximum.y) / 2,
-                                        (shape.minimum.z + shape.maximum.z) / 2};
-                        },
-                        command.shape);
-                    return -core::transform_point(world->camera.view,
-                                                  core::transform_point(command.world, center))
-                                .z;
-                };
-                std::stable_sort(ordered.begin(), ordered.end(), [&](const auto* a, const auto* b) {
-                    if (a->transparent != b->transparent)
-                        return !a->transparent;
-                    return a->transparent && depth(*a) > depth(*b);
-                });
+            const auto depth = [&](const WorldMeshCommand& command) {
+                const auto center = std::visit(
+                    [](const auto& shape) -> Vec3 {
+                        using T = std::decay_t<decltype(shape)>;
+                        if constexpr (std::is_same_v<T, Rect>)
+                            return {shape.x + shape.width / 2, shape.y + shape.height / 2, 0};
+                        else
+                            return {(shape.minimum.x + shape.maximum.x) / 2,
+                                    (shape.minimum.y + shape.maximum.y) / 2,
+                                    (shape.minimum.z + shape.maximum.z) / 2};
+                    },
+                    command.shape);
+                return -core::transform_point(world->camera.view,
+                                              core::transform_point(command.world, center))
+                            .z;
+            };
+            for (const auto& command : world->commands) {
+                const auto pipeline = world_material_pipeline(m_shader_materials, command);
+                ordered.push_back(
+                    {&command, pipeline,
+                     command.transparent || pipeline.tier() >= 2 ? depth(command) : 0});
             }
-            for (const auto* command : ordered)
-                if (!m_geometry.submit_world_mesh(view, *command, *world))
+            if (std::ranges::any_of(ordered, [](const auto& draw) { return draw.pipeline.mtoon; }))
+                std::stable_sort(ordered.begin(), ordered.end(), [](const auto& a, const auto& b) {
+                    return a.pipeline.precedes(b.pipeline, a.depth, b.depth);
+                });
+            else if (std::ranges::any_of(ordered, [](const auto& draw) {
+                         return draw.command->material_binding && draw.command->transparent;
+                     }))
+                std::stable_sort(ordered.begin(), ordered.end(), [](const auto& a, const auto& b) {
+                    if (a.command->transparent != b.command->transparent)
+                        return !a.command->transparent;
+                    return a.command->transparent && a.depth > b.depth;
+                });
+            for (const auto& draw : ordered)
+                if (!m_geometry.submit_world_mesh(view, *draw.command, *world))
                     return recover({{.code = "stage.world_submission_failed",
                                      .message = "World mesh submission failed"}});
             continue;

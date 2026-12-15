@@ -2172,6 +2172,23 @@ TEST_CASE("Model material channels select independent color spaces and overrides
     const auto unlit = assets::model_texture_requests(asset, demand);
     REQUIRE(unlit);
     CHECK(unlit.value().size() == 1);
+
+    asset.model.materials[0].unlit = false;
+    auto& mtoon = asset.model.materials[0].mtoon.emplace();
+    for (const auto member : core::PreparedModelMToon::texture_members)
+        mtoon.*member = core::PreparedModelTextureSlot{.image = 0};
+    const auto toon_requests = assets::model_texture_requests(asset, demand);
+    REQUIRE(toon_requests);
+    REQUIRE(toon_requests.value().size() == 11);
+    for (const auto channel : core::model_mtoon_texture_channels) {
+        const auto& request = toon_requests.value().at({0, channel});
+        REQUIRE(request.model_sampling);
+        CHECK(request.model_sampling->color_space ==
+              (channel == Channel::MToonShade || channel == Channel::MToonMatcap ||
+                       channel == Channel::MToonRim
+                   ? assets::TextureColorSpace::Srgb
+                   : assets::TextureColorSpace::Linear));
+    }
 }
 
 TEST_CASE("Model geometry participates in mounted readiness and speculative prefetch", "[model]")

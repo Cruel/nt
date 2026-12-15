@@ -495,6 +495,7 @@ set_property(SOURCE src/core/player_bootstrap.cpp src/stage_presentation.cpp
     APPEND PROPERTY COMPILE_DEFINITIONS
     NOVELTEA_ENABLE_OZZ_ANIMATION=$<BOOL:${NOVELTEA_ENABLE_OZZ_ANIMATION}>)
 set_property(SOURCE src/core/player_bootstrap.cpp src/render/bgfx/bgfx_typed_asset_loader.cpp
+    src/render/bgfx/bgfx_geometry_submission.cpp
     APPEND PROPERTY COMPILE_DEFINITIONS
     NOVELTEA_ENABLE_MODEL_VRM=$<BOOL:${NOVELTEA_ENABLE_MODEL_VRM}>)
 if(NOVELTEA_ENABLE_OZZ_ANIMATION)

@@ -20,6 +20,11 @@ struct ModelPbrDraw {
     std::array<bool, 5> linked{};
 };
 
+struct ModelMToonDraw {
+    core::PreparedModelMToon parameters;
+    std::array<Texture, 6> textures{};
+};
+
 struct ModelDrawBuffers {
     std::uint16_t vertices;
     std::uint16_t indices;
@@ -44,6 +49,8 @@ struct ModelDrawBuffers {
     std::shared_ptr<const std::vector<core::Mat4>> skin_matrices = {};
     Texture skin_texture{};
     std::array<float, 4> skin_params{0.5f, 1.f / 768.f, 0, 0};
+    std::optional<ModelMToonDraw> mtoon = std::nullopt;
+    std::optional<core::ModelMaterialExpressionSample> material_expression = std::nullopt;
 };
 
 struct WorldMeshCommand {
@@ -112,6 +119,8 @@ struct WorldMeshBatch {
     std::optional<core::StageMountKey> shadow_stage = std::nullopt;
     std::optional<core::PresentationSnapshotRevision> shadow_revision = std::nullopt;
     std::vector<WorldShadowMap> shadow_maps = {};
+    float mtoon_elapsed_seconds = 0;
+    std::optional<std::chrono::microseconds> mtoon_clock_epoch = std::nullopt;
 };
 
 struct ShadowDepthBatch {

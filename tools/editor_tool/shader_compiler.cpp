@@ -526,7 +526,8 @@ void add_contract_diagnostic(std::vector<ShaderCompileDiagnostic>& diagnostics, 
             } else {
                 for (const auto& reserved : role.samplers)
                     if (input.register_index == reserved.stage &&
-                        (role.id == "engine-3d" || reserved.source_ownership == "renderer" ||
+                        ((role.id == "engine-3d" && (reserved.stage < 5 || reserved.stage > 11)) ||
+                         reserved.source_ownership == "renderer" ||
                          sampler_capability(preset, reserved.name) != "disabled")) {
                         add_contract_diagnostic(
                             diagnostics, stage, source_path,

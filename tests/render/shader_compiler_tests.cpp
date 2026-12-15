@@ -474,6 +474,39 @@ void main()
     std::filesystem::remove_all(temp);
 }
 
+TEST_CASE("Engine3D MToon outline certifies the shared skin and texture ABI")
+{
+    const auto temp = unique_temp_dir("mtoon-outline-contract");
+    auto options = make_options(temp);
+    options.engine_shader_root = std::filesystem::path(NOVELTEA_SOURCE_DIR) / "engine/shaders/bgfx";
+    options.variants =
+        noveltea::shader_compile_variants_from_names({"glsl-330", "essl-300", "metal"});
+    const auto* preset = noveltea::material_preset_contract("engine-3d-mtoon");
+    REQUIRE(preset);
+    const noveltea::ShaderSourceProgramRequest request{
+        .vertex_source = "engine:/world/vs_engine_3d_mtoon_outline.sc",
+        .fragment_source = "engine:/world/fs_engine_3d_mtoon_outline.sc",
+        .varying_definition = std::string(preset->varying_definition),
+        .interface_contract = std::string(preset->contract_identity),
+        .interface_fingerprint = std::string(preset->contract_fingerprint),
+    };
+    const auto result = noveltea::ShaderCompilerService{}.compile_source_program(request, options);
+    for (const auto& diagnostic : result.diagnostics)
+        INFO(diagnostic.message);
+    REQUIRE(result.success());
+    for (const auto& output : result.outputs) {
+        if (output.stage != noveltea::ShaderStage::Vertex)
+            continue;
+        for (const auto& [name, stage] : std::array<std::pair<std::string_view, int>, 3>{
+                 {{"s_skinMatrices", 15}, {"s_mtoonOutlineWidth", 9}, {"s_mtoonUvMask", 10}}}) {
+            CHECK(std::ranges::any_of(output.reflected_inputs, [&](const auto& input) {
+                return input.name == name && input.register_index == stage;
+            }));
+        }
+    }
+    std::filesystem::remove_all(temp);
+}
+
 TEST_CASE("Material source programs certify renderer ABI and reflected sampler stages")
 {
     const auto temp = unique_temp_dir("material-contract");

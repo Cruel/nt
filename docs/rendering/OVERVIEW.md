@@ -105,6 +105,15 @@ alias an earlier asset generation.
 Camera and shadow commands consume the same prepared deformation; rigid draws retain immutable
 vertex buffers. Deformation admission errors retain the preceding complete surface sample.
 
+VRM MToon reuses this preparation for its surface and optional inverted hull, without a
+second skin or morph stream. The material binder resolves the shared slot color/UV
+expression sample, and StageSurfaceExecutor sorts World draws into opaque, masked,
+transparent-with-Z-write, and ordinary transparent tiers. MToon queue offsets precede
+the distance tie-break within each transparent tier. The hull is submitted only by the
+camera pass, with reversed culling including mirrored transforms, never by shadow producers.
+UV animation elapsed time is a disposable retained World/Stage sample, reset on static
+scrub and restore, not a saved gameplay clock.
+
 Edit-mode Model picking borrows the committed World draw's joint-envelope bounds,
 skin palette and sparse morph sample. The editor overlay rejects broad-phase misses
 before generating any CPU positions; it also checks the shared 262,144-triangle

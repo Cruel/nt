@@ -1014,6 +1014,7 @@ struct WorldModelPrimitive {
     std::optional<std::uint32_t> skin = std::nullopt;
     std::shared_ptr<const std::vector<Mat4>> skin_matrices = {};
     std::shared_ptr<const PreparedModelPrimitiveBounds> primitive_bounds = {};
+    std::optional<ModelMaterialExpressionSample> material_expression = std::nullopt;
 };
 
 struct WorldShadowParticipation {
@@ -1063,6 +1064,7 @@ struct ModelPoseInputs {
     std::optional<ModelAuthoritativeGaze> gaze = std::nullopt;
     std::vector<ModelIkIntent> ik = {};
     std::optional<ModelGazeIntent> pointer_gaze = std::nullopt;
+    std::map<std::uint32_t, ModelMaterialExpressionSample> material_expressions = {};
 };
 using ModelPoseInputMap = std::map<StageOccurrenceId, std::shared_ptr<const ModelPoseInputs>>;
 

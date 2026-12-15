@@ -322,6 +322,8 @@ sample_world_camera(const RealizedStageFrame& frame, const core::MountedStage& s
         geometry.value().matrices, {}, geometry.value().lighting, geometry.value().tone_mapping};
     sampled.shadow_stage = batch.shadow_stage;
     sampled.shadow_revision = batch.shadow_revision;
+    sampled.mtoon_elapsed_seconds = batch.mtoon_elapsed_seconds;
+    sampled.mtoon_clock_epoch = batch.mtoon_clock_epoch;
     for (const auto& draw : geometry.value().draws) {
         const auto previous = previous_order.find(key(draw));
         if (previous == previous_order.end() || previous->second >= batch.commands.size())

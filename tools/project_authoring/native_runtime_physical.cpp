@@ -651,6 +651,33 @@ void reconcile_shader_reflections(Json& metadata, const Json& project,
         throw PreparationError("runtime-artifact.shader-reflection.role",
                                "/materials/" + material_id,
                                "Reflected Material has an unknown renderer role.");
+    // A custom MToon surface may omit inputs which its built-in outline
+    // still consumes. Retain the preset bindings independently of surface
+    // reflection so the outline never reads stale uniforms or samplers.
+    for (const auto& preset : registry.at("presets")) {
+        if (preset.at("id") != "engine-3d-mtoon" ||
+            preset.at("contractIdentity") != effective.at("interfaceContract"))
+            continue;
+        for (const auto& [name, parameter] : preset.at("defaultParameters").items()) {
+            (void)parameter;
+            reflected.try_emplace(
+                name, ShaderReflectedInput{
+                          .name = name, .kind = ShaderReflectedInputKind::Uniform, .type = "vec4"});
+        }
+        const auto& capabilities = preset.at("capabilities").at("samplers");
+        for (const auto& slot : role->at("reservedInterface").at("samplers")) {
+            const auto name = slot.at("name").get<std::string>();
+            if (capabilities.value(name, "disabled") == "disabled")
+                continue;
+            reflected.try_emplace(
+                name, ShaderReflectedInput{.name = name,
+                                           .kind = ShaderReflectedInputKind::SampledImage,
+                                           .type = "texture2d",
+                                           .register_index = slot.at("stage").get<std::uint16_t>(),
+                                           .register_count = 1});
+        }
+        break;
+    }
     const auto shader_id = metadata.at("materials").at(material_id).at("shader").get<std::string>();
     auto& shader = metadata["shaders"][shader_id];
     auto& material = metadata["materials"][material_id];
@@ -927,6 +954,8 @@ void prepare_shaders(Json& artifact, const Json& admitted, const fs::path& root,
                          [&](const Json& candidate) { return candidate.at("id") == id; });
         if (admitted != admitted_interfaces.end() && admitted->contains("textureAssets"))
             interface["textureAssets"] = admitted->at("textureAssets");
+        if (admitted != admitted_interfaces.end() && admitted->value("requiresModelVrm", false))
+            interface["requiresModelVrm"] = true;
         material_interfaces.push_back(std::move(interface));
     }
     artifact["compiledProject"]["resources"]["materialInterfaces"] = std::move(material_interfaces);

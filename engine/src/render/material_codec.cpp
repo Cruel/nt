@@ -1043,8 +1043,17 @@ void parse_shader_definition(std::string_view id, const nlohmann::json& shader_j
                     std::ranges::any_of(preset->sampler_capabilities, [&](const auto& capability) {
                         return capability.slot == sampler.name && capability.state != "disabled";
                     });
+                const bool reserved_stage =
+                    !reserved && std::ranges::any_of(role->samplers, [&](const auto& entry) {
+                        return entry.stage == sampler.stage &&
+                               std::ranges::any_of(preset->sampler_capabilities,
+                                                   [&](const auto& capability) {
+                                                       return capability.slot == entry.name &&
+                                                              capability.state != "disabled";
+                                                   });
+                    });
                 if (sampler.stage > 15 || used_stages[sampler.stage] || sampler.binding ||
-                    !permitted ||
+                    !permitted || reserved_stage ||
                     (reserved ? sampler.stage != slot->stage
                               : sampler.stage < 5 || sampler.stage > 11)) {
                     add_diagnostic(diagnostics, MaterialDiagnosticCode::InvalidSamplerDeclaration,

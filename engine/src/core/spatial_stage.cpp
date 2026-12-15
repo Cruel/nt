@@ -3757,6 +3757,7 @@ evaluate_world_output(const MountedStage& stage, const StageOutputSnapshot& outp
                 std::map<std::uint32_t, Mat4> local_poses;
                 std::map<std::uint32_t, PreparedModelBounds> visual_bounds;
                 const PreparedModel* prepared_model = nullptr;
+                const ModelPoseInputs* pose_inputs = nullptr;
                 std::map<std::uint32_t, std::shared_ptr<const std::vector<Mat4>>> skin_palettes;
                 std::set<std::uint32_t> hidden_model_nodes;
                 ModelMorphPose visual_morphs;
@@ -3766,6 +3767,7 @@ evaluate_world_output(const MountedStage& stage, const StageOutputSnapshot& outp
                         return fail<WorldStageOutputFrame>("model.pose_invalid",
                                                            "Missing Model pose inputs.");
                     const auto& source = *input->second;
+                    pose_inputs = &source;
                     prepared_model = source.model.get();
                     ModelPoseTargetContext targets;
                     targets.visual_model_to_world = *world;
@@ -3989,6 +3991,14 @@ evaluate_world_output(const MountedStage& stage, const StageOutputSnapshot& outp
                     if (prepared_model) {
                         const auto& prepared_node = prepared_model->nodes[part.node];
                         const auto& primitives = prepared_model->meshes[part.mesh].primitives;
+                        if (pose_inputs && part.primitive < primitives.size() &&
+                            primitives[part.primitive].material) {
+                            const auto& samples_by_slot = pose_inputs->material_expressions;
+                            const auto sample =
+                                samples_by_slot.find(*primitives[part.primitive].material);
+                            if (sample != samples_by_slot.end())
+                                part.material_expression = sample->second;
+                        }
                         if (prepared_node.skin && part.primitive < primitives.size() &&
                             primitives[part.primitive].has_skin_weights) {
                             part.skin = prepared_node.skin;

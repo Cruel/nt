@@ -185,6 +185,7 @@ public:
     }
     void record_view(bgfx::ViewId view) noexcept;
     void record_merge(std::uint32_t merged) noexcept { m_spatial_counters.merged_quads += merged; }
+    void record_mtoon_outline() noexcept { ++m_spatial_counters.mtoon_outline_submissions; }
     [[nodiscard]] core::DiagnosticResult<void>
     declare_producer(RenderSurface surface, bgfx::ViewId first_view, bgfx::ViewId final_view)
     {

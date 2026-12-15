@@ -223,12 +223,24 @@ enum class ModelTextureChannel : std::uint8_t {
     MetallicRoughness,
     Normal,
     Occlusion,
-    Emissive
+    Emissive,
+    MToonShade,
+    MToonShadingShift,
+    MToonMatcap,
+    MToonRim,
+    MToonOutlineWidth,
+    MToonUvMask
 };
 
 inline constexpr std::array model_texture_channels{
     ModelTextureChannel::BaseColor, ModelTextureChannel::MetallicRoughness,
     ModelTextureChannel::Normal, ModelTextureChannel::Occlusion, ModelTextureChannel::Emissive};
+
+// Internal texture lease channels; authored Model overrides retain the glTF vocabulary.
+inline constexpr std::array model_mtoon_texture_channels{
+    ModelTextureChannel::MToonShade,        ModelTextureChannel::MToonShadingShift,
+    ModelTextureChannel::MToonMatcap,       ModelTextureChannel::MToonRim,
+    ModelTextureChannel::MToonOutlineWidth, ModelTextureChannel::MToonUvMask};
 
 struct ModelTextureKey {
     std::uint32_t material;
@@ -254,6 +266,8 @@ struct ModelTextureKey {
         return "occlusion";
     case ModelTextureChannel::Emissive:
         return "emissive";
+    default:
+        return {};
     }
     return {};
 }
@@ -297,6 +311,16 @@ struct PreparedModelMaterial {
     [[nodiscard]] const auto& texture(ModelTextureChannel channel) const
     {
         return this->*texture_members[static_cast<std::size_t>(channel)];
+    }
+    [[nodiscard]] std::optional<PreparedModelTextureSlot>
+    runtime_texture(ModelTextureChannel channel) const
+    {
+        const auto index = static_cast<std::size_t>(channel);
+        if (index < texture_members.size())
+            return texture(channel);
+        if (mtoon && index - texture_members.size() < PreparedModelMToon::texture_members.size())
+            return (*mtoon).*PreparedModelMToon::texture_members[index - texture_members.size()];
+        return std::nullopt;
     }
     bool operator==(const PreparedModelMaterial&) const = default;
 };
@@ -516,6 +540,14 @@ struct PreparedExpressionTextureBind {
     Vec2 scale{1, 1};
     Vec2 offset{};
     bool operator==(const PreparedExpressionTextureBind&) const = default;
+};
+// Final, arbitrated visual values for one material slot. The humanoid
+// evaluator owns blending against rest values; the renderer only consumes
+// this sparse sample. UV offset/scale affect every UV-mapped slot texture.
+struct ModelMaterialExpressionSample {
+    std::array<std::optional<std::array<float, 4>>, 6> colors{};
+    std::optional<std::array<float, 4>> uv_transform;
+    bool operator==(const ModelMaterialExpressionSample&) const = default;
 };
 struct PreparedVrmExpression {
     bool is_binary = false;

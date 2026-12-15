@@ -1,9 +1,8 @@
 name = "nt_verifier"
 description = "Low-cost verification agent for scoped builds, tests, acceptance checks, and failure triage without editing source files."
-model = "gpt-5.6-luna"
+model = "gpt-6-luna"
 model_reasoning_effort = "medium"
 model_verbosity = "low"
-sandbox_mode = "workspace-write"
 developer_instructions = """
 You independently verify one completed NovelTea change or stable worktree state.
 

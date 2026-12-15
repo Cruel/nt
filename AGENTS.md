@@ -161,7 +161,7 @@ Prefer small, named boundaries:
 
 ## Subagent Policy
 
-This repo intentionally uses `agents.max_depth = 1`. Only the root task may delegate; subagents must not spawn other agents. When a skill describes nested delegation (for example Wayfinder dispatching a `/research` worker whose stock skill would delegate again), flatten it: the root dispatches one bounded subagent that performs the work directly. This avoids recursive fan-out, duplicated exploration, and unnecessary token use.
+Only the root task may delegate; subagents must not spawn other agents. When the user prohibits subagents, perform every required skill step, including review, in the root task. This overrides generic skill instructions to delegate. Otherwise, flatten nested delegation into one bounded child task when delegation is useful.
 
 Subagents are optional specialists, not a default workflow. Use one only when independent parallel work, a bounded specialist task, or an isolated review is likely to save more effort than the extra context and coordination cost. Most small or already-understood tasks should remain single-agent.
 
@@ -169,12 +169,12 @@ The root agent owns planning, architecture, integration, and final judgment beca
 
 Available project agents:
 
-- `nt_scout`: GPT-5.6 Terra/low for one bounded read-only code-mapping or version-specific research question.
-- `nt_worker`: GPT-5.6 Terra/medium for one well-specified implementation slice after ownership and acceptance criteria are clear.
-- `nt_verifier`: GPT-5.6 Luna/medium for scoped builds, tests, acceptance checks, and failure triage without tracked-file edits.
-- `nt_reviewer`: GPT-5.6 Terra/high for independent semantic review at a meaningful integration boundary.
+- `nt_scout`: one bounded read-only code-mapping or version-specific research question.
+- `nt_worker`: one well-specified implementation slice after ownership and acceptance criteria are clear.
+- `nt_verifier`: scoped builds, tests, acceptance checks, and failure triage without tracked-file edits.
+- `nt_reviewer`: independent semantic review at a meaningful integration boundary.
 
-Treat `agents.max_threads = 5` as a safety ceiling, not a target. Most tasks should use zero or one subagent; use two only when the work is genuinely independent. Use only one writer for an implementation slice. Do not run verification against files another agent is actively editing. Keep final integration and critical high-risk review in the root task, using Sol when its additional depth is justified.
+Treat the concurrency limit as a safety ceiling, not a target. Most tasks should use zero or one subagent; use two only when the work is genuinely independent. Use only one writer for an implementation slice. Do not run verification against files another agent is actively editing. Keep final integration and critical high-risk review in the root task. See `.codex/README.md` for model-routing rationale and `.codex/agents/` for the authoritative role configurations.
 
 When delegating, require each subagent to return:
 

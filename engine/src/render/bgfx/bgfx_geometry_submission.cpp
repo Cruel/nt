@@ -365,6 +365,9 @@ bool GeometrySubmission::submit_batch(const QuadBatch& batch, std::uint16_t view
 bool GeometrySubmission::submit_world_mesh(std::uint16_t view, const WorldMeshCommand& command,
                                            const WorldMeshBatch& batch)
 {
+    const auto pipeline = world_material_pipeline(m_shader_materials, command);
+    if (pipeline.mtoon && !NOVELTEA_ENABLE_MODEL_VRM)
+        return false;
     std::vector<RenderSurfaceSamplerBinding> shadow_surfaces;
     std::vector<bgfx::TextureHandle> shadow_textures;
     constexpr std::array<std::string_view, 3> shadow_names{"s_shadowMap0", "s_shadowMap1",
@@ -382,79 +385,96 @@ bool GeometrySubmission::submit_world_mesh(std::uint16_t view, const WorldMeshCo
     if (command.model) {
 #if NOVELTEA_ENABLE_MODEL_3D
         const auto& part = *command.model;
-        bgfx::ProgramHandle program{part.pbr ? m_model_pbr_program : m_model_program};
-        const bgfx::UniformHandle uniform{m_model_uniform};
-        const bgfx::TextureHandle texture{command.texture.valid() ? command.texture.handle
-                                                                  : m_white_texture};
-        if (part.vertices == UINT16_MAX || part.indices == UINT16_MAX)
-            return false;
-        if (command.material_binding) {
-            if (!m_shader_materials || !m_render_host->material_binder)
+        for (const bool outline : {false, true}) {
+            if (outline && !pipeline.outline)
+                break;
+            bgfx::ProgramHandle program{pipeline.mtoon ? m_model_mtoon_program
+                                        : part.pbr     ? m_model_pbr_program
+                                                       : m_model_program};
+            const bgfx::UniformHandle uniform{m_model_uniform};
+            const bgfx::TextureHandle texture{command.texture.valid() ? command.texture.handle
+                                                                      : m_white_texture};
+            if (part.vertices == UINT16_MAX || part.indices == UINT16_MAX)
                 return false;
-            auto world = pack_world_material_inputs(batch, command);
-            world.uv_transform = part.uv_transform;
-            world.uv_rotation = {std::cos(part.rotation), std::sin(part.rotation), 0, 0};
-            world.neutral_normal = bgfx::TextureHandle{m_neutral_normal_texture};
-            const auto& binding = *command.material_binding;
-            PreparedMaterialBindings prepared;
-            std::vector<ShaderProgramDiagnostic> diagnostics;
-            const auto bound = m_render_host->pass(view).bind_material(
-                *m_shader_materials, binding.material,
-                {.role = ShaderRole::Engine3D,
-                 .occurrence_uniform_overrides = binding.material_uniform_overrides,
-                 .occurrence_texture_overrides = binding.material_texture_overrides,
-                 .prepared = &prepared,
-                 .engine_3d = &world,
-                 .model_slot = &part},
-                shadow_surfaces, std::nullopt, &diagnostics);
-            for (const auto& diagnostic : diagnostics)
-                SDL_Log("[renderer] Model material diagnostic: %s: %s", diagnostic.context.c_str(),
-                        diagnostic.message.c_str());
-            if (!bound || !bound.value().ok)
+            if (command.material_binding) {
+                if (!m_shader_materials || !m_render_host->material_binder)
+                    return false;
+                auto world = pack_world_material_inputs(batch, command);
+                world.mtoon_outline = outline;
+                world.uv_transform = part.uv_transform;
+                world.uv_rotation = {std::cos(part.rotation), std::sin(part.rotation), 0, 0};
+                world.neutral_normal = bgfx::TextureHandle{m_neutral_normal_texture};
+                const auto& binding = *command.material_binding;
+                PreparedMaterialBindings prepared;
+                std::vector<ShaderProgramDiagnostic> diagnostics;
+                const auto bound = m_render_host->pass(view).bind_material(
+                    *m_shader_materials, binding.material,
+                    {.role = ShaderRole::Engine3D,
+                     .occurrence_uniform_overrides = binding.material_uniform_overrides,
+                     .occurrence_texture_overrides = binding.material_texture_overrides,
+                     .prepared = &prepared,
+                     .engine_3d = &world,
+                     .model_slot = &part},
+                    shadow_surfaces, std::nullopt, &diagnostics);
+                for (const auto& diagnostic : diagnostics)
+                    SDL_Log("[renderer] Model material diagnostic: %s: %s",
+                            diagnostic.context.c_str(), diagnostic.message.c_str());
+                if (!bound || !bound.value().ok)
+                    return false;
+                program = bound.value().program;
+                prepared.bind();
+            } else if (part.pbr) {
+                if (!bgfx::isValid(program))
+                    return false;
+                if (!m_render_host->material_binder ||
+                    !m_render_host->material_binder->bind_model_pbr(
+                        command, batch, {m_white_texture}, {m_neutral_normal_texture},
+                        shadow_textures, outline))
+                    return false;
+            } else {
+                if (!bgfx::isValid(program) || !bgfx::isValid(uniform) || !bgfx::isValid(texture))
+                    return false;
+                const auto& uv = part.uv_transform;
+                const auto& c = command.color;
+                const float data[]{c.r,
+                                   c.g,
+                                   c.b,
+                                   c.a,
+                                   uv[0],
+                                   uv[1],
+                                   uv[2],
+                                   uv[3],
+                                   std::cos(part.rotation),
+                                   std::sin(part.rotation),
+                                   static_cast<float>(part.alpha_mode),
+                                   part.alpha_cutoff};
+                bgfx::setUniform(uniform, data, 3);
+                bgfx::setTexture(0, bgfx::UniformHandle{m_sampler}, texture);
+            }
+            if (!command.material_binding &&
+                !m_render_host->bind_model_skin(&part, {m_white_texture}))
                 return false;
-            program = bound.value().program;
-            prepared.bind();
-        } else if (part.pbr) {
+            if (outline)
+                program = {m_mtoon_outline_program};
             if (!bgfx::isValid(program))
                 return false;
-            if (!m_render_host->material_binder ||
-                !m_render_host->material_binder->bind_model_pbr(
-                    command, batch, {m_white_texture}, {m_neutral_normal_texture}, shadow_textures))
-                return false;
-        } else {
-            if (!bgfx::isValid(program) || !bgfx::isValid(uniform) || !bgfx::isValid(texture))
-                return false;
-            const auto& uv = part.uv_transform;
-            const auto& c = command.color;
-            const float data[]{c.r,
-                               c.g,
-                               c.b,
-                               c.a,
-                               uv[0],
-                               uv[1],
-                               uv[2],
-                               uv[3],
-                               std::cos(part.rotation),
-                               std::sin(part.rotation),
-                               static_cast<float>(part.alpha_mode),
-                               part.alpha_cutoff};
-            bgfx::setUniform(uniform, data, 3);
-            bgfx::setTexture(0, bgfx::UniformHandle{m_sampler}, texture);
+            bgfx::setTransform(command.world.data());
+            auto state = BGFX_STATE_WRITE_RGB | BGFX_STATE_WRITE_A | BGFX_STATE_DEPTH_TEST_LEQUAL;
+            if (outline || !part.double_sided)
+                state |= (core::model_transform_mirrored(command.world) != outline)
+                             ? BGFX_STATE_CULL_CCW
+                             : BGFX_STATE_CULL_CW;
+            if (command.transparent)
+                state |=
+                    BGFX_STATE_BLEND_FUNC(BGFX_STATE_BLEND_ONE, BGFX_STATE_BLEND_INV_SRC_ALPHA);
+            if (!command.transparent || pipeline.transparent_with_z_write)
+                state |= BGFX_STATE_WRITE_Z;
+            bgfx::setState(state);
+            bgfx::setScissor(UINT16_MAX);
+            m_render_host->pass(view).submit_model(program, part);
+            if (outline)
+                m_render_host->record_mtoon_outline();
         }
-        if (!command.material_binding && !m_render_host->bind_model_skin(&part, {m_white_texture}))
-            return false;
-        bgfx::setTransform(command.world.data());
-        auto state = BGFX_STATE_WRITE_RGB | BGFX_STATE_WRITE_A | BGFX_STATE_DEPTH_TEST_LEQUAL;
-        if (!part.double_sided)
-            state |= core::model_transform_mirrored(command.world) ? BGFX_STATE_CULL_CCW
-                                                                   : BGFX_STATE_CULL_CW;
-        if (command.transparent)
-            state |= BGFX_STATE_BLEND_FUNC(BGFX_STATE_BLEND_ONE, BGFX_STATE_BLEND_INV_SRC_ALPHA);
-        else
-            state |= BGFX_STATE_WRITE_Z;
-        bgfx::setState(state);
-        bgfx::setScissor(UINT16_MAX);
-        m_render_host->pass(view).submit_model(program, part);
         return true;
 #else
         return false;
@@ -479,28 +499,46 @@ bool GeometrySubmission::submit_world_mesh(std::uint16_t view, const WorldMeshCo
     if (command.material_binding) {
         if (!m_shader_materials || !m_render_host->material_binder || command.surface_source)
             return false;
-        auto world = pack_world_material_inputs(batch, command);
-        world.neutral_normal = bgfx::TextureHandle{m_neutral_normal_texture};
-        const auto& binding = *command.material_binding;
-        PreparedMaterialBindings prepared;
-        std::vector<ShaderProgramDiagnostic> diagnostics;
-        const auto bound = m_render_host->pass(view).bind_material(
-            *m_shader_materials, binding.material,
-            {.role = ShaderRole::Engine3D,
-             .occurrence_uniform_overrides = binding.material_uniform_overrides,
-             .occurrence_texture_overrides = binding.material_texture_overrides,
-             .prepared = &prepared,
-             .engine_3d = &world},
-            shadow_surfaces, std::nullopt, &diagnostics);
-        for (const auto& diagnostic : diagnostics)
-            SDL_Log("[renderer] material diagnostic: %s: %s", diagnostic.context.c_str(),
-                    diagnostic.message.c_str());
-        if (!bound || !bound.value().ok || !bound.value().pipeline_state)
-            return false;
-        prepared.bind();
-        return submit_indexed_world_mesh(*m_render_host, view, command, bound.value().program.idx,
-                                         m_world_surface_program, m_white_texture, m_sampler,
-                                         bound.value().pipeline_state, true);
+        for (const bool outline : {false, true}) {
+            if (outline && !pipeline.outline)
+                break;
+            auto world = pack_world_material_inputs(batch, command);
+            world.mtoon_outline = outline;
+            world.neutral_normal = bgfx::TextureHandle{m_neutral_normal_texture};
+            const auto& binding = *command.material_binding;
+            PreparedMaterialBindings prepared;
+            std::vector<ShaderProgramDiagnostic> diagnostics;
+            const auto bound = m_render_host->pass(view).bind_material(
+                *m_shader_materials, binding.material,
+                {.role = ShaderRole::Engine3D,
+                 .occurrence_uniform_overrides = binding.material_uniform_overrides,
+                 .occurrence_texture_overrides = binding.material_texture_overrides,
+                 .prepared = &prepared,
+                 .engine_3d = &world},
+                shadow_surfaces, std::nullopt, &diagnostics);
+            for (const auto& diagnostic : diagnostics)
+                SDL_Log("[renderer] material diagnostic: %s: %s", diagnostic.context.c_str(),
+                        diagnostic.message.c_str());
+            if (!bound || !bound.value().ok || !bound.value().pipeline_state)
+                return false;
+            prepared.bind();
+            auto state = *bound.value().pipeline_state;
+            if (pipeline.transparent_with_z_write)
+                state |= BGFX_STATE_WRITE_Z;
+            if (outline) {
+                state &= ~(BGFX_STATE_CULL_CW | BGFX_STATE_CULL_CCW);
+                state |= core::model_transform_mirrored(command.world) ? BGFX_STATE_CULL_CW
+                                                                       : BGFX_STATE_CULL_CCW;
+            }
+            if (!submit_indexed_world_mesh(
+                    *m_render_host, view, command,
+                    outline ? m_mtoon_outline_program : bound.value().program.idx,
+                    m_world_surface_program, m_white_texture, m_sampler, state, true))
+                return false;
+            if (outline)
+                m_render_host->record_mtoon_outline();
+        }
+        return true;
     }
     if (command.primitive_mesh && !command.surface_source) {
         const bgfx::TextureHandle texture{command.texture.valid() ? command.texture.handle
@@ -1182,6 +1220,10 @@ void GeometrySubmission::initialize(const assets::AssetManager* assets,
 #if NOVELTEA_ENABLE_MODEL_3D
     m_model_program = shader_loader.load_program(SystemShader::ModelUnlit).idx;
     m_model_pbr_program = shader_loader.load_program(SystemShader::Engine3DPbr).idx;
+#if NOVELTEA_ENABLE_MODEL_VRM
+    m_model_mtoon_program = shader_loader.load_program(SystemShader::Engine3DMToon).idx;
+    m_mtoon_outline_program = shader_loader.load_program(SystemShader::Engine3DMToonOutline).idx;
+#endif
     m_model_uniform = bgfx::createUniform("u_ntModel", bgfx::UniformType::Vec4, 3).idx;
 #endif
     m_world_mesh_program = shader_loader.load_program(SystemShader::WorldMesh).idx;
@@ -1300,6 +1342,10 @@ void GeometrySubmission::shutdown(const assets::AssetManager* assets)
         bgfx::destroy(bgfx::ProgramHandle{m_model_program});
     if (bgfx::isValid(bgfx::ProgramHandle{m_model_pbr_program}))
         bgfx::destroy(bgfx::ProgramHandle{m_model_pbr_program});
+    for (auto program : {m_model_mtoon_program, m_mtoon_outline_program})
+        if (bgfx::isValid(bgfx::ProgramHandle{program}))
+            bgfx::destroy(bgfx::ProgramHandle{program});
+    m_model_mtoon_program = m_mtoon_outline_program = UINT16_MAX;
     if (bgfx::isValid(bgfx::UniformHandle{m_model_uniform}))
         bgfx::destroy(bgfx::UniformHandle{m_model_uniform});
     m_model_program = m_model_pbr_program = m_model_uniform = UINT16_MAX;

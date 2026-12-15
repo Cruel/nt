@@ -37,6 +37,104 @@ TEST_CASE("Sparse morphs preserve immutable geometry and skin influences", "[mod
     CHECK_FALSE(morph_model_vertices(primitive, {{2, 1}}));
 }
 
+TEST_CASE("MToon pipeline classifies four alpha tiers and opt-in outlines", "[model][mtoon]")
+{
+    using namespace noveltea;
+    using namespace noveltea::bgfx_backend;
+    WorldMeshCommand command{.shape = Rect{}};
+    command.model.emplace();
+    command.model->mtoon.emplace();
+    auto& toon = command.model->mtoon->parameters;
+    CHECK(world_material_pipeline(nullptr, command).tier() == 0);
+    command.model->alpha_mode = core::ModelAlphaMode::Mask;
+    CHECK(world_material_pipeline(nullptr, command).tier() == 1);
+    command.model->alpha_mode = core::ModelAlphaMode::Blend;
+    toon.transparent_with_z_write = true;
+    toon.render_queue_offset = 17;
+    CHECK(world_material_pipeline(nullptr, command).tier() == 2);
+    CHECK(world_material_pipeline(nullptr, command).queue_offset == 9);
+    toon.transparent_with_z_write = false;
+    toon.render_queue_offset = -17;
+    CHECK(world_material_pipeline(nullptr, command).tier() == 3);
+    CHECK(world_material_pipeline(nullptr, command).queue_offset == -9);
+    CHECK_FALSE(world_material_pipeline(nullptr, command).outline);
+    toon.outline_width = .02f;
+    CHECK_FALSE(world_material_pipeline(nullptr, command).outline);
+    toon.outline_mode = core::ModelMToonOutlineMode::ScreenCoordinates;
+    CHECK(world_material_pipeline(nullptr, command).outline);
+    toon.outline_width = 0;
+    CHECK_FALSE(world_material_pipeline(nullptr, command).outline);
+
+    ShaderMaterialProject project;
+    auto& shader = project.shaders.emplace_back();
+    shader.id = ShaderId("mtoon");
+    shader.interface_contract = "noveltea.material-preset:engine-3d-mtoon:1";
+    auto& material = project.materials.emplace_back();
+    material.id = MaterialId("test");
+    material.shader = shader.id;
+    material.role = ShaderRole::Engine3D;
+    material.alpha_mode = MaterialAlphaMode::Blend;
+    material.uniforms.push_back({"u_mtoonPipeline", std::array<float, 4>{1, 4, 1, .02f}});
+    command.model.reset();
+    command.material_binding.emplace().material = material.id;
+    CHECK(world_material_pipeline(&project, command).tier() == 2);
+    CHECK(world_material_pipeline(&project, command).queue_offset == 4);
+    CHECK(world_material_pipeline(&project, command).outline);
+    command.material_binding->material_uniform_overrides.push_back(
+        {"u_mtoonPipeline", std::array<float, 4>{0, -3, 0, 0}});
+    CHECK(world_material_pipeline(&project, command).tier() == 3);
+    CHECK(world_material_pipeline(&project, command).queue_offset == -3);
+    CHECK_FALSE(world_material_pipeline(&project, command).outline);
+}
+
+TEST_CASE("MToon and PBR slot expressions override colors without changing packed controls",
+          "[model][mtoon]")
+{
+    using namespace noveltea;
+    using namespace noveltea::bgfx_backend;
+    ModelDrawBuffers draw{};
+    draw.material_expression.emplace();
+    draw.material_expression->colors[0] = std::array<float, 4>{.2f, .3f, .4f, .5f};
+    draw.material_expression->colors[5] = std::array<float, 4>{.7f, .6f, .5f, .4f};
+    CHECK(model_expression_uniform(&draw, "u_baseColorFactor", {1, 1, 1, 1}) ==
+          std::array<float, 4>{.2f, .3f, .4f, .5f});
+    CHECK(model_expression_uniform(&draw, "u_mtoonOutlineColor", {0, 0, 0, .9f}) ==
+          std::array<float, 4>{.7f, .6f, .5f, .9f});
+    CHECK(model_expression_uniform(&draw, "u_emissiveFactor", {1, 2, 3, 4}) ==
+          std::array<float, 4>{1, 2, 3, 4});
+    CHECK(model_expression_uniform(&draw, "u_pbrParams", {1, 2, 3, 4}) ==
+          std::array<float, 4>{1, 2, 3, 4});
+}
+
+TEST_CASE("MToon sort keeps alpha tiers, queue offsets, distance and stable ties in order",
+          "[model][mtoon]")
+{
+    using namespace noveltea;
+    using namespace noveltea::bgfx_backend;
+    using Alpha = core::ModelAlphaMode;
+    struct Draw {
+        int id;
+        WorldMaterialPipeline pipeline;
+        float depth;
+    };
+    const WorldMaterialPipeline opaque{Alpha::Opaque};
+    const WorldMaterialPipeline mask{Alpha::Mask};
+    const WorldMaterialPipeline blend{Alpha::Blend};
+    const WorldMaterialPipeline z_first{Alpha::Blend, true, true, 0};
+    const WorldMaterialPipeline z_last{Alpha::Blend, true, true, 9};
+    const WorldMaterialPipeline early_blend{Alpha::Blend, true, false, -9};
+    std::vector<Draw> draws{{1, blend, 8},    {2, z_last, 10}, {3, mask, 1},    {4, early_blend, 1},
+                            {5, opaque, 1},   {6, blend, 8},   {7, z_first, 2}, {8, blend, 9},
+                            {9, opaque, 100}, {10, mask, 100}, {11, z_first, 3}};
+    std::stable_sort(draws.begin(), draws.end(), [](const Draw& a, const Draw& b) {
+        return a.pipeline.precedes(b.pipeline, a.depth, b.depth);
+    });
+    std::vector<int> result;
+    for (const auto& draw : draws)
+        result.push_back(draw.id);
+    CHECK(result == std::vector<int>{5, 9, 3, 10, 11, 7, 2, 4, 8, 1, 6});
+}
+
 namespace {
 
 const noveltea::QuadCommand& only_command(const noveltea::QuadBatch& batch)

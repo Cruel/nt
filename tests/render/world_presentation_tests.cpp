@@ -1954,6 +1954,48 @@ TEST_CASE("Models share the World transparent order but never block gameplay hit
     CHECK(commands[3].model->vertices == 11);
     CHECK(commands[3].world[14] == -3);
     REQUIRE(backend.pick({50, 50}));
+
+    // A final expression sample addresses a material slot, not a Model
+    // Node or a mesh ordinal. Both uses of slot 1 receive identical UV
+    // and color overrides, while slot 0 and the primitive stay neutral.
+    const auto& admitted = *backend.frame();
+    auto samples = admitted.ambient_samples.eval;
+    const auto model_node =
+        std::ranges::find_if(admitted.snapshot->stages.front().nodes, [](const auto& node) {
+            return std::ranges::any_of(node.attachments, [](const auto& attachment) {
+                return std::holds_alternative<Model>(attachment);
+            });
+        });
+    REQUIRE(model_node != admitted.snapshot->stages.front().nodes.end());
+    const auto input = samples.model_pose_inputs.find(model_node->occurrence);
+    REQUIRE(input != samples.model_pose_inputs.end());
+    auto inputs = std::make_shared<ModelPoseInputs>(*input->second);
+    ModelMaterialExpressionSample expression{};
+    expression.uv_transform = std::array<float, 4>{.25f, .5f, 2, 3};
+    expression.colors[static_cast<std::size_t>(ModelExpressionColor::Color)] =
+        std::array<float, 4>{.2f, .4f, .6f, .8f};
+    inputs->material_expressions[1] = expression;
+    input->second = inputs;
+    auto output = admitted.outputs.front();
+    auto geometry =
+        evaluate_world_output(admitted.snapshot->stages.front(), output.world->definition,
+                              output.world->geometry.viewport, {}, samples);
+    REQUIRE(geometry);
+    output.world->geometry = std::move(geometry).value();
+    auto surfaces = admitted.layout_surface_materials;
+    stage_detail::rebuild_world(output, admitted.sprites, admitted.texts, admitted.models,
+                                admitted.layout_surfaces, surfaces, std::nullopt);
+    const auto& sampled = std::get<WorldMeshBatch>(output.world->pass.content).commands;
+    REQUIRE(sampled.size() == 4);
+    REQUIRE(sampled[0].model);
+    CHECK_FALSE(sampled[0].model->material_expression);
+    for (const auto index : {1, 3}) {
+        REQUIRE(sampled[index].model);
+        CHECK(sampled[index].model->material_expression == expression);
+        CHECK(sampled[index].model->uv_transform == *expression.uv_transform);
+        CHECK(sampled[index].color == Color{.2f, .4f, .6f, .8f});
+    }
+    CHECK_FALSE(sampled[2].model);
     const auto previous = backend.frame();
     resources.model.reset();
     CHECK_FALSE(
@@ -2079,6 +2121,73 @@ TEST_CASE("World Mesh Material and Stage lighting survive realization",
     CHECK_FALSE(
         backend.reconcile(snapshot, PresentationSnapshotRevision::from_number(2), {100, 100}));
     CHECK(backend.revision() == PresentationSnapshotRevision::from_number(1));
+}
+
+TEST_CASE("World Stage MToon time is disposable and neutral on restore and static scrub",
+          "[model][mtoon][stage-backend]")
+{
+    using namespace std::chrono_literals;
+    FakeWorldResources resources;
+    StagePresentationBackend backend(resources, {}, [](Rect) {
+        return Result<RenderSurfaceLease, Diagnostics>::success(
+            std::make_shared<RetainedRenderSurface>(RetainedRenderSurface{{1, 1}, {100, 100}}));
+    });
+    StageNode camera{.id = id<StageNodeId>("camera")};
+    camera.attachments.emplace_back(Camera{Perspective3D{60, 1, 20}});
+    StageNode mesh{.id = id<StageNodeId>("mesh")};
+    mesh.transform.position = {0, 0, -4};
+    mesh.attachments.emplace_back(Mesh{.primitive = MeshPrimitive::Box, .size = {1, 1, 1}});
+    const auto stage = id<StageId>("world");
+    SpatialDefinitions definitions;
+    definitions.stages.emplace(
+        stage,
+        Stage{stage, StageSpace::World3D, {camera, mesh}, {{{{}, {camera.id}}, ViewportOutput{}}}});
+    StageOccurrences occurrences;
+    const PresentationOwner owner =
+        ShellPresentationOwner{ShellPresentationScopeId::from_number(1)};
+    REQUIRE(occurrences.recompose(definitions, {{{owner, id<StageMountSlotId>("world")}, stage}}));
+    const auto snapshot = std::make_shared<const StageSnapshot>(occurrences.snapshot());
+    REQUIRE(backend.reconcile(snapshot, PresentationSnapshotRevision::from_number(1), {100, 100}));
+    const auto elapsed = [&] {
+        return std::get<WorldMeshBatch>(backend.frame()->outputs.front().world->pass.content)
+            .mtoon_elapsed_seconds;
+    };
+    CHECK(elapsed() == 0);
+    RuntimeClockUpdate clock;
+    clock.unscaled_presentation_time = 100s;
+    backend.realize(clock);
+    CHECK(elapsed() == 0);
+    clock.unscaled_presentation_time = 101s;
+    clock.unscaled_presentation_delta = 1s;
+    backend.realize(clock);
+    CHECK(elapsed() == 1);
+    backend.realize(clock);
+    CHECK(elapsed() == 1);
+    REQUIRE(backend.reconcile(snapshot, PresentationSnapshotRevision::from_number(2), {100, 100}));
+    CHECK(elapsed() == 1);
+    REQUIRE(backend.restore_revision(*backend.revision()));
+    CHECK(elapsed() == 0);
+    backend.realize(clock);
+    CHECK(elapsed() == 0);
+    clock.unscaled_presentation_time = 103s;
+    backend.realize(clock);
+    CHECK(elapsed() == 2);
+    RuntimePresentationSnapshot focused_snapshot;
+    focused_snapshot.revision = PresentationSnapshotRevision::from_number(3);
+    focused_snapshot.stages = snapshot;
+    auto focused = backend.prepare_replacement(resources, focused_snapshot, {100, 100});
+    REQUIRE(focused);
+    backend.adopt_replacement(*focused.value());
+    backend.set_focused_model_live(true);
+    clock.unscaled_presentation_time = 104s;
+    backend.realize(clock);
+    clock.unscaled_presentation_time = 105s;
+    backend.realize(clock);
+    CHECK(elapsed() > 0);
+    REQUIRE(backend.set_focused_preview_sample_time(500));
+    CHECK(elapsed() == 0);
+    backend.realize(clock);
+    CHECK(elapsed() == 0);
 }
 
 TEST_CASE("World Stage admission retains the projected output, picking and texture leases",

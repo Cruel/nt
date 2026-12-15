@@ -129,10 +129,12 @@ The `transition` role uses the same replacement pipeline state and premultiplied
 
 ## Engine3D
 
-The `engine-3d` role provides `engine-3d-unlit`, `engine-3d-pbr`, and `engine-3d-toon`.
+The `engine-3d` role provides `engine-3d-unlit`, `engine-3d-pbr`, `engine-3d-toon`, and
+`engine-3d-mtoon` (VRM 1.0 MToon).
 Only this role accepts inherited `alphaMode` (opaque, mask, or blend), `alphaCutoff` (default 0.5),
 and `doubleSided` (default false). Opaque and mask write depth and force alpha to one;
-blend uses premultiplied blending without depth writes. Mirrored world transforms reverse culling.
+blend uses premultiplied blending without depth writes, except for MToon's explicit
+transparent-with-Z-write mode. Mirrored world transforms reverse culling.
 
 The seven vertex attributes are position, normal, tangent with handedness, UV, color,
 `a_indices` (four normalized unsigned-byte joint indices, decoded with `floor(a_indices * 255.0 + 0.5)`), and `a_weight` (four float weights).
@@ -156,12 +158,21 @@ and scalar intensity; spot/shadow packs inner and outer cone cosines and the sha
 Shadow matrices map world positions into normalized texture coordinates; the shadow parameters
 pack bias, normal bias, inverse resolution and active mask. Three separate point/clamp shadow
 samplers at stages 12–14 avoid dynamic sampler indexing. Texture stages 0–4 are the fixed
-base-color, metallic-roughness, normal, occlusion and emissive slots; custom samplers use 5–11.
+base-color, metallic-roughness, normal, occlusion and emissive slots; custom samplers use 5–11
+except for the MToon preset's shade, shading-shift, matcap, rim, outline-width and UV-mask
+samplers at 5–10. The Material contract registry defines their authoritative names and semantics.
 Stage 15 is renderer-owned for the vertex-stage `s_skinMatrices` RGBA32F point/clamp atlas.
 `u_skinParams.xyz` specifies the texel-centered palette row, inverse atlas width (1/768),
 and whether skinning is active. This reservation is independent of 2D video alpha.
 The registry certifies which reserved uniforms and samplers are optional or disabled for each preset.
 The renderer must supply linear color samples and a neutral normal texture for absent normal maps.
+
+MToon uses the same world-lighting and deformation helpers. Its opt-in inverted hull samples
+outline width at vertex LOD 0, transforms the deformed normal into world space and flips the
+surface culling mode. The vertex and fragment stages share the slot UV transform and disposable
+Stage elapsed time. No outline pass is submitted for an absent/disabled outline mode or zero width.
+When a derived MToon Material replaces its surface shader, the native compiler retains the
+preset's bindings for the built-in outline pass even if the custom surface does not reflect them.
 
 ## ActiveText
 

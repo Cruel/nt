@@ -105,7 +105,46 @@ struct Engine3DMaterialInputs {
     bgfx::TextureHandle skin_texture = BGFX_INVALID_HANDLE;
     // Texture fallback for a missing normal map (linear RGB: 0.5, 0.5, 1).
     bgfx::TextureHandle neutral_normal = BGFX_INVALID_HANDLE;
+    core::Mat4 mtoon_view = core::identity_matrix;
+    float mtoon_elapsed_seconds = 0;
+    bool mtoon_outline = false;
 };
+
+struct WorldMaterialPipeline {
+    core::ModelAlphaMode alpha_mode = core::ModelAlphaMode::Opaque;
+    bool mtoon = false;
+    bool transparent_with_z_write = false;
+    int queue_offset = 0;
+    bool outline = false;
+
+    [[nodiscard]] constexpr int tier() const noexcept
+    {
+        if (alpha_mode == core::ModelAlphaMode::Opaque)
+            return 0;
+        if (alpha_mode == core::ModelAlphaMode::Mask)
+            return 1;
+        return transparent_with_z_write ? 2 : 3;
+    }
+
+    [[nodiscard]] constexpr bool precedes(const WorldMaterialPipeline& other, float depth,
+                                          float other_depth) const noexcept
+    {
+        if (tier() != other.tier())
+            return tier() < other.tier();
+        if (tier() < 2)
+            return false;
+        if (queue_offset != other.queue_offset)
+            return queue_offset < other.queue_offset;
+        return depth > other_depth;
+    }
+};
+
+[[nodiscard]] WorldMaterialPipeline world_material_pipeline(const ShaderMaterialProject* project,
+                                                            const WorldMeshCommand& command);
+
+[[nodiscard]] std::array<float, 4> model_expression_uniform(const ModelDrawBuffers* slot,
+                                                            std::string_view uniform,
+                                                            std::array<float, 4> value) noexcept;
 
 [[nodiscard]] Engine3DMaterialInputs
 pack_world_material_inputs(const WorldMeshBatch& batch, const WorldMeshCommand& command) noexcept;
@@ -184,7 +223,8 @@ public:
     bool bind_unmaterialed_world_mesh(const WorldMeshCommand&, bgfx::TextureHandle texture);
     bool bind_model_pbr(const WorldMeshCommand&, const WorldMeshBatch&, bgfx::TextureHandle white,
                         bgfx::TextureHandle neutral_normal,
-                        std::span<const bgfx::TextureHandle> shadow_textures = {});
+                        std::span<const bgfx::TextureHandle> shadow_textures = {},
+                        bool outline = false);
 
     [[nodiscard]] bgfx::UniformHandle sampler_handle_for(std::string_view name)
     {

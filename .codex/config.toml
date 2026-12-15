@@ -1,15 +1,16 @@
 #approval_policy = "never"
+model = "gpt-6.2-sol"
+model_reasoning_effort = "medium"
 sandbox_mode = "danger-full-access"
 
 [agents]
 # Direct children only: recursive delegation adds cost and coordination overhead.
-# Five threads is a ceiling, not a target; most tasks should use zero to two subagents.
-max_threads = 5
+# Three threads is a ceiling, not a target; most tasks should use zero to one subagent.
+max_concurrent_threads_per_session = 3
 max_depth = 1
 job_max_runtime_seconds = 1800
-
-[sandbox_workspace_write]
-network_access = true
+default_subagent_model = "gpt-6.1-terra"
+default_subagent_reasoning_effort = "medium"
 
 [shell_environment_policy]
 exclude = ["DEBUG"]

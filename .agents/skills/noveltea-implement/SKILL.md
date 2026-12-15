@@ -12,6 +12,6 @@ Use /tdd where possible, at pre-agreed seams.
 
 Compile affected targets and run relevant typechecking and focused tests regularly. Reuse the worktree's standard CMake preset build directories per `docs/build/BUILD_AND_VERIFY.md`; do not create per-ticket `-B` build directories. Default to V1; reserve broader verification for the owning V2/V3 boundary unless the policy requires it earlier.
 
-Once done, use /code-review to review the work.
+Before committing, review the change against the originating spec and repository standards as two distinct axes. Perform both reviews in the root task by default; use independent `nt_reviewer` delegation only when permitted by the user and justified by the risk or size of the change. Do not invoke a workflow that mandates subagents when the user prohibits delegation. Address actionable findings and reverify affected behavior.
 
 Commit your work to the current branch.
