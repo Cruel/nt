@@ -1831,6 +1831,101 @@ void bind_runtime_capabilities(lua_State* state, LuaRuntimeBindingState* binding
     };
     bind_draft_light(stage_presentation);
     bind_draft_light(room_presentation);
+    const auto draft_model = [binding](std::optional<std::string> slot, std::string path,
+                                       sol::table options,
+                                       sol::this_state state) -> MutationResult {
+        sol::state_view view(state);
+        using Result = core::Result<void, core::Diagnostics>;
+        using Action = core::compiled::ModelPlaybackAction;
+        const auto reject = [&] {
+            return mutation(view, Result::failure(invalid("stage_resolve.invalid_model",
+                                                          "Invalid Model resolve intent.")));
+        };
+        std::optional<core::StageMountSlotId> selected;
+        if (slot) {
+            auto parsed = parse_id<core::StageMountSlotId>(*slot);
+            if (!parsed)
+                return mutation(view, Result::failure(parsed.error()));
+            selected = *parsed.value_if();
+        }
+        const auto action = table_option<std::string>(options, "action");
+        if (!action)
+            return reject();
+        Action kind;
+        if (*action == "set-gaze")
+            kind = Action::SetGaze;
+        else if (*action == "clear-gaze")
+            kind = Action::ClearGaze;
+        else if (*action == "set-ik")
+            kind = Action::SetIk;
+        else if (*action == "clear-ik")
+            kind = Action::ClearIk;
+        else if (*action == "set-expression")
+            kind = Action::SetExpression;
+        else
+            return reject();
+        std::optional<core::ModelGazeIntent> gaze;
+        std::optional<std::vector<core::ModelIkIntent>> ik;
+        std::optional<std::string> expression;
+        std::optional<double> weight;
+        for (const auto& [key, value] : options) {
+            if (key.get_type() != sol::type::string)
+                return reject();
+            const auto name = key.as<std::string>();
+            if (name == "action")
+                continue;
+            if (name == "gaze" || name == "ik") {
+                auto* lua = view.lua_state();
+                detail::humanoid_options::StackGuard guard(lua);
+                value.push(lua);
+                if (name == "gaze") {
+                    gaze = detail::humanoid_options::gaze(lua, -1, false);
+                    if (!gaze)
+                        return reject();
+                } else {
+                    ik = detail::humanoid_options::ik_list(lua, -1);
+                    if (!ik)
+                        return reject();
+                }
+            } else if (name == "expression" && value.get_type() == sol::type::string) {
+                expression = value.as<std::string>();
+            } else if (name == "expression_weight" && value.get_type() == sol::type::number) {
+                weight = value.as<double>();
+            } else
+                return reject();
+        }
+        return mutation(
+            view, with_capabilities(binding, [&](const runtime::RuntimeCapabilitySet& caps) {
+                auto* draft = caps.room_composition_draft();
+                if (!draft)
+                    return Result::failure(
+                        invalid("stage_resolve.draft_closed", "Stage draft is unavailable"));
+                return draft->set_stage_node_humanoid(selected, path, kind, std::move(gaze),
+                                                      std::move(ik), std::move(expression), weight);
+            }));
+    };
+    const auto bind_draft_model = [&](sol::table table) {
+        table.set_function(
+            "model_command",
+            sol::overload(
+                [draft_model](std::string path, sol::table options, sol::this_state state) {
+                    return draft_model(std::nullopt, std::move(path), options, state);
+                },
+                [draft_model](sol::table, std::string path, sol::table options,
+                              sol::this_state state) {
+                    return draft_model(std::nullopt, std::move(path), options, state);
+                },
+                [draft_model](std::string slot, std::string path, sol::table options,
+                              sol::this_state state) {
+                    return draft_model(std::move(slot), std::move(path), options, state);
+                },
+                [draft_model](sol::table, std::string slot, std::string path, sol::table options,
+                              sol::this_state state) {
+                    return draft_model(std::move(slot), std::move(path), options, state);
+                }));
+    };
+    bind_draft_model(stage_presentation);
+    bind_draft_model(room_presentation);
     noveltea["stage_presentation"] = stage_presentation;
 
     sol::table instances = lua.create_table();

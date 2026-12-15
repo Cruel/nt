@@ -1074,6 +1074,12 @@ TEST_CASE("Stage resolve drafts precede Room composition and isolate staged Scen
         {"id":"object","light":{"kind":"point","intensity":1}}
       ]}
     ])");
+    document["resources"]["assets"].push_back(
+        {{"id", "resolve-avatar"},
+         {"kind", "model"},
+         {"path", "assets/resolve-avatar.ntpm"},
+         {"aliases", nlohmann::json::array()},
+         {"modelVrm", {{"animationOnly", false}, {"hasBoneTracks", true}}}});
     document["roomStageMounts"] = nlohmann::json::parse(R"({
       "start":[{"slotId":"first","stage":{"kind":"stage","id":"shared"}}],
       "hall":[{"slotId":"second","stage":{"kind":"stage","id":"shared"}}],
@@ -1093,11 +1099,23 @@ TEST_CASE("Stage resolve drafts precede Room composition and isolate staged Scen
                     assert(draft:set_light('object', {intensity = 2}))
                     assert(not draft:set_light('object', {range = 0}))
                     assert(not draft:set_light('camera', {enabled = false}))
+                    assert(draft:model_command('avatar', {action='set-gaze', gaze={kind='activeCamera'}}))
+                    assert(draft:model_command('avatar', {action='set-expression', expression='happy',
+                        expression_weight=0.25}))
+                    assert(draft:model_command('avatar', {action='set-ik', ik={{
+                        binding={limb='leftArm'}, target={kind='worldPoint',position={1,2,3}}}}}))
+                    assert(not draft:model_command('avatar', {action='set-gaze', gaze={kind='pointer'}}))
+                    assert(not draft:model_command('camera', {action='clear-gaze'}))
+                    assert(not draft:model_command('avatar', {action='set-expression',
+                        expression='unknown', expression_weight=1}))
                 end,
                 compose = function(ctx, draft)
                     assert(noveltea.stage_presentation.set_node_position('first', 'object', 20, 0, 0))
                     assert(noveltea.stage_presentation.set_node_visible('first', 'object', true))
                     assert(draft:set_light('first', 'object', {intensity = 3}))
+                    assert(draft:model_command('first', 'avatar', {action='set-expression',
+                        expression='happy', expression_weight=0.75}))
+                    assert(draft:model_command('first', 'avatar', {action='clear-ik'}))
                 end
             }
         )lua"}}}});
@@ -1148,6 +1166,15 @@ TEST_CASE("Stage resolve drafts precede Room composition and isolate staged Scen
     CHECK(occurrences.resolve(key)->visible);
     CHECK(std::get<core::Light>(occurrences.resolve(key)->attachments.front()).intensity == 3);
     CHECK(kernel->state().stage_light_state().empty());
+    const core::StageNodeKey avatar_key{key.mount, {{}, {id<core::StageNodeId>("avatar")}}};
+    REQUIRE(occurrences.resolve(avatar_key));
+    const auto& avatar =
+        std::get<core::Model>(occurrences.resolve(avatar_key)->attachments.front());
+    REQUIRE(avatar.gaze);
+    CHECK(std::holds_alternative<core::ModelGazeActiveCamera>(avatar.gaze->target));
+    CHECK(avatar.expression_weights.at("happy") == .75);
+    CHECK(avatar.ik.empty());
+    CHECK(kernel->state().model_playback_state().empty());
     REQUIRE(kernel->state().set_stage_node_transform(project, key, {.position = Vec3{30, 0, 0}}));
     project_stages();
     CHECK(occurrences.resolve(key)->occurrence == live);
@@ -1175,6 +1202,13 @@ TEST_CASE("Stage resolve drafts precede Room composition and isolate staged Scen
     CHECK_FALSE(occurrences.resolve(staged_key)->visible);
     CHECK(std::get<core::Light>(occurrences.resolve(staged_key)->attachments.front()).intensity ==
           2);
+    const core::StageNodeKey staged_avatar_key{staged_key.mount, avatar_key.address};
+    REQUIRE(occurrences.resolve(staged_avatar_key));
+    const auto& staged_avatar =
+        std::get<core::Model>(occurrences.resolve(staged_avatar_key)->attachments.front());
+    CHECK(staged_avatar.expression_weights.at("happy") == .25);
+    REQUIRE(staged_avatar.ik.size() == 1);
+    CHECK(kernel->state().model_playback_state().empty());
     CHECK(occurrences.resolve(key)->occurrence == live);
     CHECK(kernel->state().room_visit() == visit);
     CHECK(kernel->state().stage_desired_state().contains(key));

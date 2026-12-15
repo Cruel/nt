@@ -92,6 +92,11 @@ public:
     [[nodiscard]] core::Result<void, core::Diagnostics>
     set_stage_node_light(const std::optional<core::StageMountSlotId>& slot, std::string_view path,
                          const core::LightOverride& patch);
+    [[nodiscard]] core::Result<void, core::Diagnostics> set_stage_node_humanoid(
+        const std::optional<core::StageMountSlotId>& slot, std::string_view path,
+        core::compiled::ModelPlaybackAction action, std::optional<core::ModelGazeIntent> gaze,
+        std::optional<std::vector<core::ModelIkIntent>> ik, std::optional<std::string> expression,
+        std::optional<double> expression_weight);
 
 private:
     core::RoomPresentationDraft* m_draft = nullptr;
