@@ -2870,6 +2870,7 @@ FocusedPreviewPresenter::prepare_stage_state(
     state.materials = document.shader_materials;
     state.sample_time_ms = document.sample_time_ms;
     state.model_preview_fades = document.model_preview_fades;
+    state.spring_bone_preview = document.spring_bone_preview;
     state.hotspot_focus = document.hotspot_focus;
     state.static_only = request.static_only;
     if (!request.static_only && document.controllers)
@@ -3524,16 +3525,10 @@ bool FocusedPreviewPresenter::realize_controller_preview(const core::RuntimeCloc
     if (!m_controller_host) {
         if (m_controller_mode == core::editor::FocusedControllerMode::Neutral)
             return false;
-        if (controller_playing()) {
-            const auto delta =
-                std::chrono::duration<double>(host_clock.unscaled_presentation_delta).count();
-            (void)m_controller_clock.advance(delta, false, false);
-        }
-        auto clock = m_controller_clock.current();
-        if (!controller_playing())
-            clock.gameplay_delta = clock.unscaled_presentation_delta =
-                clock.sanitized_host_delta = {};
-        m_dependencies.stage.realize(clock);
+        const auto delta =
+            std::chrono::duration<double>(host_clock.unscaled_presentation_delta).count();
+        (void)m_controller_clock.advance(delta, !controller_playing(), false);
+        m_dependencies.stage.realize(m_controller_clock.current());
         return true;
     }
     if (m_controller_audio) {
@@ -3543,10 +3538,11 @@ bool FocusedPreviewPresenter::realize_controller_preview(const core::RuntimeCloc
         if (!diagnostics.empty())
             m_dependencies.report(std::move(diagnostics));
     }
-    if (controller_playing()) {
-        const auto delta =
-            std::chrono::duration<double>(host_clock.unscaled_presentation_delta).count();
-        auto clock = m_controller_clock.advance(delta, false, false);
+    const bool playing = controller_playing();
+    const auto delta =
+        std::chrono::duration<double>(host_clock.unscaled_presentation_delta).count();
+    auto clock = m_controller_clock.advance(delta, !playing, false);
+    if (playing) {
         const auto generation =
             runtime::CapabilityGeneration::from_number(m_committed.owner.apply_sequence);
         if (clock && generation && m_controller_queries) {
@@ -3563,13 +3559,7 @@ bool FocusedPreviewPresenter::realize_controller_preview(const core::RuntimeCloc
     }
     if (!m_controller_host)
         return false;
-    auto clock = m_controller_clock.current();
-    if (!controller_playing()) {
-        clock.gameplay_delta = {};
-        clock.unscaled_presentation_delta = {};
-        clock.sanitized_host_delta = {};
-    }
-    m_dependencies.stage.realize(clock);
+    m_dependencies.stage.realize(m_controller_clock.current());
     return true;
 }
 
@@ -4416,7 +4406,8 @@ void FocusedPreviewPresenter::commit_candidate(assets::StructuredAssetLeaseSet l
         {static_cast<float>(candidate.state.environment->reference_resolution.width),
          static_cast<float>(candidate.state.environment->reference_resolution.height)},
         {}, candidate.state.sample_time_ms, candidate.state.model_preview_fades,
-        candidate.state.character_audition);
+        candidate.state.character_audition,
+        candidate.state.spring_bone_preview == core::editor::FocusedSpringBonePreview::Live);
     if (world_result && m_dependencies.admit_stage) {
         auto admitted = m_dependencies.admit_stage(*world_result.value(), candidate.request);
         if (!admitted)

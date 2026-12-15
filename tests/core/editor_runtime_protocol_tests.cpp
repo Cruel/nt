@@ -1109,6 +1109,19 @@ TEST_CASE("focused Layout Shader and Stage envelopes preserve kind-specific nati
     auto stage = decode_editor_stage_preview_document_text(stage_request.value().data_json);
     REQUIRE(stage);
     CHECK(stage.value().sample_time_ms == 75);
+    CHECK(stage.value().spring_bone_preview == FocusedSpringBonePreview::Neutral);
+    auto spring = stage_data;
+    spring["previewInputs"] = {{"springBonePreview", "live"}};
+    const auto spring_data = decode_editor_stage_preview_document_text(spring.dump());
+    REQUIRE(spring_data);
+    CHECK(spring_data.value().spring_bone_preview == FocusedSpringBonePreview::Live);
+    CHECK_FALSE(spring_data.value().model_preview_fades);
+    CHECK_FALSE(decode_editor_stage_preview_document_text(spring.dump(), {}, false, true));
+    for (const auto& invalid :
+         {nlohmann::json("automatic"), nlohmann::json(1), nlohmann::json(nullptr)}) {
+        spring["previewInputs"]["springBonePreview"] = invalid;
+        CHECK_FALSE(decode_editor_stage_preview_document_text(spring.dump()));
+    }
     auto audition = stage_data;
     audition["previewInputs"] = {
         {"modelLayers", nlohmann::json::array({{{"layer", 1}, {"clip", 0}, {"fadeMs", 250}}})}};

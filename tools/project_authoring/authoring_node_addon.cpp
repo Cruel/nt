@@ -1245,6 +1245,10 @@ napi_value call(napi_env env, napi_callback_info info)
                 }
             }
             const auto& preview_inputs = request.at("previewInputs");
+            if ((subject == "model" || subject == "character") &&
+                preview_inputs.contains("externalVrma"))
+                input_owners.insert(
+                    "assets/" + preview_inputs.at("externalVrma").at("assetId").as<std::string>());
             if (subject == "stage" && preview_inputs.contains("hotspotFocus")) {
                 // Draft-only mask and Material dependencies must be admitted
                 // through the same graph closure as saved Stage dependencies.

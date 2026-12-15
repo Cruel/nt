@@ -317,6 +317,18 @@ TEST_CASE("World editor depth replay retains visible and hidden coverage and rel
     const auto suppressed = fixture.draw(pass, {}, false);
     CHECK(Fixture::changed_region(neutral, suppressed, 0, size, 0, size) == 0);
 
+    // Humanoid markers use selected world edges rather than scene primitives.
+    // Suppressing Edit overlays must remove their lines and target cross.
+    const std::vector<EditorWorldBoundsEdge> humanoid_markers{
+        {{-1.4f, .6f, -3}, {-.7f, 1.3f, -3}, false},
+        {{-.8f, 1.3f, -3}, {-.6f, 1.3f, -3}, false},
+        {{-.7f, 1.2f, -3}, {-.7f, 1.4f, -3}, false}};
+    const auto markers_on = fixture.draw(pass, {}, true, false, {}, false, std::nullopt, nullptr,
+                                         bounds_style, humanoid_markers);
+    const auto markers_off = fixture.draw(pass, {}, false);
+    CHECK(Fixture::changed_region(neutral, markers_on, 0, size, 0, size) > 10);
+    CHECK(Fixture::changed_region(neutral, markers_off, 0, size, 0, size) == 0);
+
     // A blended foreground mesh is normally depth-write disabled, but opaque
     // portions still conceal the rear silhouette in the presented image.
     struct CutoutTexture {

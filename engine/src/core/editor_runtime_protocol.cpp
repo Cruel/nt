@@ -3422,15 +3422,28 @@ decode_editor_stage_preview_document_json(const nlohmann::json& document,
     TypedEditorStagePreviewDocument result;
     if (const auto* inputs = json_access::member(document, "previewInputs")) {
         const std::string path = "/previewInputs";
+        const auto* spring = json_access::member(*inputs, "springBonePreview");
+        if (spring) {
+            if (*spring != "neutral" && *spring != "live")
+                diagnostics.push_back(error("editor_preview.invalid_spring_bone_preview",
+                                            "Expected neutral or live SpringBone preview.",
+                                            path + "/springBonePreview"));
+            else if (*spring == "live")
+                result.spring_bone_preview = FocusedSpringBonePreview::Live;
+        }
+        const auto audition_size = inputs->size() - (spring ? 1u : 0u);
         if (room_stack ||
-            !exact_fields(*inputs, {"modelLayers", "modelTarget", "character"}, diagnostics,
-                          path) ||
-            (inputs->contains("character")
-                 ? composition_preview || inputs->size() != 1
-                 : inputs->size() != (inputs->contains("modelTarget") ? 2u : 1u)) ||
-            (composition_preview && !inputs->contains("modelTarget"))) {
+            !exact_fields(*inputs, {"modelLayers", "modelTarget", "character", "springBonePreview"},
+                          diagnostics, path) ||
+            (!(spring && audition_size == 0) &&
+             ((inputs->contains("character")
+                   ? composition_preview || audition_size != 1
+                   : audition_size != (inputs->contains("modelTarget") ? 2u : 1u)) ||
+              (composition_preview && !inputs->contains("modelTarget"))))) {
             diagnostics.push_back(error("editor_preview.invalid_model_audition",
                                         "Invalid Model audition context.", path));
+        } else if (spring && audition_size == 0) {
+            // A standalone spring policy does not imply Model layer audition.
         } else if (const auto* character = json_access::member(*inputs, "character")) {
             const auto invalid = [&] {
                 diagnostics.push_back(error("editor_preview.invalid_character_audition",
