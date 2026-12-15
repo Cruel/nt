@@ -495,7 +495,8 @@ std::optional<Model> decode_model(Decoder& decoder, const Json& value, const std
         const auto cp = pointer_child(path, "playbackCatalog");
         if (decoder.object(*catalog_value, cp,
                            {"nodeCount", "writableNodes", "clips", "nodeParents", "morphChannels",
-                            "morphKeys", "externalClips", "blockedTrackingNodes"})) {
+                            "morphKeys", "externalClips", "externalClipKeys",
+                            "externalClipDependencies", "blockedTrackingNodes"})) {
             const auto* count_v = decoder.member(*catalog_value, "nodeCount", cp);
             const auto* writable_v = decoder.member(*catalog_value, "writableNodes", cp);
             const auto* clips_v = decoder.member(*catalog_value, "clips", cp);
@@ -706,6 +707,49 @@ std::optional<Model> decode_model(Decoder& decoder, const Json& value, const std
                             const auto id = decoder.id<AssetId>(Json(key), ep);
                             if (id)
                                 decode_clips(items, ep, catalog.external_clips[*id], true);
+                        }
+                }
+                if (const auto* external = field(*catalog_value, "externalClipKeys")) {
+                    const auto xp = pointer_child(cp, "externalClipKeys");
+                    if (!external->is_object())
+                        decoder.error(k_code_type, "Invalid external Model Clip keys.", xp);
+                    else
+                        for (const auto& [asset, keys] : external->items()) {
+                            const auto ep = pointer_child(xp, asset);
+                            const auto id = decoder.id<AssetId>(Json(asset), ep);
+                            if (!id || !keys.is_object()) {
+                                decoder.error(k_code_type, "Invalid external Model Clip keys.", ep);
+                                continue;
+                            }
+                            const auto clips = catalog.external_clips.find(*id);
+                            if (clips == catalog.external_clips.end()) {
+                                decoder.error(k_code_type, "External clip keys require a catalog.",
+                                              ep);
+                                continue;
+                            }
+                            for (const auto& [name, value] : keys.items()) {
+                                const auto kp = pointer_child(ep, name);
+                                auto index = decoder.unsigned_integer<std::uint32_t>(value, kp);
+                                if (name.empty() || !index || *index >= clips->second.size())
+                                    decoder.error(k_code_type, "Invalid external Model Clip key.",
+                                                  kp);
+                                else
+                                    catalog.external_clip_keys[*id].emplace(name, *index);
+                            }
+                        }
+                }
+                if (const auto* dependencies = field(*catalog_value, "externalClipDependencies")) {
+                    const auto dp = pointer_child(cp, "externalClipDependencies");
+                    if (!dependencies->is_array() || dependencies->empty())
+                        decoder.error(k_code_type, "Invalid external Model Clip dependencies.", dp);
+                    else
+                        for (std::size_t i = 0; i < dependencies->size(); ++i) {
+                            const auto ip = pointer_index(dp, i);
+                            auto id = decoder.id<AssetId>((*dependencies)[i], ip);
+                            if (id && (!catalog.external_clips.contains(*id) ||
+                                       !catalog.external_clip_dependencies.insert(*id).second))
+                                decoder.error(k_code_type,
+                                              "Invalid external Model Clip dependency.", ip);
                         }
                 }
                 result.playback_catalog = std::move(catalog);

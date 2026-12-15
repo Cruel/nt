@@ -416,6 +416,16 @@ template<bool Durable> int model_clip_command(lua_State* state)
                 selector = static_cast<std::uint32_t>(lua_tointeger(state, -1));
             else
                 valid = false;
+        } else if (key == "clip_asset") {
+            if (!value)
+                valid = false;
+            else {
+                auto id = core::AssetId::create(std::string(*value));
+                if (!id)
+                    valid = false;
+                else
+                    command.clip_asset = std::move(id).value();
+            }
         } else if (key == "fade_ms") {
             const auto duration = lua_tointeger(state, -1);
             if (!lua_isinteger(state, -1) || duration < 0 || duration > 10000)
@@ -2750,6 +2760,15 @@ bool StageControllerContext::commit_model_command(core::StageOccurrenceId id,
     if (m_preview || !m_batch || !m_batch->active() || !model || target->transient ||
         m_snapshot->activity || !target->key.address.composition_instances.empty())
         return false;
+    if (command.clip_asset) {
+        const auto* graph = m_project.feature_contract();
+        if (!graph)
+            return false;
+        const auto allowed = graph->controller_allowlist(*m_snapshot, m_owner);
+        if (!allowed ||
+            !allowed.value().admitted.contains(core::FeatureDependency{*command.clip_asset}))
+            return false;
+    }
     command.target = {target->key.mount.slot, target->key.address};
     const auto source = m_base_samples ? model_pose_input(id, *m_base_samples) : nullptr;
     std::optional<core::ModelPlayback> projected;
@@ -2778,7 +2797,8 @@ disposable_clip_sample(const core::ModelPlayback& playback, const core::ModelPos
 {
     if (!input.model)
         return std::nullopt;
-    auto pose = playback.sample_clips(*input.model, input.evaluator, true);
+    auto pose =
+        playback.sample_clips(*input.model, input.evaluator, true, input.animation_libraries);
     if (!pose)
         return std::nullopt;
     std::map<std::uint32_t, core::TransformOverride> result;
@@ -2814,6 +2834,15 @@ bool StageControllerContext::disposable_model_command(core::StageOccurrenceId id
         command.action == core::compiled::ModelPlaybackAction::OverrideNode ||
         command.action == core::compiled::ModelPlaybackAction::ClearNodeOverride)
         return false;
+    if (command.clip_asset) {
+        const auto* graph = m_project.feature_contract();
+        if (!graph)
+            return false;
+        const auto allowed = graph->controller_allowlist(*m_snapshot, m_owner);
+        if (!allowed ||
+            !allowed.value().admitted.contains(core::FeatureDependency{*command.clip_asset}))
+            return false;
+    }
     const auto input = model_pose_input(id, *m_base_samples);
     if (!input)
         return false;

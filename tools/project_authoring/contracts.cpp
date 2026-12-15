@@ -1121,6 +1121,9 @@ class Validator {
                 action == "play" || action == "pause" || action == "resume" || action == "seek";
             if (clip_action && !command.contains("clip"))
                 report("clip", "Model action requires a clip.");
+            if (command.contains("clipAsset") &&
+                (!command.contains("clip") || (!clip_action && action != "stop")))
+                report("clipAsset", "clipAsset requires a clip playback action and selector.");
             if (action == "seek" && !command.contains("seconds"))
                 report("seconds", "Model seek requires seconds.");
             const bool node_action = action == "override-node" || action == "clear-node-override" ||

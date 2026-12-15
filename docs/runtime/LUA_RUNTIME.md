@@ -186,6 +186,11 @@ unique names, or zero-based indices; excluded clips fail closed. Disposable Mode
 cannot change authored tracked-region hit geometry. Durable commands are unavailable to
 preview Controllers and modal Stage Activities.
 
+For an external VRMA library, include `clip_asset = "library-asset-id"` with the
+clip selector. External names and indices are scoped to that library, not the
+mounted Model Asset. Declare the library in the Controller's Model dependencies
+before requesting it.
+
 Use `node:morph_weight(key)` and `node:node_visibility(key)` to read the
 current sampled Model values, including earlier Controller samples and the
 caller's writes. Morph keys can address multiple selected meshes; a scalar
@@ -521,6 +526,12 @@ options. Clip and Model Node selectors accept an admitted binding/name or a zero
 index. The command returns the ordinary `ok, err` pair and is admitted with the Stage candidate.
 An inherited Scene or Dialogue invocation resolves to the actual mounted foreground Stage;
 invocation aliases do not create independent clip writers for the same physical Model occurrence.
+
+For external VRMA playback, supply `clip_asset` on play, pause, resume, seek or
+clip-specific stop. Declare dynamically referenced libraries in Lua
+`additionalDependencies` as asset record dependencies. The compiler resolves
+compatible library catalogs against the target rig; package inclusion alone
+does not make a library resident for a mounted occurrence.
 
 ```lua
 local target = { terminal = {'door-model'} }

@@ -2101,6 +2101,7 @@ const sceneInstructionSchema = z.discriminatedUnion('kind', [
       'clear-node-visibility',
     ]),
     clip: z.union([z.string().min(1), z.number().int().min(0).max(127)]).optional(),
+    clipAsset: assetReferenceSchema.optional(),
     loopMode: z.enum(['once', 'loop', 'ping-pong']).optional(),
     clock: z.enum(['gameplay', 'ambient']).optional(),
     rate: finiteNumber.positive().max(64).optional(),
@@ -2405,6 +2406,7 @@ const dialogueSemanticCueSchema = z.discriminatedUnion('kind', [
       'clear-node-visibility',
     ]),
     clip: z.union([z.string().min(1), z.number().int().min(0).max(127)]).optional(),
+    clipAsset: assetReferenceSchema.optional(),
     loopMode: z.enum(['once', 'loop', 'ping-pong']).optional(),
     clock: z.enum(['gameplay', 'ambient']).optional(),
     rate: finiteNumber.positive().max(64).optional(),
@@ -3183,6 +3185,8 @@ const modelPlaybackCatalogSchema = strict({
     .optional(),
   clips: z.array(modelClipDefinitionSchema).max(128),
   externalClips: z.record(id, z.array(modelClipDefinitionSchema).min(1).max(128)).optional(),
+  externalClipKeys: z.record(id, z.record(z.string().min(1), modelIndex.max(127))).optional(),
+  externalClipDependencies: z.array(id).min(1).optional(),
 });
 const modelInitialClipWireSchema = strict({
   clip: modelIndex.max(127),
@@ -3361,6 +3365,20 @@ const modelWireSchema = strict({
       )
         return false;
       const externalDefinitions = Object.values(playbackCatalog.externalClips ?? {}).flat();
+      if (
+        playbackCatalog.externalClipDependencies &&
+        (new Set(playbackCatalog.externalClipDependencies).size !==
+          playbackCatalog.externalClipDependencies.length ||
+          playbackCatalog.externalClipDependencies.some(
+            (asset) => !playbackCatalog.externalClips?.[asset],
+          ))
+      )
+        return false;
+      for (const [asset, keys] of Object.entries(playbackCatalog.externalClipKeys ?? {})) {
+        const definitions = playbackCatalog.externalClips?.[asset];
+        if (!definitions || Object.values(keys).some((index) => index >= definitions.length))
+          return false;
+      }
       if (
         playbackCatalog.clips.some(
           (clip) =>

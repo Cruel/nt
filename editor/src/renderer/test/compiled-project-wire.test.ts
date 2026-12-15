@@ -360,6 +360,28 @@ it('admits typed humanoid Model wire intents without admitting disposable pointe
     roomStageMounts: { start: [] },
   });
   expect(compiledProjectWireSchema.safeParse(wire({})).success).toBe(true);
+  for (const [externalClipKeys, valid] of [
+    [{ motion: { Mixed: 0 } }, true],
+    [{ motion: { Mixed: 1 } }, false],
+    [{ unknown: { Mixed: 0 } }, false],
+  ] as const) {
+    expect(
+      compiledProjectWireSchema.safeParse(
+        wire({ playbackCatalog: { ...model.playbackCatalog, externalClipKeys } }),
+      ).success,
+    ).toBe(valid);
+  }
+  for (const [externalClipDependencies, valid] of [
+    [['motion'], true],
+    [['unknown'], false],
+    [['motion', 'motion'], false],
+  ] as const) {
+    expect(
+      compiledProjectWireSchema.safeParse(
+        wire({ playbackCatalog: { ...model.playbackCatalog, externalClipDependencies } }),
+      ).success,
+    ).toBe(valid);
+  }
   expect(
     compiledProjectWireSchema.safeParse(
       wire({
@@ -426,7 +448,7 @@ it('admits typed humanoid Model wire intents without admitting disposable pointe
   ).toBe(false);
 });
 
-nativeIt('normalizes default Model command timing without dropping layer policy resets', () => {
+const modelCommandWires = () => {
   const command = {
     kind: 'model-playback',
     owner: 'invocation',
@@ -489,7 +511,23 @@ nativeIt('normalizes default Model command timing without dropping layer policy 
       },
     });
   };
-  for (const wire of [sceneWire, dialogueWire]) {
+  return [sceneWire, dialogueWire];
+};
+
+it('validates external Model clip commands in Scene and Dialogue wire', () => {
+  for (const wire of modelCommandWires()) {
+    const clipAsset = { kind: 'asset', id: 'motion' };
+    expect(() => wire({ clipAsset, clip: 'Mixed', layer: 7 })).not.toThrow();
+    expect(() => wire({ clipAsset, action: 'pause' })).not.toThrow();
+    expect(() => wire({ clipAsset, action: 'stop' })).not.toThrow();
+    expect(() => wire({ clipAsset, clip: undefined })).toThrow();
+    expect(() => wire({ clipAsset, action: 'set-layer', layer: 1 })).toThrow();
+    expect(() => wire({ clipAsset: { kind: 'room', id: 'motion' } })).toThrow();
+  }
+});
+
+nativeIt('normalizes default Model command timing without dropping layer policy resets', () => {
+  for (const wire of modelCommandWires()) {
     const hash = (fields: Record<string, unknown>) => nativeSaveContract(wire(fields));
     expect(hash({ fadeMs: 0, layer: 0 })).toBe(hash({}));
     expect(hash({ fadeMs: 500 })).not.toBe(hash({}));

@@ -612,6 +612,7 @@ const modelPlaybackStepSchema = nativeOperation(
       'clear-node-visibility',
     ]),
     clip: z.union([z.string().min(1), z.number().int().min(0).max(127)]).optional(),
+    clipAsset: assetRefSchema.optional(),
     loopMode: z.enum(['once', 'loop', 'ping-pong']).optional(),
     clock: z.enum(['gameplay', 'ambient']).optional(),
     rate: z.number().finite().positive().max(64).optional(),

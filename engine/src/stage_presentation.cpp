@@ -683,6 +683,16 @@ StagePresentationBackend::prepare(std::shared_ptr<const core::StageSnapshot> sna
     // data, with separate evaluator storage and clocks.
     std::multimap<core::MotionTrackId, const RealizedStageFrame::AmbientMotion*> prepared_tracks;
     for (const auto& stage : candidate->snapshot->stages) {
+        std::set<core::AssetId> controller_models;
+        for (const auto& node : stage.nodes)
+            for (const auto& attachment : node.attachments)
+                if (const auto* controller =
+                        std::get_if<core::StageControllerAttachment>(&attachment)) {
+                    controller_models.insert(controller->dependencies.models.begin(),
+                                             controller->dependencies.models.end());
+                    controller_models.insert(controller->inferred_dependencies.models.begin(),
+                                             controller->inferred_dependencies.models.end());
+                }
         for (const auto& node : stage.nodes) {
             for (std::size_t i = 0; i < node.attachments.size(); ++i) {
                 if (const auto* model = std::get_if<core::Model>(&node.attachments[i])) {
@@ -727,6 +737,10 @@ StagePresentationBackend::prepare(std::shared_ptr<const core::StageSnapshot> sna
                             "model.morph_defaults_invalid", "Invalid Model morph defaults.");
                     inputs->morph_defaults = *defaults;
                     std::set<core::AssetId> animation_assets;
+                    if (model->playback_catalog)
+                        for (const auto& id : controller_models)
+                            if (model->playback_catalog->external_clips.contains(id))
+                                animation_assets.insert(id);
                     const auto collect_clip = [&](const core::ModelClipRequest& request) {
                         if (request.clip_asset)
                             animation_assets.insert(*request.clip_asset);
@@ -760,6 +774,16 @@ StagePresentationBackend::prepare(std::shared_ptr<const core::StageSnapshot> sna
                             expected->second != definitions.value())
                             return failure<std::shared_ptr<RealizedStageFrame>>(
                                 "model.clip_incompatible", "Prepared VRMA catalog changed.");
+                        if (const auto keys = model->playback_catalog->external_clip_keys.find(id);
+                            keys != model->playback_catalog->external_clip_keys.end())
+                            for (const auto& [name, index] : keys->second)
+                                if (index >= library.value()->vrma->clips.size() ||
+                                    library.value()->vrma->clips[index].name != name ||
+                                    std::ranges::count(library.value()->vrma->clips, name,
+                                                       &core::PreparedVrmaClip::name) != 1)
+                                    return failure<std::shared_ptr<RealizedStageFrame>>(
+                                        "model.clip_incompatible",
+                                        "Prepared VRMA clip name changed.");
                         inputs->animation_libraries.emplace(id, std::move(library).value());
                     }
                     if (model->character) {

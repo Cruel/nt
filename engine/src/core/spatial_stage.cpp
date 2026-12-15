@@ -1702,10 +1702,24 @@ Result<void, Diagnostics> validate_stage_node(const StageNode& node,
                         return fail<void>("model.selection_invalid",
                                           "Invalid external Model Clip catalog definition.");
                 }
+                for (const auto& [asset, keys] : catalog.external_clip_keys) {
+                    const auto found = catalog.external_clips.find(asset);
+                    if (found == catalog.external_clips.end() ||
+                        std::ranges::any_of(keys, [&](const auto& key) {
+                            return key.first.empty() || key.second >= found->second.size();
+                        }))
+                        return fail<void>("model.selection_invalid",
+                                          "Invalid external Model Clip name binding.");
+                }
                 for (const auto channel : catalog.morph_channels)
                     if (channel.node >= catalog.writable.size() ||
                         channel.target >= model_limits::morph_targets)
                         return fail<void>("model.selection_invalid", "Invalid Model morph target.");
+                if (std::ranges::any_of(catalog.external_clip_dependencies, [&](const auto& asset) {
+                        return !catalog.external_clips.contains(asset);
+                    }))
+                    return fail<void>("model.selection_invalid",
+                                      "External Model Clip dependency requires a catalog.");
                 for (const auto& [key, targets] : catalog.morph_keys)
                     if (key.empty() || targets.empty() ||
                         !std::ranges::includes(catalog.morph_channels, targets))
@@ -3017,9 +3031,6 @@ apply_model_playback_command(const Model& model, const ModelPlayback* previous,
                              const compiled::ModelPlaybackCommand& command, bool skipping,
                              const ModelPoseInputs* source)
 {
-    if (command.clip_asset)
-        return fail<ModelPlayback>("model.clip_unavailable",
-                                   "External Model clip command realization is unavailable.");
     if (model.character)
         return fail<ModelPlayback>(
             "model.character_semantic_target",
@@ -3047,18 +3058,35 @@ apply_model_playback_command(const Model& model, const ModelPlayback* previous,
         if (const auto* index = std::get_if<std::uint32_t>(&*selector))
             return *index;
         const auto& name = std::get<std::string>(*selector);
+        if (clip && command.clip_asset) {
+            const auto keys = catalog.external_clip_keys.find(*command.clip_asset);
+            if (keys != catalog.external_clip_keys.end())
+                if (const auto found = keys->second.find(name); found != keys->second.end())
+                    return found->second;
+            return std::nullopt;
+        }
         return clip ? model.resolve_clip(name) : model.resolve_node(name);
     };
     const auto clip = resolve(command.clip, true);
     const auto node = resolve(command.node, false);
-    if (command.clip &&
-        (!clip || *clip >= catalog.clips.size() || catalog.excluded.contains(*clip)))
+    const auto external = command.clip_asset ? catalog.external_clips.find(*command.clip_asset)
+                                             : catalog.external_clips.end();
+    if (command.clip && (!clip || (command.clip_asset ? external == catalog.external_clips.end() ||
+                                                            *clip >= external->second.size()
+                                                      : *clip >= catalog.clips.size() ||
+                                                            catalog.excluded.contains(*clip))))
         return fail<ModelPlayback>("model.clip_unavailable", "Unknown or excluded Model Clip.");
     const auto layer = command.layer.value_or(0);
     if (layer >= model_layer_count)
         return fail<ModelPlayback>("model.invalid_layer", "Model layer must be in [0, 7].");
-    const auto entry = clip ? next.find_clip(*clip, layer) : std::nullopt;
+    const auto entry = clip ? next.find_clip(*clip, layer, command.clip_asset) : std::nullopt;
     using Action = compiled::ModelPlaybackAction;
+    if (command.clip_asset &&
+        (!command.clip || (command.action != Action::Play && command.action != Action::Pause &&
+                           command.action != Action::Resume && command.action != Action::Seek &&
+                           command.action != Action::Stop)))
+        return fail<ModelPlayback>("model.invalid_command",
+                                   "clipAsset requires a clip playback action and selector.");
     if (command.fade_ms > 10000 || (command.fade_ms && command.action != Action::Play))
         return fail<ModelPlayback>("model.invalid_command",
                                    "Model fade requires play and 0..10000 ms.");
@@ -3100,15 +3128,18 @@ apply_model_playback_command(const Model& model, const ModelPlayback* previous,
             std::optional<ModelPlaybackSampleSource> sample_source;
             if (source && source->model)
                 sample_source.emplace(ModelPlaybackSampleSource{
-                    *source->model, source->evaluator,
+                    *source->model,
+                    source->evaluator,
                     source->morph_tracks
                         ? std::span<const std::vector<ModelMorphTrack>>(*source->morph_tracks)
                         : std::span<const std::vector<ModelMorphTrack>>{},
-                    source->morph_defaults});
+                    source->morph_defaults,
+                    {},
+                    source->animation_libraries});
             auto started =
                 next.play(catalog,
                           {*clip, command.loop, command.clock, command.rate, command.paused, layer,
-                           has_policy ? std::optional{settings} : std::nullopt},
+                           has_policy ? std::optional{settings} : std::nullopt, command.clip_asset},
                           command.replace, skipping ? 0u : command.fade_ms,
                           sample_source ? &*sample_source : nullptr);
             if (!started)

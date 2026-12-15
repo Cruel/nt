@@ -174,6 +174,8 @@ Json semantic_cue(const Json& cue)
                          "rate",        "paused",  "replace", "seconds", "node",     "transform",
                          "additive",    "layer",   "mode",    "weight",  "mask",     "morphTarget",
                          "morphWeight", "visible", "fadeMs"}));
+        if (cue.contains("clipAsset"))
+            result["clipAsset"] = reference(cue.at("clipAsset"), "asset");
         if (result.value("fadeMs", 0u) == 0)
             result.erase("fadeMs");
     } else if (kind == "camera") {

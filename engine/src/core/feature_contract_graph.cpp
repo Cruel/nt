@@ -742,6 +742,21 @@ Result<FeatureContractGraph, Diagnostics> FeatureContractGraph::compile(
             }
             collect_node(entry, node, node.transform, graph.m_animation_mask_images,
                          graph.m_text_icon_assets);
+            // Declared external libraries are package dependencies, not
+            // mounted readiness dependencies until an actual clip is played.
+            for (const auto& attachment : node.attachments)
+                if (const auto* model = std::get_if<Model>(&attachment);
+                    model && model->playback_catalog)
+                    for (const auto& asset : model->playback_catalog->external_clip_dependencies) {
+                        const auto clips = model->playback_catalog->external_clips.find(asset);
+                        if (clips == model->playback_catalog->external_clips.end())
+                            return graph_error<void>("model.selection_invalid",
+                                                     "Missing declared external clip catalog.");
+                        entry.edges.insert(asset);
+                        entry.requires_model_vrm = true;
+                        entry.requires_model_ozz |= std::ranges::any_of(
+                            clips->second, [](const auto& clip) { return !clip.channels.empty(); });
+                    }
             auto children = self(self, entry, node.children, depth + 1, owner, owner_code);
             if (!children)
                 return children;

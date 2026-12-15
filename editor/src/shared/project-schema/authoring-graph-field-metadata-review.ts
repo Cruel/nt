@@ -384,7 +384,7 @@ const EXPLICIT_FIELD_EFFECTS: readonly [RegExp, AuthoringFieldGraphEffect][] = O
   [/^\/scenes\/\*\/data\/(?:steps|events)\/\*\/(?:set|clear|resetAll|patch)(?:\/|$)/, OWNER],
   // #780 adds the canonical `model-playback` Scene step. Each leaf changes the owning Scene program.
   [
-    /^\/scenes\/\*\/data\/(?:steps|events)\/\*\/(?:clip|loopMode|rate|paused|replace|seconds|node|transform|additive|layer|weight|mask|morphTarget|morphWeight)(?:\/|$)/,
+    /^\/scenes\/\*\/data\/(?:steps|events)\/\*\/(?:clip|clipAsset|loopMode|rate|paused|replace|seconds|node|transform|additive|layer|weight|mask|morphTarget|morphWeight)(?:\/|$)/,
     OWNER,
   ],
   [
@@ -1914,7 +1914,7 @@ export const EXPECTED_AUTHORING_GRAPH_FIELD_FINGERPRINTS: Readonly<Record<string
     bootstrapModule: 'd01eb484',
     characters: 'fd890db5',
     compositions: 'e028e455',
-    dialogues: 'ecbc4186',
+    dialogues: '4969d623',
     entrypoint: 'a61673d4',
     export: 'b86d4c62',
     inputActions: '3b0ea2c1',
@@ -1932,7 +1932,7 @@ export const EXPECTED_AUTHORING_GRAPH_FIELD_FINGERPRINTS: Readonly<Record<string
     profiles: '1bd1be66',
     project: 'da3be83d',
     rooms: '94ca5e2a',
-    scenes: '139e01b9',
+    scenes: 'b82dbd66',
     schema: '63fb9bb9',
     scripts: '036db559',
     sessionStages: '664fb502',

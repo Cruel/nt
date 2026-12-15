@@ -141,6 +141,10 @@ struct ModelPlaybackCatalog {
     // External definitions are resolved against this occurrence, never against
     // the embedded clip index space of the Model.
     std::map<AssetId, std::vector<ModelClipDefinition>> external_clips = {};
+    std::map<AssetId, std::map<std::string, std::uint32_t>> external_clip_keys = {};
+    // Declared dynamic dependencies, distinct from availability in the catalog.
+    // These are package roots only; mounted readiness uses actual playback.
+    std::set<AssetId> external_clip_dependencies = {};
     bool operator==(const ModelPlaybackCatalog&) const = default;
 };
 

@@ -2598,6 +2598,13 @@ void bind_runtime_capabilities(lua_State* state, LuaRuntimeBindingState* binding
                 if (!parsed)
                     return invalid_options();
                 (name == "clip" ? command.clip : command.node) = std::move(parsed);
+            } else if (name == "clip_asset") {
+                if (value.get_type() != sol::type::string)
+                    return invalid_options();
+                auto asset = parse_id<core::AssetId>(value.as<std::string>());
+                if (!asset)
+                    return invalid_options();
+                command.clip_asset = std::move(asset).value();
             } else if (name == "fade_ms") {
                 if (value.get_type() != sol::type::number)
                     return invalid_options();

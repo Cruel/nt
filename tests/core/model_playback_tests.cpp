@@ -83,6 +83,66 @@ TEST_CASE("Humanoid intents preserve only authoritative state across reconstruct
     CHECK(pointer_only.save_snapshot().empty());
 }
 
+TEST_CASE("External Model commands use a separate asset and clip identity on all layers",
+          "[model-ozz][vrm]")
+{
+    const auto asset = AssetId::create("avatar").value();
+    const auto motion = AssetId::create("motion").value();
+    const auto missing = AssetId::create("missing").value();
+    Model model{asset, {.scene = 0}, {}, {}};
+    model.ozz_clip_count = 1;
+    model.clip_keys = {{"shared", 0}};
+    model.playback_catalog =
+        ModelPlaybackCatalog{{{1, {{0, ModelProperty::Translation}}}}, {}, {true, true}};
+    model.playback_catalog->external_clips[motion] = {{2, {{1, ModelProperty::Rotation}}}};
+    model.playback_catalog->external_clip_keys[motion] = {{"shared", 0}};
+    compiled::ModelPlaybackCommand command{
+        .target = {StageMountSlotId::create("main").value(),
+                   {{}, {StageNodeId::create("avatar").value()}}},
+        .clip = std::string("shared"),
+        .loop = MotionTrackLoop::Loop};
+    auto initial = apply_model_playback_command(model, nullptr, command);
+    REQUIRE(initial);
+    auto playback = std::move(initial).value();
+    command.clip_asset = motion;
+    for (std::uint8_t layer = 0; layer < model_layer_count; ++layer) {
+        command.layer = layer;
+        auto started = apply_model_playback_command(model, &playback, command);
+        REQUIRE(started);
+        playback = std::move(started).value();
+        REQUIRE(playback.find_clip(0, layer, motion));
+        CHECK(playback.entries().at(*playback.find_clip(0, layer, motion)).definition.duration ==
+              2);
+    }
+    REQUIRE(playback.find_clip(0, 0));
+    const auto saved = playback.save_snapshot();
+    command.action = compiled::ModelPlaybackAction::Seek;
+    command.layer = 7;
+    command.seconds = 1.25;
+    auto seek = apply_model_playback_command(model, &playback, command);
+    REQUIRE(seek);
+    CHECK(seek.value().entries().at(*seek.value().find_clip(0, 7, motion)).elapsed ==
+          Catch::Approx(1.25));
+    command.action = compiled::ModelPlaybackAction::Stop;
+    auto stop = apply_model_playback_command(model, &seek.value(), command);
+    REQUIRE(stop);
+    CHECK_FALSE(stop.value().find_clip(0, 7, motion));
+    CHECK(stop.value().find_clip(0, 0));
+    CHECK(stop.value().find_clip(0, 0, motion));
+    command.action = compiled::ModelPlaybackAction::Play;
+    command.clip_asset = missing;
+    CHECK_FALSE(apply_model_playback_command(model, &playback, command));
+    CHECK(playback.save_snapshot() == saved);
+    command.clip_asset = motion;
+    command.clip = std::string("unknown");
+    CHECK_FALSE(apply_model_playback_command(model, &playback, command));
+    CHECK(playback.save_snapshot() == saved);
+    auto restored = ModelPlayback::restore(saved);
+    REQUIRE(restored);
+    CHECK(restored.value().validate(model.effective_playback_catalog()));
+    CHECK(restored.value().save_snapshot() == saved);
+}
+
 TEST_CASE("Model scalar morph tracks sample glTF interpolation in random access", "[model-ozz]")
 {
     using Catch::Approx;

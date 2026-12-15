@@ -523,6 +523,12 @@ std::optional<ModelPlaybackCommand> decode_model_playback_command(Decoder& decod
 
     ModelPlaybackCommand cmd{.owner = *owner, .target = std::move(*target), .action = *action};
     cmd.clip = decode_selector("clip", model_limits::clips);
+    if (const auto it = value.find("clipAsset"); it != value.end()) {
+        cmd.clip_asset =
+            decode_reference<AssetId>(decoder, *it, pointer_child(pointer, "clipAsset"), "asset");
+        if (!cmd.clip_asset)
+            return std::nullopt;
+    }
     cmd.node = decode_selector("node", model_limits::asset_nodes);
     if (const auto it = value.find("fadeMs"); it != value.end()) {
         const auto duration =
@@ -688,6 +694,13 @@ std::optional<ModelPlaybackCommand> decode_model_playback_command(Decoder& decod
         cmd.transform = tr;
     }
     using Action = ModelPlaybackAction;
+    if (cmd.clip_asset && (!cmd.clip || (*action != Action::Play && *action != Action::Pause &&
+                                         *action != Action::Resume && *action != Action::Seek &&
+                                         *action != Action::Stop))) {
+        decoder.error(k_code_type, "clipAsset requires a clip playback action and selector.",
+                      pointer_child(pointer, "clipAsset"));
+        return std::nullopt;
+    }
     const bool layer_action = *action == Action::Play || *action == Action::Pause ||
                               *action == Action::Resume || *action == Action::Seek ||
                               *action == Action::Stop || *action == Action::SetLayer;
@@ -2268,7 +2281,8 @@ decode_scene_instruction(Decoder& decoder, const nlohmann::json& value, std::str
     if (*kind == "model-playback") {
         SCENE_FIELDS("owner", "target", "action", "clip", "loopMode", "clock", "rate", "paused",
                      "replace", "seconds", "node", "transform", "additive", "layer", "mode",
-                     "weight", "mask", "morphTarget", "morphWeight", "visible", "fadeMs");
+                     "weight", "mask", "morphTarget", "morphWeight", "visible", "fadeMs",
+                     "clipAsset");
         auto cmd = decode_model_playback_command(decoder, value, pointer);
         if (!cmd)
             return std::nullopt;

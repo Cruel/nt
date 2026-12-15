@@ -506,6 +506,8 @@ Json scene_step(const Json& project, const NativeMessageProjection& messages,
                           "rate",        "paused",  "replace", "seconds", "node",     "transform",
                           "additive",    "layer",   "mode",    "weight",  "mask",     "morphTarget",
                           "morphWeight", "visible", "fadeMs"}));
+        if (step.contains("clipAsset"))
+            result["clipAsset"] = ref(step.at("clipAsset"), "asset");
         if (result.value("fadeMs", 0u) == 0)
             result.erase("fadeMs");
     } else if (type == "set-stage-light") {

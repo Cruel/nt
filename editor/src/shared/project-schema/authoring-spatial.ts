@@ -265,6 +265,7 @@ export function validateModelPlaybackCommand(
   command: {
     action: string;
     clip?: string | number;
+    clipAsset?: unknown;
     seconds?: number;
     node?: string | number;
     transform?: unknown;
@@ -284,6 +285,11 @@ export function validateModelPlaybackCommand(
     context.addIssue({ code: 'custom', path: [field], message });
   const clipAction = ['play', 'pause', 'resume', 'seek'].includes(action);
   if (clipAction && command.clip === undefined) issue('clip', 'Model action requires a clip.');
+  if (
+    command.clipAsset !== undefined &&
+    (command.clip === undefined || (!clipAction && action !== 'stop'))
+  )
+    issue('clipAsset', 'clipAsset requires a clip playback action and selector.');
   if (action === 'seek' && command.seconds === undefined)
     issue('seconds', 'Model seek requires seconds.');
   const nodeAction = [
