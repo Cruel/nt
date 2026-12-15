@@ -2318,6 +2318,8 @@ TEST_CASE("Reachable explicit Model IK derives both humanoid and Ozz features", 
     CHECK(graph.value().required_features().contains("model-3d-ozz"));
     CHECK(graph.value().required_features().contains("model-3d-vrm"));
     attached.ik.clear();
+    // Raw VRM expressions require an admitted rig expression catalogue.
+    attached.playback_catalog->vrm_expression_keys = std::set<std::string>{"happy"};
     attached.expression_weights["happy"] = .5;
     graph = compile();
     REQUIRE(graph);
