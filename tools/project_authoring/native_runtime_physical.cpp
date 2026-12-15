@@ -277,13 +277,14 @@ void prepare_runtime_models(Json& artifact, const Json& project, const Json& rev
                         authors += ", ";
                     authors += author;
                 }
-                attribution = {{"code", "model.vrm_attribution"},
-                               {"severity", "info"},
-                               {"category", "Assets"},
-                               {"path", owner},
-                               {"message", meta.name + " — " + authors + " (" + meta.license_url + ")"},
-                               {"boundaries", Json::array({"authoring", "runtime-package"})},
-                               {"ownerPaths", Json::array({owner})}};
+                attribution = {
+                    {"code", "model.vrm_attribution"},
+                    {"severity", "info"},
+                    {"category", "Assets"},
+                    {"path", owner},
+                    {"message", meta.name + " — " + authors + " (" + meta.license_url + ")"},
+                    {"boundaries", Json::array({"authoring", "runtime-package"})},
+                    {"ownerPaths", Json::array({owner})}};
             }
             auto files = authoring::prepare_model_files(id, prepared);
             if (!files)
@@ -310,7 +311,8 @@ void prepare_runtime_models(Json& artifact, const Json& project, const Json& rev
                 if (!cache->entries.contains(id) && cache->entries.size() >= max_model_entries)
                     cache->entries.erase(cache->entries.begin());
                 cache->entries.insert_or_assign(
-                    id, WorkingRuntimeModelCache::Entry{source_path, hashes, physical_files, attribution});
+                    id, WorkingRuntimeModelCache::Entry{source_path, hashes, physical_files,
+                                                        attribution});
             }
         }
         if (!attribution.is_null())

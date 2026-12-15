@@ -768,6 +768,14 @@ if(BUILD_TESTING)
                 "${CMAKE_SOURCE_DIR}/tests/projects/spatial-reference-a"
                 "${CMAKE_SOURCE_DIR}/tests/projects/spatial-reference-f")
         set_tests_properties(native_cli_working_validation_worker PROPERTIES TIMEOUT 180)
+        add_test(NAME native_cli_working_vrm
+            COMMAND "${NOVELTEA_NATIVE_NODE_EXECUTABLE}"
+                "${CMAKE_SOURCE_DIR}/editor/scripts/certify-working-vrm.mjs"
+                "$<TARGET_FILE:noveltea-native-cli>" "$<TARGET_FILE:noveltea-authoring-node>"
+                "${CMAKE_SOURCE_DIR}/tests/projects/spatial-reference-a"
+                "${Python3_EXECUTABLE}"
+                "${CMAKE_SOURCE_DIR}/tests/native_cli/procedural_vrm_fixtures.py")
+        set_tests_properties(native_cli_working_vrm PROPERTIES TIMEOUT 180)
     endif()
     add_test(NAME native_cli_platform_commands
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tests/native_cli/platform_commands.py"
