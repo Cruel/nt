@@ -416,30 +416,14 @@ jobs:
           APPIMAGE_EXTRACT_AND_RUN: '1'
           NOVELTEA_PLAYER_HEADLESS_ERRORS: '1'
           NOVELTEA_CANONICAL_EVIDENCE_OUTPUT: ${{ github.workspace }}/dist/canonical-linux-${{ matrix.variant }}-fixture-evidence.json
+          NOVELTEA_NATIVE_SMOKE_EVIDENCE_OUTPUT: ${{ github.workspace }}/dist/noveltea-native-smoke-linux-x11-${{ matrix.variant }}.json
+          SDL_VIDEODRIVER: x11
         run: |
           xvfb-run -a python3 tests/native_cli/linux_release_smoke.py \
             "$PWD/build/cli/linux/noveltea" \
             "$PWD/dist/noveltea-player-template-${RELEASE_TAG}-linux-x64-${{ matrix.variant }}.tar.gz" \
             "$PWD" \
             "$PWD/dist/noveltea-native-linux-release-certification.json"
-
-      - name: Finalize and launch Windows portable export
-        if: runner.os == 'Windows'
-        shell: pwsh
-        working-directory: editor
-        env:
-          NOVELTEA_WINDOWS_TEMPLATE_ARCHIVE: ${{ github.workspace }}\dist\noveltea-player-template-${{ env.RELEASE_TAG }}-windows-x64-${{ matrix.variant }}.zip
-          NOVELTEA_WINDOWS_RUNTIME_PACKAGE: ${{ github.workspace }}\build\${{ matrix.preset }}\runtime-assets\project\projects\runtime_presentation_package.ntpkg
-          NOVELTEA_CANONICAL_EXPORT_TARGET: windows
-          NOVELTEA_CANONICAL_TEMPLATE_ARCHIVE: ${{ github.workspace }}\dist\noveltea-player-template-${{ env.RELEASE_TAG }}-windows-x64-${{ matrix.variant }}.zip
-          NOVELTEA_CANONICAL_INTEGRATION_ROOT: ${{ runner.temp }}\noveltea-canonical-windows
-          NOVELTEA_CANONICAL_EXPORT_OUTPUT: ${{ github.workspace }}\dist\canonical-windows-${{ matrix.variant }}-export
-          NOVELTEA_CANONICAL_EVIDENCE_OUTPUT: ${{ github.workspace }}\dist\canonical-windows-${{ matrix.variant }}-fixture-evidence.json
-          NOVELTEA_NATIVE_SMOKE_EVIDENCE_OUTPUT: ${{ github.workspace }}\dist\noveltea-native-smoke-windows-x64-${{ matrix.variant }}.json
-          NOVELTEA_PLAYER_HEADLESS_ERRORS: "1"
-          NOVELTEA_NATIVE_TOOL_BRIDGE: ${{ github.workspace }}\build\${{ matrix.preset }}\tools\editor_tool\noveltea-tooling-bridge.exe
-          NOVELTEA_ENGINE_WORKER: ${{ github.workspace }}\build\cli\windows\noveltea-engine-worker.exe
-        run: pnpm exec vp test run src/renderer/test/platform-staging-service.test.ts src/renderer/test/platform-export-acceptance-fixture.test.ts
 
       - name: Install pinned software OpenGL for Windows player launch
         if: runner.os == 'Windows'
@@ -452,6 +436,7 @@ jobs:
         env:
           NOVELTEA_ENGINE_WORKER: ${{ github.workspace }}/build/cli/windows/noveltea-engine-worker.exe
           NOVELTEA_CANONICAL_EVIDENCE_OUTPUT: ${{ github.workspace }}/dist/canonical-windows-${{ matrix.variant }}-fixture-evidence.json
+          NOVELTEA_NATIVE_SMOKE_EVIDENCE_OUTPUT: ${{ github.workspace }}/dist/noveltea-native-smoke-windows-x64-${{ matrix.variant }}.json
         run: |
           python tests/native_cli/windows_release_smoke.py `
             "${{ github.workspace }}/build/cli/windows/noveltea.exe" `
@@ -460,37 +445,16 @@ jobs:
             "${{ github.workspace }}/dist/noveltea-native-windows-release-certification.json"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-      - name: Finalize and launch Linux portable export on X11
-        if: matrix.platform == 'linux'
-        working-directory: editor
-        env:
-          NOVELTEA_ENGINE_WORKER: ${{ github.workspace }}/build/cli/linux/noveltea-engine-worker
-          APPIMAGE_EXTRACT_AND_RUN: 1
-          NOVELTEA_LINUX_TEMPLATE_ARCHIVE: ${{ github.workspace }}/dist/noveltea-player-template-${{ env.RELEASE_TAG }}-linux-x64-${{ matrix.variant }}.tar.gz
-          NOVELTEA_LINUX_RUNTIME_PACKAGE: ${{ github.workspace }}/build/${{ matrix.preset }}/runtime-assets/project/projects/runtime_presentation_package.ntpkg
-          NOVELTEA_LINUX_APPIMAGE_TOOL: ${{ runner.temp }}/appimagetool.AppImage
-          NOVELTEA_CANONICAL_EXPORT_TARGET: linux
-          NOVELTEA_CANONICAL_TEMPLATE_ARCHIVE: ${{ github.workspace }}/dist/noveltea-player-template-${{ env.RELEASE_TAG }}-linux-x64-${{ matrix.variant }}.tar.gz
-          NOVELTEA_CANONICAL_INTEGRATION_ROOT: ${{ runner.temp }}/noveltea-canonical-linux
-          NOVELTEA_CANONICAL_EXPORT_OUTPUT: ${{ github.workspace }}/dist/canonical-linux-${{ matrix.variant }}-export
-          NOVELTEA_CANONICAL_EVIDENCE_OUTPUT: ${{ github.workspace }}/dist/canonical-linux-${{ matrix.variant }}-fixture-evidence.json
-          NOVELTEA_NATIVE_SMOKE_EVIDENCE_OUTPUT: ${{ github.workspace }}/dist/noveltea-native-smoke-linux-x11-${{ matrix.variant }}.json
-          NOVELTEA_CLI: ${{ github.workspace }}/build/cli/linux/noveltea
-        run: xvfb-run -a pnpm exec vp test run src/renderer/test/platform-staging-service.test.ts src/renderer/test/platform-export-acceptance-fixture.test.ts
-
       - name: Finalize and launch Linux portable export on Wayland
         if: matrix.platform == 'linux'
-        working-directory: editor
         env:
           APPIMAGE_EXTRACT_AND_RUN: 1
-          NOVELTEA_LINUX_TEMPLATE_ARCHIVE: ${{ github.workspace }}/dist/noveltea-player-template-${{ env.RELEASE_TAG }}-linux-x64-${{ matrix.variant }}.tar.gz
-          NOVELTEA_LINUX_RUNTIME_PACKAGE: ${{ github.workspace }}/build/${{ matrix.preset }}/runtime-assets/project/projects/runtime_presentation_package.ntpkg
           NOVELTEA_LINUX_APPIMAGE_TOOL: ${{ runner.temp }}/appimagetool.AppImage
           SDL_VIDEODRIVER: wayland
           WAYLAND_DISPLAY: wayland-noveltea
           XDG_RUNTIME_DIR: ${{ runner.temp }}/noveltea-weston-runtime
           NOVELTEA_NATIVE_SMOKE_EVIDENCE_OUTPUT: ${{ github.workspace }}/dist/noveltea-native-smoke-linux-wayland-${{ matrix.variant }}.json
-          NOVELTEA_CLI: ${{ github.workspace }}/build/cli/linux/noveltea
+          NOVELTEA_ENGINE_WORKER: ${{ github.workspace }}/build/cli/linux/noveltea-engine-worker
         run: |
           mkdir -p "$XDG_RUNTIME_DIR"
           chmod 700 "$XDG_RUNTIME_DIR"
@@ -502,7 +466,11 @@ jobs:
             sleep 0.25
           done
           test -S "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY" || { cat "$RUNNER_TEMP/weston.log"; exit 1; }
-          pnpm exec vp test run src/renderer/test/platform-staging-service.test.ts src/renderer/test/platform-export-acceptance-fixture.test.ts
+          python3 tests/native_cli/linux_release_smoke.py \
+            "$PWD/build/cli/linux/noveltea" \
+            "$PWD/dist/noveltea-player-template-${RELEASE_TAG}-linux-x64-${{ matrix.variant }}.tar.gz" \
+            "$PWD" \
+            "$PWD/dist/noveltea-native-linux-wayland-release-certification.json"
 
       - name: Generate desktop platform certification report
         if: matrix.platform != 'macos'
@@ -610,25 +578,12 @@ jobs:
           test -f build/cli/macos-native/assets/system/fonts/LiberationSans.ttf
           chmod +x build/cli/macos/noveltea build/cli/macos/noveltea-engine-worker
           chmod +x build/cli/macos-native/noveltea build/cli/macos-native/noveltea-engine-worker
-      - name: Finalize and launch macOS app bundle export
-        working-directory: editor
-        env:
-          NOVELTEA_ENGINE_WORKER: ${{ github.workspace }}/build/cli/macos-native/noveltea-engine-worker
-          NOVELTEA_MACOS_TEMPLATE_ARCHIVE: ${{ github.workspace }}/dist/noveltea-player-template-${{ env.RELEASE_TAG }}-macos-arm64-${{ matrix.variant }}.tar.gz
-          NOVELTEA_MACOS_RUNTIME_PACKAGE: ${{ github.workspace }}/build/${{ matrix.preset }}/runtime-assets/project/projects/runtime_presentation_package.ntpkg
-          NOVELTEA_CANONICAL_EXPORT_TARGET: macos
-          NOVELTEA_CANONICAL_TEMPLATE_ARCHIVE: ${{ github.workspace }}/dist/noveltea-player-template-${{ env.RELEASE_TAG }}-macos-arm64-${{ matrix.variant }}.tar.gz
-          NOVELTEA_CANONICAL_INTEGRATION_ROOT: ${{ runner.temp }}/noveltea-canonical-macos
-          NOVELTEA_CANONICAL_EXPORT_OUTPUT: ${{ github.workspace }}/dist/Platform Export Acceptance.app
-          NOVELTEA_CANONICAL_EVIDENCE_OUTPUT: ${{ github.workspace }}/dist/canonical-macos-fixture-evidence.json
-          NOVELTEA_NATIVE_SMOKE_EVIDENCE_OUTPUT: ${{ github.workspace }}/dist/noveltea-native-smoke-macos-arm64.json
-          NOVELTEA_CLI: ${{ github.workspace }}/build/cli/macos/noveltea
-        run: pnpm exec vp test run src/renderer/test/platform-staging-service.test.ts src/renderer/test/platform-export-acceptance-fixture.test.ts
       - name: Certify native C++ macOS exporter with release template and actual app launch
         shell: bash
         env:
           NOVELTEA_ENGINE_WORKER: ${{ github.workspace }}/build/cli/macos-native/noveltea-engine-worker
           NOVELTEA_CANONICAL_EVIDENCE_OUTPUT: ${{ github.workspace }}/dist/canonical-macos-fixture-evidence.json
+          NOVELTEA_NATIVE_SMOKE_EVIDENCE_OUTPUT: ${{ github.workspace }}/dist/noveltea-native-smoke-macos-arm64.json
         run: |
           set -euo pipefail
           python3 tests/native_cli/macos_release_smoke.py \

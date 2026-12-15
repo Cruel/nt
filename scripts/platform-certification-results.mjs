@@ -372,7 +372,7 @@ async function main() {
         await addProof({
           check,
           detail: smoke.detail ?? `${check} passed in the finalized native export smoke.`,
-          verifier: smoke.test ?? 'platform-staging-service native release smoke',
+          verifier: smoke.test ?? 'native CLI release player smoke',
           sources: [smokePath],
         });
       }
@@ -467,17 +467,14 @@ async function main() {
       const report = await readJson(reportPath, 'noveltea.android-export-report');
       if (report.template?.id !== descriptor.templateId || report.template?.buildId !== descriptor.buildId)
         throw new Error('Android export report does not identify the certified template build.');
-      const nativeVerification = report.verification?.apkReadback === true;
-      if (!nativeVerification && report.verification?.status !== 'passed')
-        throw new Error('Android native artifact readback or inspection report did not pass.');
+      if (report.verification?.apkReadback !== true)
+        throw new Error('Android native APK readback did not pass.');
       if (!/^[0-9a-f]{64}$/.test(report.package?.sha256 ?? ''))
         throw new Error('Android public-CLI export report is missing its verified package SHA-256.');
-      const inspected = nativeVerification
-        ? (report.artifacts ?? []).map((item) => ({ kind: item.kind, bundletool: report.verification?.bundletool ? 'passed' : 'not-run' }))
-        : (report.verification?.inspected ?? []);
+      const inspected = (report.artifacts ?? []).map((item) => ({ kind: item.kind, bundletool: report.verification?.bundletool ? 'passed' : 'not-run' }));
       if (inspected.length === 0) throw new Error('Android report contains no inspected artifacts.');
       const expectedAbi = descriptor.android?.supportedAbis?.[0];
-      const inspectedAbi = nativeVerification ? report.deployment?.abi : report.verification?.abi;
+      const inspectedAbi = report.deployment?.abi;
       if (inspectedAbi !== expectedAbi)
         throw new Error(`Android report ABI '${inspectedAbi}' does not match '${expectedAbi}'.`);
       const alignment = await readJson(alignmentPath, 'noveltea-android-load-alignment');
@@ -487,36 +484,36 @@ async function main() {
       await addProof({
         check: 'android-artifact-inspection',
         detail: 'Final Android APK/AAB artifact inspection completed without diagnostics.',
-        verifier: 'editor/src/main/services/android-artifact-inspection-service.ts',
+        verifier: 'tools/editor_tool/native_cli_platform_stage.cpp',
         sources: [reportPath],
       });
       await addProof({
         check: 'android-abi-closure',
         detail: `Final Android artifacts contain exactly the declared '${expectedAbi}' native closure.`,
-        verifier: 'editor/src/main/services/android-artifact-inspection-service.ts',
+        verifier: 'tools/editor_tool/native_cli_platform_stage.cpp',
         sources: [reportPath],
       });
       await addProof({
         check: 'android-signature-policy',
         detail: `Android ${descriptor.buildFlavor} signature policy passed for every inspected artifact.`,
-        verifier: 'editor/src/main/services/android-artifact-inspection-service.ts',
+        verifier: 'tools/editor_tool/native_cli_platform_stage.cpp',
         sources: [reportPath],
       });
       await addProof({
         check: 'android-page-alignment',
         detail: `APK ZIP alignment and native ${expectedAbi} PT_LOAD alignment both satisfy the 16 KiB release contract.`,
         verifier:
-          'android-artifact-inspection-service + scripts/verify-android-load-alignment.mjs',
+          'tools/editor_tool/native_cli_platform_stage.cpp + scripts/verify-android-load-alignment.mjs',
         sources: [reportPath, alignmentPath],
       });
       if ((descriptor.android?.artifactKinds ?? []).includes('aab')) {
         const aab = inspected.find((item) => item.kind === 'aab');
-        if (!aab || aab.bundletool !== 'passed')
+        if (!aab || report.verification?.aabReadback !== true || aab.bundletool !== 'passed')
           throw new Error('Android AAB bundletool verification did not pass.');
         await addProof({
           check: 'android-bundletool',
           detail: 'AAB produced a verified universal APK set through the pinned bundletool.',
-          verifier: 'editor/src/main/services/android-artifact-inspection-service.ts',
+          verifier: 'tools/editor_tool/native_cli_platform_stage.cpp',
           sources: [reportPath],
         });
       }

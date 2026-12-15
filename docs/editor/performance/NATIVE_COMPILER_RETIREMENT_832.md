@@ -2,8 +2,8 @@
 
 This is the in-progress V2 evidence ledger for #817. Production editor
 validation, prediction, Play, authored Test and export use the retained native
-owner. The remaining TypeScript semantic compiler and artifact preparation
-modules are used only by legacy editor tests, not production fallbacks.
+owner. The former TypeScript semantic compiler, artifact preparation, and
+legacy platform staging implementations have been physically removed.
 
 ## Production closure
 
@@ -121,9 +121,9 @@ tool resolution and shader absence tests exercise their surviving editor service
 The former mock export orchestration suite is superseded by native platform command
 certification (including publication failure, stale source, cancellation, signing,
 and archive verification), native cache publication, and the editor IPC/export
-service tests. The remaining platform staging fixtures still supply release CI
-smoke receipts, including real desktop launch evidence; those implementations
-must not be deleted until the native release witnesses replace that evidence.
+service tests. At this checkpoint the remaining platform staging fixtures still
+supplied release CI smoke receipts, including real desktop launch evidence. The
+following checkpoint replaces them with native release witnesses.
 
 Post-deletion verification: 286 editor tests passed across 24 suites, with two
 focused-preview tests skipped because their separate executable was not configured;
@@ -135,11 +135,54 @@ and bundle policy also passed. The host Node version remains 24.16.0 rather than
 the requested 24.18.0. These are focused regression results, not the full V2
 qualification.
 
+## Platform staging and release witness retirement
+
+All six legacy platform staging services, the duplicate Android artifact inspector,
+the TypeScript deployment builder, and their producer-dependent tests have been
+removed. The remaining capability display projection is UI-only. The old staging
+request type is gone; the native export contract and receipt format versions are
+unchanged. Source absence is now guarded for the entire former staging directory.
+Release jobs use the existing native Linux, Windows, and macOS exporter scripts
+to produce the required desktop smoke receipts. The Linux X11 and Wayland lanes
+still require an actual portable and AppImage launch; Windows verifies the real
+PE resources and running game; macOS verifies the bundle, direct player launch,
+LaunchServices, DMG, and ad-hoc signing. The native Android report is the sole
+accepted input to current release certification; historical reports are unchanged.
+
+The replacement native command tests inspect archive bytes, Unicode paths,
+declared modes and compression, generated Web icon dimensions, service-worker
+notices, and the actual emitted Web surface-metrics function. The previously
+missing `renderPerf` argument forwarding was restored in the native Web shell.
+Android certification rejects altered, extra, missing, and absent notice inventories
+without overwriting the prior artifact. The retired private icon-generation tests
+also asserted legacy quality warnings and arbitrary native override paths. Those
+are not current authored native export contract features; the deletion does not
+introduce them or change current native diagnostic codes. See the diagnostic
+matrix's cutover note. The canonical platform acceptance Project is the relevant
+export fixture here; Feature Lab remains covered by the native compiler/artifact
+and prediction suites above.
+
+Linux Debug verification: all five native platform CTests passed (59.83 s total),
+including Windows PE and macOS/Android staging fixture tests, not real host launches.
+The launch witness's five independent fail-closed regressions passed. The six
+focused editor suites passed 102/102, all 17 closure tests passed, editor typecheck,
+native formatting/policy, renderer and Electron builds, emitted closure and bundle
+policy passed. The 19 release promotion/workflow tests passed. No new schema or
+protocol version was introduced. Node was 24.16.0 rather than the requested 24.18.0.
+
+An initial local X11 smoke attempt against a Dec 5 release archive rejected the
+new compiled Project at player startup (older decoder/schema), as the strengthened
+launch witness requires; it earned no release receipt. The actual source-matched
+Debug player was rebuilt, a local Debug template was generated with its current
+runtime assets and dependency notices, and installation succeeded. The local
+export preflight was cancelled to bound this verification run after over two
+minutes; no local launch or receipt is claimed. Source-matched release templates
+and host launch lanes remain V3 work, not certified by these Linux Debug fixture
+tests. AppImage tooling and Weston were unavailable locally.
+
 ## Outstanding V2 work
 
-Replacement of the remaining release-only legacy platform staging fixtures and
-their smoke-evidence producers; optimized
-compiler corpus certification; actual editor Play/Test/export integration and
+Optimized compiler corpus certification; actual editor Play/Test/export integration and
 lifecycle/failure witnesses; applicable web/platform runs; and comparative
 performance certification against the #828 baseline and #829 budgets. Record
 Feature Lab and the three representative text-heavy workload sizes, including

@@ -218,6 +218,14 @@ plus runtime-package blockers and therefore also platform-export blockers.
 
 ## Platform Export Orchestration, Deployment, and Staging
 
+**Native cutover (#832):** The native CLI owns deployment and staging. The former
+TypeScript staging request (`/iconSourcePath`, `/runtimePackageEvidence`, and
+`/identity`) and its diagnostics below are historical inventory, not accepted
+requests or a fallback implementation. Native export reads the authored Project,
+validates `/settings/app/icon`, and blocks icon generation failures with
+`platform-icon-generation`. The old test-only icon quality warnings and arbitrary
+native icon override paths are not part of the current authored export interface.
+
 All rows in this section have only the `platform-export` boundary. They do not block authoring Save,
 Play, or `.ntpkg` by contract.
 
@@ -282,8 +290,10 @@ non-selected compatibility guidance. Owner paths are the descriptor/requirement 
 
 All rows are platform-export-only. There is no fallback for path errors. Target-path diagnostics use
 `/staging/targets/<escaped-target-path>` as their canonical path; collision diagnostics list every
-colliding target in `ownerPaths`. Icon warnings permit export using generated normalization/padding;
-icon errors block generation.
+colliding target in `ownerPaths`. The icon warning rows describe the former
+TypeScript staging implementation. Native icon generation scales and pads the
+authored image and rejects unreadable input; it does not emit those legacy warning
+codes or expose the legacy override API.
 
 | Code | Producer | Severity | Canonical path / owner paths | Target scope and permitted fallback |
 | --- | --- | --- | --- | --- |

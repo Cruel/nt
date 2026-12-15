@@ -12,6 +12,11 @@ and runtime artifact preparation/orchestration have been removed. Editor schema
 validation and canonical wire serialization are not alternate compiler entrypoints.
 The native fixture executable supplies compiler evidence to editor tests; the
 source and emitted-bundle guards reject retired implementations.
+Platform export likewise uses native deployment, icon generation, staging,
+publication, and artifact inspection. The editor retains the bounded
+export request/result contracts and capability display projection, not a second
+platform exporter. Desktop release-smoke evidence comes from native CLI exports
+and actual player launches.
 
 The native runtime preparation and publication owner assembles the validated
 compiled object and exact canonical gameplay JSON. Validation, prediction,

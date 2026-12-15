@@ -21,6 +21,10 @@ binary = Path(sys.argv[1]).resolve()
 source = Path(sys.argv[2]).resolve()
 pe_fixture_generator = Path(sys.argv[3]).resolve() if len(sys.argv) > 3 else None
 
+# Exercise the fail-closed release evidence gate without a display or player.
+subprocess.run([sys.executable, str(source / 'tests/native_cli/release_player_smoke_test.py')],
+               check=True, timeout=30)
+
 
 def sha(data):
     return hashlib.sha256(data).hexdigest()
@@ -44,12 +48,38 @@ with tempfile.TemporaryDirectory(prefix='noveltea-native-platform-') as temporar
 
     def run(*args, code=0, cwd=root):
         process = subprocess.run([str(installed), '--json', *map(str, args)], cwd=cwd,
-                                 env=environment, capture_output=True, text=True, timeout=90)
+                                 env=environment, capture_output=True, encoding='utf-8', timeout=90)
         assert process.returncode == code, (args, process)
         assert not process.stderr, process.stderr
         data = json.loads(process.stdout)
         assert data['exitCode'] == code and data['success'] == (code == 0), data
         return data
+
+    # The native archive writer must preserve declared executable modes,
+    # Unicode names and compression policy, independent of host file modes.
+    archive_source = root / 'archive-source'
+    archive_source.write_bytes(b'player bytes ' * 100)
+    archive_source.chmod(0o644)
+    for format, compression in (('zip', 'store'), ('zip', 'maximum'), ('tar.gz', 'default')):
+        destination = root / f'archive-{compression}.{format}'
+        request = {'outputPath': str(destination), 'format': format, 'compression': compression,
+                   'entries': [{'sourcePath': str(archive_source), 'archivePath': 'bin/茶-player',
+                                'size': archive_source.stat().st_size, 'mode': 0o755}]}
+        completed = subprocess.run([str(installed), '__editor-native', 'create-archive'],
+                                   input=json.dumps(request), encoding='utf-8', capture_output=True, timeout=30)
+        assert completed.returncode == 0 and json.loads(completed.stdout)['ok'], completed
+        if format == 'zip':
+            with zipfile.ZipFile(destination) as reader:
+                info = reader.getinfo('bin/茶-player')
+                assert info.compress_type == (zipfile.ZIP_STORED if compression == 'store'
+                                              else zipfile.ZIP_DEFLATED)
+                assert (info.external_attr >> 16) & 0o777 == 0o755
+                assert reader.read(info) == archive_source.read_bytes()
+        else:
+            with tarfile.open(destination) as reader:
+                info = reader.getmember('bin/茶-player')
+                assert info.mode == 0o755
+                assert reader.extractfile(info).read() == archive_source.read_bytes()
 
     assert run('platform', 'template', 'list')['templates'] == []
     assert run('platform', 'template', 'inspect', 'sample@v1', code=4)['diagnostics'][0]['code'] == 'platform.template_missing'
@@ -403,6 +433,8 @@ else:
         assert report['verified'] and report['signed']
         assert report['timestamped'] is None  # No trusted timestamp asserted by mock.
         exe = win_output / 'game.exe'
+        subprocess.run(['node', str(source / 'editor/scripts/verify-windows-export-pe.mjs'),
+                        str(exe)], check=True, timeout=30)
         assert exe.read_bytes().endswith(b'MOCK-ONLY-SIGNED')
         assert report['subjects'][0]['sha256'] == sha(exe.read_bytes())
         manifest = json.loads((win_output / 'export-manifest.json').read_text())
@@ -859,10 +891,49 @@ else:
                     and path.endswith(extension))
         assert name in html, (extension, name)
     assert 'NovelTeaPreviewBridge' in html and 'resolveWebPlayerSurfaceMetrics' in html
+    # Read back generated native Web content, not a duplicate shell producer.
+    for marker in ('Module._noveltea_player_resize(r.logicalWidth,r.logicalHeight',
+                   'Module._noveltea_player_backbuffer_width()',
+                   'Module._noveltea_player_backbuffer_height()',
+                   'new ResizeObserver(measureCanvas).observe(document.body)',
+                   'if(!runtimeReady){if(canvas.width!==resize.framebufferWidth)',
+                   "canvas.style.width=r.cssWidth*capacityWidth/r.framebufferWidth+'px'",
+                   "dprMediaQuery.addEventListener('change',handleDevicePixelRatioChange,{once:true})",
+                   "window.addEventListener('pageshow',measureCanvas)",
+                   "document.addEventListener('visibilitychange'",
+                   "const args=['--rmlui-snap',rmluiSnap]",
+                   "if(renderPerf)args.push('--render-perf')"):
+        assert marker in html, marker
+    metrics = r"""
+        const assert = require('node:assert/strict');
+        const fs = require('node:fs');
+        const vm = require('node:vm');
+        const html = fs.readFileSync(process.argv[1], 'utf8');
+        const source = html.split('// BEGIN web-player-surface-metrics')[1]
+          .split('// END web-player-surface-metrics')[0];
+        const resolve = vm.runInNewContext(source + '\nresolveWebPlayerSurfaceMetrics');
+        const result = (w, h, dpr) => JSON.parse(JSON.stringify(resolve(w, h, dpr)));
+        assert.deepEqual(result(600, 400, 1),
+          {logicalWidth:600,logicalHeight:400,framebufferWidth:600,framebufferHeight:400,scaleX:1,scaleY:1});
+        assert.deepEqual(result(600, 400, 2),
+          {logicalWidth:600,logicalHeight:400,framebufferWidth:1200,framebufferHeight:800,scaleX:2,scaleY:2});
+        assert.deepEqual(result(480.25, 320.25, 1.25),
+          {logicalWidth:480,logicalHeight:320,framebufferWidth:600,framebufferHeight:400,scaleX:1.25,scaleY:1.25});
+    """
+    subprocess.run(['node', '-e', metrics, str(verified_output / 'index.html')], check=True, timeout=30)
     web_manifest = json.loads((verified_output / 'manifest.webmanifest').read_text())
     assert web_manifest['start_url'] == '/' and len(web_manifest['icons']) == 2
     assert all((verified_output / icon['src'].lstrip('/')).is_file()
                for icon in web_manifest['icons'])
+    for icon in web_manifest['icons']:
+        png = (verified_output / icon['src'].lstrip('/')).read_bytes()
+        size = int(icon['sizes'].split('x')[0])
+        assert png[:8] == b'\x89PNG\r\n\x1a\n' and struct.unpack('>II', png[16:24]) == (size, size)
+    favicon = next(path for path in files if path.endswith('.ico'))
+    assert (verified_output / favicon).read_bytes()[:4] == b'\0\0\1\0'
+    service_worker = (verified_output / 'service-worker.js').read_text()
+    assert 'assets/system/licenses/index.json' in service_worker
+    assert 'assets/system/licenses/fixture--mit.txt' in service_worker
     assert 'Cross-origin isolation: not required' in (
         verified_output / 'DEPLOYMENT.md').read_text()
     with zipfile.ZipFile(root / 'verified-web.zip') as packed:

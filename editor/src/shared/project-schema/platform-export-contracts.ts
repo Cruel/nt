@@ -1190,68 +1190,6 @@ export interface PlatformExportManifest {
   deployment: PlatformDeploymentModel;
   files: StagedFileEntry[];
 }
-export interface PlatformStageRequest {
-  operationId: string;
-  profile: PlatformExportProfile;
-  assetMemoryPolicies?: AssetMemoryPolicyDefinition[];
-  templateToken: string;
-  outputDirectory: string;
-  packagePath: string;
-  iconSourcePath?: string;
-  systemAssetsRoot?: string;
-  runtimePackageEvidence: {
-    sourceFingerprint: string;
-    packageSha256: string;
-  };
-  identity: {
-    displayName: string;
-    shortName?: string;
-    applicationId: string;
-    saveNamespace: string;
-    versionName: string;
-    defaultLocale?: string;
-    themeColor?: string;
-    backgroundColor?: string;
-    webManifestId?: string;
-    linuxDesktopId?: string;
-    macosCategory?: string;
-    macosMicrophoneUsageDescription?: string;
-    androidVersionCode?: number;
-    androidAllowBackup?: boolean;
-    androidIsGame?: boolean;
-    localized?: Record<string, { displayName?: string; shortName?: string; description?: string }>;
-  };
-  display: z.infer<typeof normalizedPlatformDisplayMetadataSchema>;
-  runtimeDisplay: z.infer<typeof playerDisplayMetadataSchema>;
-  accessibility: z.infer<typeof playerAccessibilityMetadataSchema>;
-  capabilities?: ExportCapability[];
-  playerRuntimeApiVersion: typeof PLAYER_RUNTIME_API_VERSION;
-  host?: { platform: 'windows' | 'linux' | 'macos'; availableTools: string[] };
-  // Signing inputs are deliberately request-local.  They are sourced from editor
-  // secure settings or CI and must never be persisted in a project profile.
-  windowsSigning?: {
-    command: string;
-    args: string[];
-    verifyCommand?: string;
-    verifyArgs?: string[];
-  };
-  linuxAppImageTool?: string;
-  macosSigning?: { identity: string; entitlementsPath?: string };
-  macosNotarization?: { command: string; args: string[] };
-  macosDmg?: { command: string; args: string[] };
-  androidToolchain?: {
-    androidSdk?: string;
-    androidNdk?: string;
-    javaHome?: string;
-    cmake?: string;
-  };
-  androidSigning?: {
-    keystorePath: string;
-    keyAlias: string;
-    storePassword: string;
-    keyPassword: string;
-  };
-}
 
 export interface PlatformStageResult {
   ok: boolean;

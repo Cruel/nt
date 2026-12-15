@@ -48,6 +48,7 @@ const retired = [
   /(?:^|\/)runtime-(?:build-cache|test-catalog)\.ts$/u,
   /(?:^|\/)test-playback-projection\.ts$/u,
   /(?:^|\/)test-support\/legacy-platform-export\//u,
+  /(?:^|\/)android-artifact-inspection-service\.ts$/u,
   /(?:^|\/)authoring-source-analysis\.ts$/u,
   /(?:^|\/)authoring-dependency-graph\.ts$/u,
   /(?:^|\/)authoring-validation\.ts$/u,
@@ -149,7 +150,7 @@ void test('native candidate editor and CLI contain no retired Project or compile
 });
 
 void test('retired compiler and preparation implementations are physically absent', () => {
-  const deleted = retired.filter((pattern) => !pattern.source.includes('test-support'));
+  const deleted = retired;
   const pending = [sourceRoot];
   const forbidden = [];
   while (pending.length > 0) {

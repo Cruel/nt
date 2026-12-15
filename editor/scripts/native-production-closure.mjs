@@ -34,8 +34,8 @@ const retiredAuthority = new Set([
   'src/main/services/legacy-native-authoring-preview.ts',
   'src/shared/legacy-runtime-artifact-preparation.ts',
   'src/shared/legacy-runtime-build-cache.ts',
-  // #832: retained native preparation owns these semantics. The temporary
-  // differential test oracle is not a valid production dependency.
+  // #832: retained native preparation owns these semantics. Reject any
+  // reintroduction of the deleted implementations in emitted bundles.
   'src/shared/authoring-compiler-lowering.ts',
   'src/shared/authoring-compiler-dialogue-interaction-lowering.ts',
   'src/shared/authoring-compiler-scene-room-lowering.ts',
@@ -53,6 +53,7 @@ const retiredAuthority = new Set([
   'src/shared/runtime-build-cache.ts',
   'src/shared/runtime-test-catalog.ts',
   'src/shared/project-schema/test-playback-projection.ts',
+  'src/main/services/android-artifact-inspection-service.ts',
   'scripts/noveltea.ts',
   'scripts/compile-project.ts',
   'scripts/materialize-platform-export-fixture.ts',
