@@ -30,6 +30,19 @@ own launchers. Set `-DNOVELTEA_LOCAL_CCACHE=OFF` to opt out, or supply your own 
 launchers. An empty explicit launcher disables caching for that language. If an older build
 cached the setting as off, reconfigure with `-DNOVELTEA_LOCAL_CCACHE=ON`.
 
+`pnpm -C editor run noveltea:build` uses the same automatic local CMake cache configuration.
+`NOVELTEA_CLI_USE_CCACHE=1` selects explicit launchers only in CI, where the workflow owns the
+cache environment. If a previous local CLI build cached the bare `ccache` launchers, remove just
+those cache entries once (do not remove intentional custom launchers):
+
+```sh
+cmake -S . -B build/linux-authoring-release \
+  -U CMAKE_C_COMPILER_LAUNCHER -U CMAKE_CXX_COMPILER_LAUNCHER
+```
+
+Use the corresponding CLI preset directory on other hosts. This preserves the remaining CMake
+configuration and restores automatic path normalization and per-build statistics on reconfigure.
+
 Reuse the same relative preset directory in each worktree. Automatic native Linux and Web Debug
 builds map debug paths relative to the worktree, allowing matching objects to hit across worktrees.
 Start native debugging from the worktree root; use the worktree root for relative Web DWARF
