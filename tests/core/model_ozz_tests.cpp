@@ -180,6 +180,15 @@ TEST_CASE("Ozz conversion preserves stepped, cubic and uneven rotation spans", "
     CHECK_FALSE(at(1)[1].position);
     CHECK_FALSE(at(1)[0].scale);
     clip.channels[0].values[3] = 10000.25f;
+    const auto corrected = convert_model_clip(clip, 2);
+    REQUIRE(corrected);
+    for (float t : {.25f, .25f + .0001f, 1.f, 1.5f - .0001f}) {
+        const auto pose = sample_model_clip(corrected.value(), 2, t);
+        REQUIRE(pose);
+        REQUIRE((*pose)[0].position);
+        CHECK(std::abs((*pose)[0].position->x - 10000.25f) <= .0001f);
+    }
+    clip.channels[0].values[3] = 70000.f;
     auto impossible = convert_model_clip(clip, 2);
     REQUIRE_FALSE(impossible);
     CHECK(impossible.error().find("fidelity") != std::string::npos);

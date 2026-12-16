@@ -71,6 +71,7 @@ struct WorldMeshCommand {
     std::optional<QuadCommand> material_binding = std::nullopt;
     bool primitive_mesh = false;
     core::WorldShadowParticipation shadows{};
+    core::LayoutClockDomain mtoon_clock = core::LayoutClockDomain::Gameplay;
 #if NOVELTEA_ENABLE_EDITOR_VIEWPORT
     std::optional<core::StageOccurrenceId> editor_occurrence = std::nullopt;
     std::optional<std::uint32_t> editor_model_node = std::nullopt;
@@ -121,6 +122,28 @@ struct WorldMeshBatch {
     std::vector<WorldShadowMap> shadow_maps = {};
     float mtoon_elapsed_seconds = 0;
     std::optional<std::chrono::microseconds> mtoon_clock_epoch = std::nullopt;
+    float mtoon_unscaled_elapsed_seconds = 0;
+    std::optional<std::chrono::microseconds> mtoon_unscaled_clock_epoch = std::nullopt;
+
+    float mtoon_time(const WorldMeshCommand& command) const noexcept
+    {
+        return command.mtoon_clock == core::LayoutClockDomain::Gameplay
+                   ? mtoon_elapsed_seconds
+                   : mtoon_unscaled_elapsed_seconds;
+    }
+    void reset_mtoon_clock() noexcept
+    {
+        mtoon_elapsed_seconds = mtoon_unscaled_elapsed_seconds = 0;
+        mtoon_clock_epoch.reset();
+        mtoon_unscaled_clock_epoch.reset();
+    }
+    void retain_mtoon_clock(const WorldMeshBatch& prior) noexcept
+    {
+        mtoon_elapsed_seconds = prior.mtoon_elapsed_seconds;
+        mtoon_clock_epoch = prior.mtoon_clock_epoch;
+        mtoon_unscaled_elapsed_seconds = prior.mtoon_unscaled_elapsed_seconds;
+        mtoon_unscaled_clock_epoch = prior.mtoon_unscaled_clock_epoch;
+    }
 };
 
 struct ShadowDepthBatch {

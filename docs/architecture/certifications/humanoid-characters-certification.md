@@ -31,6 +31,37 @@ of an exact #827 candidate build.
 | Android | Not run; Java and ANDROID_HOME unavailable on this host. No waiver for #827 is assumed. |
 | Feature Lab, matched #653 baseline, release isolation, native/Web builds, policy checks, native regression and Editor suites | Not run on a clean #827 candidate. Remain required by this V2 ticket. |
 
+## Rebuilt native development candidate
+
+The Linux Debug CLI and player were rebuilt from the #827 worktree (base
+`03ae75166`, staged development tree `f578e5ef1d60b6942308f3cf41dcc9c525647d30`;
+CLI identity `dev:tree-f578e5ef1d60b6942308f3cf41dcc9c525647d30`). CLI SHA-256
+`aa04dde19a4b4b679f42dc04333ed09d81b8f3052128fb11c48d245dba615574`;
+player SHA-256 `f9a0b9e40bcfa324e9277ce51f67dfcdf30cbe1749cd45264dcff518527a90bb`.
+These are development artifacts, not a clean-revision certification matrix.
+
+- Full presentation suite: 321 cases / 68,940 assertions. Focused renderer
+  witnesses: mixed MToon clock/reset (30 assertions), spring clock/admission/reset
+  (566 assertions), MToon deformed outlines and disabled submissions (452
+  assertions). The latter ran under Xvfb; missing editor overlay shader warnings
+  are not evidence of editor overlay correctness.
+- All five procedural player witness groups passed on the rebuilt artifacts:
+  `build/linux-debug/reports/humanoid-character-reference/player-iln9epxz/witness/player/report.json`.
+  Additional assertions evaluated on its `pause.log` confirmed gameplay MToon
+  times frozen at 0.466648 s while the ambient time advanced from 0.499980 s
+  to 0.799968 s; gameplay advanced again after resume.
+- Practical exported-package player captures are under
+  `build/linux-debug/reports/practical-model-reference/practical-player-0_r0l2_t/`.
+  Cesium Man, Fox and Seed-san passed the initial `live` run. Constraint Twist
+  initially failed model observation at frame 36; a separate `warm` capture
+  starting at frame 120 passed. All four retained logs and screenshots passed
+  the extracted `verify_live` checks (animated pose, skinning, pause/resume,
+  VRM visual observation and UV clock, screenshot foreground). The harness now
+  allows 120 frames of bounded initial admission for VRM, without suppressing
+  observation errors. The original aggregate report retains the early failure;
+  the successful Constraint Twist retry is `constraint-twist/player/warm.log`
+  and `warm.png`. Rerun the complete adjusted driver on the clean candidate.
+
 ## Open findings
 
 - Practical corpus (maintainer-approved primary visual integration inputs):
@@ -53,8 +84,8 @@ of an exact #827 candidate build.
   appendage and animated hands) remains necessary. All 37 focused model test
   cases (1,714 assertions) and five cache tests passed. The practical assets
   are mandatory for visual review; procedural witnesses remain supporting
-  numerical and negative tests. Clean-candidate reruns, live practical model
-  and Web parity coverage remain outstanding.
+  numerical and negative tests. Clean-candidate reruns, reference-renderer
+  comparison and Web parity coverage remain outstanding.
 
 - Controller expression replay: retained-player probe accepted the key input
   but observed unchanged expression weight, zero recorded batches and rejected
@@ -62,13 +93,14 @@ of an exact #827 candidate build.
   recorded no batch. Cause not established; rerun on a current candidate and
   diagnose the Controller path. Manual failing witness: the player driver with
   `--replay-only`. The registered five-group witness does not cover replay.
-- MToon UV clock: source inspection of `engine/src/stage_presentation.cpp`
-  shows the MToon batch epoch and elapsed time use unscaled presentation time
-  unconditionally. This does not establish the required Gameplay-clock freeze;
-  implement and verify domain-aware timing with actual displayed output.
-- The current smoke observer exposes authoritative input poses, not the visual
-  spring pose or per-effect material time. Add appropriate displayed-output
-  observations before asserting spring reset, pause or cross-cadence invariance.
+- MToon UV clock: fixed the formerly unconditional unscaled clock. The renderer
+  now retains independent gameplay/unscaled epochs, selects by inherited
+  occurrence clock policy, and resets/restores both. Focused and current-player
+  pause assertions passed as above. Clean candidate and Web checks remain.
+- The smoke observer now additionally exposes Stage 5 visual poses and draws,
+  expression material samples, MToon time and outline submission count; 144 Hz
+  sampling is available. Dedicated visual spring motion, reset and cross-cadence
+  player assertions remain necessary.
 
 ## Reproduction
 

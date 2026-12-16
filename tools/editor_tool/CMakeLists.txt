@@ -699,6 +699,16 @@ if(BUILD_TESTING)
                 set_tests_properties(animated_model_reference_player PROPERTIES
                     LABELS "gpu;presentation;model;player" TIMEOUT 600)
                 if(NOVELTEA_ENABLE_MODEL_VRM)
+                    if(NOVELTEA_ENABLE_EXTERNAL_MODEL_TESTS)
+                        add_test(NAME native_cli_practical_model_reference_player
+                            COMMAND "${NOVELTEA_ANIMATED_MODEL_XVFB_RUN}" -a "${Python3_EXECUTABLE}"
+                                "${CMAKE_SOURCE_DIR}/tests/native_cli/practical_model_reference_player.py"
+                                --cli "$<TARGET_FILE:noveltea-native-cli>"
+                                --player "$<TARGET_FILE:noveltea-player>"
+                                --output-root "${CMAKE_BINARY_DIR}/reports/practical-model-reference")
+                        set_tests_properties(native_cli_practical_model_reference_player PROPERTIES
+                            LABELS "gpu;presentation;model;vrm;player;external-model" TIMEOUT 900)
+                    endif()
                     add_test(NAME native_cli_humanoid_character_reference_player
                         COMMAND "${NOVELTEA_ANIMATED_MODEL_XVFB_RUN}" -a "${Python3_EXECUTABLE}"
                             "${CMAKE_SOURCE_DIR}/tests/native_cli/humanoid_character_reference_player.py"

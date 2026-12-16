@@ -43,8 +43,19 @@ record visual findings in the certification ledger. Pixel sanity and repeat
 checks do not prove fidelity against another implementation. For V2 also
 exercise the corresponding live-player and WebGL2 parity cases; this native
 smoke suite alone does not certify those targets or exact VRMA retargeting fidelity.
+The live-player smoke driver exports each original model as an actual runtime
+package and observes animation, skinning, Gameplay pause/resume, and a retained
+player screenshot:
 
-The opt-in CTest `native_cli_practical_model_reference` is available with
+```sh
+xvfb-run -a python3 tests/native_cli/practical_model_reference_player.py \
+  --cli build/linux-debug/tools/editor_tool/native-cli/noveltea \
+  --player build/linux-debug/apps/player/noveltea-player \
+  --output-root build/reports/practical-model-reference
+```
+
+The opt-in CTests `native_cli_practical_model_reference` and
+`native_cli_practical_model_reference_player` are available with
 `-DNOVELTEA_ENABLE_EXTERNAL_MODEL_TESTS=ON` and the Linux rendering targets.
 It runs offline: prepare the cache before invoking it. CI may restore the same
 cache directory keyed by the manifest digest, then fill missing blobs before

@@ -5859,7 +5859,7 @@ bool EngineTooling::set_smoke_gameplay_paused(Engine& engine, bool paused)
 
 bool EngineTooling::set_smoke_fixed_rate(Engine& engine, unsigned hz)
 {
-    if (hz != 30 && hz != 60 && hz != 120)
+    if (hz != 30 && hz != 60 && hz != 120 && hz != 144)
         return false;
     engine.m_impl->m_fixed_delta_seconds = 1.0 / static_cast<double>(hz);
     return true;
@@ -5993,6 +5993,7 @@ bool EngineTooling::observe_smoke_models(const Engine& engine, std::uint32_t tic
     if (!frame || !frame->snapshot)
         return false;
     const auto& snapshot = *frame->snapshot;
+    const auto* visual_frame = backend.frame();
     Json outputs = Json::array();
     for (const auto& output : backend.input_outputs()) {
         if (!output.world)
@@ -6052,6 +6053,58 @@ bool EngineTooling::observe_smoke_models(const Engine& engine, std::uint32_t tic
                      {"morphs", std::move(morphs)},
                      {"bounds", {{"min", part->bounds.min}, {"max", part->bounds.max}}},
                      {"skinJointCount", part->skin_matrices ? part->skin_matrices->size() : 0}});
+            }
+            // Separate the realized Stage 5 sample from authoritative input
+            // geometry. Do not use spring-corrected transforms for picking.
+            if (visual_frame) {
+                const auto visual =
+                    std::ranges::find_if(visual_frame->outputs, [&](const auto& item) {
+                        return item.world && item.world->geometry.stage == world.stage &&
+                               item.world->geometry.camera == world.camera;
+                    });
+                if (visual != visual_frame->outputs.end()) {
+                    const auto& geometry = visual->world->geometry;
+                    const auto visual_pose = geometry.model_poses.find(node.occurrence);
+                    if (visual_pose != geometry.model_poses.end()) {
+                        model["visualPose"] = Json::object();
+                        for (const auto& sample : visual_pose->second.nodes) {
+                            if (sample.node >= asset.model.nodes.size())
+                                return false;
+                            model["visualPose"][asset.model.nodes[sample.node].name] = sample.world;
+                        }
+                    }
+                    model["visualDraws"] = Json::array();
+                    for (const auto& draw : geometry.draws) {
+                        if (draw.node != node.occurrence)
+                            continue;
+                        const auto* part = std::get_if<core::WorldModelPrimitive>(&draw.attachment);
+                        if (!part || part->node >= asset.model.nodes.size())
+                            continue;
+                        Json item = {{"node", asset.model.nodes[part->node].name},
+                                     {"world", draw.world},
+                                     {"morphs", Json::object()}};
+                        for (const auto& [target, weight] : part->morph_weights)
+                            item["morphs"][std::to_string(target)] = weight;
+                        if (part->material_expression) {
+                            const auto& expression = *part->material_expression;
+                            item["materialColors"] = Json::object();
+                            for (std::size_t i = 0; i < expression.colors.size(); ++i)
+                                if (expression.colors[i])
+                                    item["materialColors"][std::to_string(i)] =
+                                        *expression.colors[i];
+                            if (expression.uv_transform)
+                                item["materialUv"] = *expression.uv_transform;
+                        }
+                        model["visualDraws"].push_back(std::move(item));
+                    }
+                    const auto& batch = std::get<WorldMeshBatch>(visual->world->pass.content);
+                    for (const auto& command : batch.commands)
+                        if (command.model &&
+                            command.model->occurrence == node.occurrence.number()) {
+                            model["mtoonTime"] = batch.mtoon_time(command);
+                            break;
+                        }
+                }
             }
             for (const auto& [slot, texture] : resource->second.textures) {
                 const auto& paint = texture.asset();
@@ -6139,6 +6192,7 @@ bool EngineTooling::observe_smoke_models(const Engine& engine, std::uint32_t tic
              {"unscaledUs", clock.unscaled_presentation_time.count()},
              {"paused", clock.gameplay_paused},
              {"dynamicMorphAllocations", counters.dynamic_morph_vertex_buffer_allocations},
+             {"mtoonOutlineSubmissions", counters.mtoon_outline_submissions},
              {"outputs", std::move(outputs)},
              {"controllers", std::move(controllers)},
              {"diagnostics", std::move(diagnostics)}}

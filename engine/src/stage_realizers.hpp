@@ -32,6 +32,24 @@ inline std::chrono::microseconds elapsed_since(std::chrono::microseconds now,
     return started && now >= *started ? now - *started : std::chrono::microseconds{0};
 }
 
+// Parent-first Stage ownership; only non-default domains need storage.
+inline std::set<core::StageOccurrenceId> unscaled_clock_nodes(const core::MountedStage& stage)
+{
+    std::set<core::StageOccurrenceId> result;
+    for (const auto& node : stage.nodes) {
+        bool unscaled = node.parent && result.contains(*node.parent);
+        for (const auto& attachment : node.attachments)
+            if (const auto* controller =
+                    std::get_if<core::StageControllerAttachment>(&attachment)) {
+                unscaled = controller->clock != core::LayoutClockDomain::Gameplay;
+                break;
+            }
+        if (unscaled)
+            result.insert(node.occurrence);
+    }
+    return result;
+}
+
 const assets::TextureAsset* displayed_texture(const StageSpriteResource& sprite);
 Color multiply_color(Color a, Color b);
 void apply_controller_material_parameters(
@@ -147,7 +165,8 @@ void rebuild_world(RealizedStageOutput& output, const Sprites& sprites, const St
                    SurfacePasses& materials, const Clock& clock,
                    const StageMotionNodeSamples* motion = nullptr,
                    core::StageMaterialReadback* readback = nullptr,
-                   core::Diagnostics* diagnostics = nullptr, bool sample_media = false);
+                   core::Diagnostics* diagnostics = nullptr, bool sample_media = false,
+                   const core::MountedStage* stage = nullptr);
 core::Result<void, core::Diagnostics>
 prepare_layout_surface(SurfacePasses& panels, SurfacePasses& materials, const core::WorldDraw& draw,
                        Rect viewport, core::PresentationSnapshotRevision revision,

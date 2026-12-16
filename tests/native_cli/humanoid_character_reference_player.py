@@ -202,7 +202,13 @@ def run(cli, player, directory, *, replay_only=False):
     same_gameplay(before, after)
     assert phase(models(after)["linear"]) > phase(models(before)["linear"])
     assert phase(models(paused[76])["retarget"]) > phase(models(after)["retarget"])
-    mark("gameplay-and-ambient-clip-pause", log="pause.log")
+    for node in ("retarget", "cubic", "gaze", "ik", "bone-aim"):
+        equal(models(before)[node]["mtoonTime"], models(after)[node]["mtoonTime"], 0)
+    assert models(after)["linear"]["mtoonTime"] > models(before)["linear"]["mtoonTime"]
+    assert models(paused[76])["retarget"]["mtoonTime"] > models(after)["retarget"]["mtoonTime"]
+    mark("gameplay-and-ambient-clip-pause", log="pause.log",
+         mtoonTimes={frame: {node: item["mtoonTime"] for node, item in models(record).items()}
+                     for frame, record in paused.items()})
 
     history = sample("history", enter + [
         (48, "observe-models"), (48, "save"), (56, "observe-models"),

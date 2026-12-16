@@ -102,8 +102,8 @@ std::optional<std::vector<SmokeRuntimeAction>> read_smoke_runtime_actions(const 
             action.action != "record-capture" && action.action != "replay-begin" &&
             action.action != "replay-batches" && action.action != "replay-activity" &&
             action.action != "rate-30" && action.action != "rate-60" &&
-            action.action != "rate-120" && action.action != "replay-dialogue-advance" &&
-            !action.action.starts_with("navigate:") &&
+            action.action != "rate-120" && action.action != "rate-144" &&
+            action.action != "replay-dialogue-advance" && !action.action.starts_with("navigate:") &&
             !action.action.starts_with("inspect-feature:") &&
             !action.action.starts_with("save-slot:") && !action.action.starts_with("load-slot:") &&
             !action.action.starts_with("key:") && !action.action.starts_with("key-down:") &&
@@ -252,10 +252,11 @@ bool run_smoke_runtime_action(noveltea::Engine& engine, const SmokeRuntimeAction
     else if (action.action == "replay-activity")
         ok = EngineTooling::replay_smoke_activity_outcomes(engine);
     else if (action.action == "rate-30" || action.action == "rate-60" ||
-             action.action == "rate-120")
-        ok = EngineTooling::set_smoke_fixed_rate(engine, action.action == "rate-30"   ? 30
-                                                         : action.action == "rate-60" ? 60
-                                                                                      : 120);
+             action.action == "rate-120" || action.action == "rate-144")
+        ok = EngineTooling::set_smoke_fixed_rate(engine, action.action == "rate-30"    ? 30
+                                                         : action.action == "rate-60"  ? 60
+                                                         : action.action == "rate-120" ? 120
+                                                                                       : 144);
     else if (action.action.starts_with("navigate:")) {
         const auto exit = core::RoomExitId::create(action.action.substr(9));
         ok = exit && dispatch(core::NavigateRoomInput{*exit.value_if()});

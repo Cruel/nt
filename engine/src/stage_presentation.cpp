@@ -165,18 +165,10 @@ public:
             return;
         // Parent-first propagation avoids a Stage walk for every animated
         // Model or correction channel.
-        for (const auto& stage : frame.snapshot->stages)
-            for (const auto& node : stage.nodes) {
-                auto clock_domain =
-                    node.parent ? domain(*node.parent) : core::LayoutClockDomain::Gameplay;
-                for (const auto& attachment : node.attachments)
-                    if (const auto* controller =
-                            std::get_if<core::StageControllerAttachment>(&attachment)) {
-                        clock_domain = controller->clock;
-                        break;
-                    }
-                m_domains.emplace(node.occurrence, clock_domain);
-            }
+        for (const auto& stage : frame.snapshot->stages) {
+            const auto unscaled = unscaled_clock_nodes(stage);
+            m_unscaled.insert(unscaled.begin(), unscaled.end());
+        }
     }
 
     core::ModelSpringSampler sampler()
@@ -270,8 +262,8 @@ private:
 
     core::LayoutClockDomain domain(core::StageOccurrenceId occurrence) const
     {
-        const auto found = m_domains.find(occurrence);
-        return found == m_domains.end() ? core::LayoutClockDomain::Gameplay : found->second;
+        return m_unscaled.contains(occurrence) ? core::LayoutClockDomain::UnscaledPresentation
+                                               : core::LayoutClockDomain::Gameplay;
     }
 
     core::DiagnosticResult<core::ModelSpringRotations>
@@ -359,7 +351,7 @@ private:
     std::map<core::StageOccurrenceId, RealizedStageFrame::ModelSpringState> m_states;
     std::map<core::StageOccurrenceId, core::ModelSpringRotations> m_rotations;
     std::map<core::StageOccurrenceId, core::ModelDampingValues> m_damped;
-    std::map<core::StageOccurrenceId, core::LayoutClockDomain> m_domains;
+    std::set<core::StageOccurrenceId> m_unscaled;
     std::set<core::StageOccurrenceId> m_pending;
 };
 
@@ -1817,8 +1809,7 @@ StagePresentationBackend::prepare(std::shared_ptr<const core::StageSnapshot> sna
                     });
                 if (retained != previous->outputs.end()) {
                     const auto& old_batch = std::get<WorldMeshBatch>(retained->world->pass.content);
-                    batch.mtoon_elapsed_seconds = old_batch.mtoon_elapsed_seconds;
-                    batch.mtoon_clock_epoch = old_batch.mtoon_clock_epoch;
+                    batch.retain_mtoon_clock(old_batch);
                 }
             }
         } else {
@@ -1947,11 +1938,13 @@ void StagePresentationBackend::rebuild_batches(RealizedStageFrame& frame, bool s
         auto* readback = output.material_readback ? &*output.material_readback : nullptr;
         output.batch.clear();
         output.input_transforms_sampled = false;
-        if (output.world)
+        if (output.world) {
+            const auto stage = std::ranges::find(
+                frame.snapshot->stages, output.world->geometry.stage, &core::MountedStage::key);
             rebuild_world(output, frame.sprites, frame.texts, frame.models, frame.layout_surfaces,
                           frame.layout_surface_materials, m_clock, motion, readback, &m_diagnostics,
-                          sample_media);
-        else
+                          sample_media, stage == frame.snapshot->stages.end() ? nullptr : &*stage);
+        } else
             rebuild_canvas(output, frame.sprites, frame.texts, frame.viewport, m_clock,
                            m_diagnostics, sample_media, motion, readback);
         if (readback && !output.groups.empty())
@@ -2358,8 +2351,7 @@ bool StagePresentationBackend::set_focused_preview_sample_time(std::optional<std
     for (auto& output : frame.outputs)
         if (output.world) {
             auto& batch = std::get<WorldMeshBatch>(output.world->pass.content);
-            batch.mtoon_elapsed_seconds = 0;
-            batch.mtoon_clock_epoch.reset();
+            batch.reset_mtoon_clock();
         }
     const auto epoch = time_ms ? std::optional{std::chrono::microseconds{0}} : std::nullopt;
     for (auto& [_, sprite] : frame.sprites) {
@@ -2426,8 +2418,7 @@ void StagePresentationBackend::set_focused_model_live(bool live)
         for (auto& output : frame.outputs)
             if (output.world) {
                 auto& batch = std::get<WorldMeshBatch>(output.world->pass.content);
-                batch.mtoon_elapsed_seconds = 0;
-                batch.mtoon_clock_epoch.reset();
+                batch.reset_mtoon_clock();
             }
     frame.focused_model_sample_clips =
         live || m_fixed_sample || m_character_audition || m_model_preview_fades;
@@ -2558,8 +2549,7 @@ bool StagePresentationBackend::restore_revision(
     for (auto& output : restored->second->outputs)
         if (output.world) {
             auto& batch = std::get<WorldMeshBatch>(output.world->pass.content);
-            batch.mtoon_elapsed_seconds = 0;
-            batch.mtoon_clock_epoch.reset();
+            batch.reset_mtoon_clock();
         }
     return true;
 }
@@ -2737,13 +2727,14 @@ void StagePresentationBackend::realize(const core::RuntimeClockUpdate& live_cloc
             if (output.world && !m_fixed_sample &&
                 (!m_focused_replacement || m_focused_live_mode)) {
                 auto& batch = std::get<WorldMeshBatch>(output.world->pass.content);
-                if (!batch.mtoon_clock_epoch ||
-                    clock.unscaled_presentation_time < *batch.mtoon_clock_epoch)
-                    batch.mtoon_clock_epoch = clock.unscaled_presentation_time;
-                batch.mtoon_elapsed_seconds =
-                    std::chrono::duration<float>(
-                        elapsed_since(clock.unscaled_presentation_time, batch.mtoon_clock_epoch))
-                        .count();
+                const auto sample = [](auto now, auto& epoch, float& elapsed) {
+                    if (!epoch || now < *epoch)
+                        epoch = now;
+                    elapsed = std::chrono::duration<float>(elapsed_since(now, epoch)).count();
+                };
+                sample(clock.gameplay_time, batch.mtoon_clock_epoch, batch.mtoon_elapsed_seconds);
+                sample(clock.unscaled_presentation_time, batch.mtoon_unscaled_clock_epoch,
+                       batch.mtoon_unscaled_elapsed_seconds);
             }
         }
         bool changed = advance_character_speech(

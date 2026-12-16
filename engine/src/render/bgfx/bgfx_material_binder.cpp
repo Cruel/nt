@@ -212,7 +212,7 @@ Engine3DMaterialInputs pack_world_material_inputs(const WorldMeshBatch& batch,
     Engine3DMaterialInputs result;
     result.world_transform = command.world;
     result.mtoon_view = batch.camera.view;
-    result.mtoon_elapsed_seconds = batch.mtoon_elapsed_seconds;
+    result.mtoon_elapsed_seconds = batch.mtoon_time(command);
     if (command.model) {
         result.skin_params = command.model->skin_params;
         result.skin_texture = {command.model->skin_texture.handle};

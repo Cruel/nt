@@ -2001,8 +2001,11 @@ TEST_CASE("Retained Stage spring tails obey clocks, admission and reset boundari
         backend.adopt_replacement(*candidate.value());
     };
     const auto uv_time = [&] {
-        return std::get<WorldMeshBatch>(backend.frame()->outputs.front().world->pass.content)
-            .mtoon_elapsed_seconds;
+        const auto& batch =
+            std::get<WorldMeshBatch>(backend.frame()->outputs.front().world->pass.content);
+        REQUIRE(batch.commands.size() == 1);
+        CHECK(batch.commands.front().mtoon_clock == domain);
+        return batch.mtoon_time(batch.commands.front());
     };
     for (const bool live : {true, false}) {
         focused(live ? 5 : 6, live);
@@ -2025,10 +2028,10 @@ TEST_CASE("Retained Stage spring tails obey clocks, admission and reset boundari
         CHECK(uv_time() == Catch::Approx(.017f));
         tick(17ms, 34ms, true);
         CHECK((visual() == played) == (!live || domain == LayoutClockDomain::Gameplay));
-        CHECK(uv_time() == Catch::Approx(.034f));
+        CHECK(uv_time() == Catch::Approx(domain == LayoutClockDomain::Gameplay ? .017f : .034f));
         tick(34ms, 51ms);
         CHECK((visual() != rest) == live);
-        CHECK(uv_time() == Catch::Approx(.051f));
+        CHECK(uv_time() == Catch::Approx(domain == LayoutClockDomain::Gameplay ? .034f : .051f));
         backend.set_focused_model_live(false);
         tick(51ms, 68ms);
         CHECK(visual() == rest);
@@ -2657,11 +2660,19 @@ TEST_CASE("World Stage MToon time is disposable and neutral on restore and stati
     StageNode mesh{.id = id<StageNodeId>("mesh")};
     mesh.transform.position = {0, 0, -4};
     mesh.attachments.emplace_back(Mesh{.primitive = MeshPrimitive::Box, .size = {1, 1, 1}});
+    StageNode ambient{.id = id<StageNodeId>("ambient")};
+    ambient.attachments.emplace_back(StageControllerAttachment{
+        .script = id<ScriptId>("controller"), .clock = LayoutClockDomain::UnscaledPresentation});
+    StageNode child = mesh;
+    child.id = id<StageNodeId>("ambient-mesh");
+    child.transform.position.x = 2;
+    ambient.children.push_back(child);
     const auto stage = id<StageId>("world");
     SpatialDefinitions definitions;
-    definitions.stages.emplace(
-        stage,
-        Stage{stage, StageSpace::World3D, {camera, mesh}, {{{{}, {camera.id}}, ViewportOutput{}}}});
+    definitions.stages.emplace(stage, Stage{stage,
+                                            StageSpace::World3D,
+                                            {camera, mesh, ambient},
+                                            {{{{}, {camera.id}}, ViewportOutput{}}}});
     StageOccurrences occurrences;
     const PresentationOwner owner =
         ShellPresentationOwner{ShellPresentationScopeId::from_number(1)};
@@ -2669,29 +2680,41 @@ TEST_CASE("World Stage MToon time is disposable and neutral on restore and stati
     const auto snapshot = std::make_shared<const StageSnapshot>(occurrences.snapshot());
     REQUIRE(backend.reconcile(snapshot, PresentationSnapshotRevision::from_number(1), {100, 100}));
     const auto elapsed = [&] {
-        return std::get<WorldMeshBatch>(backend.frame()->outputs.front().world->pass.content)
-            .mtoon_elapsed_seconds;
+        const auto& batch =
+            std::get<WorldMeshBatch>(backend.frame()->outputs.front().world->pass.content);
+        REQUIRE(batch.commands.size() == 2);
+        std::array<float, 2> times{-1, -1};
+        for (const auto& command : batch.commands)
+            times[command.mtoon_clock == LayoutClockDomain::Gameplay ? 0 : 1] =
+                batch.mtoon_time(command);
+        return times;
     };
-    CHECK(elapsed() == 0);
+    CHECK(elapsed() == std::array<float, 2>{0, 0});
     RuntimeClockUpdate clock;
     clock.unscaled_presentation_time = 100s;
+    clock.gameplay_time = 50s;
     backend.realize(clock);
-    CHECK(elapsed() == 0);
+    CHECK(elapsed() == std::array<float, 2>{0, 0});
     clock.unscaled_presentation_time = 101s;
     clock.unscaled_presentation_delta = 1s;
+    clock.gameplay_time = 51s;
     backend.realize(clock);
-    CHECK(elapsed() == 1);
+    CHECK(elapsed() == std::array<float, 2>{1, 1});
+    clock.gameplay_paused = true;
+    clock.unscaled_presentation_time = 102s;
     backend.realize(clock);
-    CHECK(elapsed() == 1);
+    CHECK(elapsed() == std::array<float, 2>{1, 2});
     REQUIRE(backend.reconcile(snapshot, PresentationSnapshotRevision::from_number(2), {100, 100}));
-    CHECK(elapsed() == 1);
+    CHECK(elapsed() == std::array<float, 2>{1, 2});
     REQUIRE(backend.restore_revision(*backend.revision()));
-    CHECK(elapsed() == 0);
+    CHECK(elapsed() == std::array<float, 2>{0, 0});
     backend.realize(clock);
-    CHECK(elapsed() == 0);
-    clock.unscaled_presentation_time = 103s;
+    CHECK(elapsed() == std::array<float, 2>{0, 0});
+    clock.unscaled_presentation_time = 104s;
+    clock.gameplay_time = 52s;
+    clock.gameplay_paused = false;
     backend.realize(clock);
-    CHECK(elapsed() == 2);
+    CHECK(elapsed() == std::array<float, 2>{1, 2});
     RuntimePresentationSnapshot focused_snapshot;
     focused_snapshot.revision = PresentationSnapshotRevision::from_number(3);
     focused_snapshot.stages = snapshot;
@@ -2699,15 +2722,18 @@ TEST_CASE("World Stage MToon time is disposable and neutral on restore and stati
     REQUIRE(focused);
     backend.adopt_replacement(*focused.value());
     backend.set_focused_model_live(true);
-    clock.unscaled_presentation_time = 104s;
-    backend.realize(clock);
     clock.unscaled_presentation_time = 105s;
+    clock.gameplay_time = 53s;
     backend.realize(clock);
-    CHECK(elapsed() > 0);
+    clock.unscaled_presentation_time = 106s;
+    clock.gameplay_time = 54s;
+    backend.realize(clock);
+    CHECK(elapsed()[0] > 0);
+    CHECK(elapsed()[1] > 0);
     REQUIRE(backend.set_focused_preview_sample_time(500));
-    CHECK(elapsed() == 0);
+    CHECK(elapsed() == std::array<float, 2>{0, 0});
     backend.realize(clock);
-    CHECK(elapsed() == 0);
+    CHECK(elapsed() == std::array<float, 2>{0, 0});
 }
 
 TEST_CASE("World Stage admission retains the projected output, picking and texture leases",

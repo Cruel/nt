@@ -309,7 +309,8 @@ void rebuild_world(RealizedStageOutput& output, const Sprites& sprites, const St
                    const decltype(RealizedStageFrame::models)& models, const SurfacePasses& panels,
                    SurfacePasses& materials, const Clock& clock,
                    const StageMotionNodeSamples* motion, core::StageMaterialReadback* readback,
-                   core::Diagnostics* diagnostics, bool sample_media)
+                   core::Diagnostics* diagnostics, bool sample_media,
+                   const core::MountedStage* stage)
 {
     auto& world = *output.world;
     auto& batch = std::get<WorldMeshBatch>(world.pass.content);
@@ -317,6 +318,12 @@ void rebuild_world(RealizedStageOutput& output, const Sprites& sprites, const St
     batch.tone_mapping = world.geometry.tone_mapping;
     auto& commands = batch.commands;
     commands.clear();
+    const auto unscaled =
+        stage ? unscaled_clock_nodes(*stage) : std::set<core::StageOccurrenceId>{};
+    const auto domain = [&](core::StageOccurrenceId node) {
+        return unscaled.contains(node) ? core::LayoutClockDomain::UnscaledPresentation
+                                       : core::LayoutClockDomain::Gameplay;
+    };
     for (const auto& draw : world.geometry.draws) {
         if (const auto* part = std::get_if<core::WorldModelPrimitive>(&draw.attachment)) {
             const auto found = models.find(draw.node);
@@ -338,6 +345,7 @@ void rebuild_world(RealizedStageOutput& output, const Sprites& sprites, const St
                                      .transparent = draw.transparent,
                                      .surface_source = std::nullopt};
             command.shadows = draw.shadows;
+            command.mtoon_clock = domain(draw.node);
             const auto slot =
                 material.base_color_texture.value_or(core::PreparedModelTextureSlot{});
             command.model =
@@ -550,6 +558,7 @@ void rebuild_world(RealizedStageOutput& output, const Sprites& sprites, const St
                                  .color = color,
                                  .transparent = draw.transparent || color.a < 1.0f,
                                  .surface_source = std::nullopt};
+        command.mtoon_clock = domain(draw.node);
 #if NOVELTEA_ENABLE_EDITOR_VIEWPORT
         command.editor_occurrence = draw.node;
 #endif

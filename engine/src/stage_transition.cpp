@@ -322,8 +322,7 @@ sample_world_camera(const RealizedStageFrame& frame, const core::MountedStage& s
         geometry.value().matrices, {}, geometry.value().lighting, geometry.value().tone_mapping};
     sampled.shadow_stage = batch.shadow_stage;
     sampled.shadow_revision = batch.shadow_revision;
-    sampled.mtoon_elapsed_seconds = batch.mtoon_elapsed_seconds;
-    sampled.mtoon_clock_epoch = batch.mtoon_clock_epoch;
+    sampled.retain_mtoon_clock(batch);
     for (const auto& draw : geometry.value().draws) {
         const auto previous = previous_order.find(key(draw));
         if (previous == previous_order.end() || previous->second >= batch.commands.size())
@@ -1736,7 +1735,8 @@ StageTransitionBackend::sample_active_world_outputs(
             stage_detail::rebuild_world(
                 output, candidate.sprites, candidate.texts, candidate.models,
                 candidate.layout_surfaces, materials, m_stages.m_clock, &samples,
-                output.material_readback ? &*output.material_readback : nullptr);
+                output.material_readback ? &*output.material_readback : nullptr, nullptr, false,
+                &*stage);
             for (const auto& draw : output.world->geometry.draws) {
                 const auto material = materials.find(draw.node);
                 if (material != materials.end())
@@ -2014,7 +2014,8 @@ StageTransitionBackend::compose(core::PresentationSnapshotRevision revision) con
                 stage_detail::rebuild_world(
                     output, current->sprites, current->texts, current->models,
                     current->layout_surfaces, materials, m_stages.m_clock, &merged_samples,
-                    output.material_readback ? &*output.material_readback : nullptr);
+                    output.material_readback ? &*output.material_readback : nullptr, nullptr, false,
+                    &*current_stage);
                 for (const auto& draw : output.world->geometry.draws) {
                     const auto material = materials.find(draw.node);
                     if (material != materials.end())
