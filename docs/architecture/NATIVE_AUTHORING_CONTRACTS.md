@@ -368,13 +368,18 @@ Ignored build-tree outputs are deterministic:
 - `contracts.json`: structural JSON Schemas, node/child relationships, ordered check stages, roots,
   semantic operation references, literal defaults, Room/Map sparse-source omissions,
   and Material preset roles/sampler contracts;
-- `project_types.hpp`: C++20 structural records, enums (with exact numeric/boolean literal values), tagged `std::variant` unions, optional fields,
-  arrays, maps, and boxed recursive nodes, without a JSON-library dependency;
-- `operations.hpp`: stable native operation IDs and kinds.
+- `operations.hpp`: stable native operation IDs and kinds;
+- `runtime-user-settings.schema.json`: the runtime user settings wire schema.
+
+The native authoring implementation uses schema-driven JSON DOMs, not a second generated C++
+authoring model. The unused structural C++ type generator and its compile-only witness were
+retired; native validation and typed runtime models are unchanged.
 
 The artifacts are same-build generated implementation data, not an independently versioned protocol.
 `--check` rejects changed, missing, or unexpected artifacts. `--output <directory>` supports isolated
 regeneration/staleness tests. The editor `check` task and Build CI verify reproducibility.
+Normal regeneration removes the retired `project_types.hpp` from existing generated-output
+directories; check-only mode reports it as unexpected without changing files.
 CMake generates these artifacts during native host configuration and embeds only the generated
 build-tree copies; the subsequent C++ compilation does not execute Node or Zod.
 
@@ -601,8 +606,8 @@ NOVELTEA_ROOM_MAP_CERTIFY="$PWD/build/native-authoring/noveltea-room-map-certify
 ```
 
 The normal host-tools graph also builds the library and certification executable. Web, Android, and
-other cross-compiles cannot build this directory. `types_compile.cpp` compiles the committed complete
-C++ type artifact. The real Map fixture exercises recursive Conditions, default arrays, a nullable
+other cross-compiles cannot build this directory. The certification executable exercises the native
+validation contracts directly. The real Map fixture exercises recursive Conditions, default arrays, a nullable
 trimmed style, and Lua dependency overwrites/refinement. Negative variants cover nested scalar and
 discriminator errors, explicit-null rejection, strict keys, and duplicate semantic targets.
 The certification-only record fixture verifies normalized keys and collision order; generator

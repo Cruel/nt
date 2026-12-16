@@ -743,3 +743,29 @@ removing the type assertions. All other completed verification and the
 existing unrelated #607 editor-control coverage failure remain as documented
 above. This final documentation-only commit does not change the certified
 native or editor source inputs.
+
+## Approved retirement of the unused generated C++ authoring types
+
+The maintainer subsequently approved removing the unused generated type
+hierarchy rather than spending further build time on its compile-only
+witness. `project_types.hpp` (71,327 lines, approximately 2.3 MB), its
+generator and `types_compile.cpp` are retired. The native schema
+certification executable and all behavioral tests remain. Existing generated
+directories are cleaned on regeneration; `--check` still rejects unexpected
+artifacts without modifying files. All three retained generated artifacts
+(`contracts.json`, `operations.hpp`, `runtime-user-settings.schema.json`)
+matched their pre-cleanup SHA-256 values exactly. No schema or protocol
+version changed.
+
+Focused V1 verification: regenerated contracts and `--check` passed;
+the existing Linux Debug target reconfigured and linked in one build step;
+`native_authoring_contracts` passed (0.30 seconds); all 27 native schema
+generation and differential parity tests passed, including retired-artifact
+cleanup and exact literal semantics; editor typecheck and targeted formatter
+checks passed. Feature Lab is not applicable to this build-only cleanup;
+the generated production contracts are byte-identical. The preceding
+Release seal still identifies the previously certified native source
+revision; no new production staging or full platform qualification is
+claimed for this cleanup. The prior generated-type compilation caveat is
+resolved by the explicitly approved retirement, not by weakening any
+retained behavioral validation gate.
