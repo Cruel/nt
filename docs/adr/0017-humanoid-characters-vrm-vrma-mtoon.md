@@ -1,6 +1,8 @@
 # Humanoid Characters, VRM 1.0 / VRMA 1.0, MToon Shading, Bounded IK, and Spring Bones
 
-Status: proposed (2026-12-14; specification: `Cruel/nt#818`; follows ADRs `0003`, `0004`, `0010`, `0012`, `0013`, `0015`, and `0016`).
+Status: accepted (2026-12-15; specification: `Cruel/nt#818`; V2 certification: `Cruel/nt#827`; follows ADRs `0003`, `0004`, `0010`, `0012`, `0013`, `0015`, and `0016`).
+
+V2 verified candidate: `1587892aa` (production source `dd19332b1`); see the [certification ledger](../architecture/certifications/humanoid-characters-certification.md). Physical driver and packaged-distribution qualification remains V3. Additional 60 FPS aggregate spring optimization is tracked in `Cruel/nt#840` and procedural test consolidation in `Cruel/nt#839`.
 
 ## Decision
 

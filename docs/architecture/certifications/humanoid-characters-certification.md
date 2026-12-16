@@ -1,9 +1,12 @@
 # Humanoid Characters V2 certification (#827)
 
-**Status: in progress; not certified.** ADR 0017 remains proposed. #818 and
-#827 remain open. This ledger distinguishes development evidence from the
-required clean-revision V2 certification. Physical driver matrices and
-packaged distribution are V3 release qualification, not this gate.
+**Status: V2 certified.** The final verified candidate is `1587892aa`
+(production source unchanged from `dd19332b1`); ADR 0017 is accepted.
+This ledger distinguishes historical development evidence from final
+clean-candidate verification. Physical driver matrices and packaged
+distribution remain V3 release qualification. Further 60 FPS aggregate
+spring optimization is tracked separately in #840; procedural test
+consolidation remains #839.
 
 ## Development evidence
 
@@ -820,42 +823,57 @@ JSON initializers. Commit `5637654ae` converts it to explicit jsoncons
 objects and shared accessors without changing production behavior; its
 compiled publication recovery/cancellation witness passes.
 
-## Remaining acceptance work (current status)
+## Final acceptance matrix
 
-- Final full native quick tier: the build progressed through the compiled
-  publication-fixture fix and 149/193 remaining build actions before the
-  four-minute bound stopped it. The test execution phase has not completed.
-  Resume the same `linux-debug` tree. It now has the native authoring addon
-  and parity certifiers built with Node 24.18.0 headers. Logs:
-  `/tmp/nt-827-final-native-quick-retry2.log` and
-  `/tmp/nt-827-publication-certify-retry.log`.
-- Editor: the static check passed, and the bounded regression run reached
-  158 passing files before timeout. Six files reported failures. A focused
-  room-extraction retry identified the missing packaged Electron authoring
-  worker; `vp pack` then passed, and the same real-addon persistence test
-  passed (21.02 s) with the packaged worker. The other five failed files
-  require rerun after packaging; do not assume they all have the same cause.
-  The remaining files were not executed. Logs: `/tmp/nt-827-final-editor.log`,
-  `/tmp/nt-827-editor-pack.log`, `/tmp/nt-827-room-extraction-packed.log`.
-  The full Editor suite must pass with the real candidate addon and certifiers
-  selected (`/tmp/nt-827-editor-env.sh`).
-- Complete the reconciled `web-debug` player/sandbox build and `cxx-policy`.
-  The optimized Editor Preview and both analytical/practical WebGL2 readbacks
-  have passed, but are not substitutes for this separate build configuration.
-- Rebuild the isolated VRM-disabled player against the reconciled dependency
-  fingerprint and rerun the five bootstrap cases using the identity-bound
-  native CLI. The pre-#837 disabled-player matrix passed; it is retained
-  development evidence, not a final clean-candidate result.
-- Run the full adjusted practical-player matrix cleanly with the bounded
-  admission retry. Prior reconciled results cover three successful cases
-  and the focused successful Constraint Twist retry.
-- Only after the required matrix passes, accept ADR 0017, update the roadmap
-  with the certified revision and V3 boundary, close and integrate #827.
-  The matched #653, cold Feature Lab, Android build/policy, Release isolation,
-  native humanoid witnesses, optimized Web Editor Preview, visual parity and
-  native C++ policy checks have passed as documented above. No production
-  source differs from `dd19332b1` in the subsequent certification commits;
-  they modify the ledger and test harnesses only. #839 is untouched.
+All final checks below used clean `1587892aac264534bf19ee4f2d51a0cf8e4e749d`.
+Production sources are identical to `dd19332b1`; intervening commits
+changed test harnesses and this ledger only. The exact native CLI identity
+and earlier native/Web/Android artifact hashes remain documented above.
+
+| Gate | Result |
+| --- | --- |
+| Default `scripts/run-tests.sh` native quick tier | 1,923/1,923 passed: 1,879 completed in the initial bounded run and the exact 44 remaining registrations passed on retry. All native test executables built. |
+| Editor static and full registered test suites | All 363 files covered (215 Node, 148 jsdom), 3,081 distinct passing tests and 59 registered skips, no unresolved failures. Real native addon and parity certifiers enabled. |
+| Web Debug player, sandbox, complete `cxx-policy` | All passed; 223 first-party, 368 dependency and 240 fetched RmlUi Emscripten compile commands verified. |
+| Reconciled VRM-disabled player bootstrap | All four missing-feature rejections (exit 2) and non-VRM acceptance (exit 0) passed. |
+| Final practical live-player corpus | Four of four passed; Constraint Twist required the bounded initial-admission retry, whose failed first observation is preserved. |
+
+Native logs: `/tmp/nt-827-final-native-quick-resume3.log` and
+`/tmp/nt-827-final-quick-remainder.log`. The Editor's initial missing packaged
+authoring-worker failures were resolved by `vp pack`; the room-extraction
+persistence retry passed. The remaining suites were run against the real
+packaged worker and candidate certifiers, with exact file inventories and
+individual names for the heavyweight Save/session cases. All 90 of those
+cases passed. A license-generator timeout during concurrent compilation
+passed all 19 tests on an isolated retry. The 59 skips are not counted as
+passes (including opt-in thumbnail/alpha qualification and distribution
+notice checks). Logs: `/tmp/nt-827-final-editor.log`,
+`/tmp/nt-827-room-extraction-packed.log`, `/tmp/nt-827-editor-node-packed.log`,
+`/tmp/nt-827-node-batch{1,2}.log`, `/tmp/nt-827-heavy-editor-run1.log`,
+`/tmp/nt-827-heavy-editor-run2-fixed.log`, `/tmp/nt-827-heavy-editor-run3.log`,
+and `/tmp/nt-827-license-isolated.log`. The earlier incomplete attempts are
+not counted as additional successful cases.
+
+Web Debug logs: `/tmp/nt-827-web-debug-{config,build,resume}.log`.
+Player WASM SHA-256 `7f33d2b306f065ac0d07a29598b026d30ac2573489155ab9e38dd13b6b2fee6a`;
+sandbox WASM SHA-256 `6d27eacc334e716b17e480b36dec2e1a6354da99f2ba40122e6860ad5c12b836`.
+The separately built VRM-disabled player SHA-256 is
+`09bb4230d0adc82a515905f67c9dad3bce0236b8363a2b5d0df9901cfb128667`.
+All five actual package and player reports are retained under
+`build/linux-debug/reports/humanoid-character-reference/disabled-player-final-1587892aa/`;
+`/tmp/nt-827-disabled-final-gates-retry.log` records exit 0. The final four-model
+player report is `build/linux-debug/reports/practical-model-reference/practical-player-gkekd1x3/report.json`
+(`/tmp/nt-827-final-practical-player.log`, exit 0).
+
+The earlier clean-candidate native admission, replay, speech, player, aggregate
+and readback witnesses; practical upstream visual review; WebGL2 readbacks;
+Android build/policy; Release isolation; graphics-free CLI link closure;
+Feature Lab 44/44 with identical Save Contract; matched #653; and source
+policies all pass as recorded above. The maximum aggregate hardware workload
+has 30 FPS frame-time headroom, with 60 FPS optimization explicitly deferred
+to #840 by the maintainer. No authored limits or simulation tolerances changed.
+This completes the #827 V2 gate; V3 driver/distribution qualification and
+#839 remain separate.
 
 ## Historical open findings (superseded where resolved above)
 
@@ -924,8 +942,7 @@ test (unbuilt artifact) is not evidence. The admission driver accepts
 `--disabled-player` and `--gate-output` for retaining actual bootstrap
 evidence from the required separately configured feature-disabled player.
 
-Before acceptance, complete the visual, replay, stress and negative witnesses,
-finish the remaining ticket gates, build and
-run the required clean candidate matrix, retain artifact hashes and reports,
-compare the baseline revision and Feature Lab contracts, and only then
-promote ADR 0017 and record the certified revision in the roadmap.
+For future recertification, repeat the visual, replay, stress and negative
+witnesses, build and run the required clean-candidate matrix, retain artifact
+hashes and reports, and compare the baseline revision and Feature Lab
+contracts. The accepted revision is recorded in the roadmap.
