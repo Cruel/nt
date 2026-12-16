@@ -6064,15 +6064,12 @@ bool EngineTooling::observe_smoke_models(const Engine& engine, std::uint32_t tic
                     });
                 if (visual != visual_frame->outputs.end()) {
                     const auto& geometry = visual->world->geometry;
-                    const auto visual_pose = geometry.model_poses.find(node.occurrence);
-                    if (visual_pose != geometry.model_poses.end()) {
-                        model["visualPose"] = Json::object();
-                        for (const auto& sample : visual_pose->second.nodes) {
-                            if (sample.node >= asset.model.nodes.size())
-                                return false;
-                            model["visualPose"][asset.model.nodes[sample.node].name] = sample.world;
-                        }
-                    }
+                    // model_poses is authoritative even in a visual output.
+                    // Recover the actual skinned joint matrices from the
+                    // renderer's palette (Model-local joint * inverse bind).
+                    // Rigid draws directly expose their displayed node matrix.
+                    // Non-drawing, non-skinned joints are not observed here.
+                    model["visualPose"] = Json::object();
                     model["visualDraws"] = Json::array();
                     for (const auto& draw : geometry.draws) {
                         if (draw.node != node.occurrence)
@@ -6080,6 +6077,25 @@ bool EngineTooling::observe_smoke_models(const Engine& engine, std::uint32_t tic
                         const auto* part = std::get_if<core::WorldModelPrimitive>(&draw.attachment);
                         if (!part || part->node >= asset.model.nodes.size())
                             continue;
+                        if (part->skin && part->skin_matrices) {
+                            if (*part->skin >= asset.model.skins.size())
+                                return false;
+                            const auto& joints = asset.model.skins[*part->skin].joints;
+                            if (joints.size() != part->skin_matrices->size())
+                                return false;
+                            for (std::size_t i = 0; i < joints.size(); ++i) {
+                                const auto& joint = joints[i];
+                                if (joint.node >= asset.model.nodes.size())
+                                    return false;
+                                if (const auto bind = core::inverse_affine(joint.inverse_bind))
+                                    model["visualPose"][asset.model.nodes[joint.node].name] =
+                                        core::multiply(
+                                            draw.world,
+                                            core::multiply((*part->skin_matrices)[i], *bind));
+                            }
+                        } else {
+                            model["visualPose"][asset.model.nodes[part->node].name] = draw.world;
+                        }
                         Json item = {{"node", asset.model.nodes[part->node].name},
                                      {"world", draw.world},
                                      {"morphs", Json::object()}};
@@ -6179,13 +6195,25 @@ bool EngineTooling::observe_smoke_models(const Engine& engine, std::uint32_t tic
                                     channels.position->z};
             writes.push_back(std::move(item));
         }
-        controllers.push_back({{"occurrence", occurrence.number()}, {"modelNodes", writes}});
+        Json item = {{"occurrence", occurrence.number()}, {"modelNodes", writes}};
+        if (sample.model_wind)
+            item["wind"] = {sample.model_wind->x, sample.model_wind->y, sample.model_wind->z};
+        controllers.push_back(std::move(item));
     }
     Json diagnostics = Json::array();
     for (const auto& diagnostic : engine.m_impl->m_game_host.runtime_diagnostics())
         diagnostics.push_back({{"code", diagnostic.code}, {"message", diagnostic.message}});
     const auto& clock = engine.m_impl->m_runtime_clock.current();
     const auto counters = engine.m_impl->m_renderer.spatial_render_counters();
+    const auto controller_work = engine.m_impl->m_game_host.stage_controller_work_counts();
+    const auto& publication = engine.m_impl->m_game_host.runtime_publication();
+    std::size_t controller_attachments = 0;
+    if (publication && publication->stages)
+        for (const auto& stage : publication->stages->stages)
+            for (const auto& node : stage.nodes)
+                for (const auto& attachment : node.attachments)
+                    controller_attachments +=
+                        std::holds_alternative<core::StageControllerAttachment>(attachment);
     const auto report =
         Json{{"frame", tick},
              {"gameplayUs", clock.gameplay_time.count()},
@@ -6193,6 +6221,8 @@ bool EngineTooling::observe_smoke_models(const Engine& engine, std::uint32_t tic
              {"paused", clock.gameplay_paused},
              {"dynamicMorphAllocations", counters.dynamic_morph_vertex_buffer_allocations},
              {"mtoonOutlineSubmissions", counters.mtoon_outline_submissions},
+             {"controllerCallbacks", controller_work.first},
+             {"controllerAttachments", controller_attachments},
              {"outputs", std::move(outputs)},
              {"controllers", std::move(controllers)},
              {"diagnostics", std::move(diagnostics)}}

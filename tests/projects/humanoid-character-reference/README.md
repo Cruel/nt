@@ -41,7 +41,8 @@ xvfb-run -a python3 tests/native_cli/humanoid_character_reference_player.py \
   --player /path/to/debug/noveltea-player --output-root build/reports/humanoid-reference
 ```
 
-The separate `--replay-only` Controller-expression witness is currently
-unresolved on the retained development player. The default driver does not
-claim replay or displayed spring/material-clock certification. See the
-certification ledger for outstanding witnesses.
+The default driver also checks displayed skin-palette spring motion at 30,
+60 and 144 Hz, pause/Save/reset behavior, expression material binds and
+independent MToon clocks. Run it again with `--replay-only` to verify recorded
+Controller expression commands at a different cadence. Both are registered
+as separate CTest cases. See the certification ledger for outstanding gates.

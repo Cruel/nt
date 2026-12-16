@@ -2056,7 +2056,11 @@ bool GameHost::advance(GameHostAdvanceInput input)
     const bool previous_defer_presentation_flush = m_defer_presentation_flush;
     m_defer_presentation_flush = true;
     const bool pending_accepted = dispatch_pending_runtime_inputs();
-    if (m_lifecycle_state != LoadedGameLifecycleState::Running || m_pending_runtime_replacement) {
+    // A queued controller command or other frame input can begin mandatory
+    // admission after the frame was admitted. Leave that transaction for the
+    // presentation flush; never submit a clock tick into its closed gate.
+    if (m_lifecycle_state != LoadedGameLifecycleState::Running || mandatory_assets_pending()) {
+        clear_stage_controller_input();
         m_defer_presentation_flush = previous_defer_presentation_flush;
         return pending_accepted;
     }

@@ -717,6 +717,15 @@ if(BUILD_TESTING)
                             --output-root "${CMAKE_BINARY_DIR}/reports/humanoid-character-reference")
                     set_tests_properties(native_cli_humanoid_character_reference_player PROPERTIES
                         LABELS "gpu;presentation;model;vrm;player" TIMEOUT 600)
+                    add_test(NAME native_cli_humanoid_character_reference_replay
+                        COMMAND "${NOVELTEA_ANIMATED_MODEL_XVFB_RUN}" -a "${Python3_EXECUTABLE}"
+                            "${CMAKE_SOURCE_DIR}/tests/native_cli/humanoid_character_reference_player.py"
+                            --cli "$<TARGET_FILE:noveltea-native-cli>"
+                            --player "$<TARGET_FILE:noveltea-player>"
+                            --output-root "${CMAKE_BINARY_DIR}/reports/humanoid-character-reference"
+                            --replay-only)
+                    set_tests_properties(native_cli_humanoid_character_reference_replay PROPERTIES
+                        LABELS "gpu;presentation;model;vrm;player" TIMEOUT 600)
                 endif()
             endif()
         endif()

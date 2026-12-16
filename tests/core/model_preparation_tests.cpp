@@ -853,6 +853,13 @@ TEST_CASE("Procedural VRM and VRMA share the prepared model contract", "[model][
     obsolete[11] = std::byte{'F'};
     CHECK_FALSE(prepared_model_has_current_layout(obsolete));
     CHECK_FALSE(decode_prepared_model(obsolete));
+    // V1 with the preceding humanoid (NVRM) layout is also incompatible
+    // with the new vector-track correction payload, even at the same version.
+    obsolete[9] = std::byte{'V'};
+    obsolete[10] = std::byte{'R'};
+    obsolete[11] = std::byte{'M'};
+    CHECK_FALSE(prepared_model_has_current_layout(obsolete));
+    CHECK_FALSE(decode_prepared_model(obsolete));
     encoded.value().pop_back();
     CHECK_FALSE(decode_prepared_model(encoded.value()));
     CHECK(std::ranges::any_of(avatar.value().diagnostics, [](const auto& diagnostic) {

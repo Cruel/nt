@@ -691,6 +691,14 @@ void MandatoryAssetRequestGroup::poll_on_owner(Clock::time_point now) noexcept
         m_impl->retained = std::move(leases);
         m_impl->progress.total_units = m_impl->retained.size() + m_impl->pending.size();
         m_impl->open_wait_after_initial_poll(now);
+        // Texture requests can already be Ready from the committed frame.
+        // Finish that wave now instead of introducing a spurious admission
+        // barrier on every animated Model snapshot. Only model requests can
+        // expand into texture demands, so this second poll is bounded.
+        if (std::ranges::all_of(m_impl->pending, [](const auto& record) {
+                return request_state(record.handle) == AssetRequestState::Ready;
+            }))
+            poll_on_owner(now);
         return;
     }
     for (auto& record : m_impl->retained)

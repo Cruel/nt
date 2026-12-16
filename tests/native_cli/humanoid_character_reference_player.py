@@ -23,6 +23,7 @@ from procedural_vrm_fixtures import generate
 POSITION_TOLERANCE = .001
 ROTATION_TOLERANCE_DEG = .1
 EXPRESSION_TOLERANCE = 2e-6
+SPRING_CADENCE_TOLERANCE = .015
 
 
 def output(record, stage="runtime"):
@@ -41,6 +42,40 @@ def morph(model, node):
     return next(draw["morphs"].get("0", 0) for draw in model["draws"] if draw["node"] == node)
 
 
+def spring_tip(model):
+    # The known fixture tip is a 20 cm child of the skinned hair joint. Use
+    # the renderer's recovered joint matrix, never the picking-pose matrix.
+    hair = model["visualPose"]["hair"]
+    tip = [hair[12 + i] - .2 * hair[4 + i] for i in range(3)]
+    equal(math.dist(tip, hair[12:15]), .2, 1e-5)
+    equal(model["visualPose"]["head"], model["pose"]["head"], 1e-5)
+    return tip
+
+
+def spring_deflection(model):
+    return math.dist(spring_tip(model), model["pose"]["hairTip"][12:15])
+
+
+def compare_spring_cadence(runs):
+    errors = {}
+    for fps, records in runs.items():
+        for target in (.5, .75):
+            for node in ("retarget", "linear"):
+                def nearest(samples):
+                    distance, selected = min(
+                        ((abs(phase(models(record)[node]) - target), models(record)[node])
+                         for record in samples.values()), key=lambda entry: entry[0])
+                    assert distance <= .018, (fps, node, target, distance)
+                    assert spring_deflection(selected) > .05, (fps, node, target)
+                    return selected
+                reference = nearest(runs[60])
+                sample = nearest(records)
+                error = math.dist(spring_tip(reference), spring_tip(sample))
+                assert error <= SPRING_CADENCE_TOLERANCE, (fps, node, target, error)
+                errors[f"{fps}/{node}/{target}"] = error
+    return errors
+
+
 def angular_error(matrix, yaw_degrees):
     """Geodesic distance to a known Y rotation, not a single Euler component."""
     radians = math.radians(yaw_degrees)
@@ -55,6 +90,21 @@ def weights(model, expected):
     equal(morph(model, "skinnedHull"), expected * .5, EXPRESSION_TOLERANCE)
     hull = next(draw for draw in model["draws"] if draw["node"] == "skinnedHull")
     assert hull["skinJointCount"] == 2, hull
+    # The prepared base factor is (.8, .4, .2, 1), the happy target
+    # (.2, .8, .4, 1). The texture bind scales to .5 and offsets by .25.
+    # Verify the actual visual draw channels, not the authored metadata.
+    visual_draws = [draw for draw in model["visualDraws"]
+                    if draw["node"] in ("face", "skinnedHull")]
+    assert {draw["node"] for draw in visual_draws} == {"face", "skinnedHull"}
+    for draw in visual_draws:
+        if expected == 0:
+            assert not draw.get("materialColors") and "materialUv" not in draw, draw
+        else:
+            equal(draw["materialColors"]["0"],
+                  [.8 - .6 * expected, .4 + .4 * expected, .2 + .2 * expected, 1],
+                  EXPRESSION_TOLERANCE)
+            equal(draw["materialUv"], [.25 * expected] * 2 + [1 - .5 * expected] * 2,
+                  EXPRESSION_TOLERANCE)
 
 
 def oracle(record, *, retarget_expression=None):
@@ -143,7 +193,8 @@ def run(cli, player, directory, *, replay_only=False):
                                                     text=True).strip(),
         "dirty": bool(subprocess.check_output(["git", "status", "--porcelain"], cwd=ROOT)),
         "cliSha256": hashlib.sha256(cli.read_bytes()).hexdigest(),
-        "scope": "controller-expression-replay" if replay_only else "authoritative-model-pose-and-clip-history",
+        "scope": ("controller-expression-replay" if replay_only else
+                  "authoritative-pose-visual-springs-materials-and-clip-history"),
         "witnesses": {},
     })
     evidence = config.parent / "report.json"
@@ -170,10 +221,15 @@ def run(cli, player, directory, *, replay_only=False):
             (49, "load"), (49, "rate-30"), (49, "replay-begin"),
             (50, "replay-batches")] + observe([51, 55, 60]), 62)
         oracle(replay[45], retarget_expression=.35)
+        assert replay[45]["controllerAttachments"] == 2
+        assert replay[45]["controllerCallbacks"] > 0
+        recording = (config.parent / "replay.log").read_text()
+        assert "NOVELTEA_SMOKE_RECORDING batches=1 activities=0\n" in recording
         for frame in (51, 55, 60):
             oracle(replay[frame], retarget_expression=.35)
         assert phase(models(replay[60])["retarget"]) > phase(models(replay[51])["retarget"])
-        mark("recorded-expression-replay", frames=[45, 51, 55, 60], log="replay.log")
+        mark("recorded-expression-replay", frames=[45, 51, 55, 60],
+             recordedBatches=1, log="replay.log")
         report["passed"] = True
         save()
         return
@@ -186,13 +242,22 @@ def run(cli, player, directory, *, replay_only=False):
     equal(metrics[-1]["sampleSeconds"], 1, 0)
     mark("analytical-retarget-expression-gaze-ik-picking", samples=metrics, log="live.log")
 
-    slow = sample("cadence-30", [(5, "rate-30")] + enter + observe([32, 40, 54]), 56)
+    slow = sample("cadence-30", [(5, "rate-30")] + enter + observe([32, 35, 40, 42, 43, 54]), 56)
     metrics = [oracle(record) for record in slow.values()]
     assert metrics[0]["sampleSeconds"] < .5 and metrics[-1]["sampleSeconds"] == 1
     mark("authoritative-30hz-cadence", samples=metrics, log="cadence-30.log")
 
-    paused = sample("pause", enter + [(48, "observe-models"), (49, "pause")] +
-                    observe([51, 69]) + [(70, "resume")] + observe([76]), 78)
+    fast = sample("cadence-144", [(5, "rate-144")] + enter +
+                  observe(range(88, 140, 2)), 141)
+    for record in fast.values():
+        oracle(record)
+    cadence_errors = compare_spring_cadence({30: slow, 60: live, 144: fast})
+    mark("visual-spring-cadence", tipPositionErrorsMetres=cadence_errors,
+         logs=["cadence-30.log", "live.log", "cadence-144.log"])
+
+    paused = sample("pause", enter + [(48, "observe-models"), (49, "pause"),
+                                      (55, "save")] +
+                    observe([51, 56, 69]) + [(70, "resume")] + observe([76]), 78)
     before, after = paused[51], paused[69]
     for record in paused.values():
         oracle(record)
@@ -206,6 +271,14 @@ def run(cli, player, directory, *, replay_only=False):
         equal(models(before)[node]["mtoonTime"], models(after)[node]["mtoonTime"], 0)
     assert models(after)["linear"]["mtoonTime"] > models(before)["linear"]["mtoonTime"]
     assert models(paused[76])["retarget"]["mtoonTime"] > models(after)["retarget"]["mtoonTime"]
+    for node in ("retarget", "cubic", "gaze", "ik", "bone-aim"):
+        equal(spring_tip(models(before)[node]), spring_tip(models(after)[node]), 1e-6)
+        equal(spring_tip(models(before)[node]), spring_tip(models(paused[56])[node]), 1e-6)
+    assert spring_deflection(models(before)["retarget"]) > .05
+    assert math.dist(spring_tip(models(before)["linear"]),
+                     spring_tip(models(after)["linear"])) > .002
+    assert math.dist(spring_tip(models(after)["retarget"]),
+                     spring_tip(models(paused[76])["retarget"])) > .002
     mark("gameplay-and-ambient-clip-pause", log="pause.log",
          mtoonTimes={frame: {node: item["mtoonTime"] for node, item in models(record).items()}
                      for frame, record in paused.items()})
@@ -220,6 +293,10 @@ def run(cli, player, directory, *, replay_only=False):
     same_restored(history[48], history[59])
     output(history[68], "humanoid")
     same_restored(history[48], history[70])
+    for node in ("retarget", "linear"):
+        assert spring_deflection(models(history[48])[node]) > .05
+        for frame in (59, 70):
+            assert spring_deflection(models(history[frame])[node]) <= 1e-5
     mark("save-load-rollback-authoritative-pose", log="history.log")
 
     skipped = sample("skip", enter + [(48, "observe-models"), (49, "skip"),
@@ -228,6 +305,10 @@ def run(cli, player, directory, *, replay_only=False):
     oracle(skipped[50])
     for name in ("retarget", "cubic", "linear", "gaze"):
         equal(phase(models(skipped[50])[name]), 1, 0)
+    for node in ("retarget", "linear"):
+        assert spring_deflection(models(skipped[48])[node]) > .05
+        # Observation follows one 60 Hz render tick after the reset.
+        assert spring_deflection(models(skipped[50])[node]) <= .005
     mark("semantic-skip-authoritative-pose", log="skip.log")
     report["passed"] = True
     save()

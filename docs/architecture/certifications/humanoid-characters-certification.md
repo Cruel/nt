@@ -23,7 +23,7 @@ of an exact #827 candidate build.
 | --- | --- |
 | Permanent fixture and generator | Initial Project and SHA-256 pinned procedural assets generated successfully. All existing #820 fixture hashes preserved. Both avatars and the source animation map 55 bones; animation hips height 1.4 m versus avatar 1.0 m, with distinct head rest orientations. A closed two-joint skinned hull with morph targets, mirrored screen-space outline geometry, two outline modes and gaze types, separate scalar and gaze clips, expression morph/color/UV binds, extended plane and inside sphere/capsule colliders, center space, and a non-VRM control are authored. No generated or external Model binaries are tracked. |
 | Native CLI admission and export | Passed on the retained CLI: project validation, read-only metadata and thumbnail inspection, VRMA scalar interpolation and look-at channel inspection, MToon precedence over unlit, extended spring pair count, package attribution and feature requirements, prepared asset inclusion. |
-| Negative source admission | Passed: legacy version, non-positive scale, cyclic constraint, 4,160 expanded collider pairs, required/optional limit extension diagnostics, and animation-only mounting rejection. Spring-blocked tracking (`model.tracked_region_target`) also passed. Prepared prior-layout binary remains open. |
+| Negative source admission | Passed: legacy version, non-positive scale, cyclic constraint, 4,160 expanded collider pairs, required/optional limit extension diagnostics, and animation-only mounting rejection. Spring-blocked tracking (`model.tracked_region_target`) also passed. Focused native tests reject both prior Prepared Model layouts (NDEF and NVRM). |
 | Feature derivation | Passed on five separately exported packages: avatar-only, avatar with external VRMA, standalone MToon on a primitive, explicit IK on a non-VRM Model, and plain Model control retaining unused VRM/VRMA sources. Avatar-only leg removes the animation-library record because compatible declared VRMA assets are automatically dynamic dependencies of VRM targets. Actual VRM-disabled player rejection/admission is still unverified. |
 | Native regional readback | Expanded Stage witness passed at 500 and 1,200 ms, then repeated 500 ms with byte-identical pixels; 1280x720 software OpenGL/llvmpipe. Report: `build/linux-debug/reports/humanoid-character-reference/readback-oyh6qab2/report.json` (dirty development checkout). Eight named interior regions including both skinned hulls and the mirrored avatar passed independent color/contrast checks. Outline-specific pixels, disabled submissions, shadows, visual spring motion and Web parity remain unverified. |
 | WebGL2 readback | Initial harness and CTest registration in place. Uses explicit mean RGB delta ≤ 4 / max channel ≤ 12, and max channel ≤ 2 for the plain glTF control; repeat-scrub transport. No current Web artifact tested. Additional feature-specific regions required. |
@@ -62,6 +62,22 @@ These are development artifacts, not a clean-revision certification matrix.
   the successful Constraint Twist retry is `constraint-twist/player/warm.log`
   and `warm.png`. Rerun the complete adjusted driver on the clean candidate.
 
+## Controller admission and displayed spring development evidence
+
+The player and CLI were rebuilt with the two admission fixes on dirty base
+`2c0eed0ec`. Player SHA-256
+`b0326975bdf01ca1d36f1598a75a66703c842bd4cfbb89526ba381bbfd275f79`;
+CLI SHA-256
+`b5754d1f603669eb5c1e050ff721e7d69c76d95dd6e4e99996a2c9983439eaac`.
+The strict replay report is
+`build/linux-debug/reports/humanoid-character-reference/player-39bffpo1/witness/player/report.json`.
+The expanded visual player report is
+`build/linux-debug/reports/humanoid-character-reference/player-6gtgceaz/witness/player/report.json`.
+The asset suite passed 259 cases / 7,589 assertions (mandatory-assets subset:
+42 cases / 1,303 assertions). The Model content subset passed 37 cases /
+1,716 assertions, including both obsolete layout signatures. These remain
+development witnesses, not clean-revision certification evidence.
+
 ## Open findings
 
 - Practical corpus (maintainer-approved primary visual integration inputs):
@@ -87,20 +103,29 @@ These are development artifacts, not a clean-revision certification matrix.
   numerical and negative tests. Clean-candidate reruns, reference-renderer
   comparison and Web parity coverage remain outstanding.
 
-- Controller expression replay: retained-player probe accepted the key input
-  but observed unchanged expression weight, zero recorded batches and rejected
-  `replay-batches`. A disposable diagnostic probe using an update callback also
-  recorded no batch. Cause not established; rerun on a current candidate and
-  diagnose the Controller path. Manual failing witness: the player driver with
-  `--replay-only`. The registered five-group witness does not cover replay.
+- Controller expression replay: resolved on the rebuilt development player.
+  The earlier zero-batch probes exposed an admission barrier on every animated
+  textured-Model publication: the second request wave returned Pending even
+  when all texture handles were Ready. The mandatory group now completes that
+  bounded ready wave in the same poll. The host also rechecks admission after
+  dispatching queued inputs, before advancing the runtime clock. Real pending
+  asset requests retain asynchronous admission. The dedicated replay CTest
+  requires two attached controllers, executed callbacks, exactly one recorded
+  batch, restored expression weight 0.35 at the changed cadence and no runtime
+  diagnostics. Clean-candidate replay remains required.
 - MToon UV clock: fixed the formerly unconditional unscaled clock. The renderer
   now retains independent gameplay/unscaled epochs, selects by inherited
   occurrence clock policy, and resets/restores both. Focused and current-player
   pause assertions passed as above. Clean candidate and Web checks remain.
-- The smoke observer now additionally exposes Stage 5 visual poses and draws,
-  expression material samples, MToon time and outline submission count; 144 Hz
-  sampling is available. Dedicated visual spring motion, reset and cross-cadence
-  player assertions remain necessary.
+- The smoke observer recovers displayed skinned joint matrices from the actual
+  draw palette and inverse binds, and rigid node matrices from draws. The
+  authoritative pose map is not a visual spring observation. The native driver
+  checks 20 cm spring-tip motion at 30/60/144 Hz (maximum development deviation
+  3.35 mm, tolerance 15 mm), gameplay freeze and passive Save preservation,
+  ambient continuation, and Load/Rollback/Skip reset. It checks the actual
+  displayed expression color and UV factors. Integrated wind, explicit remount,
+  teleport and static-scrub lifecycle witnesses remain outstanding, along with
+  Character speech/blink, mutual targets, stress and remaining render evidence.
 
 ## Reproduction
 

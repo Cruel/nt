@@ -1523,6 +1523,17 @@ TEST_CASE("Mandatory Model readiness pins geometry through shared texture acquis
                 assets::model_texture_sampling(core::PreparedModelTextureSlot{0});
             CHECK(leases->find_texture(assets::make_texture_cache_key(image, generation)));
             CHECK(probe->finalizations.load() == 2);
+            // A subsequent animation publication has the exact same resident
+            // geometry and texture set. One poll must settle both ready waves,
+            // without holding the Controller scheduler behind a false barrier.
+            assets::MandatoryAssetRequestGroup warm(manager, {descriptor});
+            warm.poll_on_owner();
+            REQUIRE(warm.state_on_owner() == assets::MandatoryAssetGroupState::Ready);
+            auto warm_leases = warm.take_ready_leases_on_owner();
+            REQUIRE(warm_leases);
+            CHECK(warm_leases->find_model(descriptor.cache_key));
+            CHECK(warm_leases->find_texture(assets::make_texture_cache_key(image, generation)));
+            CHECK(probe->finalizations.load() == 2);
         }
     }
     shutdown(executor);
