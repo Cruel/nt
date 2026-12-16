@@ -58,6 +58,11 @@ Use [Build and Verify](../build/BUILD_AND_VERIFY.md) for commands and test tiers
   repeat an exhaustive certification matrix on every implementation slice; run the regression
   and optimized certification tiers at their owning integration boundary, according to
   [Native test consolidation](../build/NATIVE_TEST_CONSOLIDATION.md).
+- For 3D Model, animation and humanoid integration coverage, follow the
+  [practical model corpus and fixture retirement policy](../../tests/assets/README.md).
+  Prefer reusing real assets and existing witnesses to adding another generated
+  end-to-end fixture. Independent reference-renderer review is on demand, not
+  an additional routine CI suite.
 
 ## Feature Lab applicability
 

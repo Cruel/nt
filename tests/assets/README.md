@@ -7,6 +7,36 @@ commit the binaries or edit the cached originals. Procedural test inputs remain
 appropriate for exact mathematical oracles and malformed/budget boundary cases,
 but a procedural readback alone is not realistic visual certification.
 
+## Test selection and fixture retirement
+
+Use this shared corpus for GLB import, Ozz playback and VRM/VRMA integration
+instead of maintaining parallel generated model projects for those features.
+Reuse existing captures and witnesses where they protect the same contract.
+
+| Verification | When to run |
+| --- | --- |
+| Focused mathematical, codec, rejection and boundary tests | Normal CI and relevant V1 changes |
+| Practical native rendering and live-player integration | Model-related changes and V2 certification |
+| NovelTea native/WebGL2 comparison | Relevant V2 renderer certification |
+| Independent Three.js/three-vrm visual review | On demand for substantial rendering, import or animation changes and applicable certification |
+
+Retire redundant procedural 3D integration fixtures and their test registrations
+once the practical corpus or a smaller focused test protects the same behavior.
+Audit existing Model Foundation, animated-model and humanoid reference projects
+as a single group; avoid retaining a separate broad fixture just because a
+previous phase introduced it. Keep generated inputs only where they isolate a
+distinct mathematical invariant, malformed/unsupported source, exact rendering
+contract, lifecycle behavior or budget boundary that the practical corpus
+cannot reliably exercise. Prefer a small targeted test over a permanent scene
+and another full readback matrix. Do not remove a unique acceptance witness
+before its replacement passes, or weaken existing numerical tolerances.
+
+Finish the outstanding #827 V2 acceptance gates using their existing witnesses;
+then consolidate redundant procedural integration coverage rather than keeping
+both complete suites indefinitely. Retain historical certification reports as
+evidence, not as a requirement to continue running obsolete tests. Evaluate the
+reduction in test count, runtime and fixture maintenance as part of that audit.
+
 Populate the shared cache once, from any worktree:
 
 ```sh
@@ -82,7 +112,12 @@ these assets. The cache tests run with local/mock data on all host platforms.
 ### Independent reference renderer
 
 For visual review against another implementation, use the pinned Three.js
-and three-vrm render harness. Install its optional dependencies once in the
+and three-vrm render harness. This is an on-demand comparison tool, not a
+mandatory regression suite or a dependency of routine CI. Do not commit
+reference screenshots or establish cross-renderer RGB golden-image thresholds.
+Inspect actual side-by-side images and investigate meaningful discrepancies;
+reuse this tool rather than adding model-specific reference-renderer drivers.
+Install its optional dependencies once in the
 user-wide cache (no changes to the Editor's dependencies):
 
 ```sh
