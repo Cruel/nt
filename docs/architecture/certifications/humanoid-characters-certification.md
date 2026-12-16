@@ -374,6 +374,44 @@ compiler/devtools reports. Use the matching `linux-benchmark-debug` preset
 for the comparison, not the Release executable named in the ticket's
 example command. Optimized stress and release isolation are separate gates.
 
+## VRM-disabled player and policy verification
+
+On checkout `f5ee5dd83`, the isolated `build/linux-vrm-disabled-player`
+Debug player completed with `MODEL_3D=ON`, `OZZ_ANIMATION=ON`,
+`MODEL_VRM=OFF`, and `EDITOR_VIEWPORT=OFF` (the corresponding
+`NOVELTEA_ENABLE_*` options). Player SHA-256:
+`e8f7d8d74a5d861936c113cd916b122ddca90c9d4a29ac6381191b2757daab3d`.
+The existing `humanoid_character_reference.py --disabled-player` driver
+passed admission, read-only inspection, export, negative witnesses and all
+five independently exported bootstrap cases. Each newly reachable VRM
+feature was rejected before boot with exit code 2 and the explicit
+`model-3d-vrm` missing-feature diagnostic. The ordinary non-VRM package
+ran successfully with exit code 0. The control retains unused VRM/VRMA
+source records, so the gate also checks reachability rather than library
+presence. Evidence is under
+`build/linux-debug/reports/humanoid-character-reference/disabled-player-f5ee5dd83/`,
+with individual package and player SHA-256 values, logs and reports.
+The export CLI is the retained development binary (SHA-256
+`3516c30e6100d4d96b1a9c3be23213a81d32cb5d24b3558f7e8fe1a18aef6a5b`),
+so the final clean-revision export pass is still required. This is not the
+separate Release isolation gate.
+
+The current source module-boundary, schema-version, runtime C++ and JSON
+boundary checkers all exited 0. The disabled Linux build dependency
+compiler policy also exited 0, verifying 230 first-party, 476 dependency
+and 240 fetched RmlUi C++ compile commands. Logs:
+`/tmp/nt-827-current-static-policy.log` and
+`/tmp/nt-827-current-runtime-policy.log`. The complete `cxx-policy` target
+and its compiled probes still need a final candidate run.
+
+A bounded Editor regression attempt with Node 24.18.0, pinned FFmpeg 9.0.1,
+the development native CLI and focused-preparation certifier completed 89
+passing files (1,384 passing tests and five skips within those files),
+two wholly skipped files, and no reported failed file before interruption.
+The suite did not complete; native-addon and other absent-certifier skips
+are not passes. See `/tmp/nt-827-editor-full-next.log`. The full final
+Editor regression remains outstanding.
+
 ## Open findings
 
 - Practical corpus (maintainer-approved primary visual integration inputs):
