@@ -759,7 +759,105 @@ diagnostic evidence, not a fresh Web certification. The previous broad
 max-channel failures are not represented as passing. Both harness fixes
 are in `7f52a87c2`; all production sources are unchanged from `dd19332b1`.
 
-## Open findings
+## Reconciled player, hardware stress and Web evidence
+
+The clean reconciled live-player CTest passed all seven witness groups in
+67.07 s (`player-ffvgm2wh/witness/player/report.json`); the aggregate CTest
+passed mutual targets, static scrub and functional stress in 62.02 s
+(`aggregate-ui5s7h_o/report.json`). Both are under the fresh
+`build/linux-debug/reports/humanoid-character-reference/` directory.
+
+The exact four-avatar stress package was transferred to the isolated dev-nt
+worktree at `43c287e50ae7c1bbd3a89929698536c66980e7e3`. Its SHA-256 matched
+`7b6f7983d02fa2b9d42661a45157a31281fa43d2d0e3eff4c13eea7f479e8406`.
+The clean Release benchmark (GCC 13.3.0, devtools off, VRM/Ozz on) has SHA-256
+`51791d4a7196c59592225e0daa7d47fc90d28852fc5afd1042ead3ec8a8f2158`.
+WSL2 Mesa D3D12 reported accelerated OpenGL on the NVIDIA GeForce RTX
+5070 Ti, not software rendering. All runs used 1280x720, two seconds of
+warmup, 120 frames per repeat, three clean repeats and raw samples.
+
+| Clock | Median p50 | Median p95 | Aggregate FPS |
+| --- | ---: | ---: | ---: |
+| Fixed 60 Hz simulation step | 21.65 ms | 23.80 ms | 45.554 |
+| Real-time | 22.94 ms | 25.09 ms | 43.739 |
+
+The diagnostic run observed 33 draws and four spatial passes per frame;
+runtime, layout and render p50 were 6.476, 9.25 and 6.821 ms, respectively.
+The worst clean p95 across both clock modes was 26.01 ms. This demonstrates
+headroom against a 30 FPS frame budget (33.33 ms) at 16,384 aggregate collider
+pairs; it does not demonstrate a 60 FPS frame budget (16.67 ms). #827 specifies
+headroom but no numerical FPS threshold. Do not present this as 60 FPS
+certification or as the V3 physical-driver matrix. Reports, raw samples,
+GL inventory, environment and hashes are in the dev-nt worktree's
+`build/reports/issue-827-hardware/` (`hardware-clean.json`,
+`hardware-diagnostic.json`, `hardware-realtime.json`).
+
+The fresh reconciled optimized Web Editor Preview build passed, with WASM
+SHA-256 `2b9e6ae7b65dcb7e1752145661309fe9ad9d47ac0476dd6a5a4e84a9dbb07e8b`.
+The analytical MToon and humanoid WASM CTests passed in 11.64 s and 13.68 s
+(`mtoon-pipeline-tud5wsb7/report.json`, `readback-gy367cbj/report.json`).
+The fresh practical Web report `build/linux-debug/reports/practical-model-reference/practical-wasm-fibdvqcv/report.json`
+records all four models passing on clean `267a6eb0e`, using the native-only
+stable-region preference described above. All 77 required regions passed.
+
+| Model | Regions | Strict max channel | Minimum foreground IoU | Original broad max channel |
+| --- | ---: | ---: | ---: | ---: |
+| Cesium Man | 20 | 1 | 0.998593 | 102 |
+| Fox | 19 | 2 | 0.999245 | 11 |
+| Constraint Twist | 18 | 2 | 0.998009 | 124 |
+| Seed-san | 20 | 3 | 0.994129 | 110 |
+
+Original broad mean RGB guards and whole-foreground overlap guards pass;
+these results do not claim whole-image per-pixel equality. No RGB limit
+was raised. The earlier practical player admission retry remains logged.
+The Editor static `pnpm -C editor run check` passed with Node 24.18.0.
+The native sandbox and benchmark targets, complete `cxx-policy` target
+including compiled public header probes, and `format-check` passed; the
+Linux dependency audit checked 429 first-party, 476 dependency and 240
+fetched RmlUi commands. Native full build found an inherited #837
+platform-publication test fixture still using nlohmann API and ambiguous
+JSON initializers. Commit `5637654ae` converts it to explicit jsoncons
+objects and shared accessors without changing production behavior; its
+compiled publication recovery/cancellation witness passes.
+
+## Remaining acceptance work (current status)
+
+- Final full native quick tier: the build progressed through the compiled
+  publication-fixture fix and 149/193 remaining build actions before the
+  four-minute bound stopped it. The test execution phase has not completed.
+  Resume the same `linux-debug` tree. It now has the native authoring addon
+  and parity certifiers built with Node 24.18.0 headers. Logs:
+  `/tmp/nt-827-final-native-quick-retry2.log` and
+  `/tmp/nt-827-publication-certify-retry.log`.
+- Editor: the static check passed, and the bounded regression run reached
+  158 passing files before timeout. Six files reported failures. A focused
+  room-extraction retry identified the missing packaged Electron authoring
+  worker; `vp pack` then passed, and the same real-addon persistence test
+  passed (21.02 s) with the packaged worker. The other five failed files
+  require rerun after packaging; do not assume they all have the same cause.
+  The remaining files were not executed. Logs: `/tmp/nt-827-final-editor.log`,
+  `/tmp/nt-827-editor-pack.log`, `/tmp/nt-827-room-extraction-packed.log`.
+  The full Editor suite must pass with the real candidate addon and certifiers
+  selected (`/tmp/nt-827-editor-env.sh`).
+- Complete the reconciled `web-debug` player/sandbox build and `cxx-policy`.
+  The optimized Editor Preview and both analytical/practical WebGL2 readbacks
+  have passed, but are not substitutes for this separate build configuration.
+- Rebuild the isolated VRM-disabled player against the reconciled dependency
+  fingerprint and rerun the five bootstrap cases using the identity-bound
+  native CLI. The pre-#837 disabled-player matrix passed; it is retained
+  development evidence, not a final clean-candidate result.
+- Run the full adjusted practical-player matrix cleanly with the bounded
+  admission retry. Prior reconciled results cover three successful cases
+  and the focused successful Constraint Twist retry.
+- Only after the required matrix passes, accept ADR 0017, update the roadmap
+  with the certified revision and V3 boundary, close and integrate #827.
+  The matched #653, cold Feature Lab, Android build/policy, Release isolation,
+  native humanoid witnesses, optimized Web Editor Preview, visual parity and
+  native C++ policy checks have passed as documented above. No production
+  source differs from `dd19332b1` in the subsequent certification commits;
+  they modify the ledger and test harnesses only. #839 is untouched.
+
+## Historical open findings (superseded where resolved above)
 
 - Practical corpus (maintainer-approved primary visual integration inputs):
   see `tests/assets/models.lock.json` and `tests/assets/README.md`. Four models
